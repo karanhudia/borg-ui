@@ -7663,3 +7663,115 @@ class TestPlanScriptRunsOnSourceHost:
         )
         assert execution.status == "failed"
         assert "source host" in (execution.error_message or "")
+
+
+class TestSourceTargetSurvivesSourceOnlyUpdates:
+    """An update that leaves script_hooks out (MCP update_plan does) still has
+    to keep stored "source" hooks valid."""
+
+    def _plan_with_source_hook(self, test_client, admin_headers, test_db):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        conn = _create_ssh_connection(test_db, host="web.example")
+        pre = _create_script(test_db, "Stop Service")
+        locations = [_remote_location(conn.id, "/srv/data")]
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                source_type="remote",
+                source_directories=["/srv/data"],
+                source_locations=locations,
+                script_hooks=[
+                    {
+                        "script_id": pre.id,
+                        "hook_type": "pre-backup",
+                        "execution_target": "source",
+                    }
+                ],
+            ),
+            headers=admin_headers,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"], repo, conn
+
+    def _update_sources(self, test_client, admin_headers, plan_id, repo, locations):
+        return test_client.put(
+            f"/api/backup-plans/{plan_id}",
+            json=_payload(
+                [repo.id],
+                source_type="mixed" if len(locations) > 1 else "remote",
+                source_directories=[p for loc in locations for p in loc["paths"]],
+                source_locations=locations,
+            ),
+            headers=admin_headers,
+        )
+
+    def test_rejects_update_that_spans_two_hosts(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        plan_id, repo, conn = self._plan_with_source_hook(
+            test_client, admin_headers, test_db
+        )
+        other = _create_ssh_connection(test_db, host="other.example")
+
+        response = self._update_sources(
+            test_client,
+            admin_headers,
+            plan_id,
+            repo,
+            [
+                _remote_location(conn.id, "/srv/data"),
+                _remote_location(other.id, "/srv/other"),
+            ],
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetNeedsSingleHost"
+        )
+
+    def test_rejects_update_that_moves_to_another_host(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        plan_id, repo, _conn = self._plan_with_source_hook(
+            test_client, admin_headers, test_db
+        )
+        other = _create_ssh_connection(test_db, host="other.example")
+
+        response = self._update_sources(
+            test_client,
+            admin_headers,
+            plan_id,
+            repo,
+            [_remote_location(other.id, "/srv/other")],
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetHostChanged"
+        )
+
+    def test_allows_update_on_the_same_host(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        plan_id, repo, conn = self._plan_with_source_hook(
+            test_client, admin_headers, test_db
+        )
+
+        response = self._update_sources(
+            test_client,
+            admin_headers,
+            plan_id,
+            repo,
+            [
+                _remote_location(conn.id, "/srv/data"),
+                _remote_location(conn.id, "/srv/logs"),
+            ],
+        )
+
+        assert response.status_code == 200, response.text
+        hooks = response.json()["script_hooks"]
+        assert [hook["execution_target"] for hook in hooks] == ["source"]

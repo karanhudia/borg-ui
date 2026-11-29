@@ -47,6 +47,9 @@ const translations: Record<string, string> = {
   'backupPlans.wizard.scripts.moveScriptUp': 'Move {{script}} up',
   'backupPlans.wizard.scripts.moveScriptDown': 'Move {{script}} down',
   'scriptParameters.title': 'Script Parameters',
+  'backupPlans.wizard.scripts.runOn': 'Run on',
+  'backupPlans.wizard.scripts.runOnServer': 'Borg UI server',
+  'backupPlans.wizard.scripts.runOnMissingHost': 'Missing SSH connection #{{id}}',
 }
 
 const t = (key: string, options?: Record<string, string>) => {
@@ -356,5 +359,70 @@ describe('ScriptsStep', () => {
     )
 
     expect(screen.queryByText(/inline script/i)).not.toBeInTheDocument()
+  })
+
+  describe('run on source host', () => {
+    const remoteState = {
+      ...createInitialState(),
+      sourceLocations: [
+        { source_type: 'remote' as const, source_ssh_connection_id: 7, paths: ['/srv/app'] },
+      ],
+      scriptHooks: [
+        {
+          script_id: 31,
+          hook_type: 'pre-backup' as const,
+          execution_order: 1,
+          enabled: true,
+          execution_target: 'source' as const,
+          parameter_values: {},
+        },
+      ],
+    }
+
+    it('lets a source-host script switch back to the server', async () => {
+      const user = userEvent.setup()
+      const updateState = vi.fn()
+      render(
+        <ScriptsStep
+          wizardState={remoteState}
+          scripts={[{ id: 31, name: 'Stop app' }]}
+          loadingScripts={false}
+          updateState={updateState}
+          t={t as never}
+          sshConnections={[
+            {
+              id: 7,
+              host: 'app-server.example',
+              username: 'backup',
+              port: 22,
+              ssh_key_id: 1,
+              status: 'connected',
+            },
+          ]}
+        />
+      )
+
+      expect(screen.getByRole('radio', { name: 'backup@app-server.example:22' })).toBeChecked()
+      await user.click(screen.getByRole('radio', { name: 'Borg UI server' }))
+
+      const hooks = updateState.mock.lastCall?.[0].scriptHooks
+      expect(hooks[0].execution_target).toBe('server')
+    })
+
+    it('keeps the choice visible when the saved host connection is gone', () => {
+      render(
+        <ScriptsStep
+          wizardState={remoteState}
+          scripts={[{ id: 31, name: 'Stop app' }]}
+          loadingScripts={false}
+          updateState={vi.fn()}
+          t={t as never}
+          sshConnections={[]}
+        />
+      )
+
+      expect(screen.getByRole('radio', { name: 'Missing SSH connection #7' })).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'Borg UI server' })).not.toBeChecked()
+    })
   })
 })

@@ -1118,6 +1118,37 @@ def _validate_script_hooks(db: Session, payload: BackupPlanPayload) -> None:
             )
 
 
+def _validate_kept_source_hooks(plan: BackupPlan, payload: BackupPlanPayload) -> None:
+    """An update that leaves script_hooks out keeps the stored hooks, so a
+    stored "source" hook must still have one host, and the same one: moving
+    the plan to another host would run the script there unannounced."""
+    if payload.script_hooks is not None:
+        return
+    if not any(
+        hook.enabled and hook.execution_target == "source" for hook in plan.script_hooks
+    ):
+        return
+    new_host = single_remote_connection_id(payload.source_locations or [])
+    if new_host is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"key": "backend.errors.scripts.sourceTargetNeedsSingleHost"},
+        )
+    old_host = single_remote_connection_id(
+        decode_source_locations(
+            plan.source_locations,
+            source_type=plan.source_type,
+            source_ssh_connection_id=plan.source_ssh_connection_id,
+            source_directories=_decode_json_list(plan.source_directories),
+        )
+    )
+    if new_host != old_host:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"key": "backend.errors.scripts.sourceTargetHostChanged"},
+        )
+
+
 def _mirror_legacy_script_fields(payload: BackupPlanPayload) -> None:
     if payload.script_hooks is None:
         return
@@ -2325,6 +2356,7 @@ def update_backup_plan(
             previous_source_locations=_kept_source_locations(current_user, plan),
             previous_pattern_roots=_kept_pattern_roots(current_user, plan),
         )
+        _validate_kept_source_hooks(plan, payload)
     except InvalidScheduleTimezone as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

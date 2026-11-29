@@ -128,7 +128,14 @@ export function ScriptsStep({
   // source shares one connection.
   const sourceHostId = planSourceHostConnectionId(wizardState.sourceLocations)
   const sourceHost = sshConnections.find((connection) => connection.id === sourceHostId)
-  const sourceHostLabel = sourceHost ? formatSshConnectionLabel(sourceHost) : null
+  // A stored connection id with no matching connection still gets the choice,
+  // so a script left on a deleted host can be moved back to the server.
+  const sourceHostLabel =
+    sourceHostId === null
+      ? null
+      : sourceHost
+        ? formatSshConnectionLabel(sourceHost)
+        : String(t('backupPlans.wizard.scripts.runOnMissingHost', { id: String(sourceHostId) }))
   // A plan is bound to one agent (one repo → one agent). Resolve the distinct
   // agent behind the plan's selected agent-executed repositories so we can offer
   // the scripts that agent publishes.
