@@ -300,10 +300,12 @@ def test_an_existing_rollback_is_never_overwritten(tmp_path):
     _legacy_db(db, lambda s: s.add(Repository(name="r", path="/srv/r")))
     (tmp_path / "borg_bak.db").write_text("an older rollback nobody may lose")
 
-    with pytest.raises(RuntimeError, match="refusing to overwrite the rollback"):
-        alembic_init(db)
+    report = alembic_init(db)
 
-    assert (tmp_path / "borg_bak.db").read_text() == "an older rollback nobody may lose"
+    assert report.action == "transferred"
+    (older,) = tmp_path.glob("borg_bak-*.db")
+    assert older.read_text() == "an older rollback nobody may lose"
+    assert (tmp_path / "borg_bak.db").read_bytes().startswith(b"SQLite format 3")
     assert db.exists()
 
 

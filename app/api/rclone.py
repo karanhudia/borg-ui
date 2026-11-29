@@ -2362,6 +2362,12 @@ async def get_status(current_user: User = Depends(get_current_user)):
         return await rclone_service.status()
     except RcloneUnavailable as exc:
         return {"available": False, "version": None, "error": str(exc)}
+    except TimeoutError:
+        return {
+            "available": False,
+            "version": None,
+            "error": "rclone version timed out",
+        }
 
 
 @router.get("/providers")

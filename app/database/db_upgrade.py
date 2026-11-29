@@ -839,9 +839,16 @@ def _finalise(source_path: Path, target_path: Path | None, to_postgres: bool) ->
         f"{source_path.stem}{BACKUP_SUFFIX}{source_path.suffix}"
     )
     if backup.exists():
-        raise RuntimeError(
-            f"{backup} already exists -- refusing to overwrite the rollback"
-        )
+        # An older rollback (an earlier upgrade, or one restored by copying it
+        # back) is kept under a dated name, never overwritten; refusing here
+        # left the app unable to start after redoing the whole transfer.
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        older = backup.with_name(f"{backup.stem}-{stamp}{backup.suffix}")
+        for sidecar in ("", "-wal", "-shm"):
+            kept = Path(f"{backup}{sidecar}")
+            if kept.exists():
+                kept.rename(f"{older}{sidecar}")
+        log.warning("kept the earlier rollback %s as %s", backup, older)
     source_path.rename(backup)
     target_path.rename(source_path)
     return backup
