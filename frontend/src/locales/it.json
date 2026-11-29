@@ -5441,7 +5441,7 @@
   "packages": {
     "title": "Pacchetti di Sistema",
     "subtitle": "Installa pacchetti di sistema che possono essere usati nei tuoi script di backup. I pacchetti vengono reinstallati automaticamente quando il container viene ricreato.",
-    "hint": "Inserisci semplicemente un nome di pacchetto (es., wakeonlan, curl) e verrà installato usando sudo apt-get install -y. Per casi avanzati, puoi abilitare comandi di installazione personalizzati.",
+    "hint": "Inserisci semplicemente un nome di pacchetto (es., wakeonlan, curl) e verrà installato usando {{command}}. Per casi avanzati, puoi abilitare comandi di installazione personalizzati.",
     "installedPackages": "Pacchetti Installati",
     "addPackage": "Aggiungi Pacchetto",
     "empty": "Nessun pacchetto installato",
@@ -5474,7 +5474,7 @@
     "fields": {
       "packageName": "Nome Pacchetto",
       "packageNameHintAdvanced": "Nome del pacchetto per riferimento",
-      "packageNameHintSimple": "es., wakeonlan, curl, jq (eseguirà: sudo apt-get update && sudo apt-get install -y <nome>)",
+      "packageNameHintSimple": "es., wakeonlan, curl, jq (eseguirà: {{command}} <nome>)",
       "advancedMode": "Avanzato: Comando di installazione personalizzato",
       "installCommand": "Comando Installazione",
       "installCommandHint": "es., apt-get install -y wakeonlan o pip install some-package",

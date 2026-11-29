@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Borg UI native installer for Debian and Ubuntu hosts.
+# Borg UI native installer for Debian, Ubuntu and openSUSE hosts.
 #
 # Installs Borg UI straight onto a Linux host with no container layer: bare
 # metal, a KVM/Proxmox VM, or an LXC container are all the same thing from
@@ -102,8 +102,13 @@ die() { echo "error: $*" >&2; exit 1; }
 preflight() {
   [[ "$(id -u)" -eq 0 ]] || die "run this installer as root (sudo bash install.sh)"
 
-  command -v apt-get >/dev/null 2>&1 ||
-    die "this installer supports Debian and Ubuntu only; see docs/installation.md for the manual steps"
+  if command -v apt-get >/dev/null 2>&1; then
+    PKG_MANAGER="apt"
+  elif command -v zypper >/dev/null 2>&1; then
+    PKG_MANAGER="zypper"
+  else
+    die "this installer supports Debian, Ubuntu and openSUSE only; see docs/installation.md for the manual steps"
+  fi
 
   command -v systemctl >/dev/null 2>&1 ||
     die "systemd is required; this host has no systemctl"
@@ -120,7 +125,10 @@ preflight() {
     *) die "unsupported architecture $(uname -m); Borg publishes no static binary for it" ;;
   esac
 
-  MACHINE_GLIBC="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
+  # Plain bash, not awk: this runs before any package is installed, and a
+  # minimal openSUSE image ships without awk.
+  MACHINE_GLIBC="$(getconf GNU_LIBC_VERSION 2>/dev/null || true)"
+  MACHINE_GLIBC="${MACHINE_GLIBC##* }"
   if [[ -z "${MACHINE_GLIBC}" ]]; then
     MACHINE_GLIBC="$(ldd --version 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+$' || true)"
   fi
@@ -137,29 +145,51 @@ APT_PACKAGES=(
   python3 python3-venv python3-dev
   # Shared libraries Borg links against, and the FUSE stack that mounting
   # archives needs. Mirrors the runtime base image's package list.
-  libacl1 liblz4-1 libzstd1 libxxhash0 libfuse3-3 fuse3
+  # fuse3 pulls in whichever libfuse3-N the release ships; naming one breaks
+  # on the next soname bump (Debian trixie already moved 3 to 4).
+  libacl1 liblz4-1 libzstd1 libxxhash0 fuse3
   openssh-client sshfs sshpass rsync
   # setcap, for Borg's read-all capability ("This machine").
   libcap2-bin
 )
 
+# The same set under openSUSE names. Its python3 has venv built in, but
+# ensurepip is stubbed out, so pip comes from the distribution.
+ZYPPER_PACKAGES=(
+  ca-certificates curl unzip gawk
+  python3 python3-pip python3-devel
+  libacl1 liblz4-1 libzstd1 libxxhash0 fuse3
+  openssh-clients sshfs sshpass rsync
+  libcap-progs
+)
+
+# Installs packages without their recommends, on either package manager.
+pkg_install() {
+  case "${PKG_MANAGER}" in
+    apt) apt-get install -y --no-install-recommends "$@" ;;
+    zypper) zypper --non-interactive install --no-recommends "$@" ;;
+  esac
+}
+
 install_packages() {
   log "Installing system packages"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-
-  # libfuse3-3 was renamed libfuse3-4 in Debian trixie; ask for whichever the
-  # release actually has rather than pinning one and failing on the other.
-  if ! apt-cache show libfuse3-3 >/dev/null 2>&1; then
-    APT_PACKAGES=("${APT_PACKAGES[@]/libfuse3-3/libfuse3-4}")
+  if [[ "${PKG_MANAGER}" == "apt" ]]; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    pkg_install "${APT_PACKAGES[@]}"
+  else
+    zypper --non-interactive refresh
+    pkg_install "${ZYPPER_PACKAGES[@]}"
   fi
-
-  apt-get install -y --no-install-recommends "${APT_PACKAGES[@]}"
 
   # Borg's FUSE mounts are served by the app and browsed by other processes.
-  if [[ -f /etc/fuse.conf ]]; then
-    sed -i 's/^#user_allow_other/user_allow_other/' /etc/fuse.conf
-  fi
+  # openSUSE's fuse3 reads /etc/fuse3.conf instead of /etc/fuse.conf.
+  local conf
+  for conf in /etc/fuse.conf /etc/fuse3.conf; do
+    if [[ -f "${conf}" ]]; then
+      sed -i 's/^#[[:space:]]*user_allow_other/user_allow_other/' "${conf}"
+    fi
+  done
 }
 
 # --- release download ------------------------------------------------------
@@ -552,7 +582,7 @@ install_borg1() {
   fi
 
   warn "no pinned Borg 1 binary matches ${MACHINE_ARCH}/glibc ${MACHINE_GLIBC}; using the distribution package"
-  apt-get install -y --no-install-recommends borgbackup
+  pkg_install borgbackup
 
   # Point the forwarder at the package, rather than leaving one from an earlier
   # install ahead of it on the service PATH. The absolute path is deliberate:
@@ -587,15 +617,19 @@ install_borg2() {
   if [[ -z "${openssl_version}" ]] || ! version_le "3.2.0" "${openssl_version}"; then
     warn "Borg 2 needs OpenSSL 3.2 or newer to build; this host has ${openssl_version:-none}."
     warn "Borg 2 repositories will be unavailable. Borg 1 repositories work normally."
-    warn "Debian 13 (trixie) and Ubuntu 25.04 or newer carry a new enough OpenSSL."
+    warn "Debian 13 (trixie), Ubuntu 25.04 or newer and openSUSE Tumbleweed carry a new enough OpenSSL."
     remove_forwarder borg2
     return
   fi
 
   log "Building Borg ${BORG2_VERSION} (no static binary matches glibc ${MACHINE_GLIBC})"
-  apt-get install -y --no-install-recommends \
-    build-essential pkg-config libssl-dev libacl1-dev liblz4-dev \
-    libzstd-dev libxxhash-dev libfuse3-dev
+  if [[ "${PKG_MANAGER}" == "apt" ]]; then
+    pkg_install build-essential pkg-config libssl-dev libacl1-dev liblz4-dev \
+      libzstd-dev libxxhash-dev libfuse3-dev
+  else
+    pkg_install gcc gcc-c++ make pkg-config libopenssl-devel libacl-devel \
+      liblz4-devel libzstd-devel libxxhash-devel fuse3-devel
+  fi
 
   python3 -m venv "${PREFIX}/borg2-venv"
   "${PREFIX}/borg2-venv/bin/pip" install --quiet --upgrade pip setuptools wheel
@@ -702,7 +736,7 @@ ACTIVATION_SERVICE_URL=https://license.borgui.com
 ENABLE_STARTUP_LICENSE_SYNC=true
 
 # Redis is optional. Without it the archive cache is in-memory and is lost on
-# restart. To use one, install redis-server and set:
+# restart. To use one, install redis-server (redis on openSUSE) and set:
 # REDIS_HOST=127.0.0.1
 # REDIS_PORT=6379
 REDIS_HOST=disabled
@@ -834,6 +868,17 @@ install_service() {
   die "borg-ui ${VERSION} failed to start; see: journalctl -u borg-ui -n 50"
 }
 
+# openSUSE Tumbleweed and Fedora-family hosts run SELinux. Files unpacked or
+# moved into place keep the label of wherever they were made, which an
+# enforcing policy can refuse; restorecon puts back the default for each path.
+restore_selinux_labels() {
+  command -v restorecon >/dev/null 2>&1 || return 0
+  command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled || return 0
+  log "Restoring SELinux labels"
+  restorecon -R "${PREFIX}" "${DATA_DIR}" "${CONFIG_DIR}" ||
+    warn "restorecon reported problems; if borg-ui is denied, see: ausearch -m AVC -ts recent"
+}
+
 report() {
   local address
   address="$(hostname -I 2>/dev/null | awk '{print $1}')"
@@ -866,6 +911,7 @@ main() {
   install_rclone
   write_env_file
   activate_release
+  restore_selinux_labels
   install_service
   prune_old_releases
   report

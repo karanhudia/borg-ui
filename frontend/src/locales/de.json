@@ -5441,7 +5441,7 @@
   "packages": {
     "title": "Systempakete",
     "subtitle": "Installiere Systempakete, die in deinen Sicherungsskripten verwendet werden können. Pakete werden automatisch neu installiert, wenn der Container neu erstellt wird.",
-    "hint": "Gib einfach einen Paketnamen ein (z.B. wakeonlan, curl) und er wird mit sudo apt-get install -y installiert. Für erweiterte Fälle kannst du benutzerdefinierte Installationsbefehle aktivieren.",
+    "hint": "Gib einfach einen Paketnamen ein (z.B. wakeonlan, curl) und er wird mit {{command}} installiert. Für erweiterte Fälle kannst du benutzerdefinierte Installationsbefehle aktivieren.",
     "installedPackages": "Installierte Pakete",
     "addPackage": "Paket hinzufügen",
     "empty": "Keine Pakete installiert",
@@ -5474,7 +5474,7 @@
     "fields": {
       "packageName": "Paketname",
       "packageNameHintAdvanced": "Paketname als Referenz",
-      "packageNameHintSimple": "z.B. wakeonlan, curl, jq (führt aus: sudo apt-get update && sudo apt-get install -y <name>)",
+      "packageNameHintSimple": "z.B. wakeonlan, curl, jq (führt aus: {{command}} <name>)",
       "advancedMode": "Erweitert: Benutzerdefinierter Installationsbefehl",
       "installCommand": "Installationsbefehl",
       "installCommandHint": "z.B. apt-get install -y wakeonlan oder pip install some-package",

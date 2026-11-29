@@ -21,6 +21,28 @@ class TestPackagesAPI:
         assert response.status_code == 200
         assert response.json() == []
 
+    @pytest.mark.parametrize(
+        "available, expected",
+        [
+            ({"apt-get", "zypper"}, "apt"),
+            ({"zypper"}, "zypper"),
+            (set(), "apt"),
+        ],
+    )
+    def test_package_manager_detects_host_tool(
+        self, test_client: TestClient, admin_headers, available, expected
+    ):
+        def which(name):
+            return f"/usr/bin/{name}" if name in available else None
+
+        with patch("app.api.packages.shutil.which", side_effect=which):
+            response = test_client.get(
+                "/api/packages/package-manager", headers=admin_headers
+            )
+
+        assert response.status_code == 200
+        assert response.json() == {"package_manager": expected}
+
     def test_create_package_success(
         self, test_client: TestClient, admin_headers, test_db
     ):

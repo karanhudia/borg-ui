@@ -1,7 +1,7 @@
 ---
 title: Installation
 nav_order: 2
-description: "Install Borg UI with Docker, or directly on a Debian or Ubuntu host"
+description: "Install Borg UI with Docker, or directly on a Debian, Ubuntu or openSUSE host"
 ---
 
 # Installation
@@ -12,7 +12,7 @@ There are two supported ways to install Borg UI:
   fastest to set up, and it is what most installs run.
 - **[Directly on a Linux host](#install-without-docker)**, with no container
   layer, for bare metal, a VM (KVM, Proxmox, or any hypervisor), or an LXC
-  container. Debian and Ubuntu only.
+  container. Debian, Ubuntu and openSUSE.
 
 The rest of this page covers Docker first. Jump to
 [Install without Docker](#install-without-docker) for the native installer.
@@ -476,7 +476,8 @@ This does not include Redis. Use Compose for normal deployments.
 
 ## Install without Docker
 
-Borg UI installs directly onto a Debian or Ubuntu host with no container layer.
+Borg UI installs directly onto a Debian, Ubuntu or openSUSE host with no
+container layer.
 Bare metal, a VM under KVM or Proxmox, and an LXC container are all the same
 thing to the installer: a Linux host with systemd.
 
@@ -486,7 +487,7 @@ mounts.
 
 ### Requirements
 
-- Debian 12 or newer, or Ubuntu 22.04 or newer
+- Debian 12 or newer, Ubuntu 22.04 or newer, or openSUSE Tumbleweed or Slowroll
 - systemd running as PID 1 (a system container or VM, not a chroot)
 - x86_64 or aarch64
 - Root access
@@ -593,7 +594,7 @@ sudo systemctl restart borg-ui
 
 Redis is optional and off by default, exactly as in
 [Option 1](#option-1-no-redis-simple): the archive cache is kept in memory and
-lost on restart. To use one, install `redis-server` and set `REDIS_HOST` and
+lost on restart. To use one, install `redis-server` (`redis` on openSUSE) and set `REDIS_HOST` and
 `REDIS_PORT` in that file.
 
 The installer never overwrites this file on an upgrade.
@@ -636,8 +637,8 @@ takes argon2 from OpenSSL.
 
 Debian 12 (bookworm) ships OpenSSL 3.0, so Borg 2 cannot be installed there. The
 installer says so and continues. Borg 1 repositories are unaffected, and Borg 1
-is what almost every install uses. Debian 13 (trixie) and Ubuntu 25.04 or newer
-carry a new enough OpenSSL.
+is what almost every install uses. Debian 13 (trixie), Ubuntu 25.04 or newer
+and openSUSE Tumbleweed and Slowroll carry a new enough OpenSSL.
 
 ### LXC notes
 
@@ -657,6 +658,27 @@ normally; only in-place archive browsing fails.
 **Backing up the host itself is not possible from inside a container.** An LXC
 container sees its own filesystem. To back up the Proxmox host, either install
 Borg UI on the host directly, or add the host as a remote machine over SSH.
+
+### openSUSE notes
+
+The same commands install Borg UI on openSUSE Tumbleweed and Slowroll. The
+installer sees `zypper` and uses openSUSE's package names. Thanks to [@noyannus](https://github.com/noyannus), whose port of the
+installer this support is based on. Leap has not been tested.
+
+**SELinux.** New Tumbleweed and Slowroll installs run SELinux. The installer
+restores the default SELinux labels on everything it puts in place. If the
+service still fails to start, or archive browsing fails, look for denials:
+
+```bash
+sudo ausearch -m AVC -ts recent
+```
+
+**FUSE settings.** openSUSE reads `/etc/fuse3.conf` rather than
+`/etc/fuse.conf`. The installer enables `user_allow_other` in whichever one
+exists, so this only matters if you edit it by hand.
+
+**Settings > System > Packages.** Borg UI detects `zypper` and suggests
+`sudo zypper --non-interactive install <name>` instead of `apt-get`.
 
 ### VM notes
 

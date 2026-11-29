@@ -5441,7 +5441,7 @@
   "packages": {
     "title": "Paquetes del sistema",
     "subtitle": "Instala paquetes del sistema que pueden usarse en tus scripts de copia de seguridad. Los paquetes se reinstalan automáticamente cuando se recrea el contenedor.",
-    "hint": "Simplemente introduce el nombre de un paquete (ej., wakeonlan, curl) y se instalará usando sudo apt-get install -y. Para casos avanzados, puedes habilitar comandos de instalación personalizados.",
+    "hint": "Simplemente introduce el nombre de un paquete (ej., wakeonlan, curl) y se instalará usando {{command}}. Para casos avanzados, puedes habilitar comandos de instalación personalizados.",
     "installedPackages": "Paquetes instalados",
     "addPackage": "Agregar paquete",
     "empty": "Sin paquetes instalados",
@@ -5474,7 +5474,7 @@
     "fields": {
       "packageName": "Nombre del paquete",
       "packageNameHintAdvanced": "Nombre del paquete para referencia",
-      "packageNameHintSimple": "ej., wakeonlan, curl, jq (ejecutará: sudo apt-get update && sudo apt-get install -y <nombre>)",
+      "packageNameHintSimple": "ej., wakeonlan, curl, jq (ejecutará: {{command}} <nombre>)",
       "advancedMode": "Avanzado: Comando de instalación personalizado",
       "installCommand": "Comando de instalación",
       "installCommandHint": "ej., apt-get install -y wakeonlan o pip install some-package",
