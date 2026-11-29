@@ -95,7 +95,7 @@ function FlowNode({
           </Typography>
         )}
         {path && (
-          <Tooltip title={path} placement="bottom">
+          <Tooltip title={path}>
             <Typography
               variant="caption"
               noWrap
