@@ -6203,7 +6203,10 @@
         "failedToggleScheduledJob": "Fehler beim Umschalten des geplanten Auftrags: {{error}}",
         "failedDuplicateScheduledJob": "Fehler beim Duplizieren des geplanten Auftrags: {{error}}",
         "failedRunScheduledJob": "Fehler beim Ausführen des geplanten Auftrags: {{error}}",
-        "failedValidateCronExpression": "Fehler beim Validieren des Cron-Ausdrucks: {{error}}"
+        "failedValidateCronExpression": "Fehler beim Validieren des Cron-Ausdrucks: {{error}}",
+        "invalidAvailabilityInterval": "Das Prüfintervall muss zwischen 1 Minute und 365 Tagen liegen, das Mindestintervall zwischen 0 und 365 Tagen",
+        "invalidMode": "Ungültiger Zeitplanmodus",
+        "invalidTimezone": "Ungültige Zeitzone"
       },
       "ssh": {
         "adminAccessRequired": "Administratorzugriff erforderlich",

@@ -467,6 +467,47 @@ class TestBackupPlanRoutes:
             == "backend.errors.schedule.invalidAvailabilityInterval"
         )
 
+    def test_create_plan_accepts_monthly_availability_interval(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                schedule_enabled=True,
+                schedule_mode="availability",
+                availability_check_interval_minutes=30 * 24 * 60,
+            ),
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 201
+        assert response.json()["availability_check_interval_minutes"] == 30 * 24 * 60
+
+    def test_create_plan_rejects_availability_interval_over_a_year(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                schedule_enabled=True,
+                schedule_mode="availability",
+                availability_check_interval_minutes=365 * 24 * 60 + 1,
+            ),
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.schedule.invalidAvailabilityInterval"
+        )
+
     def test_create_plan_persists_upload_ratelimit_schedule_policies(
         self, test_client: TestClient, admin_headers, test_db
     ):
