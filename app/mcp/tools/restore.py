@@ -231,6 +231,17 @@ async def _ssh(ctx, args: RestoreArgs, *, exact: bool = False) -> Optional[dict]
     return await resolve.ssh_connection(ctx, args.destination_connection, exact=exact)
 
 
+async def _connection_now(ctx, connection_id: int) -> Optional[dict]:
+    items = (await ctx.api.get("/api/ssh-keys/connections"))["connections"]
+    return next((c for c in items if c.get("id") == connection_id), None)
+
+
+def _endpoint(ssh: Optional[dict]) -> Optional[list]:
+    if not ssh:
+        return None
+    return [ssh["id"], ssh.get("host"), ssh.get("port"), ssh.get("username")]
+
+
 def _unreadable(destination: str) -> ToolResult:
     return ToolResult(
         f"Restore stopped. I could not look inside {destination} to make "
@@ -361,16 +372,20 @@ async def restore_files_overwrite(ctx, args: RestoreOverwriteArgs) -> ToolResult
             "archive": borg_routes.restore_archive(repo, archive),
             "archive_id": borg_routes.borg_id(archive),
             "destination": args.destination.rstrip("/") or "/",
-            "connection": (
-                [ssh["id"], ssh.get("host"), ssh.get("port"), ssh.get("username")]
-                if ssh
-                else None
-            ),
+            "connection": _endpoint(ssh),
         },
         summary="\n".join(lines),
         routine=False,
     )
     if pending:
         return pending
+    # The listing and dry run above can take seconds: read the connection
+    # again so an edit made meanwhile stops the overwrite.
+    if ssh and _endpoint(await _connection_now(ctx, ssh["id"])) != _endpoint(ssh):
+        return ToolResult(
+            f"Restore stopped. The SSH connection {resolve.ssh_label(ssh)} "
+            "changed after the preview, so nothing was written. Preview it again.",
+            is_error=True,
+        )
     result = await _start(ctx, repo, archive, args, ssh, existing_files="continue")
     return confirm.done(result, ctx)

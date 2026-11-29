@@ -386,3 +386,26 @@ def test_overwrite_code_is_void_when_the_repository_moved_to_an_agent(full):
     )
 
     assert again.outcome == "needs_confirmation" and changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_overwrite_refuses_when_the_ssh_host_changes_after_the_gate(full):
+    args = {**OVERWRITE, "destination_connection": "borg@backups.example.com"}
+    routes = _overwrite_routes()
+    first, _ = full("restore_files_overwrite", routes, **args)
+    reads = []
+
+    def connections(_params):
+        # The confirm call's first read matches the preview; the next sees an edit.
+        reads.append(1)
+        host = SSH["host"] if len(reads) == 1 else "other.example.com"
+        return {"connections": [{**SSH, "host": host}]}
+
+    routes["/api/ssh-keys/connections"] = connections
+
+    result, api = full(
+        "restore_files_overwrite", routes, **args, confirmation_code=code_of(first)
+    )
+
+    assert result.is_error and "changed" in result.text
+    assert not [p for p, _ in api.posts if p == "/api/restore/start"]
