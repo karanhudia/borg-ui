@@ -204,6 +204,7 @@ const sourceHost: SSHConnection = {
   username: 'backup',
   port: 22,
   ssh_key_id: 1,
+  mount_point: 'app-server',
   status: 'connected',
 }
 

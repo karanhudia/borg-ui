@@ -16,7 +16,7 @@ const t = (key: string) => translations[key] || key
 
 function Field({
   initial,
-  hostLabel = 'backup@app-server.example:22',
+  hostLabel = 'app-server (backup@app-server.example:22)',
   error,
 }: {
   initial: BackupPlanScriptExecutionTarget

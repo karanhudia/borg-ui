@@ -411,6 +411,33 @@ describe('ScriptsStep', () => {
       expect(hooks[0].execution_target).toBe('server')
     })
 
+    it('names the source host by the friendly name set on the remote machine', () => {
+      render(
+        <ScriptsStep
+          wizardState={remoteState}
+          scripts={[{ id: 31, name: 'Stop app' }]}
+          loadingScripts={false}
+          updateState={vi.fn()}
+          t={t as never}
+          sshConnections={[
+            {
+              id: 7,
+              host: 'app-server.example',
+              username: 'backup',
+              port: 22,
+              ssh_key_id: 1,
+              mount_point: 'app-server',
+              status: 'connected',
+            },
+          ]}
+        />
+      )
+
+      expect(
+        screen.getByRole('radio', { name: 'app-server (backup@app-server.example:22)' })
+      ).toBeChecked()
+    })
+
     it('keeps the choice visible when the saved host connection is gone', () => {
       render(
         <ScriptsStep
