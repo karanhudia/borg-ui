@@ -23,7 +23,7 @@ everything the levels above it can.
 | Read | Look only: status, problems, repositories, archives, files, jobs, logs, plans, schedules, connections and settings. |
 | Operate | Also run what exists: backups, checks, compacts, restores to a new place, mounts. |
 | Manage | Also create and edit configuration: repositories, plans, schedules, scripts and connections. |
-| Full | Also destructive actions, always through a preview you confirm first. |
+| Full | Also destructive actions, through a preview you confirm first (routine deletes skip it only if you turn that on). |
 
 Every level has its tools now. When a future update adds tools, they join
 the level they belong to, and you cannot create a connection at a level that
@@ -215,7 +215,7 @@ agree does it call again with the code.
 
 A code works once, for five minutes, for that connection and those exact
 arguments. If anything changed in between (a new backup changed what a prune
-would delete, a repository was renamed), the AI gets a fresh preview instead
+would delete, a repository moved to another path), the AI gets a fresh preview instead
 and asks again.
 
 Full tools also need exact names. Where the other levels accept the start of
