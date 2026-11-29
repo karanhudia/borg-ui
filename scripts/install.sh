@@ -877,7 +877,8 @@ restore_selinux_labels() {
   command -v restorecon >/dev/null 2>&1 || return 0
   command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled || return 0
   log "Restoring SELinux labels"
-  restorecon -R "${PREFIX}" "${CONFIG_DIR}" ||
+  # -e: a --data-dir placed under either tree is still left alone.
+  restorecon -R -e "${DATA_DIR}" "${PREFIX}" "${CONFIG_DIR}" ||
     warn "restorecon reported problems; if borg-ui is denied, see: ausearch -m AVC -ts recent"
 }
 
