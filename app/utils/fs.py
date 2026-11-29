@@ -195,15 +195,16 @@ def _remove_same_device_tree(dir_fd: int, device: int, display_path: str) -> boo
 
 
 def remove_tree_permission_aware(path: str) -> bool:
-    """Delete a directory tree, granting owner rwx on its directories as needed.
+    """Delete a directory tree, reclaiming its directories as needed.
 
     A restored tree keeps the archived modes, so a 0o500 or 0o000 directory
     blocks shutil.rmtree for a process that may chmod but not bypass
     permission checks (FOWNER without DAC_OVERRIDE). When a first removal
-    leaves anything behind, every directory left in the tree gets owner rwx
-    in one top-down walk and the removal runs once more. The walk does not
+    leaves anything behind, every directory left in the tree is chowned to
+    the cleanup UID where permitted and gets owner rwx, in one top-down walk,
+    and the removal runs once more. The walk does not
     follow symlinks and only real directories, checked with lstat, are
-    chmodded. Returns True when the tree is gone; otherwise logs the
+    chowned or chmodded. Returns True when the tree is gone; otherwise logs the
     remaining path and returns False.
     """
     root = os.path.abspath(path)
@@ -213,7 +214,18 @@ def remove_tree_permission_aware(path: str) -> bool:
     def make_owner_accessible(target: str) -> None:
         try:
             st = os.lstat(target)
-            if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+            if not stat.S_ISDIR(st.st_mode):
+                return
+            # Restores keep the archived owner, and owner rwx only helps the
+            # cleanup UID once it owns the directory (CHOWN without DAC_*).
+            reclaimed = False
+            if st.st_uid != os.geteuid():
+                try:
+                    os.chown(target, os.geteuid(), -1, follow_symlinks=False)
+                    reclaimed = True
+                except OSError:
+                    pass
+            if reclaimed or st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
                 os.chmod(target, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
         except OSError:
             pass

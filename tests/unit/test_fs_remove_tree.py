@@ -54,6 +54,30 @@ class TestRemoveTreePermissionAware:
             outside.chmod(0o700)
 
     @root_bypasses_permissions
+    def test_foreign_owned_directories_are_reclaimed_before_chmod(self, tmp_path):
+        root = tmp_path / "root"
+        locked = root / "locked"
+        locked.mkdir(parents=True)
+        (locked / "f").write_text("x")
+        (locked / "link").symlink_to(tmp_path, target_is_directory=True)
+        locked.chmod(0o000)
+        real_uid = os.geteuid()
+
+        # Every directory looks owned by another UID, as after a full restore.
+        with (
+            patch("app.utils.fs.os.geteuid", return_value=real_uid + 1),
+            patch("app.utils.fs.os.chown") as chown,
+        ):
+            assert remove_tree_permission_aware(str(root)) is True
+        assert not root.exists()
+        chowned = [call.args[0] for call in chown.call_args_list]
+        assert str(locked) in chowned
+        assert str(locked / "link") not in chowned
+        for call in chown.call_args_list:
+            assert call.args[1:] == (real_uid + 1, -1)
+            assert call.kwargs == {"follow_symlinks": False}
+
+    @root_bypasses_permissions
     def test_deep_chain_of_restricted_directories_is_removed(self, tmp_path):
         root = tmp_path / "root"
         chain = [root / "d"]
