@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.backup_plans import require_link_can_run
 from app.core.security import (
     get_current_admin_user,
     get_current_user,
@@ -115,5 +116,10 @@ def attach_repository(
         raise HTTPException(
             status_code=404, detail={"key": "backend.errors.thisMachine.notSetUp"}
         )
+    if not any(
+        link.enabled and link.repository_id == repository.id
+        for link in plan.repositories
+    ):
+        require_link_can_run(db, plan, repository)
     tm._ensure_link(db, plan, repository)
     return {"plan_id": plan.id, "repository_id": repository.id}

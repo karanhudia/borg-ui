@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithProviders } from '../../test/test-utils'
 import RestoreJobCard from '../RestoreJobCard'
 
@@ -20,7 +20,7 @@ const job = {
 }
 
 describe('RestoreJobCard side by side', () => {
-  it('shows the copy-back command with host paths', () => {
+  it('shows the copy-back command with host paths', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
@@ -31,7 +31,14 @@ describe('RestoreJobCard side by side', () => {
     expect(screen.getByText(/so they were restored next to the originals/)).toBeInTheDocument()
     expect(screen.getByText(entry.command)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
-    expect(writeText).toHaveBeenCalledWith(entry.command)
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(entry.command))
+  })
+
+  it('tells the user to copy by hand when the clipboard is unavailable', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    renderWithProviders(<RestoreJobCard job={{ ...job, side_by_side: [entry] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
+    expect(await screen.findByText(/copy it by hand/)).toBeInTheDocument()
   })
 
   it('says nothing when everything went back in place', () => {

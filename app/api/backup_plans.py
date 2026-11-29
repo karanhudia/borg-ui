@@ -1186,6 +1186,53 @@ def _validate_flags_for_repository(
         ) from exc
 
 
+def require_link_can_run(
+    db: Session,
+    plan: BackupPlan,
+    repo: Optional[Repository],
+    custom_flags_override: Optional[str] = None,
+) -> None:
+    """Checks an extra enabled link must pass: resuming one, or This machine
+    attaching a new destination."""
+    if repo is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"key": "backend.errors.backupPlans.repositoryNotFound"},
+        )
+    if repo.mode == "observe":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"key": "backend.errors.backupPlans.observeRepositorySelected"},
+        )
+    source_locations = decode_source_locations(
+        plan.source_locations,
+        source_type=plan.source_type,
+        source_ssh_connection_id=plan.source_ssh_connection_id,
+        source_directories=_decode_json_list(plan.source_directories),
+    )
+    route = plan_repository_route(repo, source_locations)
+    if not route.supported:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"key": route.reason_key, "params": route.display_params},
+        )
+    _validate_flags_for_repository(
+        repo,
+        custom_flags_override=custom_flags_override,
+        custom_flags=plan.custom_flags,
+        check_extra_flags=plan.check_extra_flags,
+        run_check_after=bool(plan.run_check_after),
+    )
+    require_backup_plan_feature_access(
+        db,
+        enabled_repository_count=sum(1 for item in plan.repositories if item.enabled)
+        + 1,
+        repository_run_mode=plan.repository_run_mode,
+        source_locations=source_locations,
+        system_role=plan.system_role,
+    )
+
+
 def _kept_source_locations(user: User, plan: BackupPlan) -> list[dict[str, Any]]:
     """The stored sources a non-admin may keep in an update without a check.
     Nothing is kept when the plan has no repository left, because any operator
@@ -2197,46 +2244,7 @@ def toggle_backup_plan_repository(
         )
     if not link.enabled:
         # Resuming must pass the same checks as attaching an enabled link on save.
-        repo = link.repository
-        if repo is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"key": "backend.errors.backupPlans.repositoryNotFound"},
-            )
-        if repo.mode == "observe":
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={"key": "backend.errors.backupPlans.observeRepositorySelected"},
-            )
-        source_locations = decode_source_locations(
-            plan.source_locations,
-            source_type=plan.source_type,
-            source_ssh_connection_id=plan.source_ssh_connection_id,
-            source_directories=_decode_json_list(plan.source_directories),
-        )
-        route = plan_repository_route(repo, source_locations)
-        if not route.supported:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={"key": route.reason_key, "params": route.display_params},
-            )
-        _validate_flags_for_repository(
-            repo,
-            custom_flags_override=link.custom_flags_override,
-            custom_flags=plan.custom_flags,
-            check_extra_flags=plan.check_extra_flags,
-            run_check_after=bool(plan.run_check_after),
-        )
-        require_backup_plan_feature_access(
-            db,
-            enabled_repository_count=sum(
-                1 for item in plan.repositories if item.enabled
-            )
-            + 1,
-            repository_run_mode=plan.repository_run_mode,
-            source_locations=source_locations,
-            system_role=plan.system_role,
-        )
+        require_link_can_run(db, plan, link.repository, link.custom_flags_override)
 
     link.enabled = not link.enabled
     plan.updated_at = datetime.utcnow()

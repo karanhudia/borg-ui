@@ -15,10 +15,10 @@ export function RestoreSideBySide({ entries }: { entries?: SideBySideEntry[] }) 
   const { t } = useTranslation()
   if (!entries?.length) return null
   const copy = (command: string) =>
-    navigator.clipboard
-      .writeText(command)
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(command))
       .then(() => toast.success(t('restoreJobCard.sideBySide.copied')))
-      .catch(() => undefined)
+      .catch(() => toast.error(t('restoreJobCard.sideBySide.copyFailed')))
   return (
     <Alert severity="info" variant="outlined" sx={{ mt: 1.5 }}>
       <Typography variant="body2">{t('restoreJobCard.sideBySide.intro')}</Typography>

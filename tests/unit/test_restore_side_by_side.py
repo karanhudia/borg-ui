@@ -201,3 +201,74 @@ def test_only_original_location_restores_of_this_machine_qualify(test_db, tmp_pa
     assert sbs.eligible(test_db, system, "/restore", 0) is False
     assert sbs.eligible(test_db, system, "/", 2) is False
     assert sbs.eligible(test_db, None, "/", 0) is False
+
+
+@pytest.mark.unit
+def test_denied_path_may_contain_a_colon():
+    lines = ["local/etc/app:prod.conf: open: [Errno 13] Permission denied"]
+    assert sbs.denied_paths(lines) == ["local/etc/app:prod.conf"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_paths_with_spaces_are_quoted(tmp_path):
+    host = tmp_path / "local"
+    (host / "srv/my site").mkdir(parents=True)
+    extract = _fake_extract({"local/srv/my site/index.html": "x\n"})
+    result = await sbs.restore_side_by_side(
+        ["local/srv/my site"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+    )
+    assert result[0]["command"] == (
+        "sudo cp -a '/srv/my site.restored-2026-11-20/.' '/srv/my site/'"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_dangling_symlink_is_kept_as_a_link(tmp_path):
+    host = _host(tmp_path)
+
+    async def extract(member: str, into: Path) -> int:
+        link = into / member
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to("/nowhere")
+        return 0
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/current"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+    )
+    assert result[0]["command"] == (
+        "sudo cp -a /etc/current.restored-2026-11-20 /etc/current"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_cancelled_extract_stops_the_rest(tmp_path):
+    host = _host(tmp_path)
+    calls = []
+
+    async def killed(member: str, into: Path) -> int:
+        calls.append(member)
+        return 143  # Borg's exit on SIGTERM
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/a", "local/etc/b"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=killed,
+    )
+    assert result == [] and calls == ["local/etc/a"]
+    assert sorted(p.name for p in (host / "etc").iterdir()) == ["nginx"]

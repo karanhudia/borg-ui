@@ -306,10 +306,20 @@ async def repoint(db: Session, user: User) -> dict:
                 BackupPlanRepository.repository_id == repository.id,
             ).delete()
             repository.system_role = None
-            repository.name = PREVIOUS_HOST_REPOSITORY_NAME
-            # ponytail: the default folder is the same path on every host and
-            # paths are unique, so the kept record moves aside to free it.
-            repository.path = f"{repository.path} (previous host)"
+            # Names and paths are unique and the default folder is the same
+            # on every host, so the kept record moves aside to free both. The
+            # id keeps a second move from clashing with the first.
+            taken = (
+                db.query(Repository.id)
+                .filter(Repository.name == PREVIOUS_HOST_REPOSITORY_NAME)
+                .first()
+            )
+            repository.name = (
+                f"{PREVIOUS_HOST_REPOSITORY_NAME} {repository.id}"
+                if taken
+                else PREVIOUS_HOST_REPOSITORY_NAME
+            )
+            repository.path = f"{repository.path} (previous host {repository.id})"
             db.commit()
             repository = None
         if repository is None:

@@ -323,6 +323,21 @@ async def test_repoint_after_moving_hosts(test_db, host, admin_user, tmp_path):
     (host / "var/backups/borg-ui/config").write_text("[repository]\n")  # init's
     assert tms.build_status(test_db, now=NOW)["sources_missing"] is False
 
+    # A second move keeps both earlier records.
+    (host / "var/backups/borg-ui/config").unlink()
+    with (
+        patch(
+            "app.api.repositories.initialize_borg_repository",
+            new=AsyncMock(return_value={"success": True}),
+        ),
+        patch("app.api.repositories.mqtt_service.sync_state_with_db"),
+    ):
+        await tms.repoint(test_db, admin_user)
+    test_db.expire_all()
+    kept = test_db.query(Repository).filter(Repository.system_role.is_(None)).all()
+    assert len({r.name for r in kept}) == len({r.path for r in kept}) == 2
+    assert tm.system_repository(test_db).path == old_path
+
 
 @pytest.mark.unit
 def test_status_endpoint(test_client, admin_headers, test_db, host):
@@ -355,6 +370,24 @@ def test_attach_adds_a_repository_to_the_plan(
         "/api/this-machine/repositories/9999", headers=admin_headers
     )
     assert missing.status_code == 404
+
+    watched = Repository(
+        name="Watched",
+        path=str(tmp_path / "w"),
+        repository_type="local",
+        mode="observe",
+    )
+    test_db.add(watched)
+    test_db.commit()
+    refused = test_client.post(
+        f"/api/this-machine/repositories/{watched.id}", headers=admin_headers
+    )
+    assert refused.status_code == 422
+    assert (
+        not test_db.query(BackupPlanRepository)
+        .filter_by(repository_id=watched.id)
+        .count()
+    )
 
 
 @pytest.mark.unit

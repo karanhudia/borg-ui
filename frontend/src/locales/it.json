@@ -1012,7 +1012,8 @@
       "moved": "Le cartelle di questa macchina non sono su questo host.",
       "repoint": "Punta questa macchina a questo host",
       "selfBackupUnsupported": "Le impostazioni di Borg UI non vengono salvate nelle installazioni con PostgreSQL. Per queste segui la guida al ripristino di emergenza.",
-      "selfBackupMissed": "L'ultimo snapshot non includeva le impostazioni di Borg UI."
+      "selfBackupMissed": "L'ultimo snapshot non includeva le impostazioni di Borg UI.",
+      "attachFailed": "Questa macchina non può eseguire il backup lì. Il repository è stato creato; aggiungilo a Questa macchina da Piani di backup."
     }
   },
   "backup": {
@@ -4522,7 +4523,8 @@
     "sideBySide": {
       "intro": "Alcuni file appartengono a root, quindi sono stati ripristinati accanto agli originali. Per rimetterli al loro posto, esegui:",
       "copy": "Copia comando",
-      "copied": "Comando copiato"
+      "copied": "Comando copiato",
+      "copyFailed": "Copia non riuscita. Seleziona il comando e copialo a mano."
     }
   },
   "analyticsConsent": {

@@ -1012,7 +1012,8 @@
       "moved": "Die Ordner dieses Rechners gibt es auf diesem Host nicht.",
       "repoint": "Auf diesen Host umstellen",
       "selfBackupUnsupported": "Bei PostgreSQL-Installationen werden die Einstellungen von Borg UI nicht gesichert. Folge dafür der Anleitung zur Notfallwiederherstellung.",
-      "selfBackupMissed": "Der letzte Snapshot enthielt die Einstellungen von Borg UI nicht."
+      "selfBackupMissed": "Der letzte Snapshot enthielt die Einstellungen von Borg UI nicht.",
+      "attachFailed": "Dieser Rechner kann dort nicht sichern. Das Repository wurde angelegt; füge es unter Backup-Pläne zu Dieser Rechner hinzu."
     }
   },
   "backup": {
@@ -4522,7 +4523,8 @@
     "sideBySide": {
       "intro": "Einige Dateien gehören root, deshalb wurden sie neben den Originalen wiederhergestellt. Um sie zurückzulegen, führe aus:",
       "copy": "Befehl kopieren",
-      "copied": "Befehl kopiert"
+      "copied": "Befehl kopiert",
+      "copyFailed": "Kopieren fehlgeschlagen. Markiere den Befehl und kopiere ihn von Hand."
     }
   },
   "analyticsConsent": {

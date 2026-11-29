@@ -10,6 +10,7 @@ each. Spec: docs/engineering/specs/2026-11-20-this-machine.md.
 import json
 import os
 import re
+import shlex
 import shutil
 import tempfile
 from datetime import date
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.database.models import BackupPlan, BackupPlanRepository, Repository
 
 # Borg 1: "<path>: <syscall>: [Errno 13] Permission denied: '<name>'"
-DENIED = re.compile(r"^(?P<path>[^:]+): [\w.]+: \[Errno 13\] Permission denied")
+DENIED = re.compile(r"^(?P<path>.+?): [\w.]+: \[Errno 13\] Permission denied")
 FALLBACK_DIR = "var/backups/borg-ui-restored"
 
 logger = structlog.get_logger()
@@ -132,8 +133,13 @@ async def restore_side_by_side(
             continue
         try:
             code = await extract(member, scratch)
+            if code < 0 or code >= 128:
+                # Killed by a signal: the restore was cancelled.
+                logger.info("Side-by-side restore stopped", member=member, code=code)
+                break
             extracted = scratch / member
-            if code not in (0, 1) or not extracted.exists():
+            # lexists: a symlink whose target is not in scratch still counts.
+            if code not in (0, 1) or not os.path.lexists(extracted):
                 logger.warning("Side-by-side extract failed", member=member, code=code)
                 continue
             extracted.rename(target)
@@ -144,10 +150,11 @@ async def restore_side_by_side(
             shutil.rmtree(scratch, ignore_errors=True)
         original = _host_path(container, host_root)
         shown = _host_path(target, host_root)
-        command = (
-            f"sudo cp -a {shown}/. {original}/"
-            if target.is_dir()
-            else f"sudo cp -a {shown} {original}"
-        )
+        # A symlink to a folder is put back as the link, not its contents.
+        if target.is_dir() and not target.is_symlink():
+            source, dest = f"{shown}/.", f"{original}/"
+        else:
+            source, dest = shown, original
+        command = f"sudo cp -a {shlex.quote(source)} {shlex.quote(dest)}"
         restored.append({"original": original, "restored": shown, "command": command})
     return restored

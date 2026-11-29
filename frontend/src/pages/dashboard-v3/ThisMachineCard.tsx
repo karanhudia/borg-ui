@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Box, Button, Link, Stack, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
@@ -138,8 +138,14 @@ function SetupPrompt({
 
 export function ThisMachineCard(props: ThisMachineCardProps) {
   const { status, canManage } = props
-  const [mountedAt] = useState(() => Date.now())
-  const now = props.now?.getTime() ?? mountedAt
+  const [clock, setClock] = useState(() => Date.now())
+  // Relative times move on while the dashboard stays open.
+  useEffect(() => {
+    if (props.now) return
+    const timer = setInterval(() => setClock(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [props.now])
+  const now = props.now?.getTime() ?? clock
   const relative = (value: string) =>
     formatDistance(parseBackendDate(value), new Date(now), { addSuffix: true })
   const T = useT()

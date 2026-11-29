@@ -1014,7 +1014,12 @@ class RestoreService:
                     db_session, repository, destination, strip_components
                 ):
                     side_by_side = await self._restore_side_by_side(
-                        repository, repository_path, archive_name, stderr_lines, env
+                        job_id,
+                        repository,
+                        repository_path,
+                        archive_name,
+                        stderr_lines,
+                        env,
                     )
                     if side_by_side:
                         job.operation.result = {
@@ -1255,6 +1260,7 @@ class RestoreService:
 
     async def _restore_side_by_side(
         self,
+        job_id: int,
         repository: Repository,
         repository_path: str,
         archive_name: str,
@@ -1289,6 +1295,8 @@ class RestoreService:
                 cwd=str(into),
                 env=env,
             )
+            # Tracked so cancel_restore stops the recovery too.
+            self.running_processes[job_id] = process
             await process.communicate()
             return process.returncode
 

@@ -1012,7 +1012,8 @@
       "moved": "Las carpetas de este equipo no están en este host.",
       "repoint": "Apuntar este equipo a este host",
       "selfBackupUnsupported": "Los ajustes de Borg UI no se copian en instalaciones con PostgreSQL. Para ellas, sigue la guía de recuperación ante desastres.",
-      "selfBackupMissed": "La última instantánea no incluyó los ajustes de Borg UI."
+      "selfBackupMissed": "La última instantánea no incluyó los ajustes de Borg UI.",
+      "attachFailed": "Este equipo no puede hacer copias ahí. El repositorio se creó; añádelo a Este equipo desde Planes de copia."
     }
   },
   "backup": {
@@ -4522,7 +4523,8 @@
     "sideBySide": {
       "intro": "Algunos archivos pertenecen a root, así que se restauraron junto a los originales. Para volver a ponerlos en su sitio, ejecuta:",
       "copy": "Copiar comando",
-      "copied": "Comando copiado"
+      "copied": "Comando copiado",
+      "copyFailed": "No se pudo copiar. Selecciona el comando y cópialo a mano."
     }
   },
   "analyticsConsent": {

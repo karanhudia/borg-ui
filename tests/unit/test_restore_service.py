@@ -747,7 +747,7 @@ class TestRestoreServiceExecution:
                 ["local/etc/nginx"],
             )
 
-        assert side_by_side.await_args.args[3] == [denied.strip()]
+        assert side_by_side.await_args.args[4] == [denied.strip()]
         verification = testing_session_local()
         refreshed = resolve_restore_job(verification, restore_job.id)
         assert refreshed.status == "completed_with_warnings"

@@ -1021,11 +1021,21 @@ export default function Repositories() {
         toast.success(t('repositories.toasts.created'))
         const repositoryId = getCreatedRepositoryId(response)
         if (repositoryId && attachToThisMachine) {
-          await thisMachineAPI.attachRepository(repositoryId)
+          // The repository exists either way, so the wizard closes: a retry
+          // from it would create a second one.
           queryClient.invalidateQueries({ queryKey: ['repositories'] })
-          queryClient.invalidateQueries({ queryKey: ['this-machine'] })
           closeWizard()
-          navigate('/dashboard')
+          try {
+            await thisMachineAPI.attachRepository(repositoryId)
+            queryClient.invalidateQueries({ queryKey: ['this-machine'] })
+            navigate('/dashboard')
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          } catch (attachError: any) {
+            toast.error(
+              translateBackendKey(attachError.response?.data?.detail) ||
+                t('dashboard.thisMachine.attachFailed')
+            )
+          }
           return
         }
         if (repositoryId) {
