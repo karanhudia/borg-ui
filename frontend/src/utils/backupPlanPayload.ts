@@ -8,6 +8,7 @@ import type {
   SourceType,
   UploadRatelimitSchedulePolicy,
 } from '../types'
+import { planSourceHostConnectionId } from './planSourceHost'
 
 export interface UploadRatelimitSchedulePolicyState {
   label: string
@@ -79,8 +80,13 @@ function normalizeParameterValues(
   )
 }
 
-function normalizePlanScriptHooks(state: BackupPlanPayloadState): BackupPlanScriptHook[] {
+function normalizePlanScriptHooks(
+  state: BackupPlanPayloadState,
+  sourceLocations: SourceLocation[]
+): BackupPlanScriptHook[] {
   const stateHooks = state.scriptHooks || []
+  // Source host is only valid while the plan has exactly one remote host.
+  const canRunOnSource = planSourceHostConnectionId(sourceLocations) !== null
   if (stateHooks.length > 0) {
     return stateHooks
       .filter((hook) => {
@@ -101,6 +107,8 @@ function normalizePlanScriptHooks(state: BackupPlanPayloadState): BackupPlanScri
           continue_on_error: Boolean(hook.continue_on_error),
           skip_on_failure: Boolean(hook.skip_on_failure),
           parameter_values: isAgent ? {} : normalizeParameterValues(hook.parameter_values),
+          execution_target:
+            !isAgent && canRunOnSource && hook.execution_target === 'source' ? 'source' : 'server',
         }
       })
   }
@@ -382,7 +390,7 @@ export function buildBackupPlanPayload(
   const sourceDirectories = sourceLocations.length
     ? sourceLocations.flatMap((location) => location.paths)
     : state.sourceDirectories
-  const scriptHooks = normalizePlanScriptHooks(state)
+  const scriptHooks = normalizePlanScriptHooks(state, sourceLocations)
   // Legacy single-FK columns are library-only; agent hooks never mirror there.
   const firstPreHook = scriptHooks
     .filter((hook) => hook.enabled !== false && hook.hook_type === 'pre-backup' && hook.script_id)

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Box } from '@mui/material'
 
 import { createInitialState } from '../state'
-import type { WizardState } from '../types'
+import type { SSHConnection, WizardState } from '../types'
 import { ScriptsStep } from './ScriptsStep'
 
 const scripts = [
@@ -192,6 +192,50 @@ const translations: Record<string, string> = {
   'backupPlans.wizard.scripts.noAutoFilledSourceParameters':
     'No parameter values were auto-filled from this source.',
   'scriptParameters.title': 'Script Parameters',
+  'backupPlans.wizard.scripts.runOn': 'Run on',
+  'backupPlans.wizard.scripts.runOnServer': 'Borg UI server',
+  'backupPlans.wizard.scripts.runOnHelp':
+    "Choose the source host to run this script over the plan's SSH connection.",
+}
+
+const sourceHost: SSHConnection = {
+  id: 7,
+  host: 'app-server.example',
+  username: 'backup',
+  port: 22,
+  ssh_key_id: 1,
+  status: 'connected',
+}
+
+const remoteSourceState: WizardState = {
+  ...createInitialState(),
+  name: 'App server plan',
+  sourceType: 'remote',
+  sourceSshConnectionId: sourceHost.id,
+  sourceDirectories: ['/srv/app/data'],
+  sourceLocations: [
+    { source_type: 'remote', source_ssh_connection_id: sourceHost.id, paths: ['/srv/app/data'] },
+  ],
+  scriptHooks: [
+    {
+      script_id: 202,
+      hook_type: 'pre-backup',
+      execution_order: 1,
+      enabled: true,
+      execution_target: 'source',
+      continue_on_error: false,
+      skip_on_failure: false,
+      parameter_values: { SERVICE_NAME: 'app-worker' },
+    },
+    {
+      script_id: 201,
+      hook_type: 'post-backup',
+      execution_order: 1,
+      enabled: true,
+      execution_target: 'server',
+      parameter_values: {},
+    },
+  ],
 }
 
 const t = (key: string, options?: Record<string, string>) => {
@@ -202,7 +246,10 @@ const t = (key: string, options?: Record<string, string>) => {
   )
 }
 
-function renderStep(wizardState: WizardState = databaseSourceState) {
+function renderStep(
+  wizardState: WizardState = databaseSourceState,
+  sshConnections: SSHConnection[] = []
+) {
   return (
     <Box sx={{ width: 760, maxWidth: 'calc(100vw - 32px)' }}>
       <ScriptsStep
@@ -211,6 +258,7 @@ function renderStep(wizardState: WizardState = databaseSourceState) {
         loadingScripts={false}
         updateState={() => {}}
         t={t as never}
+        sshConnections={sshConnections}
       />
     </Box>
   )
@@ -233,4 +281,8 @@ export const DatabaseSourceScripts: Story = {
 
 export const PlanScriptChains: Story = {
   render: () => renderStep(planScriptChainState),
+}
+
+export const RemoteSourceHostScripts: Story = {
+  render: () => renderStep(remoteSourceState, [sourceHost]),
 }

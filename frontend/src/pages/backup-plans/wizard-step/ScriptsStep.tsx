@@ -37,12 +37,15 @@ import type {
   SourceDatabaseSelection,
 } from '../../../types'
 import type { BackupPlanWizardStepProps } from './types'
+import { ScriptRunTargetField } from './ScriptRunTargetField'
+import { formatSshConnectionLabel } from './helpers'
+import { planSourceHostConnectionId } from '../../../utils/planSourceHost'
 
 type ScriptsStepProps = Pick<
   BackupPlanWizardStepProps,
   'wizardState' | 'scripts' | 'loadingScripts' | 'updateState' | 't'
 > &
-  Partial<Pick<BackupPlanWizardStepProps, 'repositories' | 'agentMachines'>>
+  Partial<Pick<BackupPlanWizardStepProps, 'repositories' | 'agentMachines' | 'sshConnections'>>
 
 function parameterValues(parameters?: Record<string, string> | null) {
   return Object.entries(parameters || {})
@@ -119,7 +122,13 @@ export function ScriptsStep({
   t,
   repositories = [],
   agentMachines = [],
+  sshConnections = [],
 }: ScriptsStepProps) {
+  // A library script may run on the plan's SSH source host when every remote
+  // source shares one connection.
+  const sourceHostId = planSourceHostConnectionId(wizardState.sourceLocations)
+  const sourceHost = sshConnections.find((connection) => connection.id === sourceHostId)
+  const sourceHostLabel = sourceHost ? formatSshConnectionLabel(sourceHost) : null
   // A plan is bound to one agent (one repo → one agent). Resolve the distinct
   // agent behind the plan's selected agent-executed repositories so we can offer
   // the scripts that agent publishes.
@@ -607,6 +616,15 @@ export function ScriptsStep({
                             ))}
                           </RadioGroup>
                         </FormControl>
+                      )}
+
+                      {!isAgentHook && sourceHostLabel && (
+                        <ScriptRunTargetField
+                          value={hook.execution_target === 'source' ? 'source' : 'server'}
+                          hostLabel={sourceHostLabel}
+                          onChange={(value) => updateHook(index, { execution_target: value })}
+                          t={t}
+                        />
                       )}
 
                       {parameters.length > 0 && (

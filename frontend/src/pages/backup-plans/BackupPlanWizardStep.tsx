@@ -105,6 +105,7 @@ export function BackupPlanWizardStep({
         t={t}
         repositories={repositories}
         agentMachines={agentMachines}
+        sshConnections={sshConnections}
       />
     )
   }
@@ -128,6 +129,7 @@ export function BackupPlanWizardStep({
       selectedSourceConnection={selectedSourceConnection}
       scripts={scripts}
       t={t}
+      sshConnections={sshConnections}
     />
   )
 }

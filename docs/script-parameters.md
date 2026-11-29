@@ -100,6 +100,23 @@ remote_port="${BORG_UI_REMOTE_PORT:-${BORG_UI_SOURCE_PORT:-22}}"
 remote_user="${BORG_UI_REMOTE_USERNAME:-${BORG_UI_SOURCE_USERNAME:-}}"
 ```
 
+## Where Scripts Run
+
+Backup plan scripts run on the Borg UI server (inside the container) by default.
+
+When a plan backs up a remote SSH source, each library script in the plan's
+**Scripts** step has a **Run on** choice: the Borg UI server or that source host.
+Choosing the source host runs the script over the plan's saved SSH connection,
+with the same key and host-key checks Borg UI uses for the backup. Use it to stop
+a service, flush a cache, or clean up on the machine being backed up.
+
+- The choice is offered only when every remote source in the plan is on the same
+  SSH host. A plan that spans several hosts runs its scripts on the server.
+- Agent scripts already run on the agent machine and have no **Run on** choice.
+- Parameters and the `BORG_UI_*` variables above are passed either way.
+- If the source host can no longer be resolved when the plan runs, the script
+  fails instead of running on the server.
+
 ## Example
 
 ```bash
