@@ -5477,7 +5477,7 @@
       "packageNameHintSimple": "e.g., wakeonlan, curl, jq (will run: {{command}} <name>)",
       "advancedMode": "Advanced: Custom install command",
       "installCommand": "Install Command",
-      "installCommandHint": "e.g., apt-get install -y wakeonlan or pip install some-package",
+      "installCommandHint": "e.g., {{command}} wakeonlan or pip install some-package",
       "description": "Description (Optional)",
       "descriptionHint": "Brief description of what this package does"
     },

@@ -594,8 +594,12 @@ sudo systemctl restart borg-ui
 
 Redis is optional and off by default, exactly as in
 [Option 1](#option-1-no-redis-simple): the archive cache is kept in memory and
-lost on restart. To use one, install `redis-server` (`redis` on openSUSE) and set `REDIS_HOST` and
+lost on restart. To use one, install `redis-server` and set `REDIS_HOST` and
 `REDIS_PORT` in that file.
+
+On openSUSE the package is `redis`, and it starts no server on its own: set up
+an instance as its package README describes (a config under `/etc/redis` and
+the `redis@<name>` service) before pointing Borg UI at it.
 
 The installer never overwrites this file on an upgrade.
 
@@ -665,17 +669,19 @@ The same commands install Borg UI on openSUSE Tumbleweed and Slowroll. The
 installer sees `zypper` and uses openSUSE's package names. Thanks to [@noyannus](https://github.com/noyannus), whose port of the
 installer this support is based on. Leap has not been tested.
 
-**SELinux.** New Tumbleweed and Slowroll installs run SELinux. The installer
-restores the default SELinux labels on everything it puts in place. If the
-service still fails to start, or archive browsing fails, look for denials:
+**SELinux.** New Tumbleweed and Slowroll installs run SELinux. When SELinux is
+enabled and `restorecon` is present, the installer restores the default labels
+on `/opt/borg-ui`, the data directory and `/etc/borg-ui`. If the service still
+fails to start, or archive browsing fails, look for denials:
 
 ```bash
 sudo ausearch -m AVC -ts recent
 ```
 
 **FUSE settings.** openSUSE reads `/etc/fuse3.conf` rather than
-`/etc/fuse.conf`. The installer enables `user_allow_other` in whichever one
-exists, so this only matters if you edit it by hand.
+`/etc/fuse.conf`. The installer uncomments `user_allow_other` in whichever one
+exists. If archive browsing fails and that file has no `user_allow_other` line
+at all, add one.
 
 **Settings > System > Packages.** Borg UI detects `zypper` and suggests
 `sudo zypper --non-interactive install <name>` instead of `apt-get`.

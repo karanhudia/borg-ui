@@ -156,7 +156,7 @@ APT_PACKAGES=(
 # The same set under openSUSE names. Its python3 has venv built in, but
 # ensurepip is stubbed out, so pip comes from the distribution.
 ZYPPER_PACKAGES=(
-  ca-certificates curl unzip gawk
+  ca-certificates curl unzip gawk hostname
   python3 python3-pip python3-devel
   libacl1 liblz4-1 libzstd1 libxxhash0 fuse3
   openssh-clients sshfs sshpass rsync

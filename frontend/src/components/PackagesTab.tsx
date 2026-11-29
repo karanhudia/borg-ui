@@ -103,7 +103,7 @@ export default function PackagesTab() {
       return response.data
     },
   })
-  const { data: packageManager = 'apt' } = useQuery({
+  const { data: packageManager = 'apt', isPending: packageManagerPending } = useQuery({
     queryKey: ['packages', 'package-manager'],
     queryFn: async () =>
       (await api.get('/packages/package-manager')).data.package_manager as PackageManager,
@@ -554,7 +554,7 @@ export default function PackagesTab() {
                   fullWidth
                   multiline
                   rows={3}
-                  helperText={t('packages.fields.installCommandHint')}
+                  helperText={t('packages.fields.installCommandHint', { command: installPrefix })}
                 />
               )}
 
@@ -572,7 +572,12 @@ export default function PackagesTab() {
             <Button
               type="submit"
               variant="contained"
-              disabled={createPackageMutation.isPending || updatePackageMutation.isPending}
+              disabled={
+                createPackageMutation.isPending ||
+                updatePackageMutation.isPending ||
+                // The simple-mode command depends on the host's package tool.
+                (!advancedMode && packageManagerPending)
+              }
               startIcon={
                 createPackageMutation.isPending || updatePackageMutation.isPending ? (
                   <CircularProgress size={16} />
