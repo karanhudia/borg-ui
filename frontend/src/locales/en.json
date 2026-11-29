@@ -1906,6 +1906,8 @@
         "runOn": "Run on",
         "runOnServer": "Borg UI server",
         "runOnMissingHost": "Missing SSH connection #{{id}}",
+        "runOnNoSingleHost": "No single source host",
+        "runOnNeedsSingleHost": "This plan's remote sources are on more than one SSH host. Choose Borg UI server to save.",
         "runOnHelp": "Choose the source host to run this script over the plan's SSH connection.",
         "runsOnHost": "on {{host}}",
         "runAlways": "Always",

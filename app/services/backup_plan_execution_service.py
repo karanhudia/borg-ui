@@ -2709,7 +2709,7 @@ class BackupPlanExecutionService:
         custom_timeout: Optional[int] = None,
         source_location: Optional[dict[str, Any]] = None,
         source_index: Optional[int] = None,
-        execution_target: str = "server",
+        execution_target: Optional[str] = None,
     ) -> tuple[bool, Optional[str]]:
         # Agent-published script: run it on the agent node over the same job path
         # as borg commands. This branch is reached only when the hook carries an
@@ -2779,6 +2779,13 @@ class BackupPlanExecutionService:
             app_remote_connection_id = _app_remote_source_connection_id_for_location(
                 source_location
             )
+            if execution_target == "server":
+                # Chosen in the wizard: stay on the server even where a database
+                # or container source runs its own scripts on the source host.
+                # None (legacy plan columns, source scripts) keeps inheriting.
+                database_remote_connection_id = None
+                container_remote_connection_id = None
+                app_remote_connection_id = None
             run_on_source_host = execution_target == "source"
             if run_on_source_host:
                 source_connection_id = single_remote_connection_id(
@@ -2814,7 +2821,9 @@ class BackupPlanExecutionService:
                     .first()
                 )
 
-            script_env = os.environ.copy()
+            # Only what the script needs: the server's own environment (secrets,
+            # DATABASE_URL) never goes over SSH to a source host.
+            script_env: dict[str, str] = {}
             script_env.update(
                 get_system_variables(
                     backup_status=backup_result,
@@ -2885,7 +2894,7 @@ class BackupPlanExecutionService:
                 result = await execute_script(
                     script=script_content,
                     timeout=float(custom_timeout or script.timeout),
-                    env=script_env,
+                    env={**os.environ, **script_env},
                     context=execution_context,
                 )
 

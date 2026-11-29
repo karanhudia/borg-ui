@@ -72,9 +72,13 @@ export function ReviewStep({
   const hookLabel = (hook: (typeof planScriptHooks)[number]) =>
     hook.agent_script_name
       ? `${hook.agent_script_name} (${t('backupPlans.wizard.scripts.agentScriptBadge')})`
-      : hook.execution_target === 'source' && sourceHost
+      : hook.execution_target === 'source'
         ? `${scriptName(Number(hook.script_id))} (${t('backupPlans.wizard.scripts.runsOnHost', {
-            host: formatSshConnectionLabel(sourceHost),
+            host: sourceHost
+              ? formatSshConnectionLabel(sourceHost)
+              : sourceHostId !== null
+                ? t('backupPlans.wizard.scripts.runOnMissingHost', { id: String(sourceHostId) })
+                : t('backupPlans.wizard.scripts.runOnNoSingleHost'),
           })})`
         : scriptName(Number(hook.script_id))
   const selectedRepositories = wizardState.repositoryIds

@@ -15,19 +15,29 @@ interface ScriptRunTargetFieldProps {
   value: BackupPlanScriptExecutionTarget
   /** The plan's single remote SSH host, shown as `user@host:port`. */
   hostLabel: string
+  /** Shown in place of the help text when the stored choice can't be saved. */
+  error?: string
   onChange: (value: BackupPlanScriptExecutionTarget) => void
   t: TFunction
 }
 
 /** Where a plan script runs: the Borg UI server or the plan's SSH source host. */
-export function ScriptRunTargetField({ value, hostLabel, onChange, t }: ScriptRunTargetFieldProps) {
+export function ScriptRunTargetField({
+  value,
+  hostLabel,
+  error,
+  onChange,
+  t,
+}: ScriptRunTargetFieldProps) {
+  const labelId = useId()
   const helpId = useId()
   return (
-    <FormControl>
-      <FormLabel>{t('backupPlans.wizard.scripts.runOn')}</FormLabel>
+    <FormControl error={Boolean(error)}>
+      <FormLabel id={labelId}>{t('backupPlans.wizard.scripts.runOn')}</FormLabel>
       <RadioGroup
         row
         value={value}
+        aria-labelledby={labelId}
         aria-describedby={helpId}
         onChange={(event) => onChange(event.target.value as BackupPlanScriptExecutionTarget)}
       >
@@ -39,7 +49,7 @@ export function ScriptRunTargetField({ value, hostLabel, onChange, t }: ScriptRu
         <FormControlLabel value="source" control={<Radio size="small" />} label={hostLabel} />
       </RadioGroup>
       <FormHelperText id={helpId} sx={{ mx: 0 }}>
-        {t('backupPlans.wizard.scripts.runOnHelp')}
+        {error || t('backupPlans.wizard.scripts.runOnHelp')}
       </FormHelperText>
     </FormControl>
   )

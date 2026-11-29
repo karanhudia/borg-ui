@@ -136,6 +136,8 @@ export function ScriptsStep({
       : sourceHost
         ? formatSshConnectionLabel(sourceHost)
         : String(t('backupPlans.wizard.scripts.runOnMissingHost', { id: String(sourceHostId) }))
+  // A source-host script on a plan with no single host stays visible and
+  // flagged: saving is refused until it goes back to the server.
   // A plan is bound to one agent (one repo → one agent). Resolve the distinct
   // agent behind the plan's selected agent-executed repositories so we can offer
   // the scripts that agent publishes.
@@ -625,10 +627,17 @@ export function ScriptsStep({
                         </FormControl>
                       )}
 
-                      {!isAgentHook && sourceHostLabel && (
+                      {!isAgentHook && (sourceHostLabel || hook.execution_target === 'source') && (
                         <ScriptRunTargetField
                           value={hook.execution_target === 'source' ? 'source' : 'server'}
-                          hostLabel={sourceHostLabel}
+                          hostLabel={
+                            sourceHostLabel || t('backupPlans.wizard.scripts.runOnNoSingleHost')
+                          }
+                          error={
+                            sourceHostLabel || hook.execution_target !== 'source'
+                              ? undefined
+                              : t('backupPlans.wizard.scripts.runOnNeedsSingleHost')
+                          }
                           onChange={(value) => updateHook(index, { execution_target: value })}
                           t={t}
                         />

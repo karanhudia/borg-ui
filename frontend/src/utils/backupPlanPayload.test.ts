@@ -221,7 +221,7 @@ describe('backupPlanPayload script execution target', () => {
     expect(payload.script_hooks?.[0].execution_target).toBe('source')
   })
 
-  it('falls back to server when the plan spans two remote hosts', () => {
+  it('keeps source when the plan spans two remote hosts, for the server to refuse', () => {
     const payload = buildBackupPlanPayload({
       ...createInitialState(),
       name: 'Two hosts',
@@ -233,6 +233,6 @@ describe('backupPlanPayload script execution target', () => {
       scriptHooks: [sourceHook],
     })
 
-    expect(payload.script_hooks?.[0].execution_target).toBe('server')
+    expect(payload.script_hooks?.[0].execution_target).toBe('source')
   })
 })

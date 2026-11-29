@@ -50,6 +50,8 @@ const translations: Record<string, string> = {
   'backupPlans.wizard.scripts.runOn': 'Run on',
   'backupPlans.wizard.scripts.runOnServer': 'Borg UI server',
   'backupPlans.wizard.scripts.runOnMissingHost': 'Missing SSH connection #{{id}}',
+  'backupPlans.wizard.scripts.runOnNoSingleHost': 'No single source host',
+  'backupPlans.wizard.scripts.runOnNeedsSingleHost': 'Pick Borg UI server',
 }
 
 const t = (key: string, options?: Record<string, string>) => {
@@ -423,6 +425,43 @@ describe('ScriptsStep', () => {
 
       expect(screen.getByRole('radio', { name: 'Missing SSH connection #7' })).toBeChecked()
       expect(screen.getByRole('radio', { name: 'Borg UI server' })).not.toBeChecked()
+    })
+
+    it('names the run-on group for assistive tech', () => {
+      render(
+        <ScriptsStep
+          wizardState={remoteState}
+          scripts={[{ id: 31, name: 'Stop app' }]}
+          loadingScripts={false}
+          updateState={vi.fn()}
+          t={t as never}
+          sshConnections={[]}
+        />
+      )
+
+      expect(screen.getByRole('radiogroup', { name: 'Run on' })).toBeInTheDocument()
+    })
+
+    it('flags a source-host script once the plan spans two hosts', () => {
+      render(
+        <ScriptsStep
+          wizardState={{
+            ...remoteState,
+            sourceLocations: [
+              { source_type: 'remote', source_ssh_connection_id: 7, paths: ['/srv/app'] },
+              { source_type: 'remote', source_ssh_connection_id: 8, paths: ['/srv/db'] },
+            ],
+          }}
+          scripts={[{ id: 31, name: 'Stop app' }]}
+          loadingScripts={false}
+          updateState={vi.fn()}
+          t={t as never}
+          sshConnections={[]}
+        />
+      )
+
+      expect(screen.getByRole('radio', { name: 'No single source host' })).toBeChecked()
+      expect(screen.getByText('Pick Borg UI server')).toBeInTheDocument()
     })
   })
 })

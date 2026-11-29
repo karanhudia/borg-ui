@@ -1906,6 +1906,8 @@
         "runOn": "Ejecutar en",
         "runOnServer": "Servidor de Borg UI",
         "runOnMissingHost": "Conexión SSH #{{id}} no encontrada",
+        "runOnNoSingleHost": "Sin un único host de origen",
+        "runOnNeedsSingleHost": "Los orígenes remotos de este plan están en más de un host SSH. Elige Servidor de Borg UI para guardar.",
         "runOnHelp": "Elige el host de origen para ejecutar este script a través de la conexión SSH del plan.",
         "runsOnHost": "en {{host}}",
         "runAlways": "Siempre",

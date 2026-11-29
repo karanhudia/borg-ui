@@ -7664,6 +7664,57 @@ class TestPlanScriptRunsOnSourceHost:
         assert execution.status == "failed"
         assert "source host" in (execution.error_message or "")
 
+    @pytest.mark.asyncio
+    async def test_server_target_stays_local_for_remote_database_source(self, test_db):
+        def database_location(connection):
+            location = _remote_location(connection.id, "/srv/db-dumps")
+            location["database"] = {
+                "template_id": "sqlite",
+                "script_execution_target": "source",
+            }
+            return [location]
+
+        _connection, run = self._plan_with_hook(
+            test_db, locations=database_location, execution_target="server"
+        )
+
+        remote_calls, local_script_mock, _backup_calls = await self._execute(run)
+
+        assert remote_calls == []
+        assert local_script_mock.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_source_host_gets_no_server_environment(self, test_db, monkeypatch):
+        monkeypatch.setenv("BORG_UI_TEST_SERVER_ONLY", "server-secret")
+        _connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [_remote_location(c.id, "/srv/web")],
+            execution_target="source",
+        )
+
+        remote_calls, _local_script_mock, _backup_calls = await self._execute(run)
+
+        env = remote_calls[0]["env"]
+        assert "BORG_UI_TEST_SERVER_ONLY" not in env
+        assert "PATH" not in env
+        assert env["BORG_UI_BACKUP_PLAN_RUN_ID"] == str(run.id)
+
+    @pytest.mark.asyncio
+    async def test_local_script_still_gets_server_environment(
+        self, test_db, monkeypatch
+    ):
+        monkeypatch.setenv("BORG_UI_TEST_SERVER_ONLY", "server-secret")
+        _connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [_remote_location(c.id, "/srv/web")],
+            execution_target="server",
+        )
+
+        _remote_calls, local_script_mock, _backup_calls = await self._execute(run)
+
+        env = local_script_mock.call_args.kwargs["env"]
+        assert env["BORG_UI_TEST_SERVER_ONLY"] == "server-secret"
+
 
 class TestSourceTargetSurvivesSourceOnlyUpdates:
     """An update that leaves script_hooks out (MCP update_plan does) still has

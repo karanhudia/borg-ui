@@ -14,13 +14,22 @@ const translations: Record<string, string> = {
 
 const t = (key: string) => translations[key] || key
 
-function Field({ initial }: { initial: BackupPlanScriptExecutionTarget }) {
+function Field({
+  initial,
+  hostLabel = 'backup@app-server.example:22',
+  error,
+}: {
+  initial: BackupPlanScriptExecutionTarget
+  hostLabel?: string
+  error?: string
+}) {
   const [value, setValue] = useState(initial)
   return (
     <Box sx={{ width: 520, maxWidth: 'calc(100vw - 32px)' }}>
       <ScriptRunTargetField
         value={value}
-        hostLabel="backup@app-server.example:22"
+        hostLabel={hostLabel}
+        error={error}
         onChange={setValue}
         t={t as never}
       />
@@ -40,3 +49,13 @@ type Story = StoryObj
 export const OnServer: Story = { render: () => <Field initial="server" /> }
 
 export const OnSourceHost: Story = { render: () => <Field initial="source" /> }
+
+export const NoSingleSourceHost: Story = {
+  render: () => (
+    <Field
+      initial="source"
+      hostLabel="No single source host"
+      error="This plan's remote sources are on more than one SSH host. Choose Borg UI server to save."
+    />
+  ),
+}
