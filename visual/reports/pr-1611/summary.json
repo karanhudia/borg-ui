@@ -1,17 +1,17 @@
 {
-  "generatedAt": "2026-11-29T12:46:57.157Z",
+  "generatedAt": "2026-11-29T12:55:09.642Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1611 visual report",
     "commitSha": "23ed3872d2b4",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46263948535"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46264655015"
   },
   "totals": {
     "baseline": 1380,
-    "actual": 1386,
+    "actual": 1388,
     "compared": 1380,
     "changed": 1,
-    "added": 6,
+    "added": 8,
     "removed": 0,
     "unchanged": 1379
   },
@@ -21,9 +21,9 @@
       "baselinePath": "images/baseline/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
       "actualPath": "images/actual/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
       "diffPath": "images/diff/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
-      "diffPixels": 542,
+      "diffPixels": 518,
       "totalPixels": 329160,
-      "diffRatio": 0.0016466156276582816,
+      "diffRatio": 0.0015737027585368817,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -36,6 +36,14 @@
     }
   ],
   "added": [
+    {
+      "fileName": "backup-plans-scriptruntargetfield--no-single-source-host--mobile.png",
+      "actualPath": "images/actual/backup-plans-scriptruntargetfield--no-single-source-host--mobile.png"
+    },
+    {
+      "fileName": "backup-plans-scriptruntargetfield--no-single-source-host.png",
+      "actualPath": "images/actual/backup-plans-scriptruntargetfield--no-single-source-host.png"
+    },
     {
       "fileName": "backup-plans-scriptruntargetfield--on-server--mobile.png",
       "actualPath": "images/actual/backup-plans-scriptruntargetfield--on-server--mobile.png"
