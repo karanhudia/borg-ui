@@ -34,19 +34,34 @@ const packageRows = [
   },
 ]
 
-function createPackagesQueryClient() {
+function createPackagesQueryClient(packageManager: 'apt' | 'zypper') {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Infinity },
       mutations: { retry: false },
     },
   })
-  queryClient.setQueryData(['packages'], packageRows)
+  queryClient.setQueryData(
+    ['packages'],
+    packageManager === 'zypper'
+      ? packageRows.map((row) => ({
+          ...row,
+          install_command: `sudo zypper --non-interactive install ${row.name}`,
+        }))
+      : packageRows
+  )
+  queryClient.setQueryData(['packages', 'package-manager'], packageManager)
   return queryClient
 }
 
-function PackagesTabStory({ showInstallToast = false }: { showInstallToast?: boolean }) {
-  const queryClient = useMemo(() => createPackagesQueryClient(), [])
+function PackagesTabStory({
+  showInstallToast = false,
+  packageManager = 'apt',
+}: {
+  showInstallToast?: boolean
+  packageManager?: 'apt' | 'zypper'
+}) {
+  const queryClient = useMemo(() => createPackagesQueryClient(packageManager), [packageManager])
 
   useEffect(() => {
     if (!showInstallToast) return
@@ -90,4 +105,8 @@ export const PackageList: Story = {
 
 export const InstallStartedToast: Story = {
   render: () => <PackagesTabStory showInstallToast />,
+}
+
+export const OpenSuseHost: Story = {
+  render: () => <PackagesTabStory packageManager="zypper" />,
 }

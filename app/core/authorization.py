@@ -102,6 +102,9 @@ ENDPOINT_POLICIES: Dict[Tuple[str, str], EndpointPolicy] = {
     ("GET", "/api/packages"): EndpointPolicy(
         ("admin",), "backend.errors.settings.adminAccessRequired"
     ),
+    ("GET", "/api/packages/package-manager"): EndpointPolicy(
+        ("admin",), "backend.errors.settings.adminAccessRequired"
+    ),
     ("POST", "/api/packages"): EndpointPolicy(
         ("admin",), "backend.errors.settings.adminAccessRequired"
     ),

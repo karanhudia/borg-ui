@@ -166,6 +166,7 @@ ROUTE_ACCESS_REGISTRY: dict[tuple[str, str], AccessLevel] = {
     ("GET", "/api/operations/{operation_id}/logs/download"): "repository-scoped",
     ("GET", "/api/packages/"): "admin",
     ("POST", "/api/packages/"): "admin",
+    ("GET", "/api/packages/package-manager"): "admin",
     ("GET", "/api/packages/jobs"): "admin",
     ("GET", "/api/packages/jobs/{job_id}"): "admin",
     ("DELETE", "/api/packages/{package_id}"): "admin",

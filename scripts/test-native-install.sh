@@ -8,6 +8,7 @@
 #   ./scripts/test-native-install.sh --keep       # leave the container running
 #   ./scripts/test-native-install.sh --case rerun
 #   ./scripts/test-native-install.sh --case fresh --publish 8099   # open it
+#   ./scripts/test-native-install.sh --image opensuse/tumbleweed  # zypper path
 #
 # Cases: fresh rerun flags nostart skipborg2 partial serviceuser
 #
@@ -133,13 +134,18 @@ echo "==> Using ${TARBALL}"
 # Docker caches the layer, so repeat runs skip this.
 BASE_IMAGE="borg-ui-install-test-base:${IMAGE//[:\/]/-}"
 echo "==> Preparing ${BASE_IMAGE}"
+if [[ "${IMAGE}" == opensuse/* ]]; then
+  SYSTEMD_SETUP="zypper --non-interactive install --no-recommends systemd curl ca-certificates iproute2 hostname && zypper clean -a"
+  INIT="/usr/lib/systemd/systemd"
+else
+  SYSTEMD_SETUP="apt-get update -qq && apt-get install -y --no-install-recommends systemd systemd-sysv curl ca-certificates && rm -rf /var/lib/apt/lists/*"
+  INIT="/sbin/init"
+fi
 docker build -q -t "${BASE_IMAGE}" - >/dev/null <<DOCKERFILE
 FROM ${IMAGE}
-RUN apt-get update -qq \
-    && apt-get install -y --no-install-recommends systemd systemd-sysv curl ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+RUN ${SYSTEMD_SETUP}
 STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
+CMD ["${INIT}"]
 DOCKERFILE
 
 echo "==> Starting ${IMAGE} with systemd as PID 1"
