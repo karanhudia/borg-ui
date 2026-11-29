@@ -412,3 +412,25 @@ def single_remote_connection_id(
         and location.get("source_ssh_connection_id") not in (None, "")
     }
     return ids.pop() if len(ids) == 1 else None
+
+
+def legacy_plan_script_target(source_locations: list[dict[str, Any]]) -> str:
+    """Where a plan-column (pre explicit hooks) script runs: it follows the
+    plan's first database, else container, source onto its remote host when
+    that source runs its scripts there. "source" only when that host is the
+    plan's single remote host, since that is all "source" can name."""
+    for kind in ("database", "container"):
+        location = next(
+            (loc for loc in source_locations or [] if isinstance(loc.get(kind), dict)),
+            None,
+        )
+        if (
+            location
+            and location[kind].get("script_execution_target") == "source"
+            and location.get("source_type") == "remote"
+            and location.get("source_ssh_connection_id") not in (None, "")
+        ):
+            inherited = int(location["source_ssh_connection_id"])
+            single = single_remote_connection_id(source_locations)
+            return "source" if inherited == single else "server"
+    return "server"

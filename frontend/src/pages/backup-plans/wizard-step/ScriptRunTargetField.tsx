@@ -38,6 +38,7 @@ export function ScriptRunTargetField({
         row
         value={value}
         aria-labelledby={labelId}
+        aria-invalid={Boolean(error)}
         aria-describedby={helpId}
         onChange={(event) => onChange(event.target.value as BackupPlanScriptExecutionTarget)}
       >

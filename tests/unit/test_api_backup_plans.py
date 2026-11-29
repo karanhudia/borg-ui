@@ -7716,6 +7716,50 @@ class TestPlanScriptRunsOnSourceHost:
         assert env["BORG_UI_TEST_SERVER_ONLY"] == "server-secret"
 
 
+class TestLegacyPlanScriptTarget:
+    """Plan-column scripts follow a remote database source onto its host; the
+    API has to say so, or a wizard save pins them to the server."""
+
+    def _legacy_plan(self, test_db, database_target):
+        conn = _create_ssh_connection(test_db, host="db.example")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        script = _create_script(test_db, "Flush cache")
+        location = _remote_location(conn.id, "/srv/db-dumps")
+        location["database"] = {
+            "template_id": "sqlite",
+            "script_execution_target": database_target,
+        }
+        plan, _run = _create_execution_plan(
+            test_db,
+            [repo],
+            source_type="remote",
+            source_ssh_connection_id=conn.id,
+            source_directories=json.dumps(["/srv/db-dumps"]),
+            source_locations=json.dumps([location]),
+            pre_backup_script_id=script.id,
+        )
+        return plan
+
+    def _target(self, test_client, admin_headers, plan):
+        response = test_client.get(
+            f"/api/backup-plans/{plan.id}", headers=admin_headers
+        )
+        assert response.status_code == 200
+        body = response.json()
+        plan_body = body.get("plan", body)
+        return plan_body["script_hooks"][0]["execution_target"]
+
+    def test_follows_a_remote_database_source_onto_its_host(
+        self, test_client, admin_headers, test_db
+    ):
+        plan = self._legacy_plan(test_db, "source")
+        assert self._target(test_client, admin_headers, plan) == "source"
+
+    def test_stays_on_the_server_otherwise(self, test_client, admin_headers, test_db):
+        plan = self._legacy_plan(test_db, "server")
+        assert self._target(test_client, admin_headers, plan) == "server"
+
+
 class TestSourceTargetSurvivesSourceOnlyUpdates:
     """An update that leaves script_hooks out (MCP update_plan does) still has
     to keep stored "source" hooks valid."""

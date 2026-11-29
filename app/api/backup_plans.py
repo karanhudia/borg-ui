@@ -77,6 +77,7 @@ from app.services.schedule_availability import (
 )
 from app.utils.source_locations import (
     decode_source_locations,
+    legacy_plan_script_target,
     legacy_source_fields,
     normalize_source_locations,
     single_remote_connection_id,
@@ -537,7 +538,14 @@ def _serialize_legacy_script_hook(
         "enabled": True,
         "custom_timeout": None,
         "custom_run_on": None,
-        "execution_target": "server",
+        "execution_target": legacy_plan_script_target(
+            decode_source_locations(
+                plan.source_locations,
+                source_type=plan.source_type,
+                source_ssh_connection_id=plan.source_ssh_connection_id,
+                source_directories=_decode_json_list(plan.source_directories),
+            )
+        ),
         "continue_on_error": False,
         "skip_on_failure": False,
         "default_timeout": script.timeout,

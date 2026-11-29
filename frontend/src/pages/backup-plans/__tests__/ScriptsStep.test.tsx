@@ -462,6 +462,10 @@ describe('ScriptsStep', () => {
 
       expect(screen.getByRole('radio', { name: 'No single source host' })).toBeChecked()
       expect(screen.getByText('Pick Borg UI server')).toBeInTheDocument()
+      expect(screen.getByRole('radiogroup', { name: 'Run on' })).toHaveAttribute(
+        'aria-invalid',
+        'true'
+      )
     })
   })
 })
