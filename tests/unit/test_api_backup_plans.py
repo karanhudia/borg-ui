@@ -7518,3 +7518,148 @@ class TestPlanScriptExecutionTarget:
             response.json()["detail"]["key"]
             == "backend.errors.scripts.invalidExecutionTarget"
         )
+
+
+class TestPlanScriptRunsOnSourceHost:
+    def _plan_with_hook(self, test_db, *, locations, execution_target):
+        connection = _create_ssh_connection(
+            test_db, host="web.example", username="backup", is_backup_source=True
+        )
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        script = _create_script(test_db, "Stop Web Service")
+        script_path = Path(settings.data_dir) / "scripts" / script.file_path
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        script_path.write_text("systemctl stop web\n")
+        resolved = locations(connection)
+        plan, run = _create_execution_plan(
+            test_db,
+            [repo],
+            source_type="remote" if len(resolved) == 1 else "mixed",
+            source_ssh_connection_id=connection.id if len(resolved) == 1 else None,
+            source_directories=json.dumps(
+                [path for loc in resolved for path in loc["paths"]]
+            ),
+            source_locations=json.dumps(resolved),
+        )
+        test_db.add(
+            BackupPlanScript(
+                backup_plan_id=plan.id,
+                script_id=script.id,
+                hook_type="pre-backup",
+                execution_order=1,
+                enabled=True,
+                execution_target=execution_target,
+                created_at=datetime.utcnow(),
+            )
+        )
+        test_db.commit()
+        return connection, run
+
+    async def _execute(self, run):
+        remote_calls = []
+        local_script_mock = AsyncMock(
+            return_value={
+                "success": True,
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": "",
+                "execution_time": 0.01,
+            }
+        )
+        backup_calls = []
+
+        async def fake_remote_source_script(**kwargs):
+            remote_calls.append(
+                {"connection_id": kwargs["source_connection"].id, "env": kwargs["env"]}
+            )
+            return {
+                "success": True,
+                "exit_code": 0,
+                "stdout": "stopped",
+                "stderr": "",
+                "execution_time": 0.01,
+            }
+
+        async def fake_execute_backup(job_id, repository, db, **kwargs):
+            backup_calls.append(job_id)
+            job = resolve_backup_job(db, job_id)
+            job.status = "completed"
+            job.completed_at = datetime.utcnow()
+            db.commit()
+
+        with (
+            patch(
+                "app.services.backup_plan_execution_service.execute_script",
+                local_script_mock,
+            ),
+            patch.object(
+                backup_plan_execution_service,
+                "_execute_remote_source_script",
+                side_effect=fake_remote_source_script,
+            ),
+            patch(
+                "app.services.operations.backup_facade.wait_for_backup_operation",
+                new=_plan_backup_seam(fake_execute_backup),
+            ),
+        ):
+            await backup_plan_execution_service.execute_run(run.id)
+        return remote_calls, local_script_mock, backup_calls
+
+    @pytest.mark.asyncio
+    async def test_plan_script_with_source_target_runs_on_source_host(self, test_db):
+        connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [_remote_location(c.id, "/srv/web")],
+            execution_target="source",
+        )
+
+        remote_calls, local_script_mock, backup_calls = await self._execute(run)
+
+        assert local_script_mock.call_count == 0
+        assert len(remote_calls) == 1
+        assert remote_calls[0]["connection_id"] == connection.id
+        assert remote_calls[0]["env"]["BORG_UI_SOURCE_HOST"] == "web.example"
+        assert len(backup_calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_plan_script_with_server_target_stays_local_for_remote_source(
+        self, test_db
+    ):
+        _connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [_remote_location(c.id, "/srv/web")],
+            execution_target="server",
+        )
+
+        remote_calls, local_script_mock, _backup_calls = await self._execute(run)
+
+        assert remote_calls == []
+        assert local_script_mock.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_plan_script_source_target_fails_when_host_unresolvable(
+        self, test_db
+    ):
+        other = _create_ssh_connection(test_db, host="other.example")
+        _connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [
+                _remote_location(c.id, "/srv/web"),
+                _remote_location(other.id, "/srv/other"),
+            ],
+            execution_target="source",
+        )
+
+        remote_calls, local_script_mock, backup_calls = await self._execute(run)
+
+        assert remote_calls == []
+        assert local_script_mock.call_count == 0
+        assert backup_calls == []
+        test_db.expire_all()
+        execution = (
+            test_db.query(ScriptExecution)
+            .filter(ScriptExecution.backup_plan_run_id == run.id)
+            .one()
+        )
+        assert execution.status == "failed"
+        assert "source host" in (execution.error_message or "")

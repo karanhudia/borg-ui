@@ -126,7 +126,10 @@ from app.utils.script_params import SYSTEM_VARIABLE_PREFIX
 from app.utils.ssh_host_keys import host_key_ssh_opts
 from app.utils.ssh_utils import ssh_key_auth_args, write_ssh_key_to_tempfile
 from app.utils.schedule_time import calculate_next_cron_run, to_utc_naive
-from app.utils.source_locations import decode_source_locations
+from app.utils.source_locations import (
+    decode_source_locations,
+    single_remote_connection_id,
+)
 from app.services.schedule_availability import (
     location_probe_targets,
     source_locations_available,
@@ -505,6 +508,7 @@ def _legacy_plan_script_hooks(plan: BackupPlan) -> list[dict[str, Any]]:
                 "enabled": True,
                 "custom_timeout": None,
                 "custom_run_on": None,
+                "execution_target": "server",
                 "continue_on_error": False,
                 "skip_on_failure": False,
                 "parameter_values": plan.pre_backup_script_parameters or {},
@@ -523,6 +527,7 @@ def _legacy_plan_script_hooks(plan: BackupPlan) -> list[dict[str, Any]]:
                 "enabled": True,
                 "custom_timeout": None,
                 "custom_run_on": None,
+                "execution_target": "server",
                 "continue_on_error": False,
                 "skip_on_failure": False,
                 "parameter_values": plan.post_backup_script_parameters or {},
@@ -549,6 +554,7 @@ def _plan_script_hooks(plan: BackupPlan) -> list[dict[str, Any]]:
             "enabled": bool(hook.enabled),
             "custom_timeout": hook.custom_timeout,
             "custom_run_on": hook.custom_run_on,
+            "execution_target": hook.execution_target or "server",
             "continue_on_error": bool(hook.continue_on_error),
             "skip_on_failure": bool(hook.skip_on_failure),
             "parameter_values": _decode_parameter_values(hook.parameter_values),
@@ -2444,6 +2450,7 @@ class BackupPlanExecutionService:
                         "agent_script_name": hook.get("agent_script_name"),
                         "script_parameters": hook.get("parameter_values") or {},
                         "custom_timeout": hook.get("custom_timeout"),
+                        "execution_target": hook.get("execution_target") or "server",
                     }
                 )
 
@@ -2702,6 +2709,7 @@ class BackupPlanExecutionService:
         custom_timeout: Optional[int] = None,
         source_location: Optional[dict[str, Any]] = None,
         source_index: Optional[int] = None,
+        execution_target: str = "server",
     ) -> tuple[bool, Optional[str]]:
         # Agent-published script: run it on the agent node over the same job path
         # as borg commands. This branch is reached only when the hook carries an
@@ -2771,6 +2779,24 @@ class BackupPlanExecutionService:
             app_remote_connection_id = _app_remote_source_connection_id_for_location(
                 source_location
             )
+            run_on_source_host = execution_target == "source"
+            if run_on_source_host:
+                source_connection_id = single_remote_connection_id(
+                    context.source_locations
+                )
+                if source_connection_id is not None:
+                    source_connection = (
+                        db.query(SSHConnection)
+                        .filter(SSHConnection.id == source_connection_id)
+                        .first()
+                    )
+                if source_connection is None:
+                    # Never fall back to the container: the script was written
+                    # for the source host.
+                    raise RuntimeError(
+                        "Plan script is set to run on the source host, but the "
+                        "plan has no single remote source host"
+                    )
             source_connection_id = (
                 database_remote_connection_id
                 or container_remote_connection_id
@@ -2781,7 +2807,7 @@ class BackupPlanExecutionService:
                     else None
                 )
             )
-            if source_connection_id:
+            if source_connection_id and not run_on_source_host:
                 source_connection = (
                     db.query(SSHConnection)
                     .filter(SSHConnection.id == source_connection_id)
@@ -2841,7 +2867,8 @@ class BackupPlanExecutionService:
             if source_location is not None:
                 execution_context = f"{execution_context}:source:{source_index or ''}"
             if (
-                database_remote_connection_id
+                run_on_source_host
+                or database_remote_connection_id
                 or container_remote_connection_id
                 or app_remote_connection_id
             ) and source_connection:
