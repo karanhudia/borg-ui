@@ -79,6 +79,7 @@ from app.utils.source_locations import (
     decode_source_locations,
     legacy_source_fields,
     normalize_source_locations,
+    single_remote_connection_id,
 )
 from app.utils.script_params import (
     filter_system_variables_from_params,
@@ -91,6 +92,7 @@ router = APIRouter(tags=["backup-plans"])
 
 PLAN_SCRIPT_HOOK_TYPES = {"pre-backup", "post-backup"}
 PLAN_SCRIPT_RUN_ON_VALUES = {"success", "failure", "warning", "always"}
+PLAN_SCRIPT_EXECUTION_TARGETS = ("server", "source")
 
 
 def _raise_check_flag_conflict(exc: CheckFlagConflictError) -> None:
@@ -135,6 +137,7 @@ class BackupPlanScriptPayload(BaseModel):
     enabled: bool = True
     custom_timeout: Optional[int] = None
     custom_run_on: Optional[str] = None
+    execution_target: str = "server"
     continue_on_error: Optional[bool] = False
     skip_on_failure: Optional[bool] = False
     parameter_values: Optional[dict[str, Any]] = None
@@ -481,6 +484,7 @@ def _serialize_script_hook_assignment(hook: BackupPlanScript) -> dict[str, Any]:
             "enabled": bool(hook.enabled),
             "custom_timeout": hook.custom_timeout,
             "custom_run_on": hook.custom_run_on,
+            "execution_target": "server",
             "continue_on_error": bool(hook.continue_on_error),
             "skip_on_failure": bool(hook.skip_on_failure),
             "default_timeout": None,
@@ -503,6 +507,7 @@ def _serialize_script_hook_assignment(hook: BackupPlanScript) -> dict[str, Any]:
         "enabled": bool(hook.enabled),
         "custom_timeout": hook.custom_timeout,
         "custom_run_on": hook.custom_run_on,
+        "execution_target": hook.execution_target or "server",
         "continue_on_error": bool(hook.continue_on_error),
         "skip_on_failure": bool(hook.skip_on_failure),
         "default_timeout": script.timeout if script else None,
@@ -532,6 +537,7 @@ def _serialize_legacy_script_hook(
         "enabled": True,
         "custom_timeout": None,
         "custom_run_on": None,
+        "execution_target": "server",
         "continue_on_error": False,
         "skip_on_failure": False,
         "default_timeout": script.timeout,
@@ -1055,6 +1061,27 @@ def _validate_script_hooks(db: Session, payload: BackupPlanPayload) -> None:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={"key": "backend.errors.scripts.invalidAgentScriptName"},
             )
+        if hook.execution_target not in PLAN_SCRIPT_EXECUTION_TARGETS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"key": "backend.errors.scripts.invalidExecutionTarget"},
+            )
+        if hook.execution_target == "source":
+            # Agent scripts already run on the agent's machine.
+            if has_agent:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={
+                        "key": "backend.errors.scripts.sourceTargetNotForAgentScripts"
+                    },
+                )
+            if single_remote_connection_id(payload.source_locations or []) is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={
+                        "key": "backend.errors.scripts.sourceTargetNeedsSingleHost"
+                    },
+                )
         if hook.custom_run_on and hook.custom_run_on not in PLAN_SCRIPT_RUN_ON_VALUES:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1150,6 +1177,7 @@ def _replace_script_hooks(
                 enabled=hook.enabled,
                 custom_timeout=hook.custom_timeout,
                 custom_run_on=hook.custom_run_on,
+                execution_target=hook.execution_target,
                 continue_on_error=bool(hook.continue_on_error),
                 skip_on_failure=bool(hook.skip_on_failure),
                 parameter_values=parameter_values,

@@ -1160,6 +1160,7 @@ class TestBackupPlanRoutes:
                 "enabled": True,
                 "custom_timeout": None,
                 "custom_run_on": None,
+                "execution_target": "server",
                 "continue_on_error": False,
                 "skip_on_failure": False,
                 "default_timeout": 300,
@@ -7351,3 +7352,169 @@ def test_serialize_backup_job_reports_a_pruned_archive(test_db):
         ]
         is None
     )
+
+
+def _remote_location(connection_id: int, path: str) -> dict:
+    return {
+        "source_type": "remote",
+        "source_ssh_connection_id": connection_id,
+        "agent_machine_id": None,
+        "paths": [path],
+    }
+
+
+class TestPlanScriptExecutionTarget:
+    def _create(self, test_client, admin_headers, repo_id, locations, hooks):
+        return test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo_id],
+                source_type="mixed" if len(locations) > 1 else "remote",
+                source_ssh_connection_id=None,
+                source_directories=[p for loc in locations for p in loc["paths"]],
+                source_locations=locations,
+                script_hooks=hooks,
+            ),
+            headers=admin_headers,
+        )
+
+    def test_script_hook_execution_target_round_trips(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        conn = _create_ssh_connection(test_db, host="web.example")
+        pre = _create_script(test_db, "Stop Service")
+        post = _create_script(test_db, "Start Service")
+
+        response = self._create(
+            test_client,
+            admin_headers,
+            repo.id,
+            [_remote_location(conn.id, "/srv/data")],
+            [
+                {
+                    "script_id": pre.id,
+                    "hook_type": "pre-backup",
+                    "execution_target": "source",
+                },
+                {"script_id": post.id, "hook_type": "post-backup"},
+            ],
+        )
+
+        assert response.status_code == 201, response.text
+        targets = {
+            hook["script_id"]: hook["execution_target"]
+            for hook in response.json()["script_hooks"]
+        }
+        assert targets == {pre.id: "source", post.id: "server"}
+
+    def test_script_hook_source_target_rejected_for_two_hosts(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        a = _create_ssh_connection(test_db, host="a.example")
+        b = _create_ssh_connection(test_db, host="b.example")
+        pre = _create_script(test_db, "Stop Service")
+
+        response = self._create(
+            test_client,
+            admin_headers,
+            repo.id,
+            [_remote_location(a.id, "/srv/a"), _remote_location(b.id, "/srv/b")],
+            [
+                {
+                    "script_id": pre.id,
+                    "hook_type": "pre-backup",
+                    "execution_target": "source",
+                }
+            ],
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetNeedsSingleHost"
+        )
+
+    def test_script_hook_source_target_rejected_for_local_plan(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        pre = _create_script(test_db, "Stop Service")
+
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                script_hooks=[
+                    {
+                        "script_id": pre.id,
+                        "hook_type": "pre-backup",
+                        "execution_target": "source",
+                    }
+                ],
+            ),
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetNeedsSingleHost"
+        )
+
+    def test_script_hook_source_target_rejected_for_agent_hook(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        conn = _create_ssh_connection(test_db, host="web.example")
+
+        response = self._create(
+            test_client,
+            admin_headers,
+            repo.id,
+            [_remote_location(conn.id, "/srv/data")],
+            [
+                {
+                    "agent_script_name": "stop-db",
+                    "hook_type": "pre-backup",
+                    "execution_target": "source",
+                }
+            ],
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetNotForAgentScripts"
+        )
+
+    def test_script_hook_invalid_execution_target(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        pre = _create_script(test_db, "Stop Service")
+
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                script_hooks=[
+                    {
+                        "script_id": pre.id,
+                        "hook_type": "pre-backup",
+                        "execution_target": "elsewhere",
+                    }
+                ],
+            ),
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.invalidExecutionTarget"
+        )

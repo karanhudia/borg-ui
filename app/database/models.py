@@ -1053,6 +1053,11 @@ class BackupPlanScript(Base):
     enabled = Column(Boolean, default=True, nullable=False)
     custom_timeout = Column(Integer, nullable=True)
     custom_run_on = Column(String(50), nullable=True)
+    # "server" runs in the Borg UI container; "source" on the plan's single
+    # remote SSH source host.
+    execution_target = Column(
+        String(20), default="server", server_default="server", nullable=False
+    )
     continue_on_error = Column(Boolean, default=False)
     skip_on_failure = Column(Boolean, default=False)
     parameter_values = Column(Text, nullable=True)

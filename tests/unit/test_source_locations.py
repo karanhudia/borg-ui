@@ -7,6 +7,7 @@ from app.utils.source_locations import (
     flatten_source_locations,
     legacy_source_fields,
     normalize_source_locations,
+    single_remote_connection_id,
 )
 
 
@@ -392,3 +393,25 @@ def test_app_source_location_requires_template_id():
         normalize_source_locations(
             [{"source_type": "local", "paths": ["/srv/immich"], "app": {"root": "/x"}}]
         )
+
+
+def test_single_remote_connection_id_one_host_with_local():
+    locations = [
+        {"source_type": "local", "paths": ["/a"]},
+        {"source_type": "remote", "source_ssh_connection_id": 7, "paths": ["/b"]},
+        {"source_type": "remote", "source_ssh_connection_id": 7, "paths": ["/c"]},
+    ]
+    assert single_remote_connection_id(locations) == 7
+
+
+def test_single_remote_connection_id_two_hosts():
+    locations = [
+        {"source_type": "remote", "source_ssh_connection_id": 7},
+        {"source_type": "remote", "source_ssh_connection_id": 8},
+    ]
+    assert single_remote_connection_id(locations) is None
+
+
+def test_single_remote_connection_id_no_remote():
+    assert single_remote_connection_id([{"source_type": "local"}]) is None
+    assert single_remote_connection_id([]) is None

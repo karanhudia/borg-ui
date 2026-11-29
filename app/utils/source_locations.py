@@ -398,3 +398,17 @@ def decode_source_locations(
         source_ssh_connection_id=source_ssh_connection_id,
         source_directories=source_directories,
     )
+
+
+def single_remote_connection_id(
+    source_locations: list[dict[str, Any]],
+) -> Optional[int]:
+    """The one SSH connection every remote location shares, or None when the
+    plan has no remote location or spans several hosts."""
+    ids = {
+        int(location["source_ssh_connection_id"])
+        for location in source_locations or []
+        if location.get("source_type") == "remote"
+        and location.get("source_ssh_connection_id") not in (None, "")
+    }
+    return ids.pop() if len(ids) == 1 else None
