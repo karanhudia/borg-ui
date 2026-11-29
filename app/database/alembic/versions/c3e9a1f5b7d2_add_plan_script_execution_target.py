@@ -48,7 +48,12 @@ def _inherited_connection_id(locations):
         if not location:
             continue
         if (
-            location[kind].get("script_execution_target") == "source"
+            # A missing or blank target reads as "source", as the decoder does.
+            (
+                str(location[kind].get("script_execution_target") or "").strip()
+                or "source"
+            )
+            == "source"
             and location.get("source_type") == "remote"
             and location.get("source_ssh_connection_id") not in (None, "")
         ):

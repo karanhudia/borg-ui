@@ -52,3 +52,43 @@ def test_revision_chains_on_the_previous_head_and_leaves_one_head():
     script = ScriptDirectory.from_config(_alembic_config("sqlite://"))
     assert script.get_revision(REVISION).down_revision == PREVIOUS
     assert len(script.get_heads()) == 1
+
+
+def _migration_module():
+    import importlib.util
+    from pathlib import Path
+
+    path = next(Path("app/database/alembic/versions").glob(f"{REVISION}_*.py"))
+    spec = importlib.util.spec_from_file_location("migration_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("target", [None, "", "source"])
+def test_backfill_reads_a_missing_target_as_source_like_the_decoder(target):
+    database = {"template_id": "sqlite"}
+    if target is not None:
+        database["script_execution_target"] = target
+    locations = [
+        {
+            "source_type": "remote",
+            "source_ssh_connection_id": 5,
+            "paths": ["/srv/db-dumps"],
+            "database": database,
+        }
+    ]
+    assert _migration_module()._inherited_connection_id(locations) == 5
+
+
+@pytest.mark.unit
+def test_backfill_leaves_a_server_target_on_the_server():
+    locations = [
+        {
+            "source_type": "remote",
+            "source_ssh_connection_id": 5,
+            "database": {"script_execution_target": "server"},
+        }
+    ]
+    assert _migration_module()._inherited_connection_id(locations) is None
