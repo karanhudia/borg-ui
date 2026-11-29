@@ -103,7 +103,7 @@ export default function PackagesTab() {
       return response.data
     },
   })
-  const { data: packageManager = 'apt', isPending: packageManagerPending } = useQuery({
+  const { data: packageManager = 'apt', isSuccess: packageManagerKnown } = useQuery({
     queryKey: ['packages', 'package-manager'],
     queryFn: async () =>
       (await api.get('/packages/package-manager')).data.package_manager as PackageManager,
@@ -575,8 +575,9 @@ export default function PackagesTab() {
               disabled={
                 createPackageMutation.isPending ||
                 updatePackageMutation.isPending ||
-                // The simple-mode command depends on the host's package tool.
-                (!advancedMode && packageManagerPending)
+                // The simple-mode command depends on the host's package tool; until it
+                // is known (or if it never is), only a custom command can be saved.
+                (!advancedMode && !packageManagerKnown)
               }
               startIcon={
                 createPackageMutation.isPending || updatePackageMutation.isPending ? (
