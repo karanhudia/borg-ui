@@ -704,6 +704,58 @@ class TestRestoreServiceExecution:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
+    async def test_this_machine_root_files_restored_side_by_side(
+        self, testing_session_local, restore_job, restore_repository, db_session
+    ):
+        """Every file was root's, so nothing landed in place; they went next
+        to the originals instead, which is a warning, not a failure."""
+        restore_repository.system_role = "this_machine"
+        db_session.commit()
+        service = RestoreService()
+        denied = "local/etc/nginx: mkdir: [Errno 13] Permission denied: 'nginx'\n"
+        process = FakeRestoreProcess(
+            returncode=1, stderr_chunks=[denied], stdout_lines=[]
+        )
+        entry = {
+            "original": "/etc/nginx",
+            "restored": "/etc/nginx.restored-2026-11-20",
+            "command": "sudo cp -a /etc/nginx.restored-2026-11-20/. /etc/nginx/",
+        }
+        side_by_side = AsyncMock(return_value=[entry])
+        notification_mock = SimpleNamespace(
+            send_restore_success=AsyncMock(return_value=None),
+            send_restore_failure=AsyncMock(return_value=None),
+        )
+
+        with (
+            patch("app.services.restore_service.SessionLocal", testing_session_local),
+            patch(
+                "app.services.restore_service.asyncio.create_subprocess_exec",
+                return_value=process,
+            ),
+            patch(
+                "app.services.restore_service.notification_service",
+                notification_mock,
+            ),
+            patch.object(RestoreService, "_restore_side_by_side", side_by_side),
+        ):
+            await service._execute_local_to_local(
+                restore_job.id,
+                restore_job.repository,
+                restore_job.archive,
+                "/",
+                ["local/etc/nginx"],
+            )
+
+        assert side_by_side.await_args.args[3] == [denied.strip()]
+        verification = testing_session_local()
+        refreshed = resolve_restore_job(verification, restore_job.id)
+        assert refreshed.status == "completed_with_warnings"
+        assert refreshed.operation.result["side_by_side"] == [entry]
+        verification.close()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
     async def test_local_restore_warning_with_files_becomes_completed_with_warnings(
         self, testing_session_local, restore_job
     ):

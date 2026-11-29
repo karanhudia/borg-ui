@@ -32,7 +32,7 @@ To set things up by hand, follow the sidebar in this order:
 | Sidebar area | Tab | Use it for |
 | --- | --- | --- |
 | Top | New backup | Open [Quick Start](quick-start) to set up a scheduled backup in a few questions. Visible to accounts that can create repositories. |
-| Main | Dashboard | Check repository health, recent activity, backup freshness, restore-check status, and setup-gap actions for backup plans, cloud storage, remote clients, and verification. |
+| Main | Dashboard | Check that this machine is protected, repository health, recent activity, backup freshness, restore-check status, and setup-gap actions for backup plans, cloud storage, remote clients, and verification. |
 | Main | Activity | Review job history as operations: queued, running, and finished work with follow-up index steps nested under their parent, live or recent logs, and failures. |
 | Infrastructure | Remote Machines | Add SSH-connected machines for remote repositories, remote backup sources, and SSH restore destinations. |
 | Infrastructure | Remote Clients | Register other Borg UI client servers, check health and version compatibility from this server, and route selected requests to a remote client. Visible to admins; management requires Pro or Enterprise. |

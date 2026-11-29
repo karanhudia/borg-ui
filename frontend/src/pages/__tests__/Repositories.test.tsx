@@ -533,10 +533,11 @@ describe('Repositories', () => {
     await user.click(screen.getByRole('button', { name: 'Permanently delete files' }))
 
     await waitFor(() => {
-      expect(repositoriesAPI.permanentlyDeleteRepository).toHaveBeenCalledWith(1, {
-        confirmation_phrase: 'Broken Repo',
-        understood: true,
-      })
+      expect(repositoriesAPI.permanentlyDeleteRepository).toHaveBeenCalledWith(
+        1,
+        { confirmation_phrase: 'Broken Repo', understood: true },
+        false
+      )
     })
     await waitFor(() => {
       expect(screen.queryByText('Broken Repo')).not.toBeInTheDocument()

@@ -198,9 +198,44 @@ Self-backup covers SQLite installs. Installs that use Postgres back up their
 database with Postgres tools.
 
 The plan and its repository, **This machine (local)**, are ordinary: add
-another repository or a cloud copy to the plan the usual way. Deleting either
-asks for an extra confirmation, because Borg UI then no longer protects the
-machine or itself.
+another repository or a cloud copy to the plan the usual way. Both carry a
+**System** chip in their lists. Deleting either asks for an extra
+confirmation, because Borg UI then no longer protects the machine or itself.
+Extra repositories on this plan stay free on every plan.
+
+### The This machine card
+
+The **This machine** card at the top of the Dashboard shows whether the machine
+is protected, the last and next snapshot, the space used, the last restore
+check, and a bar for each of the last 48 snapshots (taller means more changed).
+Click a bar to browse that snapshot and restore from it.
+
+The card also says when something needs you:
+
+- **Same disk.** While every copy sits on the disk it protects, the card says
+  so and offers **Add a second disk**, **Add a NAS or server** and **Copy to
+  cloud**. A repository added from there joins the This machine plan. **Remind
+  me in 30 days** hides the note for 30 days.
+- **Skipped folders.** Folders Borg UI could not read in the last run. See
+  [Reading every file on the host](installation.md#reading-every-file-on-the-host).
+- **Moved host.** After restoring Borg UI onto another machine, the plan's
+  folders may not exist there. **Re-point This machine to this host** works
+  them out again for the new host and creates a new local repository if the old
+  one is gone. The old repository record stays, renamed
+  **This machine (local, previous host)**.
+
+### Restoring files root owns
+
+Borg UI runs as an ordinary user, so restoring a This machine snapshot to its
+original place cannot overwrite files that belong to root. Those files are
+restored next to the originals instead, as `<path>.restored-<date>`, or under
+`/var/backups/borg-ui-restored/<date>/` when the folder they sit in is not
+writable either. The finished restore job shows one `sudo cp -a` command per
+item to put them back. Restores of other plans work as before.
+
+Installs that upgrade from a version without This machine see a **Protect this
+machine** prompt on the card, with a size estimate. Admins set it up with one
+click.
 
 ## Rebuild Borg UI
 

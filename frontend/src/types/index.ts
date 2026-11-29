@@ -136,6 +136,8 @@ export interface Repository {
   passphrase_unsaved?: boolean
   id: number
   name: string
+  /** Set on the repository Borg UI made to protect this machine. */
+  system_role?: string | null
   path: string
   repository_type?: 'local' | 'ssh' | 'sftp' | 'rclone'
   storage_backend?: 'local' | 'ssh' | 'agent_local' | 'rclone' | 'rclone_direct'
@@ -397,6 +399,8 @@ export interface BackupPlanScriptHook {
 export interface BackupPlan {
   id: number
   name: string
+  /** Set on the plan Borg UI made to protect this machine. */
+  system_role?: string | null
   description?: string | null
   enabled: boolean
   source_type: SourceType

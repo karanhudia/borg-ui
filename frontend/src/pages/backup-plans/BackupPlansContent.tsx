@@ -58,13 +58,19 @@ interface BackupPlansContentProps {
   onToggleRepository: (planId: number, repositoryId: number) => void
   togglingRepository: { planId: number; repositoryId: number } | null
   onEditPlan: (plan: BackupPlan) => void
-  onDeletePlan: (planId: number) => void
+  onDeletePlan: (planId: number, confirmSystem?: boolean) => void
   /** Plans whose delete is still out: their delete action is disabled. */
   deletingPlanIds?: ReadonlySet<number>
   onViewHistory: (planId: number) => void
   onViewRepositories: (planId: number) => void
   formatStatusLabel: (status?: string) => string
   t: TFunction
+}
+
+// This machine stays free with extra repositories (its nudge adds them);
+// the backend applies the same rule.
+function planUsesMultiRepositoryFeature(plan: BackupPlan) {
+  return (plan.repository_count > 1 && !plan.system_role) || plan.repository_run_mode === 'parallel'
 }
 
 function planUsesDatabaseFeature(plan: BackupPlan) {
@@ -178,10 +184,7 @@ function BackupPlansContentImpl({
   // feature once while the set shown stays the same.
   const lockedRunFeatures = new Set<Feature>()
   for (const plan of backupPlans) {
-    if (
-      (plan.repository_count > 1 || plan.repository_run_mode === 'parallel') &&
-      !canUseMultiRepository
-    )
+    if (planUsesMultiRepositoryFeature(plan) && !canUseMultiRepository)
       lockedRunFeatures.add('backup_plan_multi_repository')
     if (planUsesDatabaseFeature(plan) && !canUseDatabaseDiscovery)
       lockedRunFeatures.add('database_discovery')
@@ -578,8 +581,7 @@ function BackupPlansContentImpl({
                   const planIsRunning = isActiveRun(latestRun?.status)
                   const planIsStarting = startingPlanId === plan.id && runPending
                   const isHighlighted = highlightedPlanId === plan.id
-                  const usesMultiRepositoryFeature =
-                    plan.repository_count > 1 || plan.repository_run_mode === 'parallel'
+                  const usesMultiRepositoryFeature = planUsesMultiRepositoryFeature(plan)
                   const usesDatabaseFeature = planUsesDatabaseFeature(plan)
                   const usesContainerFeature = planUsesContainerFeature(plan)
                   const planUsesProFeatures =
@@ -680,7 +682,9 @@ function BackupPlansContentImpl({
                         if (deletingPlanIds?.has(plan.id)) return
                         if (
                           window.confirm(
-                            t('backupPlans.actions.deleteConfirm', { name: plan.name })
+                            plan.system_role
+                              ? t('systemChip.deleteConfirm', { name: plan.name })
+                              : t('backupPlans.actions.deleteConfirm', { name: plan.name })
                           )
                         ) {
                           trackBackupPlan(EventAction.DELETE, {
@@ -689,7 +693,7 @@ function BackupPlansContentImpl({
                             source_type: plan.source_type,
                             repository_count: plan.repository_count,
                           })
-                          onDeletePlan(plan.id)
+                          onDeletePlan(plan.id, Boolean(plan.system_role))
                         }
                       }}
                       onViewHistory={() => {

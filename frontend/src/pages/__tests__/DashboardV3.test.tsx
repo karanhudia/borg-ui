@@ -28,6 +28,11 @@ vi.mock('../../utils/basePath', () => ({
   BASE_PATH: '',
 }))
 
+// Covered by its own tests; it needs auth and its own endpoint.
+vi.mock('../dashboard-v3/ThisMachinePanel', () => ({
+  ThisMachinePanel: () => null,
+}))
+
 vi.mock('../../services/api', () => ({
   dashboardAPI: {
     getOverview: getOverviewMock,

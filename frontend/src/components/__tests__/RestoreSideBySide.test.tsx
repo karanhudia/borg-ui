@@ -1,0 +1,41 @@
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen } from '@testing-library/react'
+import { renderWithProviders } from '../../test/test-utils'
+import RestoreJobCard from '../RestoreJobCard'
+
+const entry = {
+  original: '/etc/nginx',
+  restored: '/etc/nginx.restored-2026-11-20',
+  command: 'sudo cp -a /etc/nginx.restored-2026-11-20/. /etc/nginx/',
+}
+
+const job = {
+  id: 12,
+  repository: '/local/var/backups/borg-ui',
+  archive: 'this-machine-2026-11-20T10:00:00',
+  destination: '/',
+  status: 'completed_with_warnings',
+  started_at: '2026-11-20T10:00:00Z',
+  completed_at: '2026-11-20T10:01:00Z',
+}
+
+describe('RestoreJobCard side by side', () => {
+  it('shows the copy-back command with host paths', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    renderWithProviders(<RestoreJobCard job={{ ...job, side_by_side: [entry] }} />)
+
+    expect(screen.getByText(/so they were restored next to the originals/)).toBeInTheDocument()
+    expect(screen.getByText(entry.command)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy command' }))
+    expect(writeText).toHaveBeenCalledWith(entry.command)
+  })
+
+  it('says nothing when everything went back in place', () => {
+    renderWithProviders(<RestoreJobCard job={{ ...job, side_by_side: [] }} />)
+    expect(screen.queryByText(/next to the originals/)).not.toBeInTheDocument()
+  })
+})

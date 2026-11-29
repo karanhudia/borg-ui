@@ -322,6 +322,49 @@ describe('BackupPlansContent', () => {
     expect(onToggleRepository).not.toHaveBeenCalled()
   })
 
+  it('asks the system question and confirms a system plan delete', () => {
+    const systemPlan = { ...basePlan, system_role: 'this_machine' }
+    const onDeletePlan = vi.fn()
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+    renderContent({
+      onDeletePlan,
+      backupPlans: [systemPlan],
+      processedPlans: { groups: [{ name: null, plans: [systemPlan] }] },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('systemChip.deleteConfirm'))
+    expect(onDeletePlan).toHaveBeenCalledWith(7, true)
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps a This machine plan with a second disk runnable on Community', () => {
+    const systemPlan = { ...basePlan, system_role: 'this_machine', repository_count: 2 }
+    renderContent({
+      canUseMultiRepository: false,
+      backupPlans: [systemPlan],
+      processedPlans: { groups: [{ name: null, plans: [systemPlan] }] },
+    })
+
+    expect(screen.queryByText('Pro required')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+  })
+
+  it('deletes an ordinary plan without the system confirmation', () => {
+    const onDeletePlan = vi.fn()
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+    renderContent({ onDeletePlan })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(confirm).not.toHaveBeenCalledWith(expect.stringContaining('systemChip'))
+    expect(onDeletePlan).toHaveBeenCalledWith(7, false)
+    vi.unstubAllGlobals()
+  })
+
   it('calls the repository navigation action from a backup plan card', async () => {
     const onViewRepositories = vi.fn()
 

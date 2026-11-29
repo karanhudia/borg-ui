@@ -29,6 +29,7 @@ import type { BackupPlan, BackupPlanRun } from '../../../types'
 import { isActiveRun } from '../runStatus'
 import { RunStatusLeadIcon } from './RunStatusLeadIcon'
 import { runStatusIconColor } from './runStatusIconColor'
+import { SystemChip } from '../../../components/shared/SystemChip'
 
 // Brand emerald, matches the LIVE_DOT in ActiveBackupPlanRunCard. Carries the
 // "this plan is running" signal back to the idle card without re-tinting the
@@ -256,6 +257,7 @@ export function BackupPlanIdleCard({
                 >
                   {plan.name}
                 </Typography>
+                <SystemChip systemRole={plan.system_role} />
                 {planIsRunning && (
                   <Chip
                     size="small"

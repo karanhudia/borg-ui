@@ -1,0 +1,65 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { thisMachineAPI } from '../../services/api'
+
+export type ThisMachineState = 'protected' | 'running' | 'warning' | 'failed' | 'not_set_up'
+
+export interface ThisMachineSnapshot {
+  archive_id: number
+  name: string
+  created_at: string
+  changed_bytes: number | null
+}
+
+export interface ThisMachineStatus {
+  configured: boolean
+  plan_id: number | null
+  repository_id: number | null
+  state: ThisMachineState
+  last_snapshot_at: string | null
+  next_snapshot_at: string | null
+  space_used_bytes: number | null
+  last_restore_check: { status: string; finished_at: string | null } | null
+  self_backup_supported: boolean
+  self_backup_included_last_run: boolean
+  read_all_access: boolean
+  skipped_paths: string[]
+  off_machine: boolean
+  in_data_volume: boolean
+  sources_missing: boolean
+  nudge_dismissed_until: string | null
+  kit_current: boolean
+  new_databases: string[]
+  timeline: ThisMachineSnapshot[]
+}
+
+export interface ThisMachineEstimate {
+  bytes: number
+  complete: boolean
+  in_data_volume: boolean
+}
+
+const KEY = ['this-machine']
+
+export function useThisMachine({ canManage }: { canManage: boolean }) {
+  const queryClient = useQueryClient()
+  const status = useQuery<ThisMachineStatus>({
+    queryKey: KEY,
+    queryFn: () => thisMachineAPI.status().then((r) => r.data),
+    refetchInterval: 30_000,
+  })
+  const notSetUp = status.data ? !status.data.configured : false
+  const estimate = useQuery<ThisMachineEstimate>({
+    queryKey: [...KEY, 'estimate'],
+    queryFn: () => thisMachineAPI.estimate().then((r) => r.data),
+    enabled: canManage && notSetUp,
+    staleTime: 5 * 60_000,
+  })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: KEY })
+  const setup = useMutation({ mutationFn: thisMachineAPI.setup, onSuccess: refresh })
+  const dismissNudge = useMutation({
+    mutationFn: thisMachineAPI.dismissNudge,
+    onSuccess: refresh,
+  })
+  const repoint = useMutation({ mutationFn: thisMachineAPI.repoint, onSuccess: refresh })
+  return { status, estimate, setup, dismissNudge, repoint }
+}

@@ -1366,6 +1366,7 @@ def _validate_payload(
     previous_source_locations=None,
     previous_pattern_roots: Optional[tuple[set[str], dict[int, set[str]]]] = None,
     check_source_paths: bool = True,
+    system_role: Optional[str] = None,
 ) -> list[Repository]:
     if not payload.name.strip():
         raise HTTPException(
@@ -1585,6 +1586,7 @@ def _validate_payload(
         ),
         repository_run_mode=payload.repository_run_mode,
         source_locations=source_locations,
+        system_role=system_role,
     )
     return repos
 
@@ -2233,6 +2235,7 @@ def toggle_backup_plan_repository(
             + 1,
             repository_run_mode=plan.repository_run_mode,
             source_locations=source_locations,
+            system_role=plan.system_role,
         )
 
     link.enabled = not link.enabled
@@ -2285,6 +2288,7 @@ def update_backup_plan(
             payload,
             previous_source_locations=_kept_source_locations(current_user, plan),
             previous_pattern_roots=_kept_pattern_roots(current_user, plan),
+            system_role=plan.system_role,
         )
     except InvalidScheduleTimezone as exc:
         raise HTTPException(

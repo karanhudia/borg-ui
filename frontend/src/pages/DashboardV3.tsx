@@ -29,6 +29,7 @@ import { SuccessDonutLegend } from './dashboard-v3/SuccessDonutLegend'
 import { CapabilityLaunchpad } from './dashboard-v3/CapabilityLaunchpad'
 import { RepositoryHealthPanel } from './dashboard-v3/RepositoryHealthPanel'
 import { ResourceGaugeGrid } from './dashboard-v3/ResourceGaugeGrid'
+import { ThisMachinePanel } from './dashboard-v3/ThisMachinePanel'
 import { makeT, statusColor, TokenContext } from './dashboard-v3/tokens'
 import type { ActivityEntry, DashboardOverview } from './dashboard-v3/types'
 import { gaugeColor, toCompactGB } from './dashboard-v3/utils'
@@ -176,6 +177,7 @@ export default function DashboardV3() {
           overflowX: 'clip' prevents any internal min-content overflow from
           becoming a horizontal page scrollbar on mobile. */}
       <Box sx={{ color: T.textPrimary, minWidth: 0, overflowX: 'clip', width: '100%' }}>
+        <ThisMachinePanel />
         {/* Health banner */}
         <Box
           sx={{

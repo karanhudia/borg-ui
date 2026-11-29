@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MockAdapter from 'axios-mock-adapter'
 import { toast } from 'react-hot-toast'
-import api, { mcpAPI, operationsAPI, archivesAPI as archivesApiClient } from '../api'
+import api, {
+  backupPlansAPI,
+  mcpAPI,
+  operationsAPI,
+  repositoriesAPI,
+  archivesAPI as archivesApiClient,
+} from '../api'
 
 describe('api response interceptor', () => {
   let toastErrorSpy: ReturnType<typeof vi.spyOn>
@@ -238,6 +244,30 @@ describe('mcpAPI', () => {
     expect(JSON.parse(mock.history.patch[0].data)).toEqual({ name: 'renamed' })
     expect(mock.history.delete).toHaveLength(1)
     expect(JSON.parse(mock.history.put[0].data)).toEqual({ enabled: false })
+    mock.restore()
+  })
+})
+
+describe('system deletes', () => {
+  it('confirms a system plan or repository only when asked', async () => {
+    const mock = new MockAdapter(api)
+    mock.onDelete(/.*/).reply(200, {})
+    mock.onPost(/permanent-delete/).reply(200, {})
+    await backupPlansAPI.delete(7, true)
+    await backupPlansAPI.delete(8)
+    await repositoriesAPI.deleteRepository(9, true)
+    await repositoriesAPI.permanentlyDeleteRepository(
+      9,
+      { confirmation_phrase: 'x', understood: true },
+      true
+    )
+    const params = [...mock.history.delete, ...mock.history.post].map((r) => r.params)
+    expect(params).toEqual([
+      { confirm_system: true },
+      undefined,
+      { confirm_system: true },
+      { confirm_system: true },
+    ])
     mock.restore()
   })
 })

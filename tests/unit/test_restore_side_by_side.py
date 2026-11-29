@@ -1,0 +1,203 @@
+"""Restoring root-owned files next to the originals (This machine, Task 2.4)."""
+
+import json
+import os
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from app.services import side_by_side_restore as sbs
+
+DAY = date(2026, 11, 20)
+
+
+def _json_warning(message: str) -> str:
+    return json.dumps(
+        {"type": "log_message", "levelname": "WARNING", "message": message}
+    )
+
+
+@pytest.mark.unit
+def test_denied_paths_from_plain_and_json_output():
+    lines = [
+        "local/etc/nginx: mkdir: [Errno 13] Permission denied: 'nginx'",
+        _json_warning("local/root/.ssh/id_ed25519: open: [Errno 13] Permission denied"),
+        '{"type": "progress_percent", "current": 1}',
+        "local/etc/nginx: mkdir: [Errno 13] Permission denied: 'nginx'",
+    ]
+    assert sbs.denied_paths(lines) == ["local/etc/nginx", "local/root/.ssh/id_ed25519"]
+
+
+@pytest.mark.unit
+def test_nested_denials_collapse_to_the_outer_one():
+    assert sbs.collapse(
+        ["local/etc/nginx/a.conf", "local/etc/nginx", "local/etc/x"]
+    ) == [
+        "local/etc/nginx",
+        "local/etc/x",
+    ]
+
+
+def _host(tmp_path: Path) -> Path:
+    host = tmp_path / "local"
+    (host / "etc/nginx").mkdir(parents=True)
+    (host / "etc/nginx/nginx.conf").write_text("old\n")
+    return host
+
+
+def _fake_extract(files: dict[str, str]):
+    """Writes what Borg would extract for a member into the given folder."""
+    calls = []
+
+    async def extract(member: str, into: Path) -> int:
+        calls.append(member)
+        for rel, content in files.items():
+            if rel == member or rel.startswith(member + "/"):
+                target = into / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+        return 0
+
+    extract.calls = calls
+    return extract
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_restores_next_to_the_original(tmp_path):
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "from snapshot\n"})
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+    )
+
+    assert [{k: r[k] for k in ("original", "restored")} for r in result] == [
+        {"original": "/etc/nginx", "restored": "/etc/nginx.restored-2026-11-20"}
+    ]
+    assert result[0]["command"] == (
+        "sudo cp -a /etc/nginx.restored-2026-11-20/. /etc/nginx/"
+    )
+    restored = host / "etc/nginx.restored-2026-11-20/nginx.conf"
+    assert restored.read_text() == "from snapshot\n"
+    assert (host / "etc/nginx/nginx.conf").read_text() == "old\n"
+    # No temp folder left behind next to the original.
+    assert sorted(p.name for p in (host / "etc").iterdir()) == [
+        "nginx",
+        "nginx.restored-2026-11-20",
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes through chmod 555")
+async def test_falls_back_to_the_snapshot_folder(tmp_path):
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "from snapshot\n"})
+    os.chmod(host / "etc", 0o555)
+    try:
+        result = await sbs.restore_side_by_side(
+            ["local/etc/nginx"],
+            destination=tmp_path,
+            host_root=host,
+            fallback_root=host / "var/backups/borg-ui-restored",
+            today=DAY,
+            extract=extract,
+        )
+    finally:
+        os.chmod(host / "etc", 0o755)
+    assert result[0]["restored"] == "/var/backups/borg-ui-restored/2026-11-20/etc/nginx"
+    assert (
+        host / "var/backups/borg-ui-restored/2026-11-20/etc/nginx/nginx.conf"
+    ).read_text() == "from snapshot\n"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_single_file_gets_a_file_copy_command(tmp_path):
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "from snapshot\n"})
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx/nginx.conf"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+    )
+    assert result[0]["command"] == (
+        "sudo cp -a /etc/nginx/nginx.conf.restored-2026-11-20 /etc/nginx/nginx.conf"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_second_restore_the_same_day_does_not_overwrite(tmp_path):
+    host = _host(tmp_path)
+    (host / "etc/nginx.restored-2026-11-20").mkdir()
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "x\n"})
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+    )
+    assert result[0]["restored"] == "/etc/nginx.restored-2026-11-20-2"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_failed_extract_is_left_out_and_cleaned_up(tmp_path):
+    host = _host(tmp_path)
+
+    async def failing(member: str, into: Path) -> int:
+        (into / "partial").write_text("x")
+        return 2
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=failing,
+    )
+    assert result == []
+    assert sorted(p.name for p in (host / "etc").iterdir()) == ["nginx"]
+
+
+@pytest.mark.unit
+def test_only_original_location_restores_of_this_machine_qualify(test_db, tmp_path):
+    from app.database.models import BackupPlan, BackupPlanRepository, Repository
+
+    system = Repository(
+        name="Local", path=str(tmp_path / "a"), system_role="this_machine"
+    )
+    usb = Repository(name="USB", path=str(tmp_path / "b"))
+    user = Repository(name="Mine", path=str(tmp_path / "c"))
+    plan = BackupPlan(
+        name="This machine", system_role="this_machine", source_directories="[]"
+    )
+    test_db.add_all([system, usb, user, plan])
+    test_db.commit()
+    test_db.add(
+        BackupPlanRepository(
+            backup_plan_id=plan.id, repository_id=usb.id, execution_order=2
+        )
+    )
+    test_db.commit()
+
+    assert sbs.eligible(test_db, system, "/", 0) is True
+    assert sbs.eligible(test_db, usb, "/", 0) is True
+    assert sbs.eligible(test_db, user, "/", 0) is False
+    assert sbs.eligible(test_db, system, "/restore", 0) is False
+    assert sbs.eligible(test_db, system, "/", 2) is False
+    assert sbs.eligible(test_db, None, "/", 0) is False

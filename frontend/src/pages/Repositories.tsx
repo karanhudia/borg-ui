@@ -1,11 +1,11 @@
 import React, { useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAnalytics } from '../hooks/useAnalytics'
 import { Box } from '@mui/material'
-import { backupPlansAPI, repositoriesAPI, RepositoryData } from '../services/api'
+import { backupPlansAPI, repositoriesAPI, RepositoryData, thisMachineAPI } from '../services/api'
 import { isAnsweredRefusal } from '../utils/upgradeDialog'
 import { BorgApiClient } from '../services/borgApi'
 import { translateBackendKey } from '../utils/translateBackendKey'
@@ -28,6 +28,7 @@ import CheckWarningDialog, {
 } from '../components/CheckWarningDialog'
 import CompactWarningDialog from '../components/CompactWarningDialog'
 import RepositoryWizard from '../components/RepositoryWizard'
+import type { ThisMachineRepositoryIntent } from './dashboard-v3/ThisMachinePanel'
 import PruneRepositoryDialog from '../components/PruneRepositoryDialog'
 import RepositoryWipeDialog from '../components/RepositoryWipeDialog'
 import PermanentDeleteRepositoryDialog from '../components/PermanentDeleteRepositoryDialog'
@@ -170,6 +171,9 @@ export default function Repositories() {
     RepositoryWizardInitialValues | undefined
   >(undefined)
   const [wizardRepository, setWizardRepository] = useState<Repository | null>(null)
+  // Set when the This machine nudge opened the wizard: the new repository
+  // joins the system plan instead of getting a plan of its own.
+  const [attachToThisMachine, setAttachToThisMachine] = useState(false)
 
   // Dialog states
   const [viewingInfoRepository, setViewingInfoRepository] = useState<Repository | null>(null)
@@ -413,7 +417,11 @@ export default function Repositories() {
   // Mutations
   const deletingRepositories = usePendingDeletes()
   const deleteRepositoryMutation = useMutation({
-    mutationFn: repositoriesAPI.deleteRepository,
+    mutationFn: (repositoryId: number) =>
+      repositoriesAPI.deleteRepository(
+        repositoryId,
+        Boolean(repositories.find((repo: Repository) => repo.id === repositoryId)?.system_role)
+      ),
     onSuccess: async (_response, repositoryId) => {
       toast.success(t('repositories.toasts.deleted'))
       queryClient.invalidateQueries({ queryKey: ['app-repositories'] })
@@ -439,10 +447,11 @@ export default function Repositories() {
       repository: Repository
       confirmationPhrase: string
     }) =>
-      repositoriesAPI.permanentlyDeleteRepository(repository.id, {
-        confirmation_phrase: confirmationPhrase,
-        understood: true,
-      }),
+      repositoriesAPI.permanentlyDeleteRepository(
+        repository.id,
+        { confirmation_phrase: confirmationPhrase, understood: true },
+        Boolean(repository.system_role)
+      ),
     onSuccess: (_response, variables) => {
       toast.success(t('repositories.toasts.permanentlyDeleted'))
       queryClient.setQueryData<AxiosResponse<unknown>>(['repositories'], (current) =>
@@ -737,7 +746,10 @@ export default function Repositories() {
   // Event handlers
   const handleDeleteRepository = (repository: Repository) => {
     if (deletingRepositories.isDeleting(repository.id)) return
-    if (window.confirm(t('repositories.deleteConfirmation', { name: repository.name }))) {
+    const question = repository.system_role
+      ? t('systemChip.deleteConfirm', { name: repository.name })
+      : t('repositories.deleteConfirmation', { name: repository.name })
+    if (window.confirm(question)) {
       // onError already reports the failure.
       void deletingRepositories.run(repository.id, () =>
         deleteRepositoryMutation.mutateAsync(repository.id).catch(() => undefined)
@@ -963,6 +975,7 @@ export default function Repositories() {
     setShowWizard(false)
     setWizardRepository(null)
     setWizardInitialValues(undefined)
+    setAttachToThisMachine(false)
   }
 
   // The MCP import_repository hand-off link: open the import wizard prefilled,
@@ -1007,6 +1020,14 @@ export default function Repositories() {
         const response = await BorgApiClient.createRepository(data)
         toast.success(t('repositories.toasts.created'))
         const repositoryId = getCreatedRepositoryId(response)
+        if (repositoryId && attachToThisMachine) {
+          await thisMachineAPI.attachRepository(repositoryId)
+          queryClient.invalidateQueries({ queryKey: ['repositories'] })
+          queryClient.invalidateQueries({ queryKey: ['this-machine'] })
+          closeWizard()
+          navigate('/dashboard')
+          return
+        }
         if (repositoryId) {
           queryClient.invalidateQueries({ queryKey: ['repositories'] })
           queryClient.invalidateQueries({ queryKey: ['app-repositories'] })
@@ -1032,6 +1053,26 @@ export default function Repositories() {
     setWizardRepository(repository)
     setShowWizard(true)
   }
+
+  // The This machine nudge on the dashboard: add a disk or server to the
+  // system plan, or open its local repository to set up a cloud copy.
+  const location = useLocation()
+  const thisMachineIntent = (location.state as { thisMachine?: ThisMachineRepositoryIntent } | null)
+    ?.thisMachine
+  React.useEffect(() => {
+    if (!thisMachineIntent) return
+    if (thisMachineIntent.action === 'add') {
+      setWizardInitialValues({ repositoryLocation: thisMachineIntent.repositoryLocation })
+      openWizard('create')
+      setAttachToThisMachine(true)
+    } else {
+      const repository = listedRepositories.find((r) => r.id === thisMachineIntent.repositoryId)
+      if (!repository) return // the list is still loading
+      openEditModal(repository)
+    }
+    navigate(location.pathname + location.search, { replace: true, state: null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thisMachineIntent, listedRepositories])
 
   // Save preferences to localStorage
   React.useEffect(() => {

@@ -170,15 +170,25 @@ const skippedRepositoryPlan: BackupPlan = {
   ],
 }
 
+// The plan Borg UI makes to protect its own host, with the System chip.
+const systemPlan: BackupPlan = {
+  ...multiRepositoryPlan,
+  id: 40,
+  name: 'This machine',
+  description: 'Protects this machine and Borg UI itself.',
+  system_role: 'this_machine',
+}
+
 function SkippedRepositoryBackupPlans({
   deletingPlanIds,
+  plans = [skippedRepositoryPlan, managedAgentPlan],
 }: {
   deletingPlanIds?: ReadonlySet<number>
+  plans?: BackupPlan[]
 } = {}) {
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('name-asc')
   const [groupBy, setGroupBy] = useState('none')
-  const plans = [skippedRepositoryPlan, managedAgentPlan]
 
   return (
     <Box sx={{ p: 3, maxWidth: 1120, mx: 'auto' }}>
@@ -346,6 +356,10 @@ export const DeletingPlan: Story = {
   render: () => (
     <SkippedRepositoryBackupPlans deletingPlanIds={new Set([skippedRepositoryPlan.id])} />
   ),
+}
+
+export const WithSystemPlan: Story = {
+  render: () => <SkippedRepositoryBackupPlans plans={[systemPlan, managedAgentPlan]} />,
 }
 
 export const SkippedRepositoryDark: Story = {

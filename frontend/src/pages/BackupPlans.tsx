@@ -418,7 +418,8 @@ export default function BackupPlans() {
 
   const deletingPlans = usePendingDeletes()
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => backupPlansAPI.delete(id),
+    mutationFn: ({ id, confirmSystem }: { id: number; confirmSystem?: boolean }) =>
+      backupPlansAPI.delete(id, confirmSystem),
     onSuccess: async () => {
       toast.success(t('backupPlans.toasts.deleted'))
       // Awaited so the card stays disabled until the list no longer has it.
@@ -875,8 +876,10 @@ export default function BackupPlans() {
   )
   const handleDeletePlan = useCallback(
     // onError already reports the failure.
-    (planId: number) =>
-      void runDelete(planId, () => deleteMutateAsync(planId).catch(() => undefined)),
+    (planId: number, confirmSystem?: boolean) =>
+      void runDelete(planId, () =>
+        deleteMutateAsync({ id: planId, confirmSystem }).catch(() => undefined)
+      ),
     [runDelete, deleteMutateAsync]
   )
   const handleViewRepositories = useCallback(

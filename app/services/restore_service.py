@@ -4,11 +4,12 @@ import json
 import os
 import time
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 from types import SimpleNamespace
 
 from app.database.models import AgentMachine, Repository, SSHConnection
+from app.config import settings
 from app.database.database import SessionLocal
 from app.core.borg_errors import RestoreRefused, is_borg_warning_exit_code
 from app.core.borg_router import BorgRouter
@@ -27,6 +28,7 @@ from app.utils.restore_layout import (
 )
 
 from app.services.process_cancel import terminate_tracked_process
+from app.services import side_by_side_restore
 from app.utils.http_detail import detail_text, structured_detail
 from app.utils.local_paths import is_restore_destination_allowed
 from app.utils.borg_arguments import validate_operand
@@ -1003,6 +1005,23 @@ class RestoreService:
                 await asyncio.gather(read_stderr(), read_stdout())
                 await process.wait()
 
+                # This machine: files root owns could not be written in place,
+                # so they go next to the originals for the user to copy back.
+                side_by_side: list = []
+                if is_borg_warning_exit_code(
+                    process.returncode
+                ) and side_by_side_restore.eligible(
+                    db_session, repository, destination, strip_components
+                ):
+                    side_by_side = await self._restore_side_by_side(
+                        repository, repository_path, archive_name, stderr_lines, env
+                    )
+                    if side_by_side:
+                        job.operation.result = {
+                            **(job.operation.result or {}),
+                            "side_by_side": side_by_side,
+                        }
+
                 # Final update
                 if current_file:
                     job.current_file = current_file
@@ -1044,7 +1063,7 @@ class RestoreService:
                     # If no files were restored, treat as failure (likely permission/path error)
                     stderr_output = "\n".join(stderr_lines)
 
-                    if nfiles == 0:
+                    if nfiles == 0 and not side_by_side:
                         # No files restored - this is a failure, not a warning
                         job.status = "failed"
 
@@ -1233,6 +1252,54 @@ class RestoreService:
 
             cleanup_temp_key_file(temp_key_file)
             db_session.close()
+
+    async def _restore_side_by_side(
+        self,
+        repository: Repository,
+        repository_path: str,
+        archive_name: str,
+        stderr_lines: list[str],
+        env: dict,
+    ) -> list[dict]:
+        from app.services.this_machine import _host_root
+
+        host_root = _host_root()
+        fallback = (
+            host_root / side_by_side_restore.FALLBACK_DIR
+            if host_root is not None
+            else Path(settings.data_dir) / "restored"
+        )
+
+        async def extract(member: str, into: Path) -> int:
+            cmd = BorgRouter(repository).build_restore_extract_command(
+                repository_path=repository_path,
+                archive_name=archive_name,
+                paths=[member],
+                remote_path=effective_repository_remote_path(repository),
+                bypass_lock=repository.bypass_lock,
+                strip_components=0,
+                destination=str(into),
+                existing_files="refuse",
+            )
+            process = await asyncio.create_subprocess_exec(
+                *with_lock_wait(cmd, env),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+                stdin=asyncio.subprocess.DEVNULL,
+                cwd=str(into),
+                env=env,
+            )
+            await process.communicate()
+            return process.returncode
+
+        return await side_by_side_restore.restore_side_by_side(
+            side_by_side_restore.denied_paths(stderr_lines),
+            destination=Path("/"),
+            host_root=host_root,
+            fallback_root=fallback,
+            today=date.today(),
+            extract=extract,
+        )
 
     async def cancel_restore(self, job_id: int) -> bool:
         """
