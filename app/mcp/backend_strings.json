@@ -414,12 +414,16 @@
       "hookScriptRequired": "A hook must reference either a library script or an agent script, but not both",
       "hookTypeMustBe": "hook_type must be 'pre-backup' or 'post-backup'",
       "invalidAgentScriptName": "Invalid agent script name (no path separators or '..', max 255 characters)",
+      "invalidExecutionTarget": "Run on must be server or source",
       "scriptAlreadyAssigned": "Script '{{name}}' is already assigned to this repository as {{hookType}}",
       "scriptAssignmentNotFound": "Script assignment not found",
       "scriptCannotBeEmpty": "Script cannot be empty",
       "scriptExecutionTimedOut": "Script execution timed out (30 second limit)",
       "scriptInUse": "Cannot delete script: it is used in {{count}} {{places}}: {{repos}}",
-      "scriptNotFound": "Script not found"
+      "scriptNotFound": "Script not found",
+      "sourceTargetHostChanged": "A script runs on this plan's source host. Change its Run on setting before moving the plan to another host",
+      "sourceTargetNeedsSingleHost": "This plan has no source host to run the script on: its remote sources are on more than one SSH host",
+      "sourceTargetNotForAgentScripts": "Agent scripts already run on the agent machine and cannot be set to run on the source host"
     },
     "service": {
       "agentRepositoryScriptsNotRun": "Backup completed, but these scripts did not run because an agent repository runs only agent scripts: {{scripts}}",

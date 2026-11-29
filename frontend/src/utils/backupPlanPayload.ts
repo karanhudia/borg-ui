@@ -101,6 +101,9 @@ function normalizePlanScriptHooks(state: BackupPlanPayloadState): BackupPlanScri
           continue_on_error: Boolean(hook.continue_on_error),
           skip_on_failure: Boolean(hook.skip_on_failure),
           parameter_values: isAgent ? {} : normalizeParameterValues(hook.parameter_values),
+          // Sent as chosen: the server refuses "source" without a single host,
+          // rather than the script quietly moving to the server.
+          execution_target: !isAgent && hook.execution_target === 'source' ? 'source' : 'server',
         }
       })
   }

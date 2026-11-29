@@ -7,6 +7,8 @@ from app.utils.source_locations import (
     flatten_source_locations,
     legacy_source_fields,
     normalize_source_locations,
+    plan_script_host_id,
+    single_remote_connection_id,
 )
 
 
@@ -392,3 +394,57 @@ def test_app_source_location_requires_template_id():
         normalize_source_locations(
             [{"source_type": "local", "paths": ["/srv/immich"], "app": {"root": "/x"}}]
         )
+
+
+def test_single_remote_connection_id_one_host_with_local():
+    locations = [
+        {"source_type": "local", "paths": ["/a"]},
+        {"source_type": "remote", "source_ssh_connection_id": 7, "paths": ["/b"]},
+        {"source_type": "remote", "source_ssh_connection_id": 7, "paths": ["/c"]},
+    ]
+    assert single_remote_connection_id(locations) == 7
+
+
+def test_single_remote_connection_id_two_hosts():
+    locations = [
+        {"source_type": "remote", "source_ssh_connection_id": 7},
+        {"source_type": "remote", "source_ssh_connection_id": 8},
+    ]
+    assert single_remote_connection_id(locations) is None
+
+
+def test_single_remote_connection_id_no_remote():
+    assert single_remote_connection_id([{"source_type": "local"}]) is None
+    assert single_remote_connection_id([]) is None
+
+
+def _database_on(connection_id, target="source"):
+    return {
+        "source_type": "remote",
+        "source_ssh_connection_id": connection_id,
+        "database": {"template_id": "sqlite", "script_execution_target": target},
+    }
+
+
+def test_plan_script_host_id_follows_a_database_source_across_hosts():
+    locations = [
+        {"source_type": "remote", "source_ssh_connection_id": 7},
+        _database_on(8),
+    ]
+    assert plan_script_host_id(locations) == 8
+
+
+def test_plan_script_host_id_ignores_a_database_that_runs_scripts_on_the_server():
+    locations = [
+        {"source_type": "remote", "source_ssh_connection_id": 7},
+        _database_on(8, target="server"),
+    ]
+    assert plan_script_host_id(locations) is None
+
+
+def test_plan_script_host_id_prefers_the_single_host():
+    assert plan_script_host_id([_database_on(7)]) == 7
+    assert (
+        plan_script_host_id([{"source_type": "remote", "source_ssh_connection_id": 7}])
+        == 7
+    )
