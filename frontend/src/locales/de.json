@@ -6394,7 +6394,7 @@
         "hookTypeMustBe": "hook_type muss 'pre-backup' oder 'post-backup' sein",
         "hookScriptRequired": "Ein Hook muss entweder ein Bibliotheksskript oder ein Agent-Skript referenzieren, aber nicht beides",
         "invalidExecutionTarget": "Ausführungsort muss server oder source sein",
-        "sourceTargetNeedsSingleHost": "Nur Pläne, deren Remote-Quellen alle auf einem SSH-Host liegen, können ein Skript auf dem Quellhost ausführen",
+        "sourceTargetNeedsSingleHost": "Dieser Plan hat keinen Quellhost für das Skript: Seine Remote-Quellen liegen auf mehr als einem SSH-Host",
         "sourceTargetNotForAgentScripts": "Agent-Skripte laufen bereits auf dem Agent-Rechner und können nicht auf dem Quellhost ausgeführt werden",
         "sourceTargetHostChanged": "Ein Skript läuft auf dem Quellhost dieses Plans. Ändere seine Einstellung für den Ausführungsort, bevor du den Plan auf einen anderen Host verschiebst",
         "invalidAgentScriptName": "Ungültiger Agent-Skript-Name (keine Pfadtrenner oder '..', max. 255 Zeichen)",

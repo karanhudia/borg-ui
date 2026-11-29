@@ -6394,7 +6394,7 @@
         "hookTypeMustBe": "hook_type deve essere 'pre-backup' o 'post-backup'",
         "hookScriptRequired": "Un hook deve fare riferimento a uno script di libreria o a uno script dell'agente, ma non a entrambi",
         "invalidExecutionTarget": "Il luogo di esecuzione deve essere server o source",
-        "sourceTargetNeedsSingleHost": "Solo i piani con tutte le sorgenti remote su un unico host SSH possono eseguire uno script sull'host di origine",
+        "sourceTargetNeedsSingleHost": "Questo piano non ha un host di origine su cui eseguire lo script: le sue sorgenti remote si trovano su più di un host SSH",
         "sourceTargetNotForAgentScripts": "Gli script dell'agente vengono già eseguiti sulla macchina dell'agente e non possono essere eseguiti sull'host di origine",
         "sourceTargetHostChanged": "Uno script viene eseguito sull'host di origine di questo piano. Modifica la sua impostazione del luogo di esecuzione prima di spostare il piano su un altro host",
         "invalidAgentScriptName": "Nome dello script dell'agente non valido (nessun separatore di percorso o '..', max 255 caratteri)",

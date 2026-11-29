@@ -422,7 +422,7 @@
       "scriptInUse": "Cannot delete script: it is used in {{count}} {{places}}: {{repos}}",
       "scriptNotFound": "Script not found",
       "sourceTargetHostChanged": "A script runs on this plan's source host. Change its Run on setting before moving the plan to another host",
-      "sourceTargetNeedsSingleHost": "Only plans whose remote sources are all on one SSH host can run a script on the source host",
+      "sourceTargetNeedsSingleHost": "This plan has no source host to run the script on: its remote sources are on more than one SSH host",
       "sourceTargetNotForAgentScripts": "Agent scripts already run on the agent machine and cannot be set to run on the source host"
     },
     "service": {

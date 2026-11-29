@@ -6394,7 +6394,7 @@
         "hookTypeMustBe": "hook_type debe ser 'pre-backup' o 'post-backup'",
         "hookScriptRequired": "Un hook debe referenciar un script de biblioteca o un script del agente, pero no ambos",
         "invalidExecutionTarget": "El lugar de ejecución debe ser server o source",
-        "sourceTargetNeedsSingleHost": "Solo los planes cuyas fuentes remotas están todas en un mismo host SSH pueden ejecutar un script en el host de origen",
+        "sourceTargetNeedsSingleHost": "Este plan no tiene un host de origen donde ejecutar el script: sus fuentes remotas están en más de un host SSH",
         "sourceTargetNotForAgentScripts": "Los scripts del agente ya se ejecutan en la máquina del agente y no se pueden ejecutar en el host de origen",
         "sourceTargetHostChanged": "Un script se ejecuta en el host de origen de este plan. Cambia su ajuste de lugar de ejecución antes de mover el plan a otro host",
         "invalidAgentScriptName": "Nombre de script del agente no válido (sin separadores de ruta ni '..', máx. 255 caracteres)",

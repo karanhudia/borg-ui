@@ -128,7 +128,7 @@ from app.utils.ssh_utils import ssh_key_auth_args, write_ssh_key_to_tempfile
 from app.utils.schedule_time import calculate_next_cron_run, to_utc_naive
 from app.utils.source_locations import (
     decode_source_locations,
-    single_remote_connection_id,
+    plan_script_host_id,
 )
 from app.services.schedule_availability import (
     location_probe_targets,
@@ -2788,9 +2788,7 @@ class BackupPlanExecutionService:
                 app_remote_connection_id = None
             run_on_source_host = execution_target == "source"
             if run_on_source_host:
-                source_connection_id = single_remote_connection_id(
-                    context.source_locations
-                )
+                source_connection_id = plan_script_host_id(context.source_locations)
                 if source_connection_id is not None:
                     source_connection = (
                         db.query(SSHConnection)
@@ -2802,7 +2800,7 @@ class BackupPlanExecutionService:
                     # for the source host.
                     raise RuntimeError(
                         "Plan script is set to run on the source host, but the "
-                        "plan has no single remote source host"
+                        "plan has no source host to run it on"
                     )
             source_connection_id = (
                 database_remote_connection_id

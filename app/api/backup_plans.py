@@ -80,7 +80,7 @@ from app.utils.source_locations import (
     legacy_plan_script_target,
     legacy_source_fields,
     normalize_source_locations,
-    single_remote_connection_id,
+    plan_script_host_id,
 )
 from app.utils.script_params import (
     filter_system_variables_from_params,
@@ -1083,7 +1083,7 @@ def _validate_script_hooks(db: Session, payload: BackupPlanPayload) -> None:
                         "key": "backend.errors.scripts.sourceTargetNotForAgentScripts"
                     },
                 )
-            if single_remote_connection_id(payload.source_locations or []) is None:
+            if plan_script_host_id(payload.source_locations or []) is None:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail={
@@ -1136,13 +1136,13 @@ def _validate_kept_source_hooks(plan: BackupPlan, payload: BackupPlanPayload) ->
         hook.enabled and hook.execution_target == "source" for hook in plan.script_hooks
     ):
         return
-    new_host = single_remote_connection_id(payload.source_locations or [])
+    new_host = plan_script_host_id(payload.source_locations or [])
     if new_host is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"key": "backend.errors.scripts.sourceTargetNeedsSingleHost"},
         )
-    old_host = single_remote_connection_id(
+    old_host = plan_script_host_id(
         decode_source_locations(
             plan.source_locations,
             source_type=plan.source_type,

@@ -9,9 +9,8 @@ Where a plan-level script runs: "server" (the Borg UI container) or "source"
 
 Before this column, a plan script followed the plan's first database (else
 container) source when that source ran its scripts on a remote host. Those
-hooks are backfilled to "source" when that host is the plan's single remote
-host, so they keep running where they did. A plan spanning several hosts has
-no single host to name; its hooks stay on the server.
+hooks are backfilled to "source", which resolves to that same host, so they
+keep running where they did.
 """
 
 import json
@@ -57,16 +56,6 @@ def _inherited_connection_id(locations):
     return None
 
 
-def _single_remote_connection_id(locations):
-    ids = {
-        int(loc["source_ssh_connection_id"])
-        for loc in locations
-        if loc.get("source_type") == "remote"
-        and loc.get("source_ssh_connection_id") not in (None, "")
-    }
-    return ids.pop() if len(ids) == 1 else None
-
-
 def _backfill_inherited_source_hooks(bind) -> None:
     plans = bind.execute(
         sa.text(
@@ -83,8 +72,7 @@ def _backfill_inherited_source_hooks(bind) -> None:
         if not isinstance(locations, list):
             continue
         locations = [loc for loc in locations if isinstance(loc, dict)]
-        inherited = _inherited_connection_id(locations)
-        if inherited is None or inherited != _single_remote_connection_id(locations):
+        if _inherited_connection_id(locations) is None:
             continue
         bind.execute(
             sa.text(

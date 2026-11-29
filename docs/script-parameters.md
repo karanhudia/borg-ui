@@ -110,8 +110,9 @@ Choosing the source host runs the script over the plan's saved SSH connection,
 with the same key and host-key checks Borg UI uses for the backup. Use it to stop
 a service, flush a cache, or clean up on the machine being backed up.
 
-- The choice is offered only when every remote source in the plan is on the same
-  SSH host. If a plan's sources later span several hosts, a script set to the
+- The choice is offered when every remote source in the plan is on the same SSH
+  host. A plan whose sources span several hosts offers the host its database or
+  container source runs scripts on, if it has one. Otherwise a script set to the
   source host is flagged and the plan can't be saved until it moves to the server.
 - Agent scripts already run on the agent machine and have no **Run on** choice.
 - Parameters and the `BORG_UI_*` variables above are passed either way. On the

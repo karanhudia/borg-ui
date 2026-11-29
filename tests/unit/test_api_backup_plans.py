@@ -7438,6 +7438,37 @@ class TestPlanScriptExecutionTarget:
             == "backend.errors.scripts.sourceTargetNeedsSingleHost"
         )
 
+    def test_source_target_accepted_across_hosts_with_a_remote_database(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        a = _create_ssh_connection(test_db, host="a.example")
+        b = _create_ssh_connection(test_db, host="b.example")
+        pre = _create_script(test_db, "Flush cache")
+        database = _remote_location(b.id, "/srv/db-dumps")
+        database["database"] = {
+            "template_id": "sqlite",
+            "script_execution_target": "source",
+        }
+
+        response = self._create(
+            test_client,
+            admin_headers,
+            repo.id,
+            [_remote_location(a.id, "/srv/a"), database],
+            [
+                {
+                    "script_id": pre.id,
+                    "hook_type": "pre-backup",
+                    "execution_target": "source",
+                }
+            ],
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["script_hooks"][0]["execution_target"] == "source"
+
     def test_script_hook_source_target_rejected_for_local_plan(
         self, test_client: TestClient, admin_headers, test_db
     ):
@@ -7665,6 +7696,27 @@ class TestPlanScriptRunsOnSourceHost:
         assert "source host" in (execution.error_message or "")
 
     @pytest.mark.asyncio
+    async def test_source_target_follows_the_database_host_across_hosts(self, test_db):
+        other = _create_ssh_connection(test_db, host="files.example")
+
+        def locations(connection):
+            database = _remote_location(connection.id, "/srv/db-dumps")
+            database["database"] = {
+                "template_id": "sqlite",
+                "script_execution_target": "source",
+            }
+            return [_remote_location(other.id, "/srv/files"), database]
+
+        connection, run = self._plan_with_hook(
+            test_db, locations=locations, execution_target="source"
+        )
+
+        remote_calls, local_script_mock, _backup_calls = await self._execute(run)
+
+        assert local_script_mock.call_count == 0
+        assert [call["connection_id"] for call in remote_calls] == [connection.id]
+
+    @pytest.mark.asyncio
     async def test_server_target_stays_local_for_remote_database_source(self, test_db):
         def database_location(connection):
             location = _remote_location(connection.id, "/srv/db-dumps")
@@ -7720,7 +7772,7 @@ class TestLegacyPlanScriptTarget:
     """Plan-column scripts follow a remote database source onto its host; the
     API has to say so, or a wizard save pins them to the server."""
 
-    def _legacy_plan(self, test_db, database_target):
+    def _legacy_plan(self, test_db, database_target, *, other_host=False):
         conn = _create_ssh_connection(test_db, host="db.example")
         repo = _create_repo(test_db, "Primary", "/repos/primary")
         script = _create_script(test_db, "Flush cache")
@@ -7729,13 +7781,19 @@ class TestLegacyPlanScriptTarget:
             "template_id": "sqlite",
             "script_execution_target": database_target,
         }
+        locations = [location]
+        if other_host:
+            other = _create_ssh_connection(test_db, host="files.example")
+            locations.insert(0, _remote_location(other.id, "/srv/files"))
         plan, _run = _create_execution_plan(
             test_db,
             [repo],
-            source_type="remote",
-            source_ssh_connection_id=conn.id,
-            source_directories=json.dumps(["/srv/db-dumps"]),
-            source_locations=json.dumps([location]),
+            source_type="mixed" if other_host else "remote",
+            source_ssh_connection_id=None if other_host else conn.id,
+            source_directories=json.dumps(
+                [path for loc in locations for path in loc["paths"]]
+            ),
+            source_locations=json.dumps(locations),
             pre_backup_script_id=script.id,
         )
         return plan
@@ -7753,6 +7811,12 @@ class TestLegacyPlanScriptTarget:
         self, test_client, admin_headers, test_db
     ):
         plan = self._legacy_plan(test_db, "source")
+        assert self._target(test_client, admin_headers, plan) == "source"
+
+    def test_follows_the_database_host_on_a_plan_with_two_hosts(
+        self, test_client, admin_headers, test_db
+    ):
+        plan = self._legacy_plan(test_db, "source", other_host=True)
         assert self._target(test_client, admin_headers, plan) == "source"
 
     def test_stays_on_the_server_otherwise(self, test_client, admin_headers, test_db):

@@ -22,6 +22,28 @@ describe('planSourceHostConnectionId', () => {
     ).toBeNull()
   })
 
+  it('follows a database source that runs its scripts on its own host', () => {
+    expect(
+      planSourceHostConnectionId([
+        { source_type: 'remote', source_ssh_connection_id: 7, paths: ['/b'] },
+        {
+          source_type: 'remote',
+          source_ssh_connection_id: 8,
+          paths: ['/c'],
+          database: {
+            template_id: 'sqlite',
+            engine: 'SQLite',
+            display_name: 'App DB',
+            backup_strategy: 'online_backup',
+            capture_mode: 'dump',
+            backup_paths: ['/c'],
+            script_execution_target: 'source',
+          },
+        },
+      ])
+    ).toBe(8)
+  })
+
   it('returns null without remote locations', () => {
     expect(planSourceHostConnectionId([{ source_type: 'local', paths: ['/a'] }])).toBeNull()
     expect(planSourceHostConnectionId([])).toBeNull()
