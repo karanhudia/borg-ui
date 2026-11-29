@@ -1,4 +1,5 @@
 import os
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -51,6 +52,30 @@ class TestRemoveTreePermissionAware:
             assert outside.stat().st_mode & 0o777 == 0o500
         finally:
             outside.chmod(0o700)
+
+    @root_bypasses_permissions
+    def test_deep_chain_of_restricted_directories_is_removed(self, tmp_path):
+        root = tmp_path / "root"
+        chain = [root / "d"]
+        for _ in range(299):
+            chain.append(chain[-1] / "d")
+        chain[-1].mkdir(parents=True)
+        for directory in reversed(chain):
+            directory.chmod(0o000)
+
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(1000)
+        try:
+            assert remove_tree_permission_aware(str(root)) is True
+        finally:
+            sys.setrecursionlimit(old_limit)
+        assert not root.exists()
+
+    def test_tree_too_deep_to_walk_is_reported_not_raised(self, tmp_path):
+        root = tmp_path / "root"
+        (root / "a").mkdir(parents=True)
+        with patch("shutil.rmtree", side_effect=RecursionError):
+            assert remove_tree_permission_aware(str(root)) is False
 
     def test_missing_path_counts_as_removed(self, tmp_path):
         assert remove_tree_permission_aware(str(tmp_path / "nope")) is True
