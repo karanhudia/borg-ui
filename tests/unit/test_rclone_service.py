@@ -153,6 +153,31 @@ def test_rclone_execute_uses_create_subprocess_exec(monkeypatch):
 
 
 @pytest.mark.unit
+def test_rclone_execute_timeout_tolerates_a_process_that_already_exited(monkeypatch):
+    service = RcloneService(binary="rclone")
+
+    class ExitedProcess:
+        returncode = 0
+
+        async def communicate(self):
+            await asyncio.sleep(1)
+
+        def kill(self):
+            raise ProcessLookupError
+
+        async def wait(self):
+            return 0
+
+    async def fake_create_subprocess_exec(*argv, **kwargs):
+        return ExitedProcess()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(service.execute(["rclone", "version"], timeout=0.01))
+
+
+@pytest.mark.unit
 @pytest.mark.asyncio
 async def test_lsjson_invalid_grant_retains_runtime_error_compatibility(monkeypatch):
     from unittest.mock import AsyncMock
