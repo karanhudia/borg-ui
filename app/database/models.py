@@ -1784,6 +1784,30 @@ class McpActivity(Base):
     created_at = Column(DateTime, nullable=False, default=utc_now, index=True)
 
 
+class McpConfirmation(Base):
+    """A pending preview of a destructive MCP tool (spec 5.6).
+
+    The code is stored hashed. It confirms one call: the same connection,
+    tool, arguments and preview binding, within five minutes, once.
+    """
+
+    __tablename__ = "mcp_confirmations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # Not unique: codes are short, so two pending previews may share one;
+    # a code is looked up with its connection, tool and arguments.
+    code_hash = Column(String(64), nullable=False, index=True)
+    connection_id = Column(
+        Integer, ForeignKey("api_tokens.id", ondelete="CASCADE"), nullable=False
+    )
+    tool = Column(String(64), nullable=False)
+    args_hash = Column(String(64), nullable=False)
+    summary = Column(Text, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+
+
 class OidcLoginState(Base):
     __tablename__ = "oidc_login_states"
 

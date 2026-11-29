@@ -54,7 +54,10 @@ def pick(
     items: list[dict],
     *,
     name_of: Callable[[dict], str] = lambda item: str(item.get("name") or ""),
+    exact: bool = False,
 ) -> dict:
+    """`exact` skips the prefix step: destructive tools act only on an id or
+    the whole name (phase 5 plan, open question 1)."""
     text = str(ref).strip()
     if text.isdigit():
         for item in items:
@@ -68,6 +71,8 @@ def pick(
         # "Old Photos" for a tool that changes it (spec 5.4).
         lambda name: name.lower().startswith(lowered),
     )
+    if exact:
+        steps = steps[:2]
     for matches in steps:
         hits = [item for item in items if lowered and matches(name_of(item))]
         if len(hits) == 1:
@@ -78,6 +83,8 @@ def pick(
                 f"{_names([name_of(h) for h in hits])}. Which one?"
             )
     message = f'I could not find {_article(kind)} {kind} called "{text}".'
+    if exact:
+        message += " Full access needs the exact name."
     all_names = [name_of(item) for item in items]
     if not all_names:
         raise NotFound(f"{message} There are no {_plural(kind)} yet.")
@@ -99,9 +106,9 @@ def _target(ctx: ToolContext, kind: str, name: str) -> None:
     ctx.target = f"{kind} {name}"[:200]
 
 
-async def repository(ctx: ToolContext, ref: Ref) -> dict:
+async def repository(ctx: ToolContext, ref: Ref, *, exact: bool = False) -> dict:
     items = (await ctx.api.get("/api/repositories/"))["repositories"]
-    repo = pick("repository", ref, items)
+    repo = pick("repository", ref, items, exact=exact)
     _target(ctx, "repository", repo["name"])
     return repo
 
@@ -120,7 +127,9 @@ async def archives_of(ctx: ToolContext, repo: dict) -> list[dict]:
     return sorted(live, key=lambda a: str(a.get("start") or ""), reverse=True)
 
 
-async def archive(ctx: ToolContext, repo: dict, ref: str) -> dict:
+async def archive(
+    ctx: ToolContext, repo: dict, ref: str, *, exact: bool = False
+) -> dict:
     items = await archives_of(ctx, repo)
     if str(ref).strip().lower() == "latest":
         if not items:
@@ -135,35 +144,37 @@ async def archive(ctx: ToolContext, repo: dict, ref: str) -> dict:
             for a in items
             if text and text in (str(a.get("id")), str(a.get("borg_id")))
         ]
-        found = by_id[0] if len(by_id) == 1 else pick("archive", ref, items)
+        found = (
+            by_id[0] if len(by_id) == 1 else pick("archive", ref, items, exact=exact)
+        )
     ctx.target = f"archive {found['name']} in {repo['name']}"[:200]
     return found
 
 
-async def backup_plan(ctx: ToolContext, ref: Ref) -> dict:
+async def backup_plan(ctx: ToolContext, ref: Ref, *, exact: bool = False) -> dict:
     items = (await ctx.api.get("/api/backup-plans/"))["backup_plans"]
-    plan = pick("backup plan", ref, items)
+    plan = pick("backup plan", ref, items, exact=exact)
     _target(ctx, "backup plan", plan["name"])
     return plan
 
 
-async def schedule(ctx: ToolContext, ref: Ref) -> dict:
+async def schedule(ctx: ToolContext, ref: Ref, *, exact: bool = False) -> dict:
     items = (await ctx.api.get("/api/schedule/"))["jobs"]
-    job = pick("schedule", ref, items)
+    job = pick("schedule", ref, items, exact=exact)
     _target(ctx, "schedule", job["name"])
     return job
 
 
-async def ssh_connection(ctx: ToolContext, ref: Ref) -> dict:
+async def ssh_connection(ctx: ToolContext, ref: Ref, *, exact: bool = False) -> dict:
     items = (await ctx.api.get("/api/ssh-keys/connections"))["connections"]
-    found = pick("SSH connection", ref, items, name_of=ssh_label)
+    found = pick("SSH connection", ref, items, name_of=ssh_label, exact=exact)
     _target(ctx, "SSH connection", ssh_label(found))
     return found
 
 
-async def agent(ctx: ToolContext, ref: Ref) -> dict:
+async def agent(ctx: ToolContext, ref: Ref, *, exact: bool = False) -> dict:
     items = await ctx.api.get("/api/managed-machines/agents")
-    found = pick("agent machine", ref, items)
+    found = pick("agent machine", ref, items, exact=exact)
     _target(ctx, "agent machine", found["name"])
     return found
 

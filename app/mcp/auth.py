@@ -18,7 +18,7 @@ from app.core.security import API_TOKEN_PREFIX, API_TOKEN_PREFIX_LENGTH, verify_
 from app.database.models import ApiToken, User
 from app.mcp.context import ConnectionContext
 from app.mcp.db import session_scope
-from app.mcp.levels import effective_level
+from app.mcp.levels import Level, effective_level
 from app.utils.datetime_utils import utc_now
 
 CACHE_SECONDS = 60.0
@@ -58,14 +58,15 @@ def _authenticate(app, token: str) -> Optional[ConnectionContext]:
         user = db.get(User, row.user_id)
         if user is None or not user.is_active:
             return None
-        cap = mcp_settings(db).mcp_max_access_level
+        level = effective_level(row.access_level, mcp_settings(db).mcp_max_access_level)
         row.last_used_at = utc_now()
         return ConnectionContext(
             connection_id=row.id,
             connection_name=row.name,
             user_id=user.id,
             username=user.username,
-            level=effective_level(row.access_level, cap),
+            level=level,
+            skip_routine=bool(row.skip_routine_confirmations) and level == Level.FULL,
         )
 
 

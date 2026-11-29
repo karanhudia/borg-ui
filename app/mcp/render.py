@@ -28,6 +28,8 @@ class ToolResult:
     text: str  # markdown, outcome first (app/mcp/STYLE.md)
     data: dict = field(default_factory=dict)  # becomes structured_content
     is_error: bool = False
+    # Recorded in the activity log when set (needs_confirmation, confirmed).
+    outcome: Optional[str] = None
 
 
 class BadCursor(ValueError):

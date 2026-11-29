@@ -25,10 +25,10 @@ everything the levels above it can.
 | Manage | Also create and edit configuration: repositories, plans, schedules, scripts and connections. |
 | Full | Also destructive actions, always through a preview you confirm first. |
 
-This version has tools for **Read**, **Operate** and **Manage**. Full arrives
-in a later update, and you cannot create a connection at a level that has no tools yet.
-That way, a connection never gains new powers just because Borg UI was
-upgraded.
+Every level has its tools now. When a future update adds tools, they join
+the level they belong to, and you cannot create a connection at a level that
+has no tools yet. That way, a connection never gains new powers just because
+Borg UI was upgraded.
 
 Your own permissions still apply. A viewer's connection can only do what a
 viewer can do in the web UI, whatever its level.
@@ -191,6 +191,65 @@ a new user's password, the AI prepares everything else and gives you a link
 to the right dialog in Borg UI. You type the secret there, so it never reaches
 the AI.
 
+## What the AI can do at Full
+
+Everything at Manage, plus destructive actions:
+
+- **Archives and space**: prune a repository with a retention policy, delete
+  archives, and wipe every archive in a repository.
+- **Repositories**: break a stale lock, remove a repository from Borg UI
+  (its data stays), or delete a repository and its data.
+- **Restores**: restore files over existing ones.
+- **Configuration**: delete backup plans, schedules, scripts, notification
+  channels, SSH connections and keys, forget a server's host key, remove an
+  agent machine, clean up old job logs, and delete users (admins).
+
+### Preview, then confirm
+
+A destructive action never happens on the first call. The AI first gets a
+preview that says exactly what would change, for example *"Pruning Photos
+with 14d would delete 3 archives and free at least 38.2 GB"*, plus a short
+code such as `confirm-7KQ2`. It shows you the preview and asks. Only when you
+agree does it call again with the code.
+
+A code works once, for five minutes, for that connection and those exact
+arguments. If anything changed in between (a new backup changed what a prune
+would delete, a repository was renamed), the AI gets a fresh preview instead
+and asks again.
+
+Full tools also need exact names. Where the other levels accept the start of
+a unique name, a destructive tool takes only an id or the whole name, so
+"pho" never deletes *Photos* by accident.
+
+### Skipping routine confirmations
+
+When you create or edit a Full connection you can turn on **Skip routine
+confirmations**. Then routine deletes run on the first call, and the answer
+says it skipped the preview: pruning, deleting archives, plans, schedules,
+scripts, notification channels, SSH connections and keys, forgetting a host
+key, removing an agent and cleaning up logs.
+
+These always ask, whatever the setting:
+
+- wiping a repository, deleting it with its data, or removing it from Borg UI;
+- restoring over existing files;
+- breaking a repository lock (refused outright while Borg UI shows a job
+  running on it);
+- deleting a user;
+- deleting the repository or plan Borg UI uses to protect this machine.
+
+### What it looks like
+
+> **You:** clean out the old archives in Photos, keep two weeks of dailies
+>
+> **AI:** Pruning *Photos* with 14d would delete 3 archives and keep 14, freeing
+> at least 38.2 GB. Shall I go ahead?
+>
+> **You:** yes
+>
+> **AI:** The prune of *Photos* has started. It usually takes about 2 minutes.
+> Want me to compact afterwards to free the space?
+
 ## Saving a generated passphrase
 
 When the AI creates an encrypted repository, Borg UI generates a strong
@@ -248,5 +307,8 @@ revoke every user's connections.
   settings, licensing or passwords. Where a secret is needed, the AI hands you
   a link to the Borg UI dialog where you enter it.
 - Calls are rate limited per connection.
+- Destructive actions run only with a single-use code from a preview of that
+  exact action (see Preview, then confirm), stored hashed and valid five
+  minutes.
 - To cut a client off, revoke its connection. It stops working on its next
   call.

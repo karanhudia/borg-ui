@@ -73,6 +73,21 @@ ARGS = {
     "update_settings": {"stats_refresh_interval_minutes": 30},
     "update_user": {"user": "testuser", "full_name": "Test User"},
     "create_user": {"username": "robin"},
+    # Phase 5 (full): no confirmation code, so each call only previews.
+    "delete_archives": {"repository": "Photos", "archives": ["latest"]},
+    "break_repository_lock": {"repository": "Photos"},
+    "remove_repository": {"repository": "Photos"},
+    "delete_repository_permanently": {"repository": "Photos"},
+    "delete_backup_plan": {"backup_plan": "Nightly photos"},
+    "delete_schedule": {"schedule": "Nightly"},
+    "delete_script": {"script": "notify"},
+    "delete_notification_channel": {"channel": "Phone"},
+    "delete_ssh_connection": {"ssh_connection": "nobody@nowhere"},
+    "delete_ssh_key": {"ssh_key": "main"},
+    "forget_host_key": {"ssh_connection": "nobody@nowhere"},
+    "remove_agent": {"agent": "none"},
+    "clean_up_logs": {},
+    "delete_user": {"user": "testuser"},
 }
 # Tools that would launch real Borg or system work inside the test process.
 # Their answers leave through the same render.finish redaction as every
@@ -100,6 +115,10 @@ LAUNCHES_WORK = {
     "generate_ssh_key",
     "add_ssh_connection",
     "trust_host_key",
+    "restore_files_overwrite",
+    # Their previews are Borg dry runs.
+    "prune_repository",
+    "wipe_repository",
 }
 
 
@@ -124,7 +143,7 @@ def test_no_secrets_and_no_crashes(
     headers = request.getfixturevalue(
         f"{role}_headers" if role != "viewer" else "auth_headers"
     )
-    _, token = create_connection(headers, name=f"{role} scan", level="manage")
+    _, token = create_connection(headers, name=f"{role} scan", level="full")
     session = mcp(token)
     browse = [
         {

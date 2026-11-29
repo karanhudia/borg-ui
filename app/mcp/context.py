@@ -16,6 +16,8 @@ class ConnectionContext:
     user_id: int
     username: str
     level: Level  # effective: min(connection level, admin cap)
+    # The connection skips confirmations for routine deletes; only at full (5.6).
+    skip_routine: bool = False
 
 
 async def _no_progress(percent: float, message: Optional[str] = None) -> None:
@@ -32,3 +34,6 @@ class ToolContext:
     progress: Callable[[float, Optional[str]], Awaitable[None]] = _no_progress
     # Where the user opens the web UI, for hand-off links (spec 5.9).
     base_url: str = ""
+    # Set by confirm.gate when a destructive call may run: the line the tool
+    # appends to its answer (spec 5.6).
+    confirm_note: Optional[str] = None

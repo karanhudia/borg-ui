@@ -3,6 +3,8 @@
 from app.mcp.tools import (  # noqa: F401
     archives,
     connections,
+    full_config,
+    full_repositories,
     jobs,
     manage_connections,
     manage_misc,

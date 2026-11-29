@@ -27,6 +27,8 @@ class StubApi:
         self.calls = []
         self.posts = []
         self.puts = []
+        self.deletes = []
+        self.post_params = []
         self.timeouts = {}
         self.app = None
 
@@ -41,8 +43,11 @@ class StubApi:
         """Answers from `routes["POST " + path]`: a value, a callable taking
         the body, or an exception to raise. Every body is kept in `posts`."""
         self.posts.append((path, json))
+        self.post_params.append((path, params))
         self.timeouts[path] = timeout
         answer = self.routes[f"POST {path}"]
+        if isinstance(answer, list) and answer and isinstance(answer[0], Turn):
+            return answer.pop(0).value if len(answer) > 1 else answer[0].value
         if isinstance(answer, Exception):
             raise answer
         return answer(json) if callable(answer) else answer
@@ -54,6 +59,14 @@ class StubApi:
         if isinstance(answer, Exception):
             raise answer
         return answer(json) if callable(answer) else answer
+
+    async def delete(self, path, /, **params):
+        """Answers from `routes["DELETE " + path]`; every call is kept in `deletes`."""
+        self.deletes.append((path, params))
+        answer = self.routes[f"DELETE {path}"]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer(params) if callable(answer) else answer
 
     async def patch(self, path, /, json=None, **params):
         self.puts.append((path, json))

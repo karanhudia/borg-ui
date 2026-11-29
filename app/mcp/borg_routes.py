@@ -76,6 +76,22 @@ def repository_compact(repo: dict) -> tuple[str, dict | None]:
     return f"/api/repositories/{repo['id']}/compact", None
 
 
+def repository_prune(repo: dict, rules: dict) -> tuple[str, dict]:
+    """`rules` must carry every retention unit: both routes fill a missing
+    one with a non-zero default (7 daily, 4 weekly, 6 monthly, 1 yearly)."""
+    if _v(repo) == "/v2":
+        return "/api/v2/backup/prune", {"repository_id": repo["id"], **rules}
+    return f"/api/repositories/{repo['id']}/prune", {**rules, "dry_run": False}
+
+
+def archive_delete(repo: dict, archive: dict) -> tuple[str, dict]:
+    """Same selector as `archive_info`; the route takes the repository id."""
+    if _v(repo) == "/v2":
+        return f"/api/v2/archives/{_borg_id(archive)}", {"repository": repo["id"]}
+    selector = archive["name"] if repo.get("borg_version") != 2 else _borg_id(archive)
+    return f"/api/archives/{selector}", {"repository": repo["id"]}
+
+
 def restore_archive(repo: dict, archive: dict) -> str:
     """The archive as the restore routes take it: a Borg 1 name, or a Borg 2
     id that the route turns into an `aid:` selector (any executor)."""

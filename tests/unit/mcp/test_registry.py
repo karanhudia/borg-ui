@@ -69,6 +69,44 @@ def test_input_schema_is_the_model_schema(scratch_tools):
 def test_top_level_follows_the_registered_tools(scratch_tools):
     from app.mcp import tools  # noqa: F401  (the real catalog)
 
-    assert top_level() == Level.MANAGE  # phase 4 ships manage tools
+    assert top_level() == Level.FULL  # phase 5 ships full tools
     register_pair()
     assert top_level() == Level.FULL
+
+
+# Spec 5.5 Full table: C is "always", c is "routine" (5.6).
+SPEC_CONFIRM = {
+    "prune_repository": "routine",
+    "delete_archives": "routine",
+    "delete_backup_plan": "routine",
+    "delete_schedule": "routine",
+    "delete_script": "routine",
+    "delete_notification_channel": "routine",
+    "delete_ssh_connection": "routine",
+    "delete_ssh_key": "routine",
+    "forget_host_key": "routine",
+    "remove_agent": "routine",
+    "clean_up_logs": "routine",
+    "restore_files_overwrite": "always",
+    "break_repository_lock": "always",
+    "remove_repository": "always",
+    "delete_repository_permanently": "always",
+    "wipe_repository": "always",
+    "delete_user": "always",
+}
+
+
+@pytest.mark.unit
+def test_full_tools_declare_confirm_as_the_spec_says():
+    from app.mcp import tools  # noqa: F401  (the real catalog)
+    from app.mcp.confirm import Confirmable
+    from app.mcp.registry import REGISTRY
+
+    for spec in REGISTRY.values():
+        if spec.level == Level.FULL:
+            assert SPEC_CONFIRM.get(spec.name) == spec.confirm, spec.name
+            assert issubclass(spec.input_model, Confirmable), spec.name
+            assert spec.destructive and not spec.read_only, spec.name
+            assert not spec.idempotent, spec.name
+        else:
+            assert spec.confirm is None, spec.name
