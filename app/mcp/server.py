@@ -74,7 +74,15 @@ How to work
   create_backup_plan asks for what is missing instead of assuming; ask the user
   those questions rather than inventing answers. trust_host_key lists the
   fingerprint of every host key first: the user must compare each one before
-  you trust them."""
+  you trust them.
+- At full access, destructive tools answer first with a preview and a
+  confirmation code, and change nothing. Show the preview to the user in your
+  own words and ask. Call again with the same arguments and the code only after
+  the user says yes. Never confirm on your own, and never reuse a code for
+  different arguments. If the user turned on skip routine confirmations for
+  this connection, routine deletes run on the first call with no preview, so
+  ask the user before calling one. Full tools need exact names: if one says a
+  name is not exact, ask the user which one they mean."""
 
 
 def _icons() -> Optional[list[types.Icon]]:
@@ -214,7 +222,8 @@ async def on_call_tool(ctx, params) -> types.CallToolResult:
 
         try:
             result = await spec.handler(tool_ctx, args)
-            outcome, error_key = ("error" if result.is_error else "ok"), None
+            outcome = result.outcome or ("error" if result.is_error else "ok")
+            error_key = None
         except Exception as exc:  # every failure becomes a friendly sentence
             result = render_error(exc, tool=spec.name)
             outcome, error_key = outcome_for(exc)

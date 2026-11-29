@@ -126,3 +126,42 @@ def test_mount_body():
         "archive_id": "ab12",
     }
     assert borg_routes.mount_body(V1, None) == {"repository_id": 7}
+
+
+@pytest.mark.unit
+def test_prune_routes_carry_every_unit():
+    rules = {"keep_daily": 14, "keep_weekly": 0}
+    v1 = {"id": 3, "borg_version": 1}
+    v2 = {"id": 3, "borg_version": 2}
+    agent_v2 = {**v2, "execution_target": "agent"}
+
+    assert borg_routes.repository_prune(v1, rules) == (
+        "/api/repositories/3/prune",
+        {**rules, "dry_run": False},
+    )
+    assert borg_routes.repository_prune(v2, rules) == (
+        "/api/v2/backup/prune",
+        {"repository_id": 3, **rules},
+    )
+    assert (
+        borg_routes.repository_prune(agent_v2, rules)[0] == "/api/repositories/3/prune"
+    )
+
+
+@pytest.mark.unit
+def test_archive_delete_selects_like_archive_info():
+    archive = {"id": 9, "borg_id": "ab12", "name": "nightly"}
+
+    assert borg_routes.archive_delete({"id": 3, "borg_version": 1}, archive) == (
+        "/api/archives/nightly",
+        {"repository": 3},
+    )
+    assert borg_routes.archive_delete({"id": 3, "borg_version": 2}, archive) == (
+        "/api/v2/archives/ab12",
+        {"repository": 3},
+    )
+    agent_v2 = {"id": 3, "borg_version": 2, "execution_target": "agent"}
+    assert borg_routes.archive_delete(agent_v2, archive) == (
+        "/api/archives/ab12",
+        {"repository": 3},
+    )
