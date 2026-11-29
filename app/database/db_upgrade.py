@@ -844,6 +844,10 @@ def _finalise(source_path: Path, target_path: Path | None, to_postgres: bool) ->
         # left the app unable to start after redoing the whole transfer.
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         older = backup.with_name(f"{backup.stem}-{stamp}{backup.suffix}")
+        n = 0
+        while any(Path(f"{older}{s}").exists() for s in ("", "-wal", "-shm")):
+            n += 1
+            older = backup.with_name(f"{backup.stem}-{stamp}-{n}{backup.suffix}")
         for sidecar in ("", "-wal", "-shm"):
             kept = Path(f"{backup}{sidecar}")
             if kept.exists():
