@@ -79,8 +79,10 @@ How to work
   confirmation code, and change nothing. Show the preview to the user in your
   own words and ask. Call again with the same arguments and the code only after
   the user says yes. Never confirm on your own, and never reuse a code for
-  different arguments. Full tools need exact names: if one says a name is not
-  exact, ask the user which one they mean."""
+  different arguments. If the user turned on skip routine confirmations for
+  this connection, routine deletes run on the first call with no preview, so
+  ask the user before calling one. Full tools need exact names: if one says a
+  name is not exact, ask the user which one they mean."""
 
 
 def _icons() -> Optional[list[types.Icon]]:

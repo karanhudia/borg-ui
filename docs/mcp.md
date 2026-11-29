@@ -206,8 +206,9 @@ Everything at Manage, plus destructive actions:
 
 ### Preview, then confirm
 
-A destructive action never happens on the first call. The AI first gets a
-preview that says exactly what would change, for example *"Pruning Photos
+A destructive action never happens on the first call, unless you turned on
+Skip routine confirmations (below) and it is a routine delete. The AI first
+gets a preview that says exactly what would change, for example *"Pruning Photos
 with 14d would delete 3 archives and free at least 38.2 GB"*, plus a short
 code such as `confirm-7KQ2`. It shows you the preview and asks. Only when you
 agree does it call again with the code.
@@ -309,6 +310,7 @@ revoke every user's connections.
 - Calls are rate limited per connection.
 - Destructive actions run only with a single-use code from a preview of that
   exact action (see Preview, then confirm), stored hashed and valid five
-  minutes.
+  minutes. The one exception is routine deletes on a connection where you
+  turned on Skip routine confirmations.
 - To cut a client off, revoke its connection. It stops working on its next
   call.

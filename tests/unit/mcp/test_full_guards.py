@@ -127,3 +127,11 @@ def test_instructions_teach_preview_and_confirm():
 
     assert "confirmation code" in INSTRUCTIONS
     assert "Never confirm on your own" in INSTRUCTIONS
+
+
+@pytest.mark.unit
+def test_instructions_warn_that_skip_runs_on_the_first_call():
+    from app.mcp.server import INSTRUCTIONS
+
+    assert "skip routine confirmations" in INSTRUCTIONS
+    assert "on the first call" in INSTRUCTIONS

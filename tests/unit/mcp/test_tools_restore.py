@@ -325,3 +325,19 @@ def test_overwrite_keeps_the_agent_ssh_guard(full):
     )
     assert result.is_error and "agent machine" in result.text
     assert changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_overwrite_code_is_void_when_the_archive_was_replaced(full):
+    routes = _overwrite_routes()
+    first, _ = full("restore_files_overwrite", routes, **OVERWRITE)
+    routes["/api/repositories/1/archives"] = {
+        "archives": [{**ARCHIVE, "id": 42, "borg_id": "ef34ab"}]
+    }
+
+    again, api = full(
+        "restore_files_overwrite", routes, **OVERWRITE, confirmation_code=code_of(first)
+    )
+
+    assert again.outcome == "needs_confirmation"
+    assert "something else" in again.text and changed_nothing(api)
