@@ -871,11 +871,13 @@ install_service() {
 # openSUSE Tumbleweed and Fedora-family hosts run SELinux. Files unpacked or
 # moved into place keep the label of wherever they were made, which an
 # enforcing policy can refuse; restorecon puts back the default for each path.
+# The data directory is left alone: what the installer creates there inherits
+# the right label in place, and an operator's own labels must survive upgrades.
 restore_selinux_labels() {
   command -v restorecon >/dev/null 2>&1 || return 0
   command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled || return 0
   log "Restoring SELinux labels"
-  restorecon -R "${PREFIX}" "${DATA_DIR}" "${CONFIG_DIR}" ||
+  restorecon -R "${PREFIX}" "${CONFIG_DIR}" ||
     warn "restorecon reported problems; if borg-ui is denied, see: ausearch -m AVC -ts recent"
 }
 

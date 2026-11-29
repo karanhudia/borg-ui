@@ -671,7 +671,8 @@ installer this support is based on. Leap has not been tested.
 
 **SELinux.** New Tumbleweed and Slowroll installs run SELinux. When SELinux is
 enabled and `restorecon` is present, the installer restores the default labels
-on `/opt/borg-ui`, the data directory and `/etc/borg-ui`. If the service still
+on `/opt/borg-ui` and `/etc/borg-ui`. It leaves the data directory's labels as
+they are. If the service still
 fails to start, or archive browsing fails, look for denials:
 
 ```bash
