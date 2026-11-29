@@ -1903,6 +1903,13 @@
         "onFailureContinue": "Backup fortsetzen",
         "onFailureSkip": "Backup überspringen",
         "runCondition": "Ausführungsbedingung",
+        "runOn": "Ausführen auf",
+        "runOnServer": "Borg UI-Server",
+        "runOnMissingHost": "Fehlende SSH-Verbindung #{{id}}",
+        "runOnNoSingleHost": "Kein einzelner Quellhost",
+        "runOnNeedsSingleHost": "Die Remote-Quellen dieses Plans liegen auf mehr als einem SSH-Host. Wähle Borg UI-Server, um zu speichern.",
+        "runOnHelp": "Wähle den Quellhost, um dieses Skript über die SSH-Verbindung des Plans auszuführen.",
+        "runsOnHost": "auf {{host}}",
         "runAlways": "Immer",
         "runOnSuccess": "Bei Erfolg",
         "runOnFailure": "Bei Fehler",
@@ -5441,7 +5448,7 @@
   "packages": {
     "title": "Systempakete",
     "subtitle": "Installiere Systempakete, die in deinen Sicherungsskripten verwendet werden können. Pakete werden automatisch neu installiert, wenn der Container neu erstellt wird.",
-    "hint": "Gib einfach einen Paketnamen ein (z.B. wakeonlan, curl) und er wird mit sudo apt-get install -y installiert. Für erweiterte Fälle kannst du benutzerdefinierte Installationsbefehle aktivieren.",
+    "hint": "Gib einfach einen Paketnamen ein (z.B. wakeonlan, curl) und er wird mit {{command}} installiert. Für erweiterte Fälle kannst du benutzerdefinierte Installationsbefehle aktivieren.",
     "installedPackages": "Installierte Pakete",
     "addPackage": "Paket hinzufügen",
     "empty": "Keine Pakete installiert",
@@ -5474,10 +5481,10 @@
     "fields": {
       "packageName": "Paketname",
       "packageNameHintAdvanced": "Paketname als Referenz",
-      "packageNameHintSimple": "z.B. wakeonlan, curl, jq (führt aus: sudo apt-get update && sudo apt-get install -y <name>)",
+      "packageNameHintSimple": "z.B. wakeonlan, curl, jq (führt aus: {{command}} <name>)",
       "advancedMode": "Erweitert: Benutzerdefinierter Installationsbefehl",
       "installCommand": "Installationsbefehl",
-      "installCommandHint": "z.B. apt-get install -y wakeonlan oder pip install some-package",
+      "installCommandHint": "z.B. {{command}} wakeonlan oder pip install some-package",
       "description": "Beschreibung (Optional)",
       "descriptionHint": "Kurze Beschreibung, was dieses Paket tut"
     },
@@ -5911,7 +5918,9 @@
     "errors": {
       "storage": {
         "full": "Der Speicher ist voll oder das Kontingent ist ausgeschöpft. Schaffen Sie freien Speicher und prüfen Sie das Kontingent des Borg-UI-Datenbankvolumes und der betroffenen Speicher. Versuchen Sie es danach erneut. Borg UI löscht keine Daten, um diesen Fehler zu beheben.",
-        "io": "Der Speicher hat einen Ein-/Ausgabefehler gemeldet. Prüfen Sie Datenträger, Dateisystem und Einbindungen vor einem erneuten Versuch. Prüfen Sie den Vorgangsstatus, bevor Sie ihn erneut starten."
+        "io": "Der Speicher hat einen Ein-/Ausgabefehler gemeldet. Prüfen Sie Datenträger, Dateisystem und Einbindungen vor einem erneuten Versuch. Prüfen Sie den Vorgangsstatus, bevor Sie ihn erneut starten.",
+        "corrupt": "Die Borg-UI-Datenbankdatei ist beschädigt. Stelle sie aus einem Backup wieder her oder prüfe den Datenträger, auf dem sie liegt.",
+        "unavailable": "Die Borg-UI-Datenbankdatei kann nicht geöffnet werden. Prüfe, ob ihr Ordner existiert, für den Container-Benutzer beschreibbar ist und nicht schreibgeschützt eingebunden ist."
       },
       "auth": {
         "cannotDeleteSelf": "Sie können sich nicht selbst löschen",
@@ -5941,6 +5950,7 @@
         "passkeyAlreadyRegistered": "Dieser Passkey ist bereits registriert",
         "passkeyNotFound": "Passkey nicht gefunden",
         "oidcNotConfigured": "Single Sign-on ist nicht konfiguriert",
+        "oidcProviderUnavailable": "Der Single-Sign-on-Anbieter ist nicht erreichbar. Versuche es erneut oder prüfe seine Adresse in den Single-Sign-on-Einstellungen.",
         "oidcAuthenticationCancelled": "Die Single-Sign-on-Anmeldung wurde vom Identitätsanbieter abgebrochen oder verweigert",
         "oidcAuthenticationFailed": "Die Single-Sign-on-Anmeldung ist fehlgeschlagen",
         "oidcIdTokenInvalid": "Der Identitätsanbieter hat ein ungültiges Anmelde-Token zurückgegeben",
@@ -6200,7 +6210,10 @@
         "failedToggleScheduledJob": "Fehler beim Umschalten des geplanten Auftrags: {{error}}",
         "failedDuplicateScheduledJob": "Fehler beim Duplizieren des geplanten Auftrags: {{error}}",
         "failedRunScheduledJob": "Fehler beim Ausführen des geplanten Auftrags: {{error}}",
-        "failedValidateCronExpression": "Fehler beim Validieren des Cron-Ausdrucks: {{error}}"
+        "failedValidateCronExpression": "Fehler beim Validieren des Cron-Ausdrucks: {{error}}",
+        "invalidAvailabilityInterval": "Das Prüfintervall muss zwischen 1 Minute und 365 Tagen liegen, das Mindestintervall zwischen 0 und 365 Tagen",
+        "invalidMode": "Ungültiger Zeitplanmodus",
+        "invalidTimezone": "Ungültige Zeitzone"
       },
       "ssh": {
         "adminAccessRequired": "Administratorzugriff erforderlich",
@@ -6380,6 +6393,10 @@
         "scriptInUse": "Skript kann nicht gelöscht werden: Es wird in {{count}} {{places}} verwendet: {{repos}}",
         "hookTypeMustBe": "hook_type muss 'pre-backup' oder 'post-backup' sein",
         "hookScriptRequired": "Ein Hook muss entweder ein Bibliotheksskript oder ein Agent-Skript referenzieren, aber nicht beides",
+        "invalidExecutionTarget": "Ausführungsort muss server oder source sein",
+        "sourceTargetNeedsSingleHost": "Dieser Plan hat keinen Quellhost für das Skript: Seine Remote-Quellen liegen auf mehr als einem SSH-Host",
+        "sourceTargetNotForAgentScripts": "Agent-Skripte laufen bereits auf dem Agent-Rechner und können nicht auf dem Quellhost ausgeführt werden",
+        "sourceTargetHostChanged": "Ein Skript läuft auf dem Quellhost dieses Plans. Ändere seine Einstellung für den Ausführungsort, bevor du den Plan auf einen anderen Host verschiebst",
         "invalidAgentScriptName": "Ungültiger Agent-Skript-Name (keine Pfadtrenner oder '..', max. 255 Zeichen)",
         "scriptAlreadyAssigned": "Skript '{{name}}' ist diesem Repository bereits als {{hookType}} zugewiesen",
         "scriptAssignmentNotFound": "Skriptzuweisung nicht gefunden",

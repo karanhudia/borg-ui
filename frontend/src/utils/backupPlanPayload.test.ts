@@ -199,3 +199,40 @@ describe('backupPlanPayload snapshot round trip', () => {
     expect(buildBackupPlanPayload(state).source_locations?.[0].snapshot).toEqual(snapshot)
   })
 })
+
+describe('backupPlanPayload script execution target', () => {
+  const sourceHook = {
+    script_id: 3,
+    hook_type: 'pre-backup' as const,
+    execution_order: 1,
+    enabled: true,
+    execution_target: 'source' as const,
+  }
+
+  it('keeps source when the plan has a single remote host', () => {
+    const payload = buildBackupPlanPayload({
+      ...createInitialState(),
+      name: 'Remote plan',
+      repositoryIds: [10],
+      sourceLocations: [{ source_type: 'remote', source_ssh_connection_id: 7, paths: ['/srv'] }],
+      scriptHooks: [sourceHook],
+    })
+
+    expect(payload.script_hooks?.[0].execution_target).toBe('source')
+  })
+
+  it('keeps source when the plan spans two remote hosts, for the server to refuse', () => {
+    const payload = buildBackupPlanPayload({
+      ...createInitialState(),
+      name: 'Two hosts',
+      repositoryIds: [10],
+      sourceLocations: [
+        { source_type: 'remote', source_ssh_connection_id: 7, paths: ['/a'] },
+        { source_type: 'remote', source_ssh_connection_id: 8, paths: ['/b'] },
+      ],
+      scriptHooks: [sourceHook],
+    })
+
+    expect(payload.script_hooks?.[0].execution_target).toBe('source')
+  })
+})

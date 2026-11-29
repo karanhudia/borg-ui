@@ -117,7 +117,7 @@ docker run -d \
 
 Access the app at `http://localhost:8081` with `admin` / `admin123`.
 
-No Docker? Install straight onto a Debian or Ubuntu host, whether that is bare
+No Docker? Install straight onto a Debian, Ubuntu or openSUSE host, whether that is bare
 metal, a VM, or an LXC container:
 
 ```bash

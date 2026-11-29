@@ -1065,9 +1065,14 @@ async def wait_for_agent_repository_operation_job(
                     }
                 )
             )
+            # A conflict counts for init alone: something else already at the
+            # path (dashboard fd8a3e653ad160f1); elsewhere it stays a 502.
+            if refusal == 409 and payload.get("job_kind") != "repository.init":
+                refusal = None
             raise HTTPException(
-                # 422 only: a conflict is inferred for init alone (above)
-                status_code=refusal if refusal == 422 else status.HTTP_502_BAD_GATEWAY,
+                status_code=refusal
+                if refusal in (409, 422)
+                else status.HTTP_502_BAD_GATEWAY,
                 detail=agent_operation_failed_detail(
                     message, lock_contention=lock_contention
                 ),
@@ -1318,6 +1323,15 @@ def get_agent_job_for_backup(db: Session, backup_job: Any) -> Optional[AgentJob]
         .order_by(AgentJob.id.desc())
         .first()
     )
+
+
+def agent_runs_backup(db: Session, backup_job: Any) -> bool:
+    """Whether a live agent job carries this backup. On a row found
+    `running` after a server restart that is a backup its agent kept
+    running; no other dispatch of a backup finds one, since a backup's task
+    ends only after its agent job did."""
+    agent_job = get_agent_job_for_backup(db, backup_job)
+    return agent_job is not None and agent_job.status in ACTIVE_AGENT_STATUSES
 
 
 # A job moves queued -> claimed -> running -> terminal, so two lost races are

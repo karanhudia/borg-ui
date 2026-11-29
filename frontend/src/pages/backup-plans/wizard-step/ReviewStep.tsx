@@ -24,12 +24,14 @@ import {
 import type { Repository, SourceLocation } from '../../../types'
 import { buildRoutePreviews, routeExecutorLabelKey } from '../routePreview'
 import { formatSshConnectionLabel, getPathBasename } from './helpers'
+import { planSourceHostConnectionId } from '../../../utils/planSourceHost'
 import type { BackupPlanWizardStepProps } from './types'
 
 type ReviewStepProps = Pick<
   BackupPlanWizardStepProps,
   'wizardState' | 'repositories' | 'agentMachines' | 'selectedSourceConnection' | 'scripts' | 't'
->
+> &
+  Partial<Pick<BackupPlanWizardStepProps, 'sshConnections'>>
 
 export function ReviewStep({
   wizardState,
@@ -38,7 +40,10 @@ export function ReviewStep({
   selectedSourceConnection,
   scripts,
   t,
+  sshConnections = [],
 }: ReviewStepProps) {
+  const sourceHostId = planSourceHostConnectionId(wizardState.sourceLocations)
+  const sourceHost = sshConnections.find((connection) => connection.id === sourceHostId)
   const theme = useTheme()
   const sourceLocationLabel =
     wizardState.sourceType === 'agent'
@@ -67,7 +72,15 @@ export function ReviewStep({
   const hookLabel = (hook: (typeof planScriptHooks)[number]) =>
     hook.agent_script_name
       ? `${hook.agent_script_name} (${t('backupPlans.wizard.scripts.agentScriptBadge')})`
-      : scriptName(Number(hook.script_id))
+      : hook.execution_target === 'source'
+        ? `${scriptName(Number(hook.script_id))} (${t('backupPlans.wizard.scripts.runsOnHost', {
+            host: sourceHost
+              ? formatSshConnectionLabel(sourceHost)
+              : sourceHostId !== null
+                ? t('backupPlans.wizard.scripts.runOnMissingHost', { id: String(sourceHostId) })
+                : t('backupPlans.wizard.scripts.runOnNoSingleHost'),
+          })})`
+        : scriptName(Number(hook.script_id))
   const selectedRepositories = wizardState.repositoryIds
     .map((repositoryId) => repositories.find((repository) => repository.id === repositoryId))
     .filter((repository): repository is Repository => Boolean(repository))

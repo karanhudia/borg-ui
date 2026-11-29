@@ -467,6 +467,47 @@ class TestBackupPlanRoutes:
             == "backend.errors.schedule.invalidAvailabilityInterval"
         )
 
+    def test_create_plan_accepts_monthly_availability_interval(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                schedule_enabled=True,
+                schedule_mode="availability",
+                availability_check_interval_minutes=30 * 24 * 60,
+            ),
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 201
+        assert response.json()["availability_check_interval_minutes"] == 30 * 24 * 60
+
+    def test_create_plan_rejects_availability_interval_over_a_year(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                schedule_enabled=True,
+                schedule_mode="availability",
+                availability_check_interval_minutes=365 * 24 * 60 + 1,
+            ),
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.schedule.invalidAvailabilityInterval"
+        )
+
     def test_create_plan_persists_upload_ratelimit_schedule_policies(
         self, test_client: TestClient, admin_headers, test_db
     ):
@@ -1119,6 +1160,7 @@ class TestBackupPlanRoutes:
                 "enabled": True,
                 "custom_timeout": None,
                 "custom_run_on": None,
+                "execution_target": "server",
                 "continue_on_error": False,
                 "skip_on_failure": False,
                 "default_timeout": 300,
@@ -7310,3 +7352,585 @@ def test_serialize_backup_job_reports_a_pruned_archive(test_db):
         ]
         is None
     )
+
+
+def _remote_location(connection_id: int, path: str) -> dict:
+    return {
+        "source_type": "remote",
+        "source_ssh_connection_id": connection_id,
+        "agent_machine_id": None,
+        "paths": [path],
+    }
+
+
+class TestPlanScriptExecutionTarget:
+    def _create(self, test_client, admin_headers, repo_id, locations, hooks):
+        return test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo_id],
+                source_type="mixed" if len(locations) > 1 else "remote",
+                source_ssh_connection_id=None,
+                source_directories=[p for loc in locations for p in loc["paths"]],
+                source_locations=locations,
+                script_hooks=hooks,
+            ),
+            headers=admin_headers,
+        )
+
+    def test_script_hook_execution_target_round_trips(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        conn = _create_ssh_connection(test_db, host="web.example")
+        pre = _create_script(test_db, "Stop Service")
+        post = _create_script(test_db, "Start Service")
+
+        response = self._create(
+            test_client,
+            admin_headers,
+            repo.id,
+            [_remote_location(conn.id, "/srv/data")],
+            [
+                {
+                    "script_id": pre.id,
+                    "hook_type": "pre-backup",
+                    "execution_target": "source",
+                },
+                {"script_id": post.id, "hook_type": "post-backup"},
+            ],
+        )
+
+        assert response.status_code == 201, response.text
+        targets = {
+            hook["script_id"]: hook["execution_target"]
+            for hook in response.json()["script_hooks"]
+        }
+        assert targets == {pre.id: "source", post.id: "server"}
+
+    def test_script_hook_source_target_rejected_for_two_hosts(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        a = _create_ssh_connection(test_db, host="a.example")
+        b = _create_ssh_connection(test_db, host="b.example")
+        pre = _create_script(test_db, "Stop Service")
+
+        response = self._create(
+            test_client,
+            admin_headers,
+            repo.id,
+            [_remote_location(a.id, "/srv/a"), _remote_location(b.id, "/srv/b")],
+            [
+                {
+                    "script_id": pre.id,
+                    "hook_type": "pre-backup",
+                    "execution_target": "source",
+                }
+            ],
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetNeedsSingleHost"
+        )
+
+    def test_source_target_accepted_across_hosts_with_a_remote_database(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        a = _create_ssh_connection(test_db, host="a.example")
+        b = _create_ssh_connection(test_db, host="b.example")
+        pre = _create_script(test_db, "Flush cache")
+        database = _remote_location(b.id, "/srv/db-dumps")
+        database["database"] = {
+            "template_id": "sqlite",
+            "script_execution_target": "source",
+        }
+
+        response = self._create(
+            test_client,
+            admin_headers,
+            repo.id,
+            [_remote_location(a.id, "/srv/a"), database],
+            [
+                {
+                    "script_id": pre.id,
+                    "hook_type": "pre-backup",
+                    "execution_target": "source",
+                }
+            ],
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["script_hooks"][0]["execution_target"] == "source"
+
+    def test_script_hook_source_target_rejected_for_local_plan(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        pre = _create_script(test_db, "Stop Service")
+
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                script_hooks=[
+                    {
+                        "script_id": pre.id,
+                        "hook_type": "pre-backup",
+                        "execution_target": "source",
+                    }
+                ],
+            ),
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetNeedsSingleHost"
+        )
+
+    def test_script_hook_source_target_rejected_for_agent_hook(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        conn = _create_ssh_connection(test_db, host="web.example")
+
+        response = self._create(
+            test_client,
+            admin_headers,
+            repo.id,
+            [_remote_location(conn.id, "/srv/data")],
+            [
+                {
+                    "agent_script_name": "stop-db",
+                    "hook_type": "pre-backup",
+                    "execution_target": "source",
+                }
+            ],
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetNotForAgentScripts"
+        )
+
+    def test_script_hook_invalid_execution_target(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        pre = _create_script(test_db, "Stop Service")
+
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                script_hooks=[
+                    {
+                        "script_id": pre.id,
+                        "hook_type": "pre-backup",
+                        "execution_target": "elsewhere",
+                    }
+                ],
+            ),
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.invalidExecutionTarget"
+        )
+
+
+class TestPlanScriptRunsOnSourceHost:
+    def _plan_with_hook(self, test_db, *, locations, execution_target):
+        connection = _create_ssh_connection(
+            test_db, host="web.example", username="backup", is_backup_source=True
+        )
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        script = _create_script(test_db, "Stop Web Service")
+        script_path = Path(settings.data_dir) / "scripts" / script.file_path
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        script_path.write_text("systemctl stop web\n")
+        resolved = locations(connection)
+        plan, run = _create_execution_plan(
+            test_db,
+            [repo],
+            source_type="remote" if len(resolved) == 1 else "mixed",
+            source_ssh_connection_id=connection.id if len(resolved) == 1 else None,
+            source_directories=json.dumps(
+                [path for loc in resolved for path in loc["paths"]]
+            ),
+            source_locations=json.dumps(resolved),
+        )
+        test_db.add(
+            BackupPlanScript(
+                backup_plan_id=plan.id,
+                script_id=script.id,
+                hook_type="pre-backup",
+                execution_order=1,
+                enabled=True,
+                execution_target=execution_target,
+                created_at=datetime.utcnow(),
+            )
+        )
+        test_db.commit()
+        return connection, run
+
+    async def _execute(self, run):
+        remote_calls = []
+        local_script_mock = AsyncMock(
+            return_value={
+                "success": True,
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": "",
+                "execution_time": 0.01,
+            }
+        )
+        backup_calls = []
+
+        async def fake_remote_source_script(**kwargs):
+            remote_calls.append(
+                {"connection_id": kwargs["source_connection"].id, "env": kwargs["env"]}
+            )
+            return {
+                "success": True,
+                "exit_code": 0,
+                "stdout": "stopped",
+                "stderr": "",
+                "execution_time": 0.01,
+            }
+
+        async def fake_execute_backup(job_id, repository, db, **kwargs):
+            backup_calls.append(job_id)
+            job = resolve_backup_job(db, job_id)
+            job.status = "completed"
+            job.completed_at = datetime.utcnow()
+            db.commit()
+
+        with (
+            patch(
+                "app.services.backup_plan_execution_service.execute_script",
+                local_script_mock,
+            ),
+            patch.object(
+                backup_plan_execution_service,
+                "_execute_remote_source_script",
+                side_effect=fake_remote_source_script,
+            ),
+            patch(
+                "app.services.operations.backup_facade.wait_for_backup_operation",
+                new=_plan_backup_seam(fake_execute_backup),
+            ),
+        ):
+            await backup_plan_execution_service.execute_run(run.id)
+        return remote_calls, local_script_mock, backup_calls
+
+    @pytest.mark.asyncio
+    async def test_plan_script_with_source_target_runs_on_source_host(self, test_db):
+        connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [_remote_location(c.id, "/srv/web")],
+            execution_target="source",
+        )
+
+        remote_calls, local_script_mock, backup_calls = await self._execute(run)
+
+        assert local_script_mock.call_count == 0
+        assert len(remote_calls) == 1
+        assert remote_calls[0]["connection_id"] == connection.id
+        assert remote_calls[0]["env"]["BORG_UI_SOURCE_HOST"] == "web.example"
+        assert len(backup_calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_plan_script_with_server_target_stays_local_for_remote_source(
+        self, test_db
+    ):
+        _connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [_remote_location(c.id, "/srv/web")],
+            execution_target="server",
+        )
+
+        remote_calls, local_script_mock, _backup_calls = await self._execute(run)
+
+        assert remote_calls == []
+        assert local_script_mock.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_plan_script_source_target_fails_when_host_unresolvable(
+        self, test_db
+    ):
+        other = _create_ssh_connection(test_db, host="other.example")
+        _connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [
+                _remote_location(c.id, "/srv/web"),
+                _remote_location(other.id, "/srv/other"),
+            ],
+            execution_target="source",
+        )
+
+        remote_calls, local_script_mock, backup_calls = await self._execute(run)
+
+        assert remote_calls == []
+        assert local_script_mock.call_count == 0
+        assert backup_calls == []
+        test_db.expire_all()
+        execution = (
+            test_db.query(ScriptExecution)
+            .filter(ScriptExecution.backup_plan_run_id == run.id)
+            .one()
+        )
+        assert execution.status == "failed"
+        assert "source host" in (execution.error_message or "")
+
+    @pytest.mark.asyncio
+    async def test_source_target_follows_the_database_host_across_hosts(self, test_db):
+        other = _create_ssh_connection(test_db, host="files.example")
+
+        def locations(connection):
+            database = _remote_location(connection.id, "/srv/db-dumps")
+            database["database"] = {
+                "template_id": "sqlite",
+                "script_execution_target": "source",
+            }
+            return [_remote_location(other.id, "/srv/files"), database]
+
+        connection, run = self._plan_with_hook(
+            test_db, locations=locations, execution_target="source"
+        )
+
+        remote_calls, local_script_mock, _backup_calls = await self._execute(run)
+
+        assert local_script_mock.call_count == 0
+        assert [call["connection_id"] for call in remote_calls] == [connection.id]
+
+    @pytest.mark.asyncio
+    async def test_server_target_stays_local_for_remote_database_source(self, test_db):
+        def database_location(connection):
+            location = _remote_location(connection.id, "/srv/db-dumps")
+            location["database"] = {
+                "template_id": "sqlite",
+                "script_execution_target": "source",
+            }
+            return [location]
+
+        _connection, run = self._plan_with_hook(
+            test_db, locations=database_location, execution_target="server"
+        )
+
+        remote_calls, local_script_mock, _backup_calls = await self._execute(run)
+
+        assert remote_calls == []
+        assert local_script_mock.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_source_host_gets_no_server_environment(self, test_db, monkeypatch):
+        monkeypatch.setenv("BORG_UI_TEST_SERVER_ONLY", "server-secret")
+        _connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [_remote_location(c.id, "/srv/web")],
+            execution_target="source",
+        )
+
+        remote_calls, _local_script_mock, _backup_calls = await self._execute(run)
+
+        env = remote_calls[0]["env"]
+        assert "BORG_UI_TEST_SERVER_ONLY" not in env
+        assert "PATH" not in env
+        assert env["BORG_UI_BACKUP_PLAN_RUN_ID"] == str(run.id)
+
+    @pytest.mark.asyncio
+    async def test_local_script_still_gets_server_environment(
+        self, test_db, monkeypatch
+    ):
+        monkeypatch.setenv("BORG_UI_TEST_SERVER_ONLY", "server-secret")
+        _connection, run = self._plan_with_hook(
+            test_db,
+            locations=lambda c: [_remote_location(c.id, "/srv/web")],
+            execution_target="server",
+        )
+
+        _remote_calls, local_script_mock, _backup_calls = await self._execute(run)
+
+        env = local_script_mock.call_args.kwargs["env"]
+        assert env["BORG_UI_TEST_SERVER_ONLY"] == "server-secret"
+
+
+class TestLegacyPlanScriptTarget:
+    """Plan-column scripts follow a remote database source onto its host; the
+    API has to say so, or a wizard save pins them to the server."""
+
+    def _legacy_plan(self, test_db, database_target, *, other_host=False):
+        conn = _create_ssh_connection(test_db, host="db.example")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        script = _create_script(test_db, "Flush cache")
+        location = _remote_location(conn.id, "/srv/db-dumps")
+        location["database"] = {
+            "template_id": "sqlite",
+            "script_execution_target": database_target,
+        }
+        locations = [location]
+        if other_host:
+            other = _create_ssh_connection(test_db, host="files.example")
+            locations.insert(0, _remote_location(other.id, "/srv/files"))
+        plan, _run = _create_execution_plan(
+            test_db,
+            [repo],
+            source_type="mixed" if other_host else "remote",
+            source_ssh_connection_id=None if other_host else conn.id,
+            source_directories=json.dumps(
+                [path for loc in locations for path in loc["paths"]]
+            ),
+            source_locations=json.dumps(locations),
+            pre_backup_script_id=script.id,
+        )
+        return plan
+
+    def _target(self, test_client, admin_headers, plan):
+        response = test_client.get(
+            f"/api/backup-plans/{plan.id}", headers=admin_headers
+        )
+        assert response.status_code == 200
+        body = response.json()
+        plan_body = body.get("plan", body)
+        return plan_body["script_hooks"][0]["execution_target"]
+
+    def test_follows_a_remote_database_source_onto_its_host(
+        self, test_client, admin_headers, test_db
+    ):
+        plan = self._legacy_plan(test_db, "source")
+        assert self._target(test_client, admin_headers, plan) == "source"
+
+    def test_follows_the_database_host_on_a_plan_with_two_hosts(
+        self, test_client, admin_headers, test_db
+    ):
+        plan = self._legacy_plan(test_db, "source", other_host=True)
+        assert self._target(test_client, admin_headers, plan) == "source"
+
+    def test_stays_on_the_server_otherwise(self, test_client, admin_headers, test_db):
+        plan = self._legacy_plan(test_db, "server")
+        assert self._target(test_client, admin_headers, plan) == "server"
+
+
+class TestSourceTargetSurvivesSourceOnlyUpdates:
+    """An update that leaves script_hooks out (MCP update_plan does) still has
+    to keep stored "source" hooks valid."""
+
+    def _plan_with_source_hook(self, test_client, admin_headers, test_db):
+        _set_plan(test_db, "pro")
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        conn = _create_ssh_connection(test_db, host="web.example")
+        pre = _create_script(test_db, "Stop Service")
+        locations = [_remote_location(conn.id, "/srv/data")]
+        response = test_client.post(
+            "/api/backup-plans/",
+            json=_payload(
+                [repo.id],
+                source_type="remote",
+                source_directories=["/srv/data"],
+                source_locations=locations,
+                script_hooks=[
+                    {
+                        "script_id": pre.id,
+                        "hook_type": "pre-backup",
+                        "execution_target": "source",
+                    }
+                ],
+            ),
+            headers=admin_headers,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"], repo, conn
+
+    def _update_sources(self, test_client, admin_headers, plan_id, repo, locations):
+        return test_client.put(
+            f"/api/backup-plans/{plan_id}",
+            json=_payload(
+                [repo.id],
+                source_type="mixed" if len(locations) > 1 else "remote",
+                source_directories=[p for loc in locations for p in loc["paths"]],
+                source_locations=locations,
+            ),
+            headers=admin_headers,
+        )
+
+    def test_rejects_update_that_spans_two_hosts(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        plan_id, repo, conn = self._plan_with_source_hook(
+            test_client, admin_headers, test_db
+        )
+        other = _create_ssh_connection(test_db, host="other.example")
+
+        response = self._update_sources(
+            test_client,
+            admin_headers,
+            plan_id,
+            repo,
+            [
+                _remote_location(conn.id, "/srv/data"),
+                _remote_location(other.id, "/srv/other"),
+            ],
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetNeedsSingleHost"
+        )
+
+    def test_rejects_update_that_moves_to_another_host(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        plan_id, repo, _conn = self._plan_with_source_hook(
+            test_client, admin_headers, test_db
+        )
+        other = _create_ssh_connection(test_db, host="other.example")
+
+        response = self._update_sources(
+            test_client,
+            admin_headers,
+            plan_id,
+            repo,
+            [_remote_location(other.id, "/srv/other")],
+        )
+
+        assert response.status_code == 422
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.scripts.sourceTargetHostChanged"
+        )
+
+    def test_allows_update_on_the_same_host(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        plan_id, repo, conn = self._plan_with_source_hook(
+            test_client, admin_headers, test_db
+        )
+
+        response = self._update_sources(
+            test_client,
+            admin_headers,
+            plan_id,
+            repo,
+            [
+                _remote_location(conn.id, "/srv/data"),
+                _remote_location(conn.id, "/srv/logs"),
+            ],
+        )
+
+        assert response.status_code == 200, response.text
+        hooks = response.json()["script_hooks"]
+        assert [hook["execution_target"] for hook in hooks] == ["source"]

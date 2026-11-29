@@ -37,12 +37,15 @@ import type {
   SourceDatabaseSelection,
 } from '../../../types'
 import type { BackupPlanWizardStepProps } from './types'
+import { ScriptRunTargetField } from './ScriptRunTargetField'
+import { formatSshConnectionLabel } from './helpers'
+import { planSourceHostConnectionId } from '../../../utils/planSourceHost'
 
 type ScriptsStepProps = Pick<
   BackupPlanWizardStepProps,
   'wizardState' | 'scripts' | 'loadingScripts' | 'updateState' | 't'
 > &
-  Partial<Pick<BackupPlanWizardStepProps, 'repositories' | 'agentMachines'>>
+  Partial<Pick<BackupPlanWizardStepProps, 'repositories' | 'agentMachines' | 'sshConnections'>>
 
 function parameterValues(parameters?: Record<string, string> | null) {
   return Object.entries(parameters || {})
@@ -119,7 +122,22 @@ export function ScriptsStep({
   t,
   repositories = [],
   agentMachines = [],
+  sshConnections = [],
 }: ScriptsStepProps) {
+  // A library script may run on the plan's SSH source host when every remote
+  // source shares one connection.
+  const sourceHostId = planSourceHostConnectionId(wizardState.sourceLocations)
+  const sourceHost = sshConnections.find((connection) => connection.id === sourceHostId)
+  // A stored connection id with no matching connection still gets the choice,
+  // so a script left on a deleted host can be moved back to the server.
+  const sourceHostLabel =
+    sourceHostId === null
+      ? null
+      : sourceHost
+        ? formatSshConnectionLabel(sourceHost)
+        : String(t('backupPlans.wizard.scripts.runOnMissingHost', { id: String(sourceHostId) }))
+  // A source-host script on a plan with no single host stays visible and
+  // flagged: saving is refused until it goes back to the server.
   // A plan is bound to one agent (one repo → one agent). Resolve the distinct
   // agent behind the plan's selected agent-executed repositories so we can offer
   // the scripts that agent publishes.
@@ -607,6 +625,22 @@ export function ScriptsStep({
                             ))}
                           </RadioGroup>
                         </FormControl>
+                      )}
+
+                      {!isAgentHook && (sourceHostLabel || hook.execution_target === 'source') && (
+                        <ScriptRunTargetField
+                          value={hook.execution_target === 'source' ? 'source' : 'server'}
+                          hostLabel={
+                            sourceHostLabel || t('backupPlans.wizard.scripts.runOnNoSingleHost')
+                          }
+                          error={
+                            sourceHostLabel || hook.execution_target !== 'source'
+                              ? undefined
+                              : t('backupPlans.wizard.scripts.runOnNeedsSingleHost')
+                          }
+                          onChange={(value) => updateHook(index, { execution_target: value })}
+                          t={t}
+                        />
                       )}
 
                       {parameters.length > 0 && (

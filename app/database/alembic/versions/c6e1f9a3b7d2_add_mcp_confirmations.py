@@ -1,7 +1,7 @@
 """add MCP confirmations
 
 Revision ID: c6e1f9a3b7d2
-Revises: b4d8f2a6c1e9
+Revises: c3e9a1f5b7d2
 Create Date: 2026-11-28
 
 Destructive MCP tools answer first with a preview and a code; the code is
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "c6e1f9a3b7d2"
-down_revision = "b4d8f2a6c1e9"
+down_revision = "c3e9a1f5b7d2"
 branch_labels = None
 depends_on = None
 
