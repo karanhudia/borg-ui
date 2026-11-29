@@ -6,7 +6,10 @@ import asyncio
 import os
 import re
 import shlex
+import shutil
+import stat
 import subprocess
+import sys
 import structlog
 from collections.abc import Iterable
 from typing import Optional
@@ -189,6 +192,68 @@ def _remove_same_device_tree(dir_fd: int, device: int, display_path: str) -> boo
             )
             removed_all = False
     return removed_all
+
+
+def remove_tree_permission_aware(path: str) -> bool:
+    """Delete a directory tree, granting owner rwx on its directories as needed.
+
+    A restored tree keeps the archived modes, so a 0o500 or 0o000 directory
+    blocks shutil.rmtree for a process that may chmod but not bypass
+    permission checks (FOWNER without DAC_OVERRIDE). On a permission error
+    the failing directory and its parent get owner rwx and the removal is
+    retried once. Only real directories inside ``path`` are chmodded, checked
+    with lstat, so symlinks are never followed. Returns True when the tree
+    is gone; otherwise logs the remaining path and returns False.
+    """
+    root = os.path.abspath(path)
+    if not os.path.lexists(root):
+        return True
+    retried: set[str] = set()
+
+    def make_owner_accessible(target: str) -> None:
+        target = os.path.abspath(target)
+        if target != root and not target.startswith(root.rstrip("/") + "/"):
+            return
+        try:
+            st = os.lstat(target)
+            if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.chmod(target, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+        except OSError:
+            pass
+
+    def retry(func, failed_path, exc) -> None:
+        failed_path = os.path.abspath(failed_path)
+        if not isinstance(exc, PermissionError) or failed_path in retried:
+            logger.warning(
+                "Could not delete path during cleanup", path=failed_path, error=str(exc)
+            )
+            return
+        retried.add(failed_path)
+        make_owner_accessible(os.path.dirname(failed_path))
+        make_owner_accessible(failed_path)
+        try:
+            if os.path.isdir(failed_path) and not os.path.islink(failed_path):
+                rmtree(failed_path)
+            elif os.path.lexists(failed_path):
+                func(failed_path)
+        except OSError as retry_exc:
+            logger.warning(
+                "Could not delete path during cleanup",
+                path=failed_path,
+                error=str(retry_exc),
+            )
+
+    def rmtree(target: str) -> None:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(target, onexc=retry)
+        else:
+            shutil.rmtree(target, onerror=lambda f, p, info: retry(f, p, info[1]))
+
+    rmtree(root)
+    if os.path.lexists(root):
+        logger.warning("Temporary directory was not fully removed", path=root)
+        return False
+    return True
 
 
 async def calculate_path_size_bytes(
