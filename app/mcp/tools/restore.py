@@ -356,6 +356,8 @@ async def restore_files_overwrite(ctx, args: RestoreOverwriteArgs) -> ToolResult
         args=args,
         binding={
             "repository": repo["id"],
+            "execution_target": repo.get("execution_target"),
+            "agent_machine_id": repo.get("agent_machine_id"),
             "archive": borg_routes.restore_archive(repo, archive),
             "archive_id": borg_routes.borg_id(archive),
             "destination": args.destination.rstrip("/") or "/",

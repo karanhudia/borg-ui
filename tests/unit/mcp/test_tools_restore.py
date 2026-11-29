@@ -371,3 +371,18 @@ def test_overwrite_code_is_void_when_the_ssh_host_changed(full):
     )
 
     assert again.outcome == "needs_confirmation" and changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_overwrite_code_is_void_when_the_repository_moved_to_an_agent(full):
+    routes = _overwrite_routes()
+    first, _ = full("restore_files_overwrite", routes, **OVERWRITE)
+    moved = {**V1, "execution_target": "agent", "agent_machine_id": 9}
+    routes["/api/repositories/"] = {"repositories": [moved, V2, AGENT]}
+    routes[AGENT_BROWSE] = {"items": [{"name": "notes"}]}
+
+    again, api = full(
+        "restore_files_overwrite", routes, **OVERWRITE, confirmation_code=code_of(first)
+    )
+
+    assert again.outcome == "needs_confirmation" and changed_nothing(api)

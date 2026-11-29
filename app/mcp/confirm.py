@@ -107,7 +107,6 @@ def _store(app, connection_id: int, tool: str, digest: str, summary: str) -> str
 
 def _claim(app, connection_id: int, tool: str, code: str, digest: str) -> Optional[str]:
     """None when the code confirms this call (and is now used), else why not."""
-    now = datetime.utcnow()
     with session_scope(app) as db:
         row = (
             db.query(McpConfirmation)
@@ -122,19 +121,27 @@ def _claim(app, connection_id: int, tool: str, code: str, digest: str) -> Option
         )
         if row is None:
             return MISMATCH
+        now = datetime.utcnow()
         if row.used_at is not None:
             return USED
         if row.expires_at <= now:
             return EXPIRED
-        return None if _take(db, row.id, now) else USED
+        if _take(db, row.id, now):
+            return None
+        db.refresh(row)
+        return USED if row.used_at else EXPIRED
 
 
 def _take(db, row_id: int, now: datetime) -> bool:
-    """Mark the code used. One winner when two confirms race: only an unused
-    row is claimed."""
+    """Mark the code used. One winner when two confirms race: only an unused,
+    unexpired row is claimed."""
     claimed = (
         db.query(McpConfirmation)
-        .filter(McpConfirmation.id == row_id, McpConfirmation.used_at.is_(None))
+        .filter(
+            McpConfirmation.id == row_id,
+            McpConfirmation.used_at.is_(None),
+            McpConfirmation.expires_at > now,
+        )
         .update({"used_at": now}, synchronize_session=False)
     )
     return claimed == 1

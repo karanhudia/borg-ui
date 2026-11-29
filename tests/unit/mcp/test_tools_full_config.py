@@ -245,3 +245,39 @@ def test_delete_system_ssh_key_says_connections_lose_it(full):
     result, _ = full("delete_ssh_key", stubbed, ssh_key="main")
 
     assert "lose" in result.text
+
+
+@pytest.mark.unit
+def test_delete_plan_code_is_void_when_the_plan_changed(full):
+    stubbed = routes()
+    first, _ = full("delete_backup_plan", stubbed, backup_plan="Nightly photos")
+    stubbed["/api/backup-plans/"] = {
+        "backup_plans": [{**PLAN, "repositories": [{"repository_id": 2}]}]
+    }
+
+    again, api = full(
+        "delete_backup_plan",
+        stubbed,
+        backup_plan="Nightly photos",
+        confirmation_code=code_of(first),
+    )
+
+    assert again.outcome == "needs_confirmation" and changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_delete_plan_code_survives_a_new_next_run(full):
+    stubbed = routes()
+    first, _ = full("delete_backup_plan", stubbed, backup_plan="Nightly photos")
+    stubbed["/api/backup-plans/"] = {
+        "backup_plans": [{**PLAN, "next_run": "2026-11-30T02:00:00Z"}]
+    }
+
+    again, api = full(
+        "delete_backup_plan",
+        stubbed,
+        backup_plan="Nightly photos",
+        confirmation_code=code_of(first),
+    )
+
+    assert again.outcome == "confirmed" and api.deletes

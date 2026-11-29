@@ -98,6 +98,10 @@ async def delete_backup_plan(ctx, args: PlanTarget) -> ToolResult:
         # A system plan always confirms (phase 5 plan, open question 3).
         routine=not system,
         params={"confirm_system": True} if system else None,
+        binding={
+            "sources": sources,
+            "repositories": [r.get("repository_id") for r in repos],
+        },
     )
 
 

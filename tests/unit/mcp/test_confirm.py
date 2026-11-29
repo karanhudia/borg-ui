@@ -186,6 +186,15 @@ def test_code_is_single_use_under_race(make_ctx, test_db):
 
 
 @pytest.mark.unit
+def test_take_refuses_a_code_that_expired_before_the_claim(make_ctx, test_db):
+    gate(make_ctx(), Args(repository="Photos"))
+    row = rows(test_db)[0]
+
+    assert confirm._take(test_db, row.id, row.expires_at) is False
+    assert confirm._take(test_db, row.id, row.expires_at - timedelta(seconds=1))
+
+
+@pytest.mark.unit
 def test_args_hash_ignores_key_order_and_code():
     plain = confirm.args_hash(Args(repository="a", keep_daily=1), {"b": 1, "a": 2})
     with_code = confirm.args_hash(
