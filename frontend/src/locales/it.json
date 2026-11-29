@@ -6203,7 +6203,10 @@
         "failedToggleScheduledJob": "Impossibile cambiare lo stato del job pianificato: {{error}}",
         "failedDuplicateScheduledJob": "Impossibile duplicare il job pianificato: {{error}}",
         "failedRunScheduledJob": "Impossibile eseguire il job pianificato: {{error}}",
-        "failedValidateCronExpression": "Impossibile validare l'espressione cron: {{error}}"
+        "failedValidateCronExpression": "Impossibile validare l'espressione cron: {{error}}",
+        "invalidAvailabilityInterval": "L'intervallo di controllo deve essere compreso tra 1 minuto e 365 giorni, e l'intervallo minimo tra 0 e 365 giorni",
+        "invalidMode": "Modalità di pianificazione non valida",
+        "invalidTimezone": "Fuso orario non valido"
       },
       "ssh": {
         "adminAccessRequired": "Accesso amministratore richiesto",

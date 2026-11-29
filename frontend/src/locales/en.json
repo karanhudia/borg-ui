@@ -6203,7 +6203,10 @@
         "failedToggleScheduledJob": "Failed to toggle scheduled job: {{error}}",
         "failedDuplicateScheduledJob": "Failed to duplicate scheduled job: {{error}}",
         "failedRunScheduledJob": "Failed to run scheduled job: {{error}}",
-        "failedValidateCronExpression": "Failed to validate cron expression: {{error}}"
+        "failedValidateCronExpression": "Failed to validate cron expression: {{error}}",
+        "invalidAvailabilityInterval": "Check interval must be between 1 minute and 365 days, and the minimum interval between 0 and 365 days",
+        "invalidMode": "Invalid schedule mode",
+        "invalidTimezone": "Invalid timezone"
       },
       "ssh": {
         "adminAccessRequired": "Admin access required",
