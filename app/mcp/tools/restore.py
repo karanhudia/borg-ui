@@ -225,10 +225,10 @@ def _destination_refusal(repo: dict, args: RestoreArgs) -> Optional[ToolResult]:
     return None
 
 
-async def _ssh(ctx, args: RestoreArgs) -> Optional[dict]:
+async def _ssh(ctx, args: RestoreArgs, *, exact: bool = False) -> Optional[dict]:
     if not args.destination_connection:
         return None
-    return await resolve.ssh_connection(ctx, args.destination_connection)
+    return await resolve.ssh_connection(ctx, args.destination_connection, exact=exact)
 
 
 def _unreadable(destination: str) -> ToolResult:
@@ -315,7 +315,7 @@ async def restore_files_overwrite(ctx, args: RestoreOverwriteArgs) -> ToolResult
     refused = _destination_refusal(repo, args)
     if refused:
         return refused
-    ssh = await _ssh(ctx, args)
+    ssh = await _ssh(ctx, args, exact=True)
     ctx.target = f"restore over files from {repo['name']}"[:200]
     try:
         items = await _listing(ctx, repo, args.destination, ssh)
@@ -335,7 +335,7 @@ async def restore_files_overwrite(ctx, args: RestoreOverwriteArgs) -> ToolResult
     entries = [
         line for line in (answer.get("preview") or "").splitlines() if line.strip()
     ]
-    where = args.destination + (f" on {args.destination_connection}" if ssh else "")
+    where = args.destination + (f" on {resolve.ssh_label(ssh)}" if ssh else "")
     lines = [
         f"Restoring {', '.join(args.paths)} from *{archive['name']}* into {where} "
         f"writes {len(entries)} {'entry' if len(entries) == 1 else 'entries'} and "
@@ -359,7 +359,11 @@ async def restore_files_overwrite(ctx, args: RestoreOverwriteArgs) -> ToolResult
             "archive": borg_routes.restore_archive(repo, archive),
             "archive_id": borg_routes.borg_id(archive),
             "destination": args.destination.rstrip("/") or "/",
-            "connection": ssh["id"] if ssh else None,
+            "connection": (
+                [ssh["id"], ssh.get("host"), ssh.get("port"), ssh.get("username")]
+                if ssh
+                else None
+            ),
         },
         summary="\n".join(lines),
         routine=False,

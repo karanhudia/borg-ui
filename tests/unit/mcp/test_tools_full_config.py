@@ -188,3 +188,60 @@ def test_routine_tools_skip_with_setting(full):
 def test_remove_agent_names_its_repositories(full):
     result, _ = full("remove_agent", routes(), agent="laptop")
     assert "*Photos*" in result.text
+
+
+@pytest.mark.unit
+def test_forget_host_key_code_is_void_when_the_key_changed(full):
+    stubbed = routes()
+    args = {"ssh_connection": "borg@backups.example.com"}
+    first, _ = full("forget_host_key", stubbed, **args)
+    stubbed["/api/ssh-keys/connections"] = {
+        "connections": [{**CONNECTION, "host_key_fingerprint": "SHA256:new"}]
+    }
+
+    again, api = full(
+        "forget_host_key", stubbed, **args, confirmation_code=code_of(first)
+    )
+
+    assert again.outcome == "needs_confirmation" and changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_clean_up_logs_code_is_void_when_retention_changed(full):
+    stubbed = routes()
+    first, _ = full("clean_up_logs", stubbed)
+    stubbed["/api/settings/system/logs/storage"] = {
+        "storage": {
+            **ROUTES["/api/settings/system/logs/storage"]["storage"],
+            "retention_days": 1,
+        }
+    }
+
+    again, api = full("clean_up_logs", stubbed, confirmation_code=code_of(first))
+
+    assert again.outcome == "needs_confirmation" and not api.posts
+
+
+@pytest.mark.unit
+def test_clean_up_logs_reports_partial_failure(full):
+    stubbed = routes()
+    stubbed["POST /api/settings/system/logs/cleanup"] = {
+        "success": False,
+        "cleanup_results": {"total_deleted_count": 3, "errors": ["busy.log: denied"]},
+    }
+    first, _ = full("clean_up_logs", stubbed)
+
+    result, _ = full("clean_up_logs", stubbed, confirmation_code=code_of(first))
+
+    assert result.is_error and "3 files" in result.text and "1 could not" in result.text
+
+
+@pytest.mark.unit
+def test_delete_system_ssh_key_says_connections_lose_it(full):
+    stubbed = routes()
+    key = stubbed["/api/ssh-keys/"]["ssh_keys"][0]
+    stubbed["/api/ssh-keys/"] = {"ssh_keys": [{**key, "is_system_key": True}]}
+
+    result, _ = full("delete_ssh_key", stubbed, ssh_key="main")
+
+    assert "lose" in result.text

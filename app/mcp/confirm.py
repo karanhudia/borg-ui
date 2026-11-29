@@ -31,7 +31,7 @@ CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 4
 PRUNE_EVERY_S = 3600.0
 PRUNE_AFTER = timedelta(days=1)
-_last_prune = 0.0
+_last_prune: Optional[float] = None  # monotonic counts from boot, not 0
 
 SKIPPED = (
     "Done without asking first: this connection skips confirmations for "
@@ -78,7 +78,7 @@ def _new_code() -> str:
 
 def _prune(db, now: datetime) -> None:
     global _last_prune
-    if time.monotonic() - _last_prune < PRUNE_EVERY_S:
+    if _last_prune is not None and time.monotonic() - _last_prune < PRUNE_EVERY_S:
         return
     _last_prune = time.monotonic()
     db.query(McpConfirmation).filter(
@@ -161,7 +161,7 @@ def done(result: ToolResult, ctx: ToolContext) -> ToolResult:
     """The answer of a call that ran: says how it was allowed to run."""
     if ctx.confirm_note:
         result.text = f"{result.text}\n\n{ctx.confirm_note}"
-    else:
+    elif not result.is_error:
         result.outcome = "confirmed"
     return result
 

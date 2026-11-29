@@ -49,6 +49,12 @@ def tool(
     """
 
     def register(handler):
+        text = description
+        if confirm == "routine":
+            text += (
+                " If the user turned on skip routine confirmations for this "
+                "connection, it runs on the first call with no preview."
+            )
         if name in REGISTRY:
             raise ValueError(f"MCP tool registered twice: {name}")
         params = list(inspect.signature(handler).parameters)
@@ -56,7 +62,7 @@ def tool(
         REGISTRY[name] = ToolSpec(
             name=name,
             title=title,
-            description=description,
+            description=text,
             level=level,
             routes=tuple(routes),
             input_model=input_model,

@@ -142,7 +142,9 @@ async def archive(
         by_id = [
             a
             for a in items
-            if text and text in (str(a.get("id")), str(a.get("borg_id")))
+            if text
+            and text
+            in {str(v) for v in (a.get("id"), a.get("borg_id")) if v is not None}
         ]
         found = (
             by_id[0] if len(by_id) == 1 else pick("archive", ref, items, exact=exact)

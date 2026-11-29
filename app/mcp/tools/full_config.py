@@ -40,13 +40,15 @@ async def _run(
     done_text: str,
     routine: bool = True,
     params: Optional[dict] = None,
+    binding: Optional[dict] = None,
 ) -> ToolResult:
-    """Preview, or delete once allowed. The code binds the target's id."""
+    """Preview, or delete once allowed. The code binds the target's id and
+    anything else the preview showed that could change."""
     pending = await confirm.gate(
         ctx,
         tool=tool,
         args=args,
-        binding={"id": target.get("id")},
+        binding={"id": target.get("id"), **(binding or {})},
         summary="\n".join(summary),
         routine=routine,
     )
@@ -242,7 +244,8 @@ class KeyTarget(Confirmable):
     title="Delete an SSH key",
     description=(
         "Deletes an SSH key Borg UI holds. Borg UI refuses while a connection "
-        "uses it. The first call gives a confirmation code."
+        "uses it, except for the system key: its connections lose the key and "
+        "stop working. The first call gives a confirmation code."
     ),
     routes=("GET /api/ssh-keys/", "DELETE /api/ssh-keys/{key_id}"),
     confirm="routine",
@@ -253,6 +256,11 @@ async def delete_ssh_key(ctx, args: KeyTarget) -> ToolResult:
     key = resolve.pick("SSH key", args.ssh_key, keys, exact=True)
     ctx.target = f"SSH key {key['name']}"
     used = key.get("connection_count") or 0
+    lose = (
+        f" They lose the key and stop working until given another one."
+        if key.get("is_system_key") and used
+        else ""
+    )
     return await _run(
         ctx,
         args,
@@ -260,7 +268,7 @@ async def delete_ssh_key(ctx, args: KeyTarget) -> ToolResult:
         target=key,
         summary=[
             f"Deleting the SSH key *{key['name']}* ({key.get('fingerprint')}), "
-            f"used by {plural(used, 'connection')}."
+            f"used by {plural(used, 'connection')}.{lose}"
         ],
         path=f"/api/ssh-keys/{key['id']}",
         done_text=f"✓ Deleted the SSH key *{key['name']}*.",
@@ -296,6 +304,7 @@ async def forget_host_key(ctx, args: ConnectionTarget) -> ToolResult:
             "connection will ask you to trust the server's key again."
         ],
         path=f"/api/ssh-keys/connections/{found['id']}/host-key",
+        binding={"fingerprint": found.get("host_key_fingerprint")},
         done_text=f"✓ Forgot the host key of *{label}*.",
     )
 
@@ -367,7 +376,10 @@ async def clean_up_logs(ctx, args: LogsArgs) -> ToolResult:
         ctx,
         tool="clean_up_logs",
         args=args,
-        binding={},
+        binding={
+            "retention_days": storage.get("retention_days"),
+            "limit_mb": storage.get("limit_mb"),
+        },
         summary=(
             f"Cleaning up job logs: {plural(storage.get('file_count') or 0, 'file')}, "
             f"{human_size(storage.get('total_size_bytes'))} now. Logs older than "
@@ -379,6 +391,19 @@ async def clean_up_logs(ctx, args: LogsArgs) -> ToolResult:
     if pending:
         return pending
     answer = await ctx.api.post("/api/settings/system/logs/cleanup") or {}
+    if answer.get("success") is False:
+        results = answer.get("cleanup_results") or {}
+        failed = len(results.get("errors") or [])
+        return confirm.done(
+            ToolResult(
+                f"Cleanup stopped part way: deleted "
+                f"{plural(results.get('total_deleted_count') or 0, 'file')}, "
+                f"{failed} could not be deleted. See the server log.",
+                {"result": answer},
+                is_error=True,
+            ),
+            ctx,
+        )
     return confirm.done(
         ToolResult("✓ Cleaned up old job logs.", {"result": answer}), ctx
     )

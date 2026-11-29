@@ -341,3 +341,33 @@ def test_overwrite_code_is_void_when_the_archive_was_replaced(full):
 
     assert again.outcome == "needs_confirmation"
     assert "something else" in again.text and changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_overwrite_needs_the_exact_ssh_connection(full):
+    from app.mcp.resolve import NotFound
+
+    with pytest.raises(NotFound, match="exact"):
+        full(
+            "restore_files_overwrite",
+            _overwrite_routes(),
+            **OVERWRITE,
+            destination_connection="borg@back",
+        )
+
+
+@pytest.mark.unit
+def test_overwrite_code_is_void_when_the_ssh_host_changed(full):
+    routes = _overwrite_routes()
+    args = {**OVERWRITE, "destination_connection": "4"}
+    first, _ = full("restore_files_overwrite", routes, **args)
+    assert "backups.example.com" in first.text
+    routes["/api/ssh-keys/connections"] = {
+        "connections": [{**SSH, "host": "other.example.com"}]
+    }
+
+    again, api = full(
+        "restore_files_overwrite", routes, **args, confirmation_code=code_of(first)
+    )
+
+    assert again.outcome == "needs_confirmation" and changed_nothing(api)

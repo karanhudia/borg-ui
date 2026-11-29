@@ -204,7 +204,10 @@ def test_expired_rows_pruned_on_write(make_ctx, test_db, monkeypatch):
     row = rows(test_db)[0]
     row.expires_at = datetime.utcnow() - timedelta(days=2)
     test_db.commit()
-    monkeypatch.setattr(confirm, "_last_prune", 0.0)
+    monkeypatch.setattr(confirm, "_last_prune", None)
+    # time.monotonic() counts from boot: on a host up for under an hour the
+    # first prune must still run.
+    monkeypatch.setattr(confirm.time, "monotonic", lambda: 60.0)
 
     gate(ctx, Args(repository="new"))
 
@@ -236,3 +239,15 @@ def test_a_repeated_code_still_previews_and_confirms_its_own_call(
         gate(ctx, Args(repository="Documents", confirmation_code="confirm-SAME"))
         is None
     )
+
+
+@pytest.mark.unit
+def test_done_keeps_a_failed_call_an_error(make_ctx):
+    from app.mcp.render import ToolResult
+
+    ctx = make_ctx()
+    ctx.confirm_note = ""
+
+    failed = confirm.done(ToolResult("Nothing was deleted.", is_error=True), ctx)
+
+    assert failed.outcome is None and failed.is_error

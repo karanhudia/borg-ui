@@ -110,3 +110,13 @@ def test_full_tools_declare_confirm_as_the_spec_says():
             assert not spec.idempotent, spec.name
         else:
             assert spec.confirm is None, spec.name
+
+
+@pytest.mark.unit
+def test_routine_tools_say_skip_runs_on_the_first_call():
+    from app.mcp import tools  # noqa: F401
+    from app.mcp.registry import REGISTRY
+
+    for spec in REGISTRY.values():
+        if spec.confirm == "routine":
+            assert "skip routine confirmations" in spec.description, spec.name

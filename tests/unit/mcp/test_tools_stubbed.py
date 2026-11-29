@@ -569,3 +569,16 @@ def test_availability_checks_are_not_looked_up_by_id():
             job_id=5,
         )
     assert "list_activity" in caught.value.text
+
+
+@pytest.mark.unit
+def test_archive_without_a_borg_id_does_not_match_none():
+    live = {"id": "abc123", "name": "nightly", "start": "2026-11-14T02:00:00Z"}
+    routes = {
+        "/api/repositories/": {"repositories": [REPO]},
+        "/api/repositories/1/archives": {"archives": [live]},
+    }
+    from app.mcp.resolve import NotFound
+
+    with pytest.raises(NotFound):
+        run("get_archive", routes, repository="Photos", archive="None")
