@@ -1487,6 +1487,7 @@ class TestSshLoginRelativeRetryBoundaries:
         ('remote readdir("/x"): No such file or directory', 404),
         ("stat: cannot statx '/x': No such file or directory", 404),
         ("mkdir: cannot create directory '/a/b': No such file or directory", 404),
+        ("realpath /backups/TrueNas: No such file", 404),
         # ... the same words about anything else are not, and a refusal wins.
         ("bash: /usr/lib/sftp-server: No such file or directory", 500),
         ("Connection reset: No such file or directory", 500),
