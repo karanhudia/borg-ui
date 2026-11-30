@@ -4531,7 +4531,8 @@
       "intro": "Alcuni file appartengono a root, quindi sono stati ripristinati accanto agli originali. Per rimetterli al loro posto, esegui:",
       "copy": "Copia comando",
       "copied": "Comando copiato",
-      "copyFailed": "Copia non riuscita. Seleziona il comando e copialo a mano."
+      "copyFailed": "Copia non riuscita. Seleziona il comando e copialo a mano.",
+      "ownersUnknown": "Borg UI non è riuscito a leggere a chi appartenevano questi file nello snapshot, quindi la copia li lascia di proprietà di root. Controlla i proprietari e correggili con chown se serve."
     }
   },
   "analyticsConsent": {

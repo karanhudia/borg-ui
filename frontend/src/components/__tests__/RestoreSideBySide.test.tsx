@@ -42,6 +42,13 @@ describe('RestoreJobCard side by side', () => {
     expect(await screen.findByText(/copy it by hand/)).toBeInTheDocument()
   })
 
+  it('warns when the owners could not be read', () => {
+    renderWithProviders(
+      <RestoreJobCard job={{ ...job, side_by_side: [{ ...entry, owners_unknown: true }] }} />
+    )
+    expect(screen.getByText(/Check the owners and fix any with chown/)).toBeInTheDocument()
+  })
+
   it('says nothing when everything went back in place', () => {
     renderWithProviders(<RestoreJobCard job={{ ...job, side_by_side: [] }} />)
     expect(screen.queryByText(/next to the originals/)).not.toBeInTheDocument()

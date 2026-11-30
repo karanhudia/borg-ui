@@ -7,6 +7,8 @@ export interface SideBySideEntry {
   original: string
   restored: string
   command: string
+  // The snapshot's owners could not be read, so the copy leaves files root's.
+  owners_unknown?: boolean
 }
 
 /** Files root owns could not be restored in place, so they sit next to the
@@ -53,6 +55,11 @@ export function RestoreSideBySide({ entries }: { entries?: SideBySideEntry[] }) 
           </Stack>
         ))}
       </Stack>
+      {entries.some((entry) => entry.owners_unknown) && (
+        <Typography variant="body2" sx={{ mt: 1 }}>
+          {t('restoreJobCard.sideBySide.ownersUnknown')}
+        </Typography>
+      )}
     </Alert>
   )
 }

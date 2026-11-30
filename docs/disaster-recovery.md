@@ -234,7 +234,9 @@ writable either. The finished restore job shows one `sudo cp -a` command per
 item to put them back. The restored files belong to the Borg UI user until
 then. The command copies them back as root and then gives every file and
 folder the snapshot says belongs to another user its owner back with
-`chown`. Restores of other plans work as before.
+`chown`. If Borg UI could not read the owners from the snapshot, the job says
+so: the copy then leaves everything owned by root, so check the owners and fix
+any with `chown`. Restores of other plans work as before.
 
 Installs that upgrade from a version without This machine see a **Protect this
 machine** prompt on the card, with a size estimate. Admins set it up with one

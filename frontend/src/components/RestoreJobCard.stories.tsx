@@ -55,3 +55,21 @@ export const RestoredSideBySide: Story = {
 export const Completed: Story = {
   args: { job: { ...job, status: 'completed' } },
 }
+
+/** The snapshot's owners could not be read: the card says to check them. */
+export const OwnersUnknown: Story = {
+  args: {
+    job: {
+      ...job,
+      side_by_side: [
+        {
+          original: '/etc/nginx',
+          restored: '/etc/nginx.restored-2026-11-20',
+          command:
+            'sudo cp -a --no-preserve=ownership --remove-destination /etc/nginx.restored-2026-11-20/. /etc/nginx/',
+          owners_unknown: true,
+        },
+      ],
+    },
+  },
+}

@@ -4531,7 +4531,8 @@
       "intro": "Algunos archivos pertenecen a root, así que se restauraron junto a los originales. Para volver a ponerlos en su sitio, ejecuta:",
       "copy": "Copiar comando",
       "copied": "Comando copiado",
-      "copyFailed": "No se pudo copiar. Selecciona el comando y cópialo a mano."
+      "copyFailed": "No se pudo copiar. Selecciona el comando y cópialo a mano.",
+      "ownersUnknown": "Borg UI no pudo leer a quién pertenecían estos archivos en la instantánea, así que la copia los deja como propiedad de root. Revisa los propietarios y corrígelos con chown si hace falta."
     }
   },
   "analyticsConsent": {

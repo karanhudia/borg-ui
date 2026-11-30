@@ -4531,7 +4531,8 @@
       "intro": "Some files belong to root, so they were restored next to the originals. To put them back, run:",
       "copy": "Copy command",
       "copied": "Command copied",
-      "copyFailed": "Copy failed. Select the command and copy it by hand."
+      "copyFailed": "Copy failed. Select the command and copy it by hand.",
+      "ownersUnknown": "Borg UI could not read who owned these files in the snapshot, so the copy leaves them owned by root. Check the owners and fix any with chown."
     }
   },
   "analyticsConsent": {

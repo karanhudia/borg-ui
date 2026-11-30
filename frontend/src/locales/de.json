@@ -4531,7 +4531,8 @@
       "intro": "Einige Dateien gehören root, deshalb wurden sie neben den Originalen wiederhergestellt. Um sie zurückzulegen, führe aus:",
       "copy": "Befehl kopieren",
       "copied": "Befehl kopiert",
-      "copyFailed": "Kopieren fehlgeschlagen. Markiere den Befehl und kopiere ihn von Hand."
+      "copyFailed": "Kopieren fehlgeschlagen. Markiere den Befehl und kopiere ihn von Hand.",
+      "ownersUnknown": "Borg UI konnte nicht lesen, wem diese Dateien im Snapshot gehörten. Nach dem Kopieren gehören sie root. Prüfe die Besitzer und korrigiere sie bei Bedarf mit chown."
     }
   },
   "analyticsConsent": {

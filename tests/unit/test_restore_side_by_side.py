@@ -495,6 +495,7 @@ async def test_other_users_files_get_their_owner_back(tmp_path):
         " && sudo chown -h 33:33 '/etc/nginx/site one.conf' /etc/nginx/c.conf"
         " && sudo chown -h 1000:1000 /etc/nginx/b.conf"
     )
+    assert result[0]["owners_unknown"] is False
 
 
 @pytest.mark.unit
@@ -517,3 +518,4 @@ async def test_unknown_owners_still_offer_the_copy(tmp_path):
     )
     assert result[0]["command"].startswith("sudo cp -a")
     assert "chown" not in result[0]["command"]
+    assert result[0]["owners_unknown"] is True

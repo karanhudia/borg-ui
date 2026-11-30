@@ -253,10 +253,12 @@ async def restore_side_by_side(
         original = _host_path(container, host_root)
         shown = _host_path(target, host_root)
         chowns: list[str] = []
+        owners_unknown = False
         if owners is not None:
             try:
                 chowns = chown_commands(await owners(member), destination, host_root)
             except Exception as exc:  # the copy is still worth offering
+                owners_unknown = True
                 logger.warning(
                     "Side-by-side owners unknown", member=member, error=str(exc)
                 )
@@ -271,6 +273,8 @@ async def restore_side_by_side(
                     not container.parent.exists(),
                     tuple(chowns),
                 ),
+                # The job card then says to check owners by hand.
+                "owners_unknown": owners_unknown,
             }
         )
     return restored
