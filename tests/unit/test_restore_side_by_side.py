@@ -449,3 +449,71 @@ async def test_a_failed_hard_link_keeps_the_copy_end_to_end(tmp_path, monkeypatc
         extract=extract,
     )
     assert (host / result[0]["restored"].lstrip("/")).read_text() == "from snapshot\n"
+
+
+@pytest.mark.unit
+def test_owners_from_borg_list_lines():
+    lines = [
+        '{"path": "local/etc/nginx", "uid": 0, "gid": 0, "type": "d"}',
+        '{"path": "local/etc/nginx/site.conf", "uid": 33, "gid": 33}',
+        "not json",
+        '{"path": "local/etc/nginx/x"}',
+    ]
+    assert sbs.owners_from_json_lines(lines) == [
+        ("local/etc/nginx", 0, 0),
+        ("local/etc/nginx/site.conf", 33, 33),
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_other_users_files_get_their_owner_back(tmp_path):
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "x\n"})
+
+    async def owners(member: str):
+        return [
+            ("local/etc/nginx", 0, 0),
+            ("local/etc/nginx/nginx.conf", 0, 0),
+            ("local/etc/nginx/site one.conf", 33, 33),
+            ("local/etc/nginx/b.conf", 1000, 1000),
+            ("local/etc/nginx/c.conf", 33, 33),
+        ]
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+        owners=owners,
+    )
+    assert result[0]["command"] == (
+        "sudo cp -a --no-preserve=ownership --remove-destination"
+        " /etc/nginx.restored-2026-11-20/. /etc/nginx/"
+        " && sudo chown -h 33:33 '/etc/nginx/site one.conf' /etc/nginx/c.conf"
+        " && sudo chown -h 1000:1000 /etc/nginx/b.conf"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_unknown_owners_still_offer_the_copy(tmp_path):
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "x\n"})
+
+    async def broken(member: str):
+        raise RuntimeError("borg list exited 2")
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+        owners=broken,
+    )
+    assert result[0]["command"].startswith("sudo cp -a")
+    assert "chown" not in result[0]["command"]

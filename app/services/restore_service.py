@@ -1300,6 +1300,31 @@ class RestoreService:
             await process.communicate()
             return process.returncode
 
+        async def owners(member: str) -> list[tuple[str, int, int]]:
+            cmd = BorgRouter(repository).build_archive_items_command(
+                repository_path=repository_path,
+                archive_name=archive_name,
+                paths=[member],
+                remote_path=effective_repository_remote_path(repository),
+                bypass_lock=repository.bypass_lock,
+            )
+            process = await asyncio.create_subprocess_exec(
+                *with_lock_wait(cmd, env),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.DEVNULL,
+                env=env,
+            )
+            self.running_processes[job_id] = process
+            stdout, _ = await process.communicate()
+            if process.returncode != 0 and not is_borg_warning_exit_code(
+                process.returncode
+            ):
+                raise RuntimeError(f"borg list exited {process.returncode}")
+            return side_by_side_restore.owners_from_json_lines(
+                stdout.decode(errors="replace").splitlines()
+            )
+
         return await side_by_side_restore.restore_side_by_side(
             side_by_side_restore.denied_paths(stderr_lines),
             destination=Path("/"),
@@ -1307,6 +1332,7 @@ class RestoreService:
             fallback_root=fallback,
             today=date.today(),
             extract=extract,
+            owners=owners,
         )
 
     async def cancel_restore(self, job_id: int) -> bool:

@@ -30,6 +30,8 @@ FALLBACK_DIR = "var/backups/borg-ui-restored"
 logger = structlog.get_logger()
 
 Extract = Callable[[str, Path], Awaitable[int]]
+# Archive items under one member, as (archive path, uid, gid).
+Owners = Callable[[str], Awaitable[list[tuple[str, int, int]]]]
 
 
 def eligible(
@@ -130,17 +132,47 @@ def _host_path(path: Path, host_root: Optional[Path]) -> str:
     return str(path)
 
 
+def owners_from_json_lines(lines: list[str]) -> list[tuple[str, int, int]]:
+    """(path, uid, gid) from `borg list --json-lines`, Borg 1 or 2."""
+    items = []
+    for line in lines:
+        try:
+            item = json.loads(line)
+            items.append((str(item["path"]), int(item["uid"]), int(item["gid"])))
+        except (ValueError, KeyError, TypeError):
+            continue
+    return items
+
+
+def chown_commands(
+    items: list[tuple[str, int, int]], destination: Path, host_root: Optional[Path]
+) -> list[str]:
+    """`sudo chown -h` lines giving every item not root's its archived owner
+    back, one line per owner."""
+    groups: dict[tuple[int, int], list[str]] = {}
+    for path, uid, gid in items:
+        if (uid, gid) != (0, 0):
+            host = _host_path(destination / path, host_root)
+            groups.setdefault((uid, gid), []).append(shlex.quote(host))
+    return [
+        f"sudo chown -h {uid}:{gid} {' '.join(paths)}"
+        for (uid, gid), paths in sorted(groups.items())
+    ]
+
+
 def _copy_back(
-    target: Path, shown: str, original: str, parent_missing: bool = False
+    target: Path,
+    shown: str,
+    original: str,
+    parent_missing: bool = False,
+    chowns: tuple[str, ...] = (),
 ) -> str:
     """The command that puts a recovery back over the original.
 
     Borg ran as the app user, so the extracted files are the app user's, not
     root's. --no-preserve=ownership with --remove-destination makes the sudo
-    copy create every file afresh, owned by root. Folders that already exist
-    keep their owner.
-    ponytail: a subtree root mostly but not entirely owns comes back all root;
-    a privileged `borg extract` is the upgrade if that bites.
+    copy create every file afresh, owned by root; `chowns` then give the
+    items the archive says belong to someone else their owner back.
     """
     # --remove-destination: an overwritten file would keep its old owner.
     flags = "-a --no-preserve=ownership --remove-destination"
@@ -154,11 +186,12 @@ def _copy_back(
         )
     else:
         copy = f"sudo cp {flags} {shlex.quote(shown)} {shlex.quote(original)}"
-    if not parent_missing:
-        return copy
-    # cp makes no parent folders; the original's may be gone too.
-    parent = os.path.dirname(original.rstrip("/")) or "/"
-    return f"sudo mkdir -p {shlex.quote(parent)} && {copy}"
+    steps = [copy, *chowns]
+    if parent_missing:
+        # cp makes no parent folders; the original's may be gone too.
+        parent = os.path.dirname(original.rstrip("/")) or "/"
+        steps.insert(0, f"sudo mkdir -p {shlex.quote(parent)}")
+    return " && ".join(steps)
 
 
 async def restore_side_by_side(
@@ -169,6 +202,7 @@ async def restore_side_by_side(
     fallback_root: Path,
     today: date,
     extract: Extract,
+    owners: Optional[Owners] = None,
 ) -> list[dict]:
     """Extract each denied subtree beside its original. Returns one entry per
     subtree that made it, with the host paths and the command to put it back."""
@@ -218,12 +252,24 @@ async def restore_side_by_side(
                 shutil.rmtree(scratch, ignore_errors=True)
         original = _host_path(container, host_root)
         shown = _host_path(target, host_root)
+        chowns: list[str] = []
+        if owners is not None:
+            try:
+                chowns = chown_commands(await owners(member), destination, host_root)
+            except Exception as exc:  # the copy is still worth offering
+                logger.warning(
+                    "Side-by-side owners unknown", member=member, error=str(exc)
+                )
         restored.append(
             {
                 "original": original,
                 "restored": shown,
                 "command": _copy_back(
-                    target, shown, original, not container.parent.exists()
+                    target,
+                    shown,
+                    original,
+                    not container.parent.exists(),
+                    tuple(chowns),
                 ),
             }
         )

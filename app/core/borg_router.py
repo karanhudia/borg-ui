@@ -287,6 +287,33 @@ class BorgRouter:
             return backup_v2_service.build_repo_info_command(repository_path)
         return ["borg", "info", "--json", repository_path]
 
+    def build_archive_items_command(
+        self,
+        repository_path: str,
+        archive_name: str,
+        paths: List[str],
+        remote_path: str = None,
+        bypass_lock: bool = False,
+    ) -> List[str]:
+        """`list --json-lines` for some members of one archive: each line
+        carries the item's path, uid and gid."""
+        validate_operand(archive_name, "archive selector")
+        for path in paths:
+            validate_operand(path, "restore path", archive_path=True)
+        if self.is_v2:
+            from app.services.v2.backup_service import backup_v2_service
+
+            return backup_v2_service.build_archive_items_command(
+                repository_path, archive_name, paths
+            )
+        cmd = ["borg", "list", "--json-lines"]
+        if remote_path:
+            cmd.extend(["--remote-path", remote_path])
+        if bypass_lock:
+            cmd.append("--bypass-lock")
+        cmd.extend(["--", f"{repository_path}::{archive_name}", *paths])
+        return cmd
+
     def build_restore_extract_command(
         self,
         repository_path: str,
