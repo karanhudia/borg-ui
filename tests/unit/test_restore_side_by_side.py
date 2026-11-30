@@ -82,7 +82,7 @@ async def test_restores_next_to_the_original(tmp_path):
         {"original": "/etc/nginx", "restored": "/etc/nginx.restored-2026-11-20"}
     ]
     assert result[0]["command"] == (
-        "sudo cp -a --no-preserve=ownership /etc/nginx.restored-2026-11-20/. /etc/nginx/"
+        "sudo cp -a --no-preserve=ownership --remove-destination /etc/nginx.restored-2026-11-20/. /etc/nginx/"
     )
     restored = host / "etc/nginx.restored-2026-11-20/nginx.conf"
     assert restored.read_text() == "from snapshot\n"
@@ -132,7 +132,7 @@ async def test_a_single_file_gets_a_file_copy_command(tmp_path):
         extract=extract,
     )
     assert result[0]["command"] == (
-        "sudo cp -a --no-preserve=ownership"
+        "sudo cp -a --no-preserve=ownership --remove-destination"
         " /etc/nginx/nginx.conf.restored-2026-11-20 /etc/nginx/nginx.conf"
     )
 
@@ -225,7 +225,7 @@ async def test_paths_with_spaces_are_quoted(tmp_path):
         extract=extract,
     )
     assert result[0]["command"] == (
-        "sudo cp -a --no-preserve=ownership"
+        "sudo cp -a --no-preserve=ownership --remove-destination"
         " '/srv/my site.restored-2026-11-20/.' '/srv/my site/'"
     )
 
@@ -322,3 +322,33 @@ async def test_a_name_taken_during_the_extract_is_not_replaced(tmp_path):
     )
     assert result[0]["restored"] == "/etc/nginx.restored-2026-11-20-2"
     assert (taken / "theirs").read_text() == "theirs\n"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", ["dir", "file"])
+def test_the_move_never_replaces_a_name_claimed_at_the_last_moment(
+    tmp_path, monkeypatch, kind
+):
+    """Another process creates the chosen name between the check and the move."""
+    wanted = tmp_path / "nginx.restored"
+    src = tmp_path / "scratch"
+    if kind == "dir":
+        src.mkdir()
+        (src / "a").write_text("ours\n")
+    else:
+        src.write_text("ours\n")
+    real_free = sbs._free
+    calls = []
+
+    def racing_free(path):
+        calls.append(path)
+        if len(calls) == 1:
+            path.write_text("theirs\n")  # claimed after the check
+            return path
+        return real_free(path)
+
+    monkeypatch.setattr(sbs, "_free", racing_free)
+    target = sbs._move_no_replace(src, wanted)
+    assert target == tmp_path / "nginx.restored-2"
+    assert wanted.read_text() == "theirs\n"
+    assert not src.exists()

@@ -231,9 +231,10 @@ original place cannot overwrite files that belong to root. Those files are
 restored next to the originals instead, as `<path>.restored-<date>`, or under
 `/var/backups/borg-ui-restored/<date>/` when the folder they sit in is not
 writable either. The finished restore job shows one `sudo cp -a` command per
-item to put them back. The copy makes root the owner again, because the
-restored files belong to the Borg UI user until then. Restores of other plans
-work as before.
+item to put them back. The restored files belong to the Borg UI user until
+then; the copy creates each file afresh, owned by root. Folders that already
+exist keep their owner, so check the owner of any file that should not be
+root's. Restores of other plans work as before.
 
 Installs that upgrade from a version without This machine see a **Protect this
 machine** prompt on the card, with a size estimate. Admins set it up with one

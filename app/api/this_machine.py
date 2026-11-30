@@ -70,12 +70,16 @@ def get_status(
     repository = (
         db.get(Repository, status["repository_id"]) if status["repository_id"] else None
     )
-    if repository is not None:
-        try:
+    # Archive names and host paths are the repository's to show. With no
+    # system repository left, only admins see them.
+    try:
+        if repository is None:
+            if current_user.role != "admin":
+                raise HTTPException(status_code=403)
+        else:
             check_repo_access(db, current_user, repository, "viewer")
-        except HTTPException:
-            # Archive names and host paths are the repository's to show.
-            status.update(timeline=[], skipped_paths=[])
+    except HTTPException:
+        status.update(timeline=[], skipped_paths=[])
     return status
 
 

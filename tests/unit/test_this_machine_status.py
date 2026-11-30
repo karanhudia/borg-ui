@@ -358,7 +358,7 @@ def test_status_endpoint(test_client, admin_headers, test_db, host):
 
 @pytest.mark.unit
 def test_status_hides_archives_from_users_without_access(
-    test_client, admin_headers, auth_headers, test_db, host
+    test_client, admin_headers, auth_headers, test_db, host, monkeypatch
 ):
     _, repo = _system(test_db, host)
     test_db.add(
@@ -371,11 +371,20 @@ def test_status_hides_archives_from_users_without_access(
         )
     )
     test_db.commit()
+    monkeypatch.setattr(tms, "_skipped_paths", lambda *a: ["/etc/secret"])
     admin = test_client.get("/api/this-machine", headers=admin_headers).json()
     other = test_client.get("/api/this-machine", headers=auth_headers).json()
-    assert len(admin["timeline"]) == 1
+    assert len(admin["timeline"]) == 1 and admin["skipped_paths"] == ["/etc/secret"]
     assert other["timeline"] == [] and other["skipped_paths"] == []
     assert other["state"] == admin["state"]
+
+    # With the system repository gone, only admins see host paths.
+    repo.system_role = None
+    test_db.commit()
+    admin = test_client.get("/api/this-machine", headers=admin_headers).json()
+    other = test_client.get("/api/this-machine", headers=auth_headers).json()
+    assert admin["skipped_paths"] == ["/etc/secret"]
+    assert other["skipped_paths"] == []
 
 
 @pytest.mark.unit

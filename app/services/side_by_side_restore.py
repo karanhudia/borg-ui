@@ -90,6 +90,29 @@ def _free(path: Path) -> Path:
     return candidate
 
 
+def _move_no_replace(src: Path, wanted: Path) -> Path:
+    """Move src to a free name next to `wanted`, never over something another
+    restore or process put there meanwhile. The name is claimed atomically:
+    mkdir for a folder (then renamed onto that empty folder), a hard link for
+    a file or symlink. A clash just tries the next name."""
+    while True:
+        target = _free(wanted)
+        try:
+            if src.is_dir() and not src.is_symlink():
+                os.mkdir(target)
+                try:
+                    os.rename(src, target)
+                except OSError:
+                    os.rmdir(target)
+                    raise
+            else:
+                os.link(src, target, follow_symlinks=False)
+                os.unlink(src)
+            return target
+        except FileExistsError:
+            continue
+
+
 def _wanted(container: Path, host_rel: Path, fallback_root: Path, today: date) -> Path:
     """The name a recovery would like; `_free` makes it unique at rename time."""
     day = today.isoformat()
@@ -111,15 +134,18 @@ def _copy_back(target: Path, shown: str, original: str) -> str:
     """The command that puts a recovery back over the original.
 
     Borg ran as the app user, so the extracted files are the app user's, not
-    root's. --no-preserve=ownership lets the sudo copy leave them root's.
+    root's. --no-preserve=ownership with --remove-destination makes the sudo
+    copy create every file afresh, owned by root. Folders that already exist
+    keep their owner.
     ponytail: a subtree root mostly but not entirely owns comes back all root;
     a privileged `borg extract` is the upgrade if that bites.
     """
-    flags = "-a --no-preserve=ownership"
+    # --remove-destination: an overwritten file would keep its old owner.
+    flags = "-a --no-preserve=ownership --remove-destination"
     if target.is_symlink():
         # -T replaces the original link instead of copying into the folder
         # it points at.
-        return f"sudo cp {flags} --remove-destination -T {shlex.quote(shown)} {shlex.quote(original)}"
+        return f"sudo cp {flags} -T {shlex.quote(shown)} {shlex.quote(original)}"
     if target.is_dir():
         return (
             f"sudo cp {flags} {shlex.quote(shown + '/.')} {shlex.quote(original + '/')}"
@@ -167,10 +193,7 @@ async def restore_side_by_side(
             ):
                 logger.warning("Side-by-side extract failed", member=member, code=code)
                 continue
-            # Picked only now, with no await before the rename, so another
-            # restore in this process cannot take the same name meanwhile.
-            target = _free(wanted)
-            extracted.rename(target)
+            target = _move_no_replace(extracted, wanted)
         except OSError as exc:
             logger.warning("Side-by-side restore failed", member=member, error=str(exc))
             continue
