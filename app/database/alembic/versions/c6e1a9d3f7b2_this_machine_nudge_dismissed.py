@@ -1,7 +1,7 @@
 """add this_machine_nudge_dismissed_until to system_settings
 
 Revision ID: c6e1a9d3f7b2
-Revises: b4d8f2a6c1e9
+Revises: c6e1f9a3b7d2
 Create Date: 2026-11-28
 
 Hides the "This machine" off-machine nudge for 30 days after a dismiss.
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "c6e1a9d3f7b2"
-down_revision = "b4d8f2a6c1e9"
+down_revision = "c6e1f9a3b7d2"
 branch_labels = None
 depends_on = None
 
