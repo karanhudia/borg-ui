@@ -12,8 +12,8 @@
 #   python -m build --wheel --outdir dist
 #   pip download --only-binary=:all: --implementation py --abi none \
 #       --platform any --dest dist dist/borg_ui_agent-*.whl
-certifi==2026.10.23
-charset-normalizer==3.5.2
+certifi==2026.11.20
+charset-normalizer==3.5.3
 idna==3.20
 requests==2.34.2
 truststore==0.10.5

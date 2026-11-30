@@ -1,11 +1,11 @@
 alembic==1.20.1
-apprise==2.2.0
+apprise==2.3.0
 bcrypt==5.0.0
 croniter==7.0.0
 cryptography==50.0.2
 fastapi==0.165.0
 gunicorn==27.0.1
-httpx==0.28.1
+httpx==0.29.0
 mcp==2.3.0
 psutil==7.2.2
 psycopg[binary]==3.3.9
@@ -14,8 +14,8 @@ pydantic==2.14.4
 python-dotenv==1.2.4
 PyJWT==2.15.1
 python-multipart==0.0.34
-pyyaml==6.0.3
-redis==8.1.0
+pyyaml==6.0.4
+redis==8.2.0
 requests==2.34.2
 sqlalchemy==2.1.9
 structlog==26.1.0
