@@ -130,7 +130,9 @@ def _host_path(path: Path, host_root: Optional[Path]) -> str:
     return str(path)
 
 
-def _copy_back(target: Path, shown: str, original: str) -> str:
+def _copy_back(
+    target: Path, shown: str, original: str, parent_missing: bool = False
+) -> str:
     """The command that puts a recovery back over the original.
 
     Borg ran as the app user, so the extracted files are the app user's, not
@@ -145,12 +147,18 @@ def _copy_back(target: Path, shown: str, original: str) -> str:
     if target.is_symlink():
         # -T replaces the original link instead of copying into the folder
         # it points at.
-        return f"sudo cp {flags} -T {shlex.quote(shown)} {shlex.quote(original)}"
-    if target.is_dir():
-        return (
+        copy = f"sudo cp {flags} -T {shlex.quote(shown)} {shlex.quote(original)}"
+    elif target.is_dir():
+        copy = (
             f"sudo cp {flags} {shlex.quote(shown + '/.')} {shlex.quote(original + '/')}"
         )
-    return f"sudo cp {flags} {shlex.quote(shown)} {shlex.quote(original)}"
+    else:
+        copy = f"sudo cp {flags} {shlex.quote(shown)} {shlex.quote(original)}"
+    if not parent_missing:
+        return copy
+    # cp makes no parent folders; the original's may be gone too.
+    parent = os.path.dirname(original.rstrip("/")) or "/"
+    return f"sudo mkdir -p {shlex.quote(parent)} && {copy}"
 
 
 async def restore_side_by_side(
@@ -205,7 +213,9 @@ async def restore_side_by_side(
             {
                 "original": original,
                 "restored": shown,
-                "command": _copy_back(target, shown, original),
+                "command": _copy_back(
+                    target, shown, original, not container.parent.exists()
+                ),
             }
         )
     return restored

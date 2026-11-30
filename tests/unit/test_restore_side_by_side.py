@@ -352,3 +352,24 @@ def test_the_move_never_replaces_a_name_claimed_at_the_last_moment(
     assert target == tmp_path / "nginx.restored-2"
     assert wanted.read_text() == "theirs\n"
     assert not src.exists()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_missing_original_parent_is_created_first(tmp_path):
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/new/sub/app.conf": "x\n"})
+    result = await sbs.restore_side_by_side(
+        ["local/etc/new/sub/app.conf"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+    )
+    assert result[0]["command"] == (
+        "sudo mkdir -p /etc/new/sub && sudo cp -a --no-preserve=ownership"
+        " --remove-destination"
+        " /var/backups/borg-ui-restored/2026-11-20/etc/new/sub/app.conf"
+        " /etc/new/sub/app.conf"
+    )
