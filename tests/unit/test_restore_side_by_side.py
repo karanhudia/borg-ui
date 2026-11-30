@@ -455,14 +455,20 @@ async def test_a_failed_hard_link_keeps_the_copy_end_to_end(tmp_path, monkeypatc
 def test_owners_from_borg_list_lines():
     lines = [
         '{"path": "local/etc/nginx", "uid": 0, "gid": 0, "type": "d"}',
+        "",
         '{"path": "local/etc/nginx/site.conf", "uid": 33, "gid": 33}',
-        "not json",
-        '{"path": "local/etc/nginx/x"}',
     ]
     assert sbs.owners_from_json_lines(lines) == [
         ("local/etc/nginx", 0, 0),
         ("local/etc/nginx/site.conf", 33, 33),
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", ["not json", '{"path": "local/etc/nginx/x"}'])
+def test_an_unreadable_owner_record_is_not_skipped(bad):
+    with pytest.raises(ValueError):
+        sbs.owners_from_json_lines(['{"path": "a", "uid": 0, "gid": 0}', bad])
 
 
 @pytest.mark.unit
@@ -518,4 +524,37 @@ async def test_unknown_owners_still_offer_the_copy(tmp_path):
     )
     assert result[0]["command"].startswith("sudo cp -a")
     assert "chown" not in result[0]["command"]
+    assert result[0]["owners_unknown"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("code", [1, 105, 2])
+def test_a_borg_list_that_did_not_exit_cleanly_means_unknown_owners(code):
+    with pytest.raises(RuntimeError):
+        sbs.owners_from_list_output(code, '{"path": "a", "uid": 0, "gid": 0}\n')
+    assert sbs.owners_from_list_output(0, '{"path": "a", "uid": 33, "gid": 33}\n') == [
+        ("a", 33, 33)
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_an_unreadable_record_flags_unknown_owners(tmp_path):
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "x\n"})
+
+    async def partial(member: str):
+        return sbs.owners_from_list_output(
+            0, '{"path": "a", "uid": 0, "gid": 0}\nbad\n'
+        )
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+        owners=partial,
+    )
     assert result[0]["owners_unknown"] is True

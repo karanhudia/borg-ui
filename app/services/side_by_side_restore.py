@@ -133,15 +133,27 @@ def _host_path(path: Path, host_root: Optional[Path]) -> str:
 
 
 def owners_from_json_lines(lines: list[str]) -> list[tuple[str, int, int]]:
-    """(path, uid, gid) from `borg list --json-lines`, Borg 1 or 2."""
+    """(path, uid, gid) from `borg list --json-lines`, Borg 1 or 2. A line
+    that cannot be read raises: a partial list would hide owners."""
     items = []
     for line in lines:
+        if not line.strip():
+            continue
         try:
             item = json.loads(line)
             items.append((str(item["path"]), int(item["uid"]), int(item["gid"])))
-        except (ValueError, KeyError, TypeError):
-            continue
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"unreadable borg list line: {line[:200]}") from exc
     return items
+
+
+def owners_from_list_output(returncode: int, stdout: str) -> list[tuple[str, int, int]]:
+    """Owners from a finished `borg list --json-lines`. Anything but a clean
+    exit raises: a warning may mean items are missing, and the job card must
+    then say the owners are unknown."""
+    if returncode != 0:
+        raise RuntimeError(f"borg list exited {returncode}")
+    return owners_from_json_lines(stdout.splitlines())
 
 
 def chown_commands(

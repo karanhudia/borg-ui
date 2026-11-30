@@ -1317,12 +1317,8 @@ class RestoreService:
             )
             self.running_processes[job_id] = process
             stdout, _ = await process.communicate()
-            if process.returncode != 0 and not is_borg_warning_exit_code(
-                process.returncode
-            ):
-                raise RuntimeError(f"borg list exited {process.returncode}")
-            return side_by_side_restore.owners_from_json_lines(
-                stdout.decode(errors="replace").splitlines()
+            return side_by_side_restore.owners_from_list_output(
+                process.returncode, stdout.decode(errors="replace")
             )
 
         return await side_by_side_restore.restore_side_by_side(
