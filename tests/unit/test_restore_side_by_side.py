@@ -373,3 +373,27 @@ async def test_a_missing_original_parent_is_created_first(tmp_path):
         " /var/backups/borg-ui-restored/2026-11-20/etc/new/sub/app.conf"
         " /etc/new/sub/app.conf"
     )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_move_that_fails_keeps_the_copy(tmp_path, monkeypatch):
+    """A filesystem without hard links must not cost the recovered file."""
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "from snapshot\n"})
+
+    def no_links(src, wanted):
+        raise PermissionError("hard links not supported")
+
+    monkeypatch.setattr(sbs, "_move_no_replace", no_links)
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx/nginx.conf"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+    )
+    kept = host / result[0]["restored"].lstrip("/")
+    assert kept.read_text() == "from snapshot\n"
+    assert ".borg-ui-restore-" in result[0]["restored"]

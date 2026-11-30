@@ -233,8 +233,8 @@ restored next to the originals instead, as `<path>.restored-<date>`, or under
 writable either. The finished restore job shows one `sudo cp -a` command per
 item to put them back. The restored files belong to the Borg UI user until
 then; the copy creates each file afresh, owned by root. Folders that already
-exist keep their owner, so check the owner of any file that should not be
-root's. Restores of other plans work as before.
+exist keep their owner. If a restored folder held files of other users, set
+their owner again with `chown` after the copy. Restores of other plans work as before.
 
 Installs that upgrade from a version without This machine see a **Protect this
 machine** prompt on the card, with a size estimate. Admins set it up with one

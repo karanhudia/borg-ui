@@ -201,12 +201,21 @@ async def restore_side_by_side(
             ):
                 logger.warning("Side-by-side extract failed", member=member, code=code)
                 continue
-            target = _move_no_replace(extracted, wanted)
+            try:
+                target = _move_no_replace(extracted, wanted)
+            except OSError as exc:
+                # No hard links here, say: the copy stays where Borg put it
+                # rather than being thrown away with the scratch folder.
+                logger.warning(
+                    "Side-by-side copy kept in scratch", member=member, error=str(exc)
+                )
+                target, scratch = extracted, None
         except OSError as exc:
             logger.warning("Side-by-side restore failed", member=member, error=str(exc))
             continue
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            if scratch is not None:
+                shutil.rmtree(scratch, ignore_errors=True)
         original = _host_path(container, host_root)
         shown = _host_path(target, host_root)
         restored.append(

@@ -70,17 +70,23 @@ def get_status(
     repository = (
         db.get(Repository, status["repository_id"]) if status["repository_id"] else None
     )
-    # Archive names and host paths are the repository's to show. With no
-    # system repository left, only admins see them.
-    try:
-        if repository is None:
-            if current_user.role != "admin":
-                raise HTTPException(status_code=403)
-        else:
-            check_repo_access(db, current_user, repository, "viewer")
-    except HTTPException:
+    if not _can_view(db, current_user, repository):
         status.update(timeline=[], skipped_paths=[])
     return status
+
+
+def _can_view(db: Session, user: User, repository: Optional[Repository]) -> bool:
+    """Archive names and host paths are the repository's to show. With no
+    system repository left, only admins see them."""
+    if user.role == "admin":
+        return True
+    if repository is None:
+        return False
+    try:
+        check_repo_access(db, user, repository, "viewer")
+    except HTTPException:
+        return False
+    return True
 
 
 @router.post("/nudge/dismiss")
