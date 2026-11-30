@@ -116,6 +116,9 @@ export default function BackupPlans() {
   const [wizardOpen, setWizardOpen] = useState(false)
   const [activeStep, setActiveStep] = useState(0)
   const [editingPlan, setEditingPlan] = useState<BackupPlan | null>(null)
+  // The nudge adds repositories to This machine, so it keeps them on every tier;
+  // parallel runs stay Pro (same rule as the backend).
+  const canSelectMultipleRepositories = canUseMultiRepository || Boolean(editingPlan?.system_role)
   const [wizardState, setWizardState] = useState<WizardState>(() => createInitialState())
   const [repositoryWizardOpen, setRepositoryWizardOpen] = useState(false)
   const [basicRepositoryOpen, setBasicRepositoryOpen] = useState(false)
@@ -521,7 +524,10 @@ export default function BackupPlans() {
           const nextIds = prev.repositoryIds.includes(repositoryId)
             ? prev.repositoryIds
             : [...prev.repositoryIds, repositoryId]
-          const nextSelection = applyRepositorySelectionLimit(nextIds, canUseMultiRepository)
+          const nextSelection = applyRepositorySelectionLimit(
+            nextIds,
+            canSelectMultipleRepositories
+          )
           if (nextSelection.limited) {
             toast.error(t('backupPlans.toasts.multiRepositoryRequiresPro'))
             trackFeatureBlocked('backup_plan_multi_repository', {
@@ -657,7 +663,7 @@ export default function BackupPlans() {
   }
 
   const handleRepositoryIdsChange = (ids: number[]) => {
-    const nextSelection = applyRepositorySelectionLimit(ids, canUseMultiRepository)
+    const nextSelection = applyRepositorySelectionLimit(ids, canSelectMultipleRepositories)
     if (nextSelection.limited) {
       toast.error(t('backupPlans.toasts.multiRepositoryRequiresPro'))
       trackFeatureBlocked('backup_plan_multi_repository', {
@@ -718,7 +724,7 @@ export default function BackupPlans() {
     if (stepKey === 'repositories') {
       return (
         wizardState.repositoryIds.length > 0 &&
-        !isRepositorySelectionOverLimit(wizardState.repositoryIds, canUseMultiRepository)
+        !isRepositorySelectionOverLimit(wizardState.repositoryIds, canSelectMultipleRepositories)
       )
     }
     if (stepKey === 'settings') {
@@ -764,7 +770,7 @@ export default function BackupPlans() {
   }
 
   const submitPlan = () => {
-    if (isRepositorySelectionOverLimit(wizardState.repositoryIds, canUseMultiRepository)) {
+    if (isRepositorySelectionOverLimit(wizardState.repositoryIds, canSelectMultipleRepositories)) {
       toast.error(t('backupPlans.toasts.multiRepositoryRequiresPro'))
       trackFeatureBlocked('backup_plan_multi_repository', {
         surface: BACKUP_PLANS_ANALYTICS_SECTION,
@@ -830,6 +836,7 @@ export default function BackupPlans() {
       loadingRepositories={loadingRepositories}
       loadingScripts={loadingScripts}
       canUseMultiRepository={canUseMultiRepository}
+      canSelectMultipleRepositories={canSelectMultipleRepositories}
       canUseBorg2={canUseBorg2}
       canUseMixedSourceTypes={canUseMixedSourceTypes}
       canUseDatabaseDiscovery={canUseDatabaseDiscovery}

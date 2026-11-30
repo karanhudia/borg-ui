@@ -21,6 +21,8 @@ export interface BackupPlanWizardStepProps {
   loadingRepositories: boolean
   loadingScripts: boolean
   canUseMultiRepository: boolean
+  // The This machine plan may keep several repositories on any plan tier.
+  canSelectMultipleRepositories: boolean
   canUseBorg2: boolean
   canUseMixedSourceTypes: boolean
   canUseDatabaseDiscovery: boolean
