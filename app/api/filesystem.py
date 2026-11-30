@@ -322,13 +322,15 @@ _MISSING_REMOTE_PATH_PREFIXES = (
     "couldn't canonicalize:",
     "couldn't stat remote file",
     "couldn't create directory:",
+    # SFTP servers that are not OpenSSH (dashboard 05dda6bb90d0cf70).
+    "realpath ",
 )
 
 
 def _names_missing_remote_path(lowered: str, prefixes: tuple[str, ...]) -> bool:
     return any(
         line.strip().startswith(prefixes)
-        and line.rstrip(". ").endswith("no such file or directory")
+        and line.rstrip(". ").endswith(("no such file or directory", "no such file"))
         for line in lowered.splitlines()
     )
 
