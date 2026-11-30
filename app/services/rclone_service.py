@@ -167,7 +167,10 @@ class RcloneService:
                 process.communicate(), timeout=timeout
             )
         except asyncio.TimeoutError:
-            process.kill()
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass  # exited just as the timeout fired
             await process.wait()
             raise
 

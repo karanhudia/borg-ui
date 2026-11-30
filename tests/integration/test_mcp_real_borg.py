@@ -164,3 +164,50 @@ def test_generated_passphrase_works_with_real_borg(
     assert done["data"]["job"]["status"] in ("completed", "completed_with_warnings"), (
         done["text"]
     )
+
+
+@pytest.mark.integration
+def test_overwrite_restore_replaces_a_changed_file(
+    test_client,
+    test_db,
+    tmp_path,
+    borg_binary,
+    admin_headers,
+    create_connection,  # noqa: F811  the shared MCP fixture, imported above
+):
+    """Phase 5: restore_files_overwrite previews, then writes over a file."""
+    _, _, source = create_registered_local_repository(
+        test_db=test_db,
+        borg_binary=borg_binary,
+        tmp_path=tmp_path,
+        name="Real letters",
+        slug="letters",
+        source_files={"letters/hello.txt": "one"},
+    )
+    letters = f"{str(source).lstrip('/')}/letters"
+    _, token = create_connection(admin_headers, level="full")
+    session = McpSession(test_client, token)
+    started = session.call("start_backup", repository="Real letters")
+    assert not started["is_error"], started["text"]
+    _until_done(session, "backup", started["data"]["job_id"])
+
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "hello.txt").write_text("two")
+    args = {
+        "repository": "Real letters",
+        "archive": "latest",
+        "paths": [letters],
+        "destination": str(target),
+        "layout": "contents_only",
+    }
+    preview = session.call("restore_files_overwrite", **args)
+    assert not preview["is_error"], preview["text"]
+    assert (target / "hello.txt").read_text() == "two"
+
+    code = preview["data"]["confirmation_code"]
+    restore = session.call("restore_files_overwrite", **args, confirmation_code=code)
+    assert not restore["is_error"], restore["text"]
+    restored = _until_done(session, "restore", restore["data"]["job_id"])
+    assert restored["data"]["job"]["status"] == "completed", restored["text"]
+    assert (target / "hello.txt").read_text() == "one"

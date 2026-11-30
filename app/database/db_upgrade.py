@@ -839,9 +839,20 @@ def _finalise(source_path: Path, target_path: Path | None, to_postgres: bool) ->
         f"{source_path.stem}{BACKUP_SUFFIX}{source_path.suffix}"
     )
     if backup.exists():
-        raise RuntimeError(
-            f"{backup} already exists -- refusing to overwrite the rollback"
-        )
+        # An older rollback (an earlier upgrade, or one restored by copying it
+        # back) is kept under a dated name, never overwritten; refusing here
+        # left the app unable to start after redoing the whole transfer.
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        older = backup.with_name(f"{backup.stem}-{stamp}{backup.suffix}")
+        n = 0
+        while any(Path(f"{older}{s}").exists() for s in ("", "-wal", "-shm")):
+            n += 1
+            older = backup.with_name(f"{backup.stem}-{stamp}-{n}{backup.suffix}")
+        for sidecar in ("", "-wal", "-shm"):
+            kept = Path(f"{backup}{sidecar}")
+            if kept.exists():
+                kept.rename(f"{older}{sidecar}")
+        log.warning("kept the earlier rollback %s as %s", backup, older)
     source_path.rename(backup)
     target_path.rename(source_path)
     return backup
@@ -870,6 +881,14 @@ if __name__ == "__main__":
         log.error("%s", exc)
         sys.exit(1)
     except Exception as exc:
+        from app.core.storage_errors import storage_failure
+
+        if storage_failure(exc) == "unavailable":
+            log.error(
+                "Cannot open the database file. Check that its folder exists and "
+                "is writable by the container user (PUID/PGID), and that the "
+                "mount is not read-only."
+            )
         # a reporter failure must never mask the migration's own exception
         try:
             from app.services.error_reporter import flush, report_exception

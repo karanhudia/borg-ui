@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import PackagesTab from '../PackagesTab'
 import { renderWithProviders, userEvent } from '../../test/test-utils'
 import i18n from '../../i18n'
@@ -127,5 +127,36 @@ describe('PackagesTab', () => {
       expect(toastSuccessMock).toHaveBeenCalledWith("Package 'curl' installation started")
     })
     expect(apiPostMock).toHaveBeenCalledWith('/packages/7/install')
+  })
+
+  it('builds the install command with zypper on openSUSE hosts', async () => {
+    apiGetMock.mockImplementation((url: string) => {
+      if (url === '/packages/') return Promise.resolve({ data: [] })
+      if (url === '/packages/package-manager') {
+        return Promise.resolve({ data: { package_manager: 'zypper' } })
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`))
+    })
+    apiPostMock.mockResolvedValue({ data: { id: 1, name: 'jq' } })
+
+    renderWithProviders(<PackagesTab />)
+
+    expect(
+      await screen.findByText(/installed using sudo zypper --non-interactive install/)
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /add package/i }))
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.type(within(dialog).getByLabelText(/package name/i), 'jq')
+    await userEvent.click(within(dialog).getByRole('button', { name: /add package/i }))
+
+    await waitFor(() => {
+      expect(apiPostMock).toHaveBeenCalledWith(
+        '/packages/',
+        expect.objectContaining({
+          install_command: 'sudo zypper --non-interactive install jq',
+        })
+      )
+    })
   })
 })

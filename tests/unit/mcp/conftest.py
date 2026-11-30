@@ -312,3 +312,31 @@ def secrets_seeded(seeded, test_db, tmp_path):
     )
     test_db.commit()
     return seeded
+
+
+@pytest.fixture
+def full(test_client, create_connection, auth_headers):
+    """Run a Full tool against stubbed routes and the real confirmation
+    table: call(name, routes, *, skip=False, **args) -> (result, stub api)."""
+    import asyncio
+
+    from app.mcp import tools  # noqa: F401  registers the tools
+    from app.mcp.context import ConnectionContext, ToolContext
+    from app.mcp.levels import Level
+    from app.mcp.registry import REGISTRY
+    from tests.unit.mcp.test_tools_stubbed import StubApi
+
+    row, _ = create_connection(auth_headers, name="full laptop", level="full")
+
+    def call(name, routes, *, skip=False, api=None, **args):
+        spec = REGISTRY[name]
+        conn = ConnectionContext(
+            row["id"], "full laptop", 1, "admin", Level.FULL, skip_routine=skip
+        )
+        api = api or StubApi(routes)
+        api.app = test_client.app
+        ctx = ToolContext(conn=conn, api=api)
+        result = asyncio.run(spec.handler(ctx, spec.input_model(**args)))
+        return result, api
+
+    return call

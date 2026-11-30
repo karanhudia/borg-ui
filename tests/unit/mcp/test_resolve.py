@@ -71,3 +71,24 @@ def test_ssh_labels():
     assert (
         ssh_label({"username": "borg", "host": "nas", "port": 2222}) == "borg@nas:2222"
     )
+
+
+EXACT_ITEMS = [{"id": 7, "name": "Photos"}, {"id": 8, "name": "Documents"}]
+
+
+@pytest.mark.unit
+def test_exact_skips_prefix():
+    with pytest.raises(NotFound) as caught:
+        pick("repository", "pho", EXACT_ITEMS, exact=True)
+    assert "exact name" in caught.value.text
+    assert "*Photos*" in caught.value.text
+
+
+@pytest.mark.unit
+def test_exact_accepts_case_insensitive_name():
+    assert pick("repository", "photos", EXACT_ITEMS, exact=True)["id"] == 7
+
+
+@pytest.mark.unit
+def test_exact_accepts_id():
+    assert pick("repository", "7", EXACT_ITEMS, exact=True)["name"] == "Photos"

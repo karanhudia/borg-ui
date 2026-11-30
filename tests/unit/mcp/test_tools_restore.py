@@ -4,6 +4,7 @@ or new folder (spec 5.5; overwriting is phase 5's restore_files_overwrite)."""
 import pytest
 
 from app.mcp.client import ApiError
+from tests.unit.mcp.full_helpers import changed_nothing, code_of
 from tests.unit.mcp.test_tools_stubbed import run
 
 V1 = {"id": 1, "name": "Photos", "path": "/data/example/photos", "borg_version": 1}
@@ -253,3 +254,135 @@ def test_preserve_path_needs_no_lookup():
     _, api = _restore(V1, SERVER, {"items": []})
     assert not [c for c in api.calls if c[0].startswith("/api/browse/")]
     assert api.posts[0][1]["path_metadata"] == []
+
+
+# Phase 5: restore_files_overwrite (always confirms).
+
+
+def _overwrite_routes(repo=V1, listing=None):
+    routes = _routes(repo, SERVER, listing or {"items": [{"name": "notes"}]})
+    routes["POST /api/restore/preview"] = {
+        "preview": "home/alex/notes\nhome/alex/notes/a.md"
+    }
+    return routes
+
+
+OVERWRITE = {
+    "repository": "Photos",
+    "archive": "latest",
+    "paths": ["home/alex/notes"],
+    "destination": DEST,
+}
+
+
+@pytest.mark.unit
+def test_overwrite_previews_then_posts_continue(full):
+    routes = _overwrite_routes()
+    first, api = full("restore_files_overwrite", routes, **OVERWRITE)
+    assert "overwrite" in first.text and DEST in first.text
+    assert "2 entries" in first.text and "1 entry already" in first.text
+    assert changed_nothing(api)
+
+    result, api = full(
+        "restore_files_overwrite", routes, **OVERWRITE, confirmation_code=code_of(first)
+    )
+
+    starts = [body for path, body in api.posts if path == "/api/restore/start"]
+    assert len(starts) == 1 and starts[0]["existing_files"] == "continue"
+    assert starts[0]["destination"] == DEST
+    assert result.outcome == "confirmed"
+
+
+@pytest.mark.unit
+def test_overwrite_ignores_skip_routine(full):
+    result, api = full(
+        "restore_files_overwrite", _overwrite_routes(), skip=True, **OVERWRITE
+    )
+    assert code_of(result)
+    assert changed_nothing(api)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("destination", ["/", "/local"])
+def test_overwrite_keeps_the_ssh_top_level_guard(full, destination):
+    result, api = full(
+        "restore_files_overwrite",
+        _overwrite_routes(),
+        **{**OVERWRITE, "destination": destination},
+        destination_connection="borg@backups.example.com",
+    )
+    assert result.is_error and "top level" in result.text
+    assert changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_overwrite_keeps_the_agent_ssh_guard(full):
+    result, api = full(
+        "restore_files_overwrite",
+        _overwrite_routes(AGENT),
+        **{**OVERWRITE, "repository": "Laptop"},
+        destination_connection="borg@backups.example.com",
+    )
+    assert result.is_error and "agent machine" in result.text
+    assert changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_overwrite_code_is_void_when_the_archive_was_replaced(full):
+    routes = _overwrite_routes()
+    first, _ = full("restore_files_overwrite", routes, **OVERWRITE)
+    routes["/api/repositories/1/archives"] = {
+        "archives": [{**ARCHIVE, "id": 42, "borg_id": "ef34ab"}]
+    }
+
+    again, api = full(
+        "restore_files_overwrite", routes, **OVERWRITE, confirmation_code=code_of(first)
+    )
+
+    assert again.outcome == "needs_confirmation"
+    assert "something else" in again.text and changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_overwrite_needs_the_exact_ssh_connection(full):
+    from app.mcp.resolve import NotFound
+
+    with pytest.raises(NotFound, match="exact"):
+        full(
+            "restore_files_overwrite",
+            _overwrite_routes(),
+            **OVERWRITE,
+            destination_connection="borg@back",
+        )
+
+
+@pytest.mark.unit
+def test_overwrite_code_is_void_when_the_ssh_host_changed(full):
+    routes = _overwrite_routes()
+    args = {**OVERWRITE, "destination_connection": "4"}
+    first, _ = full("restore_files_overwrite", routes, **args)
+    assert "backups.example.com" in first.text
+    routes["/api/ssh-keys/connections"] = {
+        "connections": [{**SSH, "host": "other.example.com"}]
+    }
+
+    again, api = full(
+        "restore_files_overwrite", routes, **args, confirmation_code=code_of(first)
+    )
+
+    assert again.outcome == "needs_confirmation" and changed_nothing(api)
+
+
+@pytest.mark.unit
+def test_overwrite_code_is_void_when_the_repository_moved_to_an_agent(full):
+    routes = _overwrite_routes()
+    first, _ = full("restore_files_overwrite", routes, **OVERWRITE)
+    moved = {**V1, "execution_target": "agent", "agent_machine_id": 9}
+    routes["/api/repositories/"] = {"repositories": [moved, V2, AGENT]}
+    routes[AGENT_BROWSE] = {"items": [{"name": "notes"}]}
+
+    again, api = full(
+        "restore_files_overwrite", routes, **OVERWRITE, confirmation_code=code_of(first)
+    )
+
+    assert again.outcome == "needs_confirmation" and changed_nothing(api)

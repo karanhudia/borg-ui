@@ -19,7 +19,14 @@ from app.mcp.db import session_scope
 
 logger = structlog.get_logger()
 
-OUTCOMES = ("ok", "error", "denied_level", "denied_rbac")
+OUTCOMES = (
+    "ok",
+    "error",
+    "denied_level",
+    "denied_rbac",
+    "needs_confirmation",
+    "confirmed",
+)
 RATE_LIMIT, RATE_WINDOW_S = 120, 60
 RETENTION_DAYS, RETENTION_ROWS = 30, 20_000
 PRUNE_EVERY_S = 3600.0

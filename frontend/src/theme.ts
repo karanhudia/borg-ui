@@ -123,6 +123,12 @@ export const theme = createTheme({
   },
   spacing: 8, // 8px baseline
   components: {
+    // Above the target so the mouse cursor does not cover the tooltip (#1584).
+    MuiTooltip: {
+      defaultProps: {
+        placement: 'top',
+      },
+    },
     MuiButton: {
       styleOverrides: {
         root: {

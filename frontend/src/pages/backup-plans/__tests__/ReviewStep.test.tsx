@@ -7,6 +7,8 @@ import { ReviewStep } from '../wizard-step/ReviewStep'
 import type { WizardState } from '../types'
 
 const translations: Record<string, string> = {
+  'backupPlans.wizard.scripts.runsOnHost': 'on {{host}}',
+  'backupPlans.wizard.scripts.runOnMissingHost': 'Missing SSH connection #{{id}}',
   'backupPlans.sourceChooser.borgUiServer': 'Borg UI server',
   'backupPlans.sourceChooser.databaseBackupPaths': 'Final Borg paths',
   'backupPlans.sourceChooser.databaseLivePath': 'Live database path',
@@ -64,6 +66,8 @@ const t = (key: string, options?: Record<string, unknown>) => {
     .replace('{{within}}', String(options?.within ?? ''))
     .replace('{{seconds}}', String(options?.seconds ?? ''))
     .replace('{{limit}}', String(options?.limit ?? ''))
+    .replace('{{host}}', String(options?.host ?? ''))
+    .replace('{{id}}', String(options?.id ?? ''))
 }
 
 const repository: Repository = {
@@ -210,6 +214,27 @@ describe('ReviewStep', () => {
 
     expect(screen.getByText('Prune')).toBeInTheDocument()
     expect(screen.queryByText(/within/i)).not.toBeInTheDocument()
+  })
+
+  it('keeps a source-host script marked when its connection is missing', () => {
+    renderReview({
+      ...createInitialState(),
+      name: 'Remote hook backup',
+      sourceLocations: [{ source_type: 'remote', source_ssh_connection_id: 7, paths: ['/srv'] }],
+      repositoryIds: [10],
+      scriptHooks: [
+        {
+          script_id: 31,
+          hook_type: 'pre-backup',
+          execution_order: 1,
+          enabled: true,
+          execution_target: 'source',
+          parameter_values: {},
+        },
+      ],
+    })
+
+    expect(screen.getByText('Script #31 (on Missing SSH connection #7)')).toBeInTheDocument()
   })
 
   it('labels an agent script hook with its name and the agent badge', () => {

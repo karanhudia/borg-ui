@@ -490,6 +490,9 @@ async def proxy_remote_client_request(
     client = _get_client_or_404(db, client_id)
     target_url = f"{client.web_base_url.rstrip('/')}/{path.lstrip('/')}"
     remote_auth = _extract_remote_target_auth(request)
+    # Give the pooled connection back before waiting on the agent: each
+    # in-flight proxy request held one and exhausted the pool (10 + 20).
+    db.close()
     body = await request.body()
 
     try:

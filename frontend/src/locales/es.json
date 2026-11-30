@@ -1948,6 +1948,13 @@
         "onFailureContinue": "Continuar copia",
         "onFailureSkip": "Omitir copia",
         "runCondition": "Condición de ejecución",
+        "runOn": "Ejecutar en",
+        "runOnServer": "Servidor de Borg UI",
+        "runOnMissingHost": "Conexión SSH #{{id}} no encontrada",
+        "runOnNoSingleHost": "Sin un único host de origen",
+        "runOnNeedsSingleHost": "Los orígenes remotos de este plan están en más de un host SSH. Elige Servidor de Borg UI para guardar.",
+        "runOnHelp": "Elige el host de origen para ejecutar este script a través de la conexión SSH del plan.",
+        "runsOnHost": "en {{host}}",
         "runAlways": "Siempre",
         "runOnSuccess": "Ante éxito",
         "runOnFailure": "Ante fallo",
@@ -5492,7 +5499,7 @@
   "packages": {
     "title": "Paquetes del sistema",
     "subtitle": "Instala paquetes del sistema que pueden usarse en tus scripts de copia de seguridad. Los paquetes se reinstalan automáticamente cuando se recrea el contenedor.",
-    "hint": "Simplemente introduce el nombre de un paquete (ej., wakeonlan, curl) y se instalará usando sudo apt-get install -y. Para casos avanzados, puedes habilitar comandos de instalación personalizados.",
+    "hint": "Simplemente introduce el nombre de un paquete (ej., wakeonlan, curl) y se instalará usando {{command}}. Para casos avanzados, puedes habilitar comandos de instalación personalizados.",
     "installedPackages": "Paquetes instalados",
     "addPackage": "Agregar paquete",
     "empty": "Sin paquetes instalados",
@@ -5525,10 +5532,10 @@
     "fields": {
       "packageName": "Nombre del paquete",
       "packageNameHintAdvanced": "Nombre del paquete para referencia",
-      "packageNameHintSimple": "ej., wakeonlan, curl, jq (ejecutará: sudo apt-get update && sudo apt-get install -y <nombre>)",
+      "packageNameHintSimple": "ej., wakeonlan, curl, jq (ejecutará: {{command}} <nombre>)",
       "advancedMode": "Avanzado: Comando de instalación personalizado",
       "installCommand": "Comando de instalación",
-      "installCommandHint": "ej., apt-get install -y wakeonlan o pip install some-package",
+      "installCommandHint": "ej., {{command}} wakeonlan o pip install some-package",
       "description": "Descripción (Opcional)",
       "descriptionHint": "Breve descripción de lo que hace este paquete"
     },
@@ -5962,7 +5969,9 @@
     "errors": {
       "storage": {
         "full": "El almacenamiento está lleno o se ha agotado su cuota. Libere espacio y compruebe la cuota del volumen de la base de datos de Borg UI y del almacenamiento afectado antes de reintentar. Borg UI no elimina datos para recuperarse de este error.",
-        "io": "El almacenamiento ha informado de un error de entrada/salida. Compruebe el disco, el sistema de archivos y los montajes antes de reintentar. Verifique el estado de la operación antes de volver a enviarla."
+        "io": "El almacenamiento ha informado de un error de entrada/salida. Compruebe el disco, el sistema de archivos y los montajes antes de reintentar. Verifique el estado de la operación antes de volver a enviarla.",
+        "corrupt": "El archivo de base de datos de Borg UI está dañado. Restáuralo desde una copia de seguridad o revisa el disco en el que se encuentra.",
+        "unavailable": "No se puede abrir el archivo de base de datos de Borg UI. Comprueba que su carpeta existe, que el usuario del contenedor puede escribir en ella y que no está montada como solo lectura."
       },
       "auth": {
         "cannotDeleteSelf": "No puedes eliminarte a ti mismo",
@@ -5992,6 +6001,7 @@
         "passkeyAlreadyRegistered": "Esta passkey ya está registrada",
         "passkeyNotFound": "Passkey no encontrada",
         "oidcNotConfigured": "El inicio de sesión único no está configurado",
+        "oidcProviderUnavailable": "No se pudo contactar con el proveedor de inicio de sesión único. Inténtalo de nuevo o revisa su dirección en la configuración de inicio de sesión único.",
         "oidcAuthenticationCancelled": "El inicio de sesión único fue cancelado o denegado por el proveedor de identidad",
         "oidcAuthenticationFailed": "El inicio de sesión único falló",
         "oidcIdTokenInvalid": "El proveedor de identidad devolvió un token de inicio de sesión no válido",
@@ -6251,7 +6261,10 @@
         "failedToggleScheduledJob": "Error al alternar el trabajo programado: {{error}}",
         "failedDuplicateScheduledJob": "Error al duplicar el trabajo programado: {{error}}",
         "failedRunScheduledJob": "Error al ejecutar el trabajo programado: {{error}}",
-        "failedValidateCronExpression": "Error al validar la expresión cron: {{error}}"
+        "failedValidateCronExpression": "Error al validar la expresión cron: {{error}}",
+        "invalidAvailabilityInterval": "El intervalo de comprobación debe estar entre 1 minuto y 365 días, y el intervalo mínimo entre 0 y 365 días",
+        "invalidMode": "Modo de programación no válido",
+        "invalidTimezone": "Zona horaria no válida"
       },
       "ssh": {
         "adminAccessRequired": "Se requiere acceso de administrador",
@@ -6431,6 +6444,10 @@
         "scriptInUse": "No se puede eliminar el script: se usa en {{count}} {{places}}: {{repos}}",
         "hookTypeMustBe": "hook_type debe ser 'pre-backup' o 'post-backup'",
         "hookScriptRequired": "Un hook debe referenciar un script de biblioteca o un script del agente, pero no ambos",
+        "invalidExecutionTarget": "El lugar de ejecución debe ser server o source",
+        "sourceTargetNeedsSingleHost": "Este plan no tiene un host de origen donde ejecutar el script: sus fuentes remotas están en más de un host SSH",
+        "sourceTargetNotForAgentScripts": "Los scripts del agente ya se ejecutan en la máquina del agente y no se pueden ejecutar en el host de origen",
+        "sourceTargetHostChanged": "Un script se ejecuta en el host de origen de este plan. Cambia su ajuste de lugar de ejecución antes de mover el plan a otro host",
         "invalidAgentScriptName": "Nombre de script del agente no válido (sin separadores de ruta ni '..', máx. 255 caracteres)",
         "scriptAlreadyAssigned": "El script '{{name}}' ya está asignado a este repositorio como {{hookType}}",
         "scriptAssignmentNotFound": "Asignación de script no encontrada",

@@ -104,6 +104,24 @@ EXPECTED_TOOLS = {
     "update_settings",
     "update_user",
     "create_user",
+    # Phase 5, Full (spec 5.5)
+    "prune_repository",
+    "delete_archives",
+    "wipe_repository",
+    "break_repository_lock",
+    "remove_repository",
+    "delete_repository_permanently",
+    "restore_files_overwrite",
+    "delete_backup_plan",
+    "delete_schedule",
+    "delete_script",
+    "delete_notification_channel",
+    "delete_ssh_connection",
+    "delete_ssh_key",
+    "forget_host_key",
+    "remove_agent",
+    "clean_up_logs",
+    "delete_user",
 }
 EM_DASH = "\u2014"
 READ_POST_ALLOWLIST = {"POST /api/schedule/validate-cron"}

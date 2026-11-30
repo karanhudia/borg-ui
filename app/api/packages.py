@@ -2,6 +2,7 @@
 Package management API for installing system packages
 """
 
+import shutil
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
@@ -52,6 +53,16 @@ def list_packages(db: Session = Depends(get_db)):
     """List all installed packages"""
     packages = db.query(InstalledPackage).order_by(InstalledPackage.name).all()
     return packages
+
+
+@router.get("/package-manager")
+def get_package_manager():
+    """The host's package tool, so the UI can suggest a working install command."""
+    # Debian-family first: the Docker image is Debian, and a host carrying both
+    # tools is far more likely Debian with zypper added than the reverse.
+    if shutil.which("apt-get") or not shutil.which("zypper"):
+        return {"package_manager": "apt"}
+    return {"package_manager": "zypper"}
 
 
 @router.post("/", response_model=PackageResponse)

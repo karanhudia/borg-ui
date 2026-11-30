@@ -367,6 +367,8 @@ export interface UploadRatelimitSchedulePolicy {
 
 export type BackupPlanScriptHookType = 'pre-backup' | 'post-backup'
 export type BackupPlanScriptRunCondition = 'success' | 'failure' | 'warning' | 'always'
+/** Where a plan script runs: the Borg UI server or the plan's single remote SSH host. */
+export type BackupPlanScriptExecutionTarget = 'server' | 'source'
 
 export interface BackupPlanScriptHook {
   id?: number | null
@@ -382,6 +384,7 @@ export interface BackupPlanScriptHook {
   enabled: boolean
   custom_timeout?: number | null
   custom_run_on?: BackupPlanScriptRunCondition | null
+  execution_target?: BackupPlanScriptExecutionTarget | null
   continue_on_error?: boolean | null
   skip_on_failure?: boolean | null
   default_timeout?: number | null

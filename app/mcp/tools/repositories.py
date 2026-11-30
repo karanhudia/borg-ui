@@ -491,6 +491,16 @@ async def preview_prune(ctx, args: PruneArgs) -> ToolResult:
             is_error=True,
         )
     repo = await resolve.repository(ctx, args.repository)
+    text, data = await prune_preview(ctx, repo, rules)
+    return ToolResult(
+        f"{text}\n\nNothing was deleted.",
+        {"repository_id": repo["id"], "preview": data},
+    )
+
+
+async def prune_preview(ctx, repo: dict, rules: dict) -> tuple[str, dict]:
+    """Borg's dry run of a prune, as text and data. Shared with the Full
+    prune_repository, so both say the same thing."""
     preview = await ctx.api.post(
         f"/api/repositories/{repo['id']}/prune/preview",
         json=rules,
@@ -528,6 +538,5 @@ async def preview_prune(ctx, args: PruneArgs) -> ToolResult:
             f"⚠ {plural(lost['total_count'], 'file')} ({human_size(lost.get('total_size'))}) "
             "exist only in archives this would delete.",
         ]
-    lines += ["", "Nothing was deleted."]
     data = {k: v for k, v in preview.items() if k != "log"}
-    return ToolResult("\n".join(lines), {"repository_id": repo["id"], "preview": data})
+    return "\n".join(lines), data

@@ -35,7 +35,7 @@ def running_app(test_db):
     test_db.add(user)
     test_db.commit()
     tokens = {}
-    for level in ("read", "operate", "manage"):
+    for level in ("read", "operate", "manage", "full"):
         token = "borgui_" + secrets.token_urlsafe(32)
         test_db.add(
             ApiToken(
@@ -129,3 +129,38 @@ def test_manage_connection_over_the_official_client(running_app):
     assert cron.is_error is False
     assert settings.is_error is False, settings.content[0].text
     assert "→ 15" in settings.content[0].text
+
+
+async def _preview_then_confirm(url, token, name):
+    from mcp import ClientSession
+    from mcp.client.streamable_http import (
+        create_mcp_http_client,
+        streamable_http_client,
+    )
+
+    http = create_mcp_http_client(headers={"Authorization": f"Bearer {token}"})
+    async with http, streamable_http_client(url, http_client=http) as streams:
+        async with ClientSession(streams[0], streams[1]) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            preview = await session.call_tool(name, {})
+            code = preview.structured_content["confirmation_code"]
+            ran = await session.call_tool(name, {"confirmation_code": code})
+            return tools, preview, ran
+
+
+@pytest.mark.integration
+def test_full_connection_previews_then_confirms(running_app):
+    """Phase 5: a full connection sees the destructive tools, and one runs only
+    on the second call, with the code from the first."""
+    url, tokens = running_app
+    tools, preview, ran = asyncio.run(
+        _preview_then_confirm(url, tokens["full"], "clean_up_logs")
+    )
+    names = {tool.name for tool in tools.tools}
+    assert len(names) == 98
+    assert {"prune_repository", "wipe_repository", "delete_user"} <= names
+    assert preview.is_error is False
+    assert "Nothing was changed yet." in preview.content[0].text
+    assert ran.is_error is False, ran.content[0].text
+    assert ran.content[0].text.startswith("✓ Cleaned up old job logs.")

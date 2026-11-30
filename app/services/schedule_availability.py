@@ -18,8 +18,8 @@ from app.services.agent_connection_manager import agent_connection_manager
 
 DEFAULT_AVAILABILITY_CHECK_INTERVAL_MINUTES = 30
 MIN_AVAILABILITY_CHECK_INTERVAL_MINUTES = 1
-MAX_AVAILABILITY_CHECK_INTERVAL_MINUTES = 24 * 60
 MAX_MIN_SUCCESS_INTERVAL_MINUTES = 365 * 24 * 60
+MAX_AVAILABILITY_CHECK_INTERVAL_MINUTES = MAX_MIN_SUCCESS_INTERVAL_MINUTES
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ def validate_availability_intervals(
         <= MAX_AVAILABILITY_CHECK_INTERVAL_MINUTES
     ):
         raise ValueError(
-            "availability_check_interval_minutes must be between 1 and 1440"
+            "availability_check_interval_minutes must be between 1 and 525600"
         )
     if not 0 <= min_success_minutes <= MAX_MIN_SUCCESS_INTERVAL_MINUTES:
         raise ValueError("min_success_interval_minutes must be between 0 and 525600")

@@ -78,3 +78,21 @@ Hand-off (a secret is needed)
   To connect *Old photos*, open https://borg.example/repositories?import=1&...
 
   Everything is filled in. Enter the passphrase there; it stays out of this chat.
+
+prune_repository, first call (nothing changes)
+  Pruning *Photos* with 14d would delete 3 archives and keep 14.
+  It would free at least 38.2 GB.
+
+  Would delete, oldest first:
+  - *photos-2026-10-01* (2 months ago (2026-10-01 02:00 UTC))
+  ...
+
+  Nothing was changed yet. Show this to the user and ask before going on.
+  To go ahead, call prune_repository again with the same arguments and
+  confirmation_code "confirm-7KQ2" (valid 5 minutes).
+
+prune_repository, confirmed
+  ⏳ Prune of *Photos* started (prune 88).
+  Usually takes ~2 min.
+
+  Want me to wait for it?

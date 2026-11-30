@@ -398,3 +398,51 @@ def decode_source_locations(
         source_ssh_connection_id=source_ssh_connection_id,
         source_directories=source_directories,
     )
+
+
+def single_remote_connection_id(
+    source_locations: list[dict[str, Any]],
+) -> Optional[int]:
+    """The one SSH connection every remote location shares, or None when the
+    plan has no remote location or spans several hosts."""
+    ids = {
+        int(location["source_ssh_connection_id"])
+        for location in source_locations or []
+        if location.get("source_type") == "remote"
+        and location.get("source_ssh_connection_id") not in (None, "")
+    }
+    return ids.pop() if len(ids) == 1 else None
+
+
+def inherited_script_connection_id(
+    source_locations: list[dict[str, Any]],
+) -> Optional[int]:
+    """The remote host the plan's first database, else container, source runs
+    its scripts on, or None."""
+    for kind in ("database", "container"):
+        location = next(
+            (loc for loc in source_locations or [] if isinstance(loc.get(kind), dict)),
+            None,
+        )
+        if (
+            location
+            and location[kind].get("script_execution_target") == "source"
+            and location.get("source_type") == "remote"
+            and location.get("source_ssh_connection_id") not in (None, "")
+        ):
+            return int(location["source_ssh_connection_id"])
+    return None
+
+
+def plan_script_host_id(source_locations: list[dict[str, Any]]) -> Optional[int]:
+    """The host a plan script set to "source" runs on: the plan's single remote
+    host, else the host its database or container source runs scripts on."""
+    return single_remote_connection_id(
+        source_locations
+    ) or inherited_script_connection_id(source_locations)
+
+
+def legacy_plan_script_target(source_locations: list[dict[str, Any]]) -> str:
+    """Where a plan-column (pre explicit hooks) script runs: it follows the
+    plan's database or container source onto its remote host."""
+    return "source" if inherited_script_connection_id(source_locations) else "server"

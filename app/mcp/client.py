@@ -91,6 +91,9 @@ class InternalClient:
             "POST", path, params=params, json=json, timeout=timeout
         )
 
+    async def delete(self, path: str, /, **params) -> Any:
+        return await self.request("DELETE", path, params=params)
+
     async def put(self, path: str, /, json: Any = None, **params) -> Any:
         return await self.request("PUT", path, params=params, json=json)
 
