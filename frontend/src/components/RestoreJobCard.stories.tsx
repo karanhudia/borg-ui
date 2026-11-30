@@ -38,13 +38,14 @@ export const RestoredSideBySide: Story = {
         {
           original: '/etc/nginx',
           restored: '/etc/nginx.restored-2026-11-20',
-          command: 'sudo cp -a /etc/nginx.restored-2026-11-20/. /etc/nginx/',
+          command:
+            'sudo cp -a --no-preserve=ownership /etc/nginx.restored-2026-11-20/. /etc/nginx/',
         },
         {
           original: '/root/.ssh/authorized_keys',
           restored: '/var/backups/borg-ui-restored/2026-11-20/root/.ssh/authorized_keys',
           command:
-            'sudo cp -a /var/backups/borg-ui-restored/2026-11-20/root/.ssh/authorized_keys /root/.ssh/authorized_keys',
+            'sudo cp -a --no-preserve=ownership /var/backups/borg-ui-restored/2026-11-20/root/.ssh/authorized_keys /root/.ssh/authorized_keys',
         },
       ],
     },

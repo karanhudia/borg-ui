@@ -1032,8 +1032,10 @@ export default function Repositories() {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
           } catch (attachError: any) {
             toast.error(
-              translateBackendKey(attachError.response?.data?.detail) ||
-                t('dashboard.thisMachine.attachFailed')
+              translateBackendKey(
+                attachError.response?.data?.detail,
+                'dashboard.thisMachine.attachFailed'
+              )
             )
           }
           return

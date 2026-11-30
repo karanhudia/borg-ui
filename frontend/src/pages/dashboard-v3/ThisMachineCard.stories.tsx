@@ -17,7 +17,8 @@ const meta = {
     status: protectedStatus,
     canManage: true,
     now: new Date(Date.UTC(2026, 10, 28, 12, 0)),
-    onBrowse: fn(),
+    browseHref: (archiveId?: number) =>
+      archiveId ? `/archives/1/${archiveId}` : '/archives?repo=1',
     onAddDisk: fn(),
     onAddServer: fn(),
     onCopyToCloud: fn(),

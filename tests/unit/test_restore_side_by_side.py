@@ -82,7 +82,7 @@ async def test_restores_next_to_the_original(tmp_path):
         {"original": "/etc/nginx", "restored": "/etc/nginx.restored-2026-11-20"}
     ]
     assert result[0]["command"] == (
-        "sudo cp -a /etc/nginx.restored-2026-11-20/. /etc/nginx/"
+        "sudo cp -a --no-preserve=ownership /etc/nginx.restored-2026-11-20/. /etc/nginx/"
     )
     restored = host / "etc/nginx.restored-2026-11-20/nginx.conf"
     assert restored.read_text() == "from snapshot\n"
@@ -132,7 +132,8 @@ async def test_a_single_file_gets_a_file_copy_command(tmp_path):
         extract=extract,
     )
     assert result[0]["command"] == (
-        "sudo cp -a /etc/nginx/nginx.conf.restored-2026-11-20 /etc/nginx/nginx.conf"
+        "sudo cp -a --no-preserve=ownership"
+        " /etc/nginx/nginx.conf.restored-2026-11-20 /etc/nginx/nginx.conf"
     )
 
 
@@ -224,7 +225,8 @@ async def test_paths_with_spaces_are_quoted(tmp_path):
         extract=extract,
     )
     assert result[0]["command"] == (
-        "sudo cp -a '/srv/my site.restored-2026-11-20/.' '/srv/my site/'"
+        "sudo cp -a --no-preserve=ownership"
+        " '/srv/my site.restored-2026-11-20/.' '/srv/my site/'"
     )
 
 
@@ -248,7 +250,8 @@ async def test_a_dangling_symlink_is_kept_as_a_link(tmp_path):
         extract=extract,
     )
     assert result[0]["command"] == (
-        "sudo cp -a /etc/current.restored-2026-11-20 /etc/current"
+        "sudo cp -a --no-preserve=ownership --remove-destination -T"
+        " /etc/current.restored-2026-11-20 /etc/current"
     )
 
 
@@ -272,3 +275,50 @@ async def test_a_cancelled_extract_stops_the_rest(tmp_path):
     )
     assert result == [] and calls == ["local/etc/a"]
     assert sorted(p.name for p in (host / "etc").iterdir()) == ["nginx"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_modern_warning_exit_keeps_the_recovery(tmp_path):
+    host = _host(tmp_path)
+    files = {"local/etc/nginx/nginx.conf": "x\n"}
+    inner = _fake_extract(files)
+
+    async def warns(member: str, into: Path) -> int:
+        await inner(member, into)
+        return 105
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=warns,
+    )
+    assert [r["restored"] for r in result] == ["/etc/nginx.restored-2026-11-20"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_name_taken_during_the_extract_is_not_replaced(tmp_path):
+    """Another restore can finish first and take the name; ours moves on."""
+    host = _host(tmp_path)
+    taken = host / "etc/nginx.restored-2026-11-20"
+    inner = _fake_extract({"local/etc/nginx/nginx.conf": "ours\n"})
+
+    async def slow(member: str, into: Path) -> int:
+        taken.mkdir()
+        (taken / "theirs").write_text("theirs\n")
+        return await inner(member, into)
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=slow,
+    )
+    assert result[0]["restored"] == "/etc/nginx.restored-2026-11-20-2"
+    assert (taken / "theirs").read_text() == "theirs\n"

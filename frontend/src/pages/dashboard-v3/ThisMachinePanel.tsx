@@ -32,12 +32,10 @@ export function ThisMachinePanel() {
       estimate={estimate.data}
       settingUp={setup.isPending}
       repointing={repoint.isPending}
-      onBrowse={(archiveId) =>
-        navigate(
-          archiveId != null
-            ? `/archives/${repositoryId}/${archiveId}`
-            : `/archives?repo=${repositoryId}`
-        )
+      browseHref={(archiveId) =>
+        archiveId != null
+          ? `/archives/${repositoryId}/${archiveId}`
+          : `/archives?repo=${repositoryId}`
       }
       onAddDisk={() => toRepositories({ action: 'add', repositoryLocation: 'local' })}
       onAddServer={() => toRepositories({ action: 'add', repositoryLocation: 'ssh' })}

@@ -316,6 +316,9 @@ async def test_repoint_after_moving_hosts(test_db, host, admin_user, tmp_path):
     assert links == {current.id}
     plan = test_db.get(BackupPlan, plan.id)
     assert json.loads(plan.source_directories) == [str(host / "etc")]
+    assert [loc["paths"] for loc in json.loads(plan.source_locations)] == [
+        [str(host / "etc")]
+    ]
     # The default folder is the same on every host, so the new repository
     # takes it and the kept record moves aside.
     assert current.path == old_path and previous.path != old_path
@@ -351,6 +354,28 @@ def test_status_endpoint(test_client, admin_headers, test_db, host):
     )
     assert response.status_code == 200
     assert response.json()["nudge_dismissed_until"]
+
+
+@pytest.mark.unit
+def test_status_hides_archives_from_users_without_access(
+    test_client, admin_headers, auth_headers, test_db, host
+):
+    _, repo = _system(test_db, host)
+    test_db.add(
+        Archive(
+            repository_id=repo.id,
+            borg_id="0" * 64,
+            name="this-machine-1",
+            series="this-machine",
+            start=NOW,
+        )
+    )
+    test_db.commit()
+    admin = test_client.get("/api/this-machine", headers=admin_headers).json()
+    other = test_client.get("/api/this-machine", headers=auth_headers).json()
+    assert len(admin["timeline"]) == 1
+    assert other["timeline"] == [] and other["skipped_paths"] == []
+    assert other["state"] == admin["state"]
 
 
 @pytest.mark.unit

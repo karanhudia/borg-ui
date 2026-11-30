@@ -12,7 +12,8 @@ function renderCard(
   props: Partial<ThisMachineCardProps> = {}
 ) {
   const handlers = {
-    onBrowse: vi.fn(),
+    browseHref: (archiveId?: number) =>
+      archiveId ? `/archives/1/${archiveId}` : '/archives?repo=1',
     onAddDisk: vi.fn(),
     onAddServer: vi.fn(),
     onCopyToCloud: vi.fn(),
@@ -114,11 +115,20 @@ describe('ThisMachineCard', () => {
   })
 
   it('opens a snapshot from the timeline', () => {
-    const { onBrowse } = renderCard()
-    const bars = screen.getAllByRole('button', { name: /^Snapshot / })
+    renderCard()
+    const bars = screen.getAllByRole('link', { name: /^Snapshot / })
     expect(bars).toHaveLength(48)
-    fireEvent.click(bars[47])
-    expect(onBrowse).toHaveBeenCalledWith(147)
+    expect(bars[47]).toHaveAttribute('href', '/archives/1/147')
+  })
+
+  it('counts a restore check with warnings as passed', () => {
+    renderCard({
+      last_restore_check: {
+        status: 'completed_with_warnings',
+        finished_at: new Date(NOW.getTime() - 3_600_000).toISOString(),
+      },
+    })
+    expect(screen.getByText(/^Passed /)).toBeInTheDocument()
   })
 
   it('says when Borg UI settings are not included', () => {

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.backup_plans import require_link_can_run
 from app.core.security import (
+    check_repo_access,
     get_current_admin_user,
     get_current_user,
     refuse_mcp_internal,
@@ -65,7 +66,17 @@ def get_status(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    return tms.build_status(db)
+    status = tms.build_status(db)
+    repository = (
+        db.get(Repository, status["repository_id"]) if status["repository_id"] else None
+    )
+    if repository is not None:
+        try:
+            check_repo_access(db, current_user, repository, "viewer")
+        except HTTPException:
+            # Archive names and host paths are the repository's to show.
+            status.update(timeline=[], skipped_paths=[])
+    return status
 
 
 @router.post("/nudge/dismiss")
@@ -116,10 +127,13 @@ def attach_repository(
         raise HTTPException(
             status_code=404, detail={"key": "backend.errors.thisMachine.notSetUp"}
         )
-    if not any(
-        link.enabled and link.repository_id == repository.id
-        for link in plan.repositories
-    ):
-        require_link_can_run(db, plan, repository)
+    link = next(
+        (item for item in plan.repositories if item.repository_id == repository.id),
+        None,
+    )
+    if link is None or not link.enabled:
+        require_link_can_run(
+            db, plan, repository, link.custom_flags_override if link else None
+        )
     tm._ensure_link(db, plan, repository)
     return {"plan_id": plan.id, "repository_id": repository.id}

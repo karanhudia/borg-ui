@@ -207,13 +207,17 @@ for mount in ${LOCAL_MOUNT_POINTS:-/local}; do
 done
 IFS="$OLD_IFS"
 if [ -n "$HOST_ROOT" ]; then
-    if mkdir -p "$HOST_ROOT/var/backups/borg-ui" 2>/dev/null \
-        && chown "$PUID:$PGID" "$HOST_ROOT/var/backups/borg-ui" 2>/dev/null \
-        && chmod 700 "$HOST_ROOT/var/backups/borg-ui" 2>/dev/null; then
-        echo "[$(date)] Snapshot folder ready at $HOST_ROOT/var/backups/borg-ui"
-    else
-        echo "[$(date)] WARNING: could not prepare $HOST_ROOT/var/backups/borg-ui"
-    fi
+    # borg-ui holds the snapshots; borg-ui-restored takes root's files that a
+    # restore could not put back in place.
+    for dir in borg-ui borg-ui-restored; do
+        if mkdir -p "$HOST_ROOT/var/backups/$dir" 2>/dev/null \
+            && chown "$PUID:$PGID" "$HOST_ROOT/var/backups/$dir" 2>/dev/null \
+            && chmod 700 "$HOST_ROOT/var/backups/$dir" 2>/dev/null; then
+            echo "[$(date)] Folder ready at $HOST_ROOT/var/backups/$dir"
+        else
+            echo "[$(date)] WARNING: could not prepare $HOST_ROOT/var/backups/$dir"
+        fi
+    done
 fi
 
 # Let This machine backups read every host file when the container may grant

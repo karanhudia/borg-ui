@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Box, Button, Link, Stack, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
+import { Link as RouterLink } from 'react-router-dom'
 import {
   AlertTriangle,
   Database,
@@ -30,7 +31,7 @@ export interface ThisMachineCardProps {
   settingUp?: boolean
   repointing?: boolean
   now?: Date
-  onBrowse: (archiveId?: number) => void
+  browseHref: (archiveId?: number) => string
   onAddDisk: () => void
   onAddServer: () => void
   onCopyToCloud: () => void
@@ -162,7 +163,7 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
   const check = status.last_restore_check
   const checkValue = check?.finished_at
     ? t(
-        check.status === 'completed'
+        check.status === 'completed' || check.status === 'completed_with_warnings'
           ? 'dashboard.thisMachine.restoreCheckPassed'
           : 'dashboard.thisMachine.restoreCheckFailed',
         { when: relative(check.finished_at) }
@@ -229,7 +230,8 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
         {status.configured && status.timeline.length > 0 && (
           <Button
             size="small"
-            onClick={() => props.onBrowse()}
+            component={RouterLink}
+            to={props.browseHref()}
             // The negative margin lines the label up with the card edge when it wraps.
             sx={{ textTransform: 'none', flexShrink: 0, minHeight: 36, px: 1, mx: -1 }}
           >
@@ -279,7 +281,7 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
             <Fact label={t('dashboard.thisMachine.restoreCheck')} value={checkValue} />
           </Box>
 
-          <ThisMachineTimeline snapshots={status.timeline} onBrowse={props.onBrowse} />
+          <ThisMachineTimeline snapshots={status.timeline} browseHref={props.browseHref} />
 
           {status.sources_missing && (
             <Notice icon={FolderX} color={T.amber}>

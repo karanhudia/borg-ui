@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.utils.source_locations import normalize_source_locations
 from app.database.models import (
     Archive,
     BackupPlan,
@@ -324,8 +325,13 @@ async def repoint(db: Session, user: User) -> dict:
             repository = None
         if repository is None:
             repository = await tm._create_repository(db, user, repo_path)
-            await tm._ensure_restore_check(db, user, repository)
+        # Outside the create: a retry after a failed first try fills it in.
+        await tm._ensure_restore_check(db, user, repository)
         plan.source_directories = json.dumps(sources)
+        # Backups read source_locations first, so both move together.
+        plan.source_locations = json.dumps(
+            normalize_source_locations(source_type="local", source_directories=sources)
+        )
         plan.exclude_patterns = json.dumps(
             tm._excludes_for(tm._host_root(), repository, excludes, repo_path)
         )

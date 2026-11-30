@@ -6,7 +6,7 @@ import RestoreJobCard from '../RestoreJobCard'
 const entry = {
   original: '/etc/nginx',
   restored: '/etc/nginx.restored-2026-11-20',
-  command: 'sudo cp -a /etc/nginx.restored-2026-11-20/. /etc/nginx/',
+  command: 'sudo cp -a --no-preserve=ownership /etc/nginx.restored-2026-11-20/. /etc/nginx/',
 }
 
 const job = {

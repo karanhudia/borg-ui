@@ -20,6 +20,7 @@ from typing import Awaitable, Callable, Optional
 import structlog
 from sqlalchemy.orm import Session
 
+from app.core.borg_errors import is_borg_warning_exit_code
 from app.database.models import BackupPlan, BackupPlanRepository, Repository
 
 # Borg 1: "<path>: <syscall>: [Errno 13] Permission denied: '<name>'"
@@ -82,17 +83,19 @@ def collapse(members: list[str]) -> list[str]:
 
 def _free(path: Path) -> Path:
     candidate, n = path, 1
-    while candidate.exists():
+    # lexists: an earlier recovery may have left a dangling symlink.
+    while os.path.lexists(candidate):
         n += 1
         candidate = path.with_name(f"{path.name}-{n}")
     return candidate
 
 
-def _target(container: Path, host_rel: Path, fallback_root: Path, today: date) -> Path:
+def _wanted(container: Path, host_rel: Path, fallback_root: Path, today: date) -> Path:
+    """The name a recovery would like; `_free` makes it unique at rename time."""
     day = today.isoformat()
     if os.access(container.parent, os.W_OK):
-        return _free(container.with_name(f"{container.name}.restored-{day}"))
-    return _free(fallback_root / day / host_rel)
+        return container.with_name(f"{container.name}.restored-{day}")
+    return fallback_root / day / host_rel
 
 
 def _host_path(path: Path, host_root: Optional[Path]) -> str:
@@ -102,6 +105,26 @@ def _host_path(path: Path, host_root: Optional[Path]) -> str:
         except ValueError:
             pass
     return str(path)
+
+
+def _copy_back(target: Path, shown: str, original: str) -> str:
+    """The command that puts a recovery back over the original.
+
+    Borg ran as the app user, so the extracted files are the app user's, not
+    root's. --no-preserve=ownership lets the sudo copy leave them root's.
+    ponytail: a subtree root mostly but not entirely owns comes back all root;
+    a privileged `borg extract` is the upgrade if that bites.
+    """
+    flags = "-a --no-preserve=ownership"
+    if target.is_symlink():
+        # -T replaces the original link instead of copying into the folder
+        # it points at.
+        return f"sudo cp {flags} --remove-destination -T {shlex.quote(shown)} {shlex.quote(original)}"
+    if target.is_dir():
+        return (
+            f"sudo cp {flags} {shlex.quote(shown + '/.')} {shlex.quote(original + '/')}"
+        )
+    return f"sudo cp {flags} {shlex.quote(shown)} {shlex.quote(original)}"
 
 
 async def restore_side_by_side(
@@ -119,12 +142,12 @@ async def restore_side_by_side(
     for member in collapse(denied):
         container = destination / member
         host_rel = Path(_host_path(container, host_root).lstrip("/"))
-        target = _target(container, host_rel, fallback_root, today)
+        wanted = _wanted(container, host_rel, fallback_root, today)
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
+            wanted.parent.mkdir(parents=True, exist_ok=True)
             # Same filesystem as the target, so the move is a rename.
             scratch = Path(
-                tempfile.mkdtemp(prefix=".borg-ui-restore-", dir=target.parent)
+                tempfile.mkdtemp(prefix=".borg-ui-restore-", dir=wanted.parent)
             )
         except OSError as exc:
             logger.warning(
@@ -139,9 +162,14 @@ async def restore_side_by_side(
                 break
             extracted = scratch / member
             # lexists: a symlink whose target is not in scratch still counts.
-            if code not in (0, 1) or not os.path.lexists(extracted):
+            if not (code == 0 or is_borg_warning_exit_code(code)) or not (
+                os.path.lexists(extracted)
+            ):
                 logger.warning("Side-by-side extract failed", member=member, code=code)
                 continue
+            # Picked only now, with no await before the rename, so another
+            # restore in this process cannot take the same name meanwhile.
+            target = _free(wanted)
             extracted.rename(target)
         except OSError as exc:
             logger.warning("Side-by-side restore failed", member=member, error=str(exc))
@@ -150,11 +178,11 @@ async def restore_side_by_side(
             shutil.rmtree(scratch, ignore_errors=True)
         original = _host_path(container, host_root)
         shown = _host_path(target, host_root)
-        # A symlink to a folder is put back as the link, not its contents.
-        if target.is_dir() and not target.is_symlink():
-            source, dest = f"{shown}/.", f"{original}/"
-        else:
-            source, dest = shown, original
-        command = f"sudo cp -a {shlex.quote(source)} {shlex.quote(dest)}"
-        restored.append({"original": original, "restored": shown, "command": command})
+        restored.append(
+            {
+                "original": original,
+                "restored": shown,
+                "command": _copy_back(target, shown, original),
+            }
+        )
     return restored

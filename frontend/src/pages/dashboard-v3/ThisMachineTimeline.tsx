@@ -1,5 +1,6 @@
 import { Box, ButtonBase, Tooltip, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
+import { Link as RouterLink } from 'react-router-dom'
 import { formatBytes, formatDateTimeFull } from '../../utils/dateUtils'
 import { useT } from './tokens'
 import type { ThisMachineSnapshot } from './useThisMachine'
@@ -10,10 +11,10 @@ const MIN_BAR = 3
 /** One bar per snapshot, oldest first; height is how much changed. */
 export function ThisMachineTimeline({
   snapshots,
-  onBrowse,
+  browseHref,
 }: {
   snapshots: ThisMachineSnapshot[]
-  onBrowse: (archiveId: number) => void
+  browseHref: (archiveId: number) => string
 }) {
   const T = useT()
   const { t } = useTranslation()
@@ -49,8 +50,9 @@ export function ThisMachineTimeline({
           return (
             <Tooltip key={snapshot.archive_id} title={label} placement="top" arrow>
               <ButtonBase
+                component={RouterLink}
+                to={browseHref(snapshot.archive_id)}
                 aria-label={label}
-                onClick={() => onBrowse(snapshot.archive_id)}
                 sx={{
                   flex: '1 1 0',
                   minWidth: 0,
