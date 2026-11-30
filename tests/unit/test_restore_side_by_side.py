@@ -397,3 +397,55 @@ async def test_a_move_that_fails_keeps_the_copy(tmp_path, monkeypatch):
     kept = host / result[0]["restored"].lstrip("/")
     assert kept.read_text() == "from snapshot\n"
     assert ".borg-ui-restore-" in result[0]["restored"]
+
+
+@pytest.mark.unit
+def test_a_failed_hard_link_leaves_the_source_in_place(tmp_path, monkeypatch):
+    src = tmp_path / "scratch-file"
+    src.write_text("ours\n")
+
+    def no_link(*args, **kwargs):
+        raise PermissionError("hard links not supported")
+
+    monkeypatch.setattr(sbs.os, "link", no_link)
+    with pytest.raises(PermissionError):
+        sbs._move_no_replace(src, tmp_path / "app.conf.restored")
+    assert src.read_text() == "ours\n"
+    assert not (tmp_path / "app.conf.restored").exists()
+
+
+@pytest.mark.unit
+def test_a_failed_rename_releases_the_claimed_folder(tmp_path, monkeypatch):
+    src = tmp_path / "scratch-dir"
+    src.mkdir()
+    (src / "a").write_text("ours\n")
+
+    def no_rename(*args, **kwargs):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(sbs.os, "rename", no_rename)
+    with pytest.raises(OSError):
+        sbs._move_no_replace(src, tmp_path / "nginx.restored")
+    assert (src / "a").read_text() == "ours\n"
+    assert not (tmp_path / "nginx.restored").exists()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_failed_hard_link_keeps_the_copy_end_to_end(tmp_path, monkeypatch):
+    host = _host(tmp_path)
+    extract = _fake_extract({"local/etc/nginx/nginx.conf": "from snapshot\n"})
+
+    def no_link(*args, **kwargs):
+        raise PermissionError("hard links not supported")
+
+    monkeypatch.setattr(sbs.os, "link", no_link)
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx/nginx.conf"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+    )
+    assert (host / result[0]["restored"].lstrip("/")).read_text() == "from snapshot\n"
