@@ -129,13 +129,15 @@ async def on_list_tools(ctx, params) -> types.ListToolsResult:
     return types.ListToolsResult(tools=[_tool(s) for s in tools_for(_conn(ctx).level)])
 
 
-def _gate(app) -> Optional[str]:
-    """Why tool calls are refused right now, or None."""
+def _gate(app, *, report: bool = True) -> Optional[str]:
+    """Why tool calls are refused right now, or None. `report` sends the
+    plan-blocked event; the handshake checks without it."""
     from app.api.mcp_connections import mcp_settings
 
     with session_scope(app) as db:
         if not has_feature(db, "mcp"):
-            usage.feature_blocked()
+            if report:
+                usage.feature_blocked()
             plan = get_current_plan(db).value.capitalize()
             required = FEATURES["mcp"].value.capitalize()
             return (
@@ -432,9 +434,11 @@ class McpEndpoint:
         await to_thread.run_sync(
             auth.save_client_info, self.app, conn.connection_id, name, version
         )
-        usage.client_connected(
-            connection_id=conn.connection_id, client_name=name, level=conn.level
-        )
+        # Only installs that can use MCP count as connected clients.
+        if await to_thread.run_sync(lambda: _gate(self.app, report=False)) is None:
+            usage.client_connected(
+                connection_id=conn.connection_id, client_name=name, level=conn.level
+            )
 
 
 def mount(app: FastAPI) -> McpEndpoint:

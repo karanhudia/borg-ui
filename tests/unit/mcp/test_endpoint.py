@@ -378,3 +378,23 @@ def test_client_connected_once_per_day(mcp, setup, events, monkeypatch):
         {"client": "cursor", "level": "read"},
         {"client": "claude-code", "level": "read"},
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("gate", ["community", "beta_off", "admin_off"])
+def test_gated_handshake_sends_no_client_connected(mcp, setup, test_db, events, gate):
+    from app.database.models import LicensingState
+
+    _, token = setup()
+    if gate == "community":
+        test_db.query(LicensingState).update({"plan": "community"})
+    elif gate == "beta_off":
+        _settings(test_db).mcp_beta_enabled = False
+    else:
+        _settings(test_db).mcp_enabled = False
+    test_db.commit()
+    events.clear()
+
+    mcp(token).initialize("claude-code")
+
+    assert events == []
