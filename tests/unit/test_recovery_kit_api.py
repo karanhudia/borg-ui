@@ -540,3 +540,22 @@ def test_url_only_ssh_repository_uses_its_matching_connection_key(test_db, host)
     old = rk.build_kit_payload(test_db).repositories[0]
     assert base64.b64decode(old.ssh.private_key_b64) == b"NAS"
     assert (old.ssh.host, old.ssh.port, old.ssh.username) == ("nas", 2222, "borg")
+
+
+@pytest.mark.unit
+def test_url_only_ssh_repository_without_a_connection_keeps_its_url_port(test_db, host):
+    """Repository.port defaults to 22, so the URL's port has to win here."""
+    plan, _ = _system(test_db, host)
+    repo = Repository(
+        name="Old NAS", path="ssh://borg@nas:2222/b", repository_type="ssh"
+    )
+    test_db.add(repo)
+    test_db.commit()
+    test_db.add(
+        BackupPlanRepository(
+            backup_plan_id=plan.id, repository_id=repo.id, execution_order=2
+        )
+    )
+    test_db.commit()
+    old = rk.build_kit_payload(test_db).repositories[0]
+    assert (old.ssh.host, old.ssh.port, old.ssh.username) == ("nas", 2222, "borg")

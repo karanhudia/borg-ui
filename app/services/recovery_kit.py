@@ -228,10 +228,13 @@ def _ssh(repo) -> Optional[KitSsh]:
     if connection:
         port, username = connection.port, connection.username
     else:
+        # Repository.port defaults to 22, so a URL-only repository's own
+        # port has to come from its URL first.
         try:
-            port = repo.port or (url and url.port)
+            url_port = url.port if url and not repo.host else None
         except ValueError:  # a malformed port in an old URL
-            port = None
+            url_port = None
+        port = url_port or repo.port
         username = repo.username or (url and url.username)
     return KitSsh(
         host=host, port=port or 22, username=username or "", private_key_b64=key
