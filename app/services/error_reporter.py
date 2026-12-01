@@ -7,8 +7,7 @@ is normalized: FNV is unkeyed, so a short secret could be brute-forced from it. 
 supports for that reason.
 
 Nothing here may raise into a caller or block it: the caller only builds the
-event and enqueues it; the database read and the HTTP post happen on one
-daemon thread.
+event and hands it to `analytics_sender`, which posts from its own thread.
 
 ponytail: jobs outside the operations runner (older `backup_service` paths)
 report only through their unhandled exceptions; add their failure points if
@@ -17,40 +16,31 @@ the Errors tab shows them missing.
 
 from __future__ import annotations
 
-import hashlib
 import json
-import queue
 import re
 import threading
 import time
 import traceback
-import uuid
 from collections import deque
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
-import requests
 
-from app.config import get_runtime_app_version, settings
+from app.config import settings
 from app.core.storage_errors import storage_failure
-from app.database.database import SessionLocal
-from app.database.models import LicensingState, User
+from app.services import analytics_sender
 from app.utils.redaction import redact_secrets
 
 BackendErrorKind = Literal["request", "startup", "migration", "job"]
 
-ENDPOINT = "https://t.borgui.com/e"
 EVENT_NAME = "Error - Report"
 MESSAGE_LIMIT = 500
 STACK_LIMIT = 8192
 PROPS_LIMIT = 16384
 REPEAT_WINDOW = 600.0
 HOURLY_CAP = 30
-CONSENT_TTL = 60.0
 
 _APP_DIR = Path(__file__).resolve().parents[1]
-_SESSION_KEY = uuid.uuid4().hex
 
 _FNV_OFFSET = 0xCBF29CE484222325
 _FNV_PRIME = 0x100000001B3
@@ -170,118 +160,6 @@ def _admit(fingerprint: str) -> Optional[int]:
         return count
 
 
-# -- consent and instance key --------------------------------------------------
-
-_consent_cache: Optional[tuple[float, bool, Optional[str]]] = None
-# bumped on every invalidation: a read that started before one must not
-# cache what it saw. The lock never covers the database read, so the
-# preferences request that invalidates never waits on the reporter.
-_consent_generation = 0
-_consent_lock = threading.Lock()
-
-
-def invalidate_consent_cache() -> None:
-    """An analytics preference changed: the next report reads it again."""
-    global _consent_cache, _consent_generation
-    with _consent_lock:
-        _consent_cache = None
-        _consent_generation += 1
-
-
-def _consent() -> tuple[bool, Optional[str]]:
-    """(allowed, instance_key). An unreadable database is not a no."""
-    global _consent_cache
-    now = time.monotonic()
-    with _consent_lock:
-        if _consent_cache is not None and _consent_cache[0] > now:
-            return _consent_cache[1], _consent_cache[2]
-        generation = _consent_generation
-    allowed, key = True, None
-    try:
-        db = SessionLocal()
-        try:
-            said_no = (
-                db.query(User.id).filter(User.analytics_enabled.is_(False)).first()
-            )
-            allowed = said_no is None
-            # read only: never create the licensing row from here
-            state = db.query(LicensingState.instance_id).first()
-            if state is not None and state.instance_id:
-                key = hashlib.sha256(state.instance_id.encode()).hexdigest()
-        finally:
-            db.close()
-    except Exception:
-        pass
-    with _consent_lock:
-        if generation == _consent_generation:
-            _consent_cache = (now + CONSENT_TTL, allowed, key)
-    return allowed, key
-
-
-# -- sending -------------------------------------------------------------------
-
-_queue: "queue.Queue[Optional[dict]]" = queue.Queue(maxsize=100)
-_worker: Optional[threading.Thread] = None
-
-
-def _drain(q: "queue.Queue[Optional[dict]]") -> None:
-    while True:
-        event = q.get()
-        try:
-            if event is None:
-                return
-            _post(event)
-        except Exception:
-            pass
-        finally:
-            q.task_done()
-
-
-def _post(event: dict) -> None:
-    allowed, key = _consent()
-    if not allowed:
-        return
-    if key:
-        event["instance_key"] = key
-    requests.post(
-        ENDPOINT,
-        data=json.dumps({"events": [event]}),
-        headers={
-            "Content-Type": "text/plain",
-            "User-Agent": f"borg-ui-backend/{get_runtime_app_version()}",
-        },
-        timeout=3,
-    )
-
-
-def _enqueue(event: dict) -> None:
-    global _worker
-    with _lock:
-        if _worker is None or not _worker.is_alive():
-            _worker = threading.Thread(
-                target=_drain, args=(_queue,), name="error-reporter", daemon=True
-            )
-            _worker.start()
-    try:
-        _queue.put_nowait(event)
-    except queue.Full:
-        pass
-
-
-def flush(timeout: float = 3.0) -> None:
-    """Wait until queued reports are sent, or `timeout` seconds pass."""
-    try:
-        deadline = time.monotonic() + timeout
-        with _queue.all_tasks_done:
-            while _queue.unfinished_tasks:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return
-                _queue.all_tasks_done.wait(remaining)
-    except Exception:
-        pass
-
-
 # -- reports -------------------------------------------------------------------
 
 
@@ -336,17 +214,7 @@ def _report(
     props["count"] = count
     if len(json.dumps(props, separators=(",", ":"))) > PROPS_LIMIT:
         props.pop("stack", None)
-    _enqueue(
-        {
-            "event_id": str(uuid.uuid4()),
-            "occurred_at": datetime.now(timezone.utc).isoformat(),
-            "source": "app",
-            "name": EVENT_NAME,
-            "session_key": _SESSION_KEY,
-            "app_version": get_runtime_app_version()[:32],
-            "props": props,
-        }
-    )
+    analytics_sender.send(EVENT_NAME, props)
 
 
 def _type_name(exc: BaseException) -> str:
@@ -446,24 +314,8 @@ def report_failure(
 
 
 def _reset_for_tests() -> None:
-    """Clears flood state, the consent cache and the queue (tests only).
-
-    A worker stuck in a slow post keeps the old queue, emptied, and exits after
-    it, so nothing it held reaches a later test.
-    """
-    global _queue, _worker, _consent_cache
+    """Clears flood state and the sender (tests only)."""
     with _lock:
         _flood.clear()
         _sent_times.clear()
-        _consent_cache = None
-        old, _queue, _worker = _queue, queue.Queue(maxsize=100), None
-    while True:
-        try:
-            old.get_nowait()
-            old.task_done()
-        except queue.Empty:
-            break
-    try:
-        old.put_nowait(None)
-    except queue.Full:
-        pass
+    analytics_sender._reset_for_tests()

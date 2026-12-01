@@ -161,7 +161,29 @@ event each:
 
 `path`: `local`, `ssh`, `agent`.
 
+## 6. MCP (server-side)
+
+Sent by the server, not the web UI, through `app/services/analytics_sender.py`
+(built in `app/mcp/usage.py`; spec `2026-11-14-mcp-server.md` 5.13). The envelope
+carries `instance_key`, `plan` and `app_version`; no `user_key`, `session_key` is per
+process, no `path`. Every prop is a closed value: never arguments, names or paths.
+The opt-out is install-wide here: if any user turns analytics off, the server sends none.
+
+| Event | Props |
+|---|---|
+| `MCP - ConnectionCreated`, `MCP - ConnectionRevoked`, `MCP - LevelChanged` | `level` (`read`, `operate`, `manage`, `full`), `skip_routine_confirmations` (bool). `LevelChanged` only when the level or the skip setting changed. |
+| `MCP - ClientConnected` | `client` (`claude-code`, `claude-desktop`, `cursor`, `vscode`, `windsurf`, `other`), `level`. Once per connection, client and UTC day. |
+| `MCP - ToolCall` | `tool` (a registered tool name, else `unknown`), `level`, `outcome` (`ok`, `error`, `denied_level`, `denied_rbac`, `needs_confirmation`, `confirmed`), `error_class` (the classes above, or null), `duration_bucket` (`lt_1s`, `1_5s`, `5_30s`, `30_120s`, `gt_120s`). At most 120 per hour per process. |
+| `MCP - Confirmation` | `tool`, `step` (`previewed`, `confirmed`, `expired`, `mismatched`, `skipped_by_setting`). A refused confirm sends its step and then `previewed` for the fresh code. |
+| `MCP - PromptUsed` | `prompt` (`health-check`, `set-up-backup`, `restore-a-file`, `free-up-space`, `why-did-it-fail`, `weekly-report`). |
+| `Plan - FeatureBlocked` | `feature: mcp`, `surface: mcp`, when the plan gate refuses an MCP call or prompt. |
+
+Every event except `ToolCall` is capped at 30 per hour per process.
+
 ## Allowlist changes
 
 Categories added: `Quick Start`, `Wizard`, `API`. Actions: none new (`Start`, `View`,
 `Complete`, `Fail`, `Cancel`, `Test` already allowed).
+
+MCP (section 6): category `MCP`; actions `ConnectionCreated`, `ConnectionRevoked`,
+`LevelChanged`, `ClientConnected`, `ToolCall`, `Confirmation`, `PromptUsed`.

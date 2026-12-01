@@ -260,3 +260,33 @@ def test_done_keeps_a_failed_call_an_error(make_ctx):
     failed = confirm.done(ToolResult("Nothing was deleted.", is_error=True), ctx)
 
     assert failed.outcome is None and failed.is_error
+
+
+@pytest.mark.unit
+def test_gate_sends_confirmation_steps(make_ctx, test_db, events):
+    def steps():
+        found = [p["step"] for n, p in events if n == "MCP - Confirmation"]
+        events.clear()
+        return found
+
+    ctx = make_ctx()
+    code = code_of(gate(ctx, Args(repository="Photos")))
+    assert steps() == ["previewed"]
+
+    assert gate(ctx, Args(repository="Photos", confirmation_code=code)) is None
+    assert steps() == ["confirmed"]
+
+    gate(ctx, Args(repository="Photos", confirmation_code=code))
+    assert steps() == ["mismatched", "previewed"]
+
+    fresh = code_of(gate(ctx, Args(repository="Photos")))
+    steps()
+    row = max(rows(test_db), key=lambda r: r.id)
+    row.expires_at = datetime.utcnow() - timedelta(seconds=1)
+    test_db.commit()
+    gate(ctx, Args(repository="Photos", confirmation_code=fresh))
+    assert steps() == ["expired", "previewed"]
+
+    assert gate(make_ctx(skip=True), Args(repository="Photos")) is None
+    assert steps() == ["skipped_by_setting"]
+    assert all(p["tool"] == "prune_repository" for n, p in events)

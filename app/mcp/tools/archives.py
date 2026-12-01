@@ -56,6 +56,10 @@ _LIMIT = Field(None, description="How many to show (default 25, max 200).")
 _CURSOR = Field(None, description="Page marker from the previous answer.")
 
 
+def _match(count: int) -> str:
+    return "matches" if count == 1 else "match"
+
+
 def _fields(archive: dict) -> dict:
     return {key: archive.get(key) for key in ARCHIVE_FIELDS}
 
@@ -311,7 +315,7 @@ async def search_files(ctx, args: SearchArgs) -> ToolResult:
     if found.get("detail_locked"):
         count = found.get("match_count") or 0
         return ToolResult(
-            f'{plural(count, "path")} in *{repo["name"]}* match "{args.query}". Seeing which ones, and where they are, is part of Borg UI Pro.',
+            f'{plural(count, "path")} in *{repo["name"]}* {_match(count)} "{args.query}". Seeing which ones, and where they are, is part of Borg UI Pro.',
             {"match_count": count, "detail_locked": True},
         )
     if not results:
@@ -319,7 +323,7 @@ async def search_files(ctx, args: SearchArgs) -> ToolResult:
             f'Nothing in *{repo["name"]}* matches "{args.query}".', {"results": []}
         )
     lines = [
-        f'{plural(len(results), "path")} in *{repo["name"]}* match "{args.query}":',
+        f'{plural(len(results), "path")} in *{repo["name"]}* {_match(len(results))} "{args.query}":',
         "",
     ]
     for r in results:

@@ -92,3 +92,22 @@ def test_exact_accepts_case_insensitive_name():
 @pytest.mark.unit
 def test_exact_accepts_id():
     assert pick("repository", "7", EXACT_ITEMS, exact=True)["name"] == "Photos"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "kind,article",
+    [
+        ("repository", "a"),
+        ("archive", "an"),
+        ("agent machine", "an"),
+        ("SSH connection", "an"),
+        ("SSH key", "an"),
+        ("user", "a"),
+        ("schedule", "a"),
+    ],
+)
+def test_article_reads_naturally(kind, article):
+    from app.mcp.resolve import _article
+
+    assert _article(kind) == article

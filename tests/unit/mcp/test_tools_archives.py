@@ -138,7 +138,7 @@ def history(test_db, seeded, pro_plan):
 @pytest.mark.unit
 def test_search_files(admin_mcp, history):
     result = admin_mcp.call("search_files", repository="Photos", query="notes")
-    assert result["text"].splitlines()[0] == '1 path in *Photos* match "notes":'
+    assert result["text"].splitlines()[0] == '1 path in *Photos* matches "notes":'
     assert "home/alex/notes.md: first seen" in result["text"]
 
 

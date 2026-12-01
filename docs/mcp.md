@@ -113,6 +113,27 @@ VS Code docs on authentication and secrets in MCP configuration.
 header. Use the URL `https://your-borg-ui/mcp` and the header
 `Authorization: Bearer borgui_...`.
 
+## Prompts
+
+Borg UI also offers guided prompts: short flows that walk the AI through a
+common job with the tools below. In Claude Code they show up as slash
+commands, such as `/mcp__borg-ui__health-check`. Other clients list them in a
+prompt picker. A prompt only appears when the connection's level has the tools
+it needs.
+
+| Prompt | What it does | Needs |
+|---|---|---|
+| `health-check` | Looks at every repository and gives a short verdict. | Read |
+| `why-did-it-fail` | Finds the latest failure and explains what went wrong. | Read |
+| `weekly-report` | What ran, what failed, how much grew and what to look at. | Read |
+| `restore-a-file` | Finds a file across archives, previews it and restores it into a new folder. | Operate |
+| `free-up-space` | Shows where the space goes, compares retention and previews a prune. At Full it can prune and compact, after you confirm. | Operate |
+| `set-up-backup` | Asks what to protect, where, how often and how long, then builds a backup plan. | Manage |
+
+`restore-a-file`, `free-up-space` and `set-up-backup` take an optional
+argument (the file, the repository, or what to protect), for example
+`/mcp__borg-ui__restore-a-file notes.md`.
+
 ## What the AI can do at Read
 
 - **Overview**: how your backups are doing, what needs attention, what runs
@@ -314,3 +335,7 @@ revoke every user's connections.
   turned on Skip routine confirmations.
 - To cut a client off, revoke its connection. It stops working on its next
   call.
+- When analytics is on, the server counts MCP use (which tool, access level,
+  outcome, kind of client, prompt name) without arguments, names or paths.
+  Turning analytics off in Settings > Preferences stops it. See the
+  [trust page](trust).

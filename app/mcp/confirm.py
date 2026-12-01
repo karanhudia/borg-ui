@@ -21,6 +21,7 @@ from anyio import to_thread
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.database.models import McpConfirmation
+from app.mcp import usage
 from app.mcp.context import ToolContext
 from app.mcp.db import session_scope
 from app.mcp.render import ToolResult
@@ -187,6 +188,7 @@ async def gate(
     app, connection_id = ctx.api.app, ctx.conn.connection_id
     if routine and ctx.conn.skip_routine:
         ctx.confirm_note = SKIPPED
+        usage.confirmation(tool=tool, step="skipped_by_setting")
         return None
     digest = args_hash(args, binding)
     lead = None
@@ -196,6 +198,11 @@ async def gate(
         )
         if lead is None:
             ctx.confirm_note = ""
+            usage.confirmation(tool=tool, step="confirmed")
             return None
+        usage.confirmation(
+            tool=tool, step="expired" if lead == EXPIRED else "mismatched"
+        )
     code = await to_thread.run_sync(_store, app, connection_id, tool, digest, summary)
+    usage.confirmation(tool=tool, step="previewed")
     return _preview(tool, summary, code, lead)

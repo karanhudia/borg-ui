@@ -332,3 +332,66 @@ def test_non_admin_reads_the_beta_switch(test_client, auth_headers, mcp_beta_on)
     response = test_client.get("/api/settings/system", headers=auth_headers)
     assert response.status_code == 200
     assert response.json()["settings"]["mcp_beta_enabled"] is True
+
+
+# -- usage events (spec 5.13, phase 6 Task 3) ----------------------------------
+
+
+def _mcp_events(events):
+    return [(name, props) for name, props in events if name.startswith("MCP - ")]
+
+
+@pytest.mark.unit
+def test_create_sends_connection_created(admin_headers, create_connection, events):
+    create_connection(admin_headers, level="read")
+    assert _mcp_events(events) == [
+        (
+            "MCP - ConnectionCreated",
+            {"level": "read", "skip_routine_confirmations": False},
+        )
+    ]
+
+
+@pytest.mark.unit
+def test_revoke_sends_connection_revoked(
+    test_client, admin_headers, create_connection, events
+):
+    row, _ = create_connection(
+        admin_headers, level="full", skip_routine_confirmations=True
+    )
+    events.clear()
+    test_client.delete(f"{BASE}/connections/{row['id']}", headers=admin_headers)
+    assert _mcp_events(events) == [
+        (
+            "MCP - ConnectionRevoked",
+            {"level": "full", "skip_routine_confirmations": True},
+        )
+    ]
+
+
+@pytest.mark.unit
+def test_level_change_sends_level_changed(
+    test_client, admin_headers, create_connection, events
+):
+    row, _ = create_connection(admin_headers, level="read")
+    events.clear()
+    test_client.patch(
+        f"{BASE}/connections/{row['id']}",
+        json={"access_level": "manage"},
+        headers=admin_headers,
+    )
+    assert _mcp_events(events) == [
+        ("MCP - LevelChanged", {"level": "manage", "skip_routine_confirmations": False})
+    ]
+
+
+@pytest.mark.unit
+def test_rename_sends_nothing(test_client, admin_headers, create_connection, events):
+    row, _ = create_connection(admin_headers, level="read")
+    events.clear()
+    test_client.patch(
+        f"{BASE}/connections/{row['id']}",
+        json={"name": "Claude at work", "access_level": "read"},
+        headers=admin_headers,
+    )
+    assert _mcp_events(events) == []

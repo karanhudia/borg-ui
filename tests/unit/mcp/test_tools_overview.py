@@ -29,7 +29,7 @@ def test_get_overview(admin_mcp, seeded):
 def test_get_overview_empty(admin_mcp):
     result = admin_mcp.call("get_overview")
     assert result["text"] == (
-        "No repositories yet. Want to set one up? That needs Manage access."
+        "No repositories yet. Want to set one up? That needs manage access."
     )
 
 
@@ -111,3 +111,9 @@ def test_pause_needs_admin(mcp, create_connection, auth_headers):
     result = mcp(token).call("pause_background_work")
     assert result["is_error"]
     assert "no Borg UI tool" not in result["text"]
+
+
+@pytest.mark.unit
+def test_list_problems_with_no_repositories(admin_mcp):
+    result = admin_mcp.call("list_problems")
+    assert result["text"] == "✓ Nothing needs attention. No repositories yet."

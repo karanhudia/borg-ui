@@ -104,3 +104,33 @@ def outcome_for(exc: Exception) -> tuple[str, Optional[str]]:
             return "denied_rbac", exc.key
         return "error", exc.key
     return "error", None
+
+
+_STATUS_CLASSES = {
+    400: "validation",
+    422: "validation",
+    401: "auth",
+    403: "permission",
+    404: "not_found",
+    409: "conflict",
+    429: "rate_limited",
+}
+
+
+def error_class(exc: Optional[Exception]) -> Optional[str]:
+    """The analytics failure class (journey events spec), or None."""
+    from app.mcp.resolve import Ambiguous, NotFound
+
+    if exc is None:
+        return None
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(exc, ApiError):
+        if exc.status >= 500:
+            return "server"
+        return _STATUS_CLASSES.get(exc.status, "client")
+    if isinstance(exc, NotFound):
+        return "not_found"
+    if isinstance(exc, (Ambiguous, BadCursor)):
+        return "validation"
+    return "unknown"

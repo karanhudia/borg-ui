@@ -14,9 +14,9 @@ from sqlalchemy.orm import sessionmaker
 from app.config import settings
 from app.core.storage_errors import storage_failure
 from app.database.models import LicensingState, Operation, User
-from app.services import error_reporter
+from app.services import analytics_sender, error_reporter
+from app.services.analytics_sender import flush
 from app.services.error_reporter import (
-    flush,
     fnv1a64,
     normalize_message,
     report_exception,
@@ -50,7 +50,7 @@ def sent(monkeypatch):
 @pytest.fixture
 def reporter_db(db_engine, monkeypatch):
     factory = sessionmaker(bind=db_engine)
-    monkeypatch.setattr(error_reporter, "SessionLocal", factory)
+    monkeypatch.setattr(analytics_sender, "SessionLocal", factory)
     session = factory()
     yield session
     session.close()
@@ -300,7 +300,7 @@ def test_sends_instance_key_when_known(reporter_db, sent):
 
 def test_sends_without_key_when_db_unreadable(monkeypatch, sent):
     monkeypatch.setattr(
-        error_reporter,
+        analytics_sender,
         "SessionLocal",
         lambda: (_ for _ in ()).throw(OperationalError("x", {}, None)),
     )
@@ -818,13 +818,11 @@ async def test_startup_does_not_report_a_database_from_a_newer_release(
     import app.database.db_upgrade as db_upgrade
     import app.main as main
 
-    import app.services.error_reporter as error_reporter
-
     def newer_schema():
         raise db_upgrade.SchemaFromNewerRelease("from a newer release")
 
     queued = []
-    monkeypatch.setattr(error_reporter, "_enqueue", queued.append)
+    monkeypatch.setattr(analytics_sender, "_enqueue", queued.append)
     monkeypatch.setattr(db_upgrade, "ensure_schema", newer_schema)
     with pytest.raises(db_upgrade.SchemaFromNewerRelease):
         await main.startup_event()
@@ -840,7 +838,7 @@ def test_flush_is_bounded_and_never_raises(monkeypatch):
     start = time.monotonic()
     flush()
     assert 2.5 < time.monotonic() - start < 4
-    monkeypatch.setattr(error_reporter, "_queue", None)
+    monkeypatch.setattr(analytics_sender, "_queue", None)
     flush()
 
 
@@ -854,7 +852,7 @@ def test_an_opt_out_applies_without_waiting_for_the_cache(reporter_db, sent):
 
     user.analytics_enabled = False
     reporter_db.commit()
-    error_reporter.invalidate_consent_cache()
+    analytics_sender.invalidate_consent_cache()
     report_failure(kind="job", type_="backup_failed", message="second")
     flush()
     assert len(sent) == 1
@@ -864,15 +862,15 @@ def test_a_read_overtaken_by_an_opt_out_is_not_cached(monkeypatch):
     class Session:
         def query(self, *a):
             # the preference changes while this read is in flight
-            error_reporter.invalidate_consent_cache()
+            analytics_sender.invalidate_consent_cache()
             raise RuntimeError("stale read")
 
         def close(self):
             pass
 
-    monkeypatch.setattr(error_reporter, "SessionLocal", Session)
-    assert error_reporter._consent() == (True, None)
-    assert error_reporter._consent_cache is None
+    monkeypatch.setattr(analytics_sender, "SessionLocal", Session)
+    assert analytics_sender._consent() == (True, None, None)
+    assert analytics_sender._consent_cache is None
 
 
 def test_only_production_outside_ci_reports():

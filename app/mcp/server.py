@@ -20,16 +20,18 @@ from anyio import to_thread
 from fastapi import FastAPI
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 from starlette.routing import Route
 
 from app.config import get_runtime_app_version
 from app.core.features import FEATURES, get_current_plan, has_feature
-from app.mcp import activity, auth
+from app.mcp import activity, auth, usage
 from app.mcp.client import InternalClient
 from app.mcp.context import ConnectionContext, ToolContext
 from app.mcp import links
 from app.mcp.db import session_scope
+from app.mcp.prompts import PROMPTS, PromptSpec, prompts_for
 from app.mcp.registry import REGISTRY, ToolSpec, tools_for
 from app.mcp.render import ToolResult, finish
 from app.utils.redaction import redact_secrets
@@ -52,6 +54,9 @@ How it fits together
 
 How to work
 - Start with get_overview or list_problems when the user asks how things are.
+- The user may start a guided prompt (health-check, set-up-backup,
+  restore-a-file, free-up-space, why-did-it-fail, weekly-report). Follow its
+  steps in order and stop where it says to ask.
 - Refer to things by name. If a name is ambiguous the tool will say so: ask the
   user which one they mean, do not pick.
 - Lists are paged. If a result says there is more, ask for the next page only
@@ -130,6 +135,7 @@ def _gate(app) -> Optional[str]:
 
     with session_scope(app) as db:
         if not has_feature(db, "mcp"):
+            usage.feature_blocked()
             plan = get_current_plan(db).value.capitalize()
             required = FEATURES["mcp"].value.capitalize()
             return (
@@ -158,9 +164,10 @@ def _validation_text(spec: ToolSpec, exc: ValidationError) -> str:
     return "\n".join(lines)
 
 
-def _level_text(conn: ConnectionContext, spec: Optional[ToolSpec], name: str) -> str:
+def _level_text(conn: ConnectionContext, spec, name: str, kind: str = "tool") -> str:
+    """Why a tool or prompt (`spec` has a title and a level) is out of reach."""
     if spec is None:
-        return f"There is no Borg UI tool called {name}."
+        return f"There is no Borg UI {kind} called {name}."
     return (
         f"This connection has {conn.level.label} access, and {spec.title} needs "
         f"{spec.level.label}. You can change that under Settings > MCP."
@@ -171,6 +178,15 @@ async def on_call_tool(ctx, params) -> types.CallToolResult:
     app, conn = _app(ctx), _conn(ctx)
     name = params.name
     started = time.monotonic()
+
+    def track(outcome: str, error_class: Optional[str]) -> None:
+        usage.tool_call(
+            tool=name,
+            level=conn.level,
+            outcome=outcome,
+            error_class=error_class,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
 
     refusal = await to_thread.run_sync(_gate, app)
     if refusal:
@@ -189,11 +205,13 @@ async def on_call_tool(ctx, params) -> types.CallToolResult:
                 duration_ms=0,
             )
         )
+        track("denied_level", "permission")
         return finish(ToolResult(_level_text(conn, spec, name), is_error=True))
 
     activity.reserve(conn)
     try:
         if not await to_thread.run_sync(activity.allow, app, conn):
+            track("error", "rate_limited")
             return finish(
                 ToolResult(
                     "That is a lot of calls in one minute. Give it a moment and try again.",
@@ -204,6 +222,7 @@ async def on_call_tool(ctx, params) -> types.CallToolResult:
         try:
             args = spec.input_model.model_validate(params.arguments or {})
         except ValidationError as exc:
+            track("error", "validation")
             return finish(ToolResult(_validation_text(spec, exc), is_error=True))
 
         tool_ctx = ToolContext(
@@ -218,15 +237,18 @@ async def on_call_tool(ctx, params) -> types.CallToolResult:
                 percent, 100, redact_secrets(message) if message else message
             ),
         )
-        from app.mcp.errors import outcome_for, render_error
+        from app.mcp.errors import error_class, outcome_for, render_error
 
         try:
             result = await spec.handler(tool_ctx, args)
             outcome = result.outcome or ("error" if result.is_error else "ok")
             error_key = None
+            failure_class = "unknown" if result.is_error else None
         except Exception as exc:  # every failure becomes a friendly sentence
             result = render_error(exc, tool=spec.name)
             outcome, error_key = outcome_for(exc)
+            failure_class = error_class(exc)
+        track(outcome, failure_class)
 
         duration_ms = int((time.monotonic() - started) * 1000)
         await to_thread.run_sync(
@@ -245,6 +267,43 @@ async def on_call_tool(ctx, params) -> types.CallToolResult:
         activity.release(conn)
 
 
+def _prompt(spec: PromptSpec) -> types.Prompt:
+    return types.Prompt(
+        name=spec.name,
+        title=spec.title,
+        description=spec.description,
+        arguments=list(spec.arguments),
+    )
+
+
+async def on_list_prompts(ctx, params) -> types.ListPromptsResult:
+    return types.ListPromptsResult(
+        prompts=[_prompt(s) for s in prompts_for(_conn(ctx).level)]
+    )
+
+
+async def on_get_prompt(ctx, params) -> types.GetPromptResult:
+    app, conn = _app(ctx), _conn(ctx)
+    refusal = await to_thread.run_sync(_gate, app)
+    if refusal:
+        raise MCPError(types.INVALID_REQUEST, refusal)
+    spec = PROMPTS.get(params.name)
+    if spec is None or spec.level > conn.level:
+        raise MCPError(
+            types.INVALID_PARAMS, _level_text(conn, spec, params.name, "prompt")
+        )
+    usage.prompt_used(prompt=spec.name)
+    text = spec.render(dict(params.arguments or {}))
+    return types.GetPromptResult(
+        description=spec.description,
+        messages=[
+            types.PromptMessage(
+                role="user", content=types.TextContent(type="text", text=text)
+            )
+        ],
+    )
+
+
 def build_server() -> Server:
     return Server(
         "borg-ui",
@@ -254,6 +313,8 @@ def build_server() -> Server:
         icons=_icons(),
         on_list_tools=on_list_tools,
         on_call_tool=on_call_tool,
+        on_list_prompts=on_list_prompts,
+        on_get_prompt=on_get_prompt,
     )
 
 
@@ -370,6 +431,9 @@ class McpEndpoint:
         name, version = str(info.get("name") or ""), str(info.get("version") or "")
         await to_thread.run_sync(
             auth.save_client_info, self.app, conn.connection_id, name, version
+        )
+        usage.client_connected(
+            connection_id=conn.connection_id, client_name=name, level=conn.level
         )
 
 

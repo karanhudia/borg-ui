@@ -50,7 +50,7 @@ async def get_overview(ctx, args: NoArgs) -> ToolResult:
     summary = overview.get("summary") or {}
     if not repos:
         return ToolResult(
-            "No repositories yet. Want to set one up? That needs Manage access.",
+            "No repositories yet. Want to set one up? That needs manage access.",
             {"summary": summary, "repositories": []},
         )
     unhealthy = [r for r in repos if r.get("health_status") != "healthy"]
@@ -178,6 +178,10 @@ async def list_problems(ctx, args: NoArgs) -> ToolResult:
             f"{FAILURE_DAYS} days. A long job that failed recently may still be "
             f"further back.\n\n{more}",
             {"problems": []},
+        )
+    if not lines and not repos:
+        return ToolResult(
+            "✓ Nothing needs attention. No repositories yet.", {"problems": []}
         )
     if not lines:
         return ToolResult(

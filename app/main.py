@@ -53,7 +53,8 @@ from app.api import (
 from app.api.v2 import router as v2_router
 from app.routers import config
 from app.config import get_runtime_app_version, settings
-from app.services.error_reporter import flush, report_exception
+from app.services.analytics_sender import flush
+from app.services.error_reporter import report_exception
 from app.core.proxy_auth import inspect_proxy_auth_config
 from app.core.security import create_first_user
 from app.core.storage_errors import storage_response

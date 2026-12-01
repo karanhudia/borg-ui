@@ -5,6 +5,24 @@ import pytest
 from app.database.models import LicensingState
 
 
+@pytest.fixture(autouse=True)
+def _fresh_client_dedupe(monkeypatch):
+    """ClientConnected is sent once per connection, client and day per
+    process; ids repeat across test databases."""
+    monkeypatch.setattr("app.mcp.usage._clients_seen", set())
+
+
+@pytest.fixture
+def events(monkeypatch):
+    """Analytics events sent through the sender, as (name, props)."""
+    recorded = []
+    monkeypatch.setattr(
+        "app.services.analytics_sender.send",
+        lambda name, props, hourly_cap=None: recorded.append((name, props)),
+    )
+    return recorded
+
+
 @pytest.fixture
 def pro_plan(test_db):
     """An active Pro licence, the way the real gate reads it."""
@@ -120,6 +138,24 @@ class McpSession:
         response = self.post("tools/list")
         assert response.status_code == 200, response.text
         return self.result(response)["tools"]
+
+    def list_prompts(self):
+        response = self.post("prompts/list")
+        assert response.status_code == 200, response.text
+        return self.result(response)["prompts"]
+
+    def get_prompt(self, name, /, **arguments):
+        """The prompt's text, or {"error": message} when refused."""
+        response = self.post("prompts/get", {"name": name, "arguments": arguments})
+        assert response.status_code == 200, response.text
+        message = next(m for m in self.messages(response) if "id" in m)
+        if "error" in message:
+            return {"error": message["error"]["message"]}
+        result = message["result"]
+        return {
+            "text": "".join(m["content"]["text"] for m in result["messages"]),
+            "description": result.get("description"),
+        }
 
     def call(self, name, /, **arguments):
         response = self.post("tools/call", {"name": name, "arguments": arguments})
