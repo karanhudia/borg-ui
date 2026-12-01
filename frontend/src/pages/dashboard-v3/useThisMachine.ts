@@ -28,6 +28,8 @@ export interface ThisMachineStatus {
   sources_missing: boolean
   nudge_dismissed_until: string | null
   kit_current: boolean
+  kit_prompt: boolean
+  kit_downloaded_at: string | null
   new_databases: string[]
   timeline: ThisMachineSnapshot[]
 }

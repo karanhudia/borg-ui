@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Database,
   FolderX,
+  KeyRound,
   Monitor,
   RefreshCw,
   ShieldCheck,
@@ -39,6 +40,7 @@ export interface ThisMachineCardProps {
   onSetUp: () => void
   onRepoint: () => void
   onAddDatabase?: (name: string) => void
+  onSaveKit?: () => void
 }
 
 const STATE_LOOK: Record<ThisMachineState, { icon: LucideIcon; color: (T: Tokens) => string }> = {
@@ -333,6 +335,18 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
               )}
             </Notice>
           ))}
+          {status.kit_prompt && canManage && props.onSaveKit && (
+            <Notice icon={KeyRound} color={T.blue}>
+              {t('recoveryKit.prompt')}{' '}
+              <Button
+                size="small"
+                onClick={props.onSaveKit}
+                sx={{ textTransform: 'none', p: 0, minWidth: 0, verticalAlign: 'baseline' }}
+              >
+                {t('recoveryKit.save')}
+              </Button>
+            </Notice>
+          )}
           {showNudge && (
             <ThisMachineNudge
               inDataVolume={status.in_data_volume}

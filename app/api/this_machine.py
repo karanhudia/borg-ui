@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.backup_plans import require_link_can_run
@@ -17,6 +17,7 @@ from app.core.security import (
 )
 from app.database.database import get_db
 from app.database.models import Repository, User
+from app.services import recovery_kit
 from app.services import this_machine as tm
 from app.services import this_machine_status as tms
 
@@ -57,6 +58,8 @@ class ThisMachineStatus(BaseModel):
     sources_missing: bool
     nudge_dismissed_until: Optional[datetime] = None
     kit_current: bool
+    kit_prompt: bool
+    kit_downloaded_at: Optional[datetime] = None
     new_databases: list[str]
     timeline: list[TimelineEntry]
 
@@ -147,3 +150,46 @@ def attach_repository(
         )
     tm._ensure_link(db, plan, repository)
     return {"plan_id": plan.id, "repository_id": repository.id}
+
+
+class RecoveryKit(BaseModel):
+    code: str
+    filename: str
+    kit_b64: str
+    fingerprint: str
+
+
+class RecoveryKitSaved(BaseModel):
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/recovery-kit", response_model=RecoveryKit)
+def create_recovery_kit(
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """A new code every time; kits made earlier keep working until what they
+    point at changes."""
+    if tm.system_plan(db) is None:
+        raise HTTPException(
+            status_code=404, detail={"key": "backend.errors.thisMachine.notSetUp"}
+        )
+    try:
+        return recovery_kit.create_kit(db)
+    except recovery_kit.KitIncomplete as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "key": f"backend.errors.thisMachine.{exc.key}",
+                "params": {"name": exc.name},
+            },
+        )
+
+
+@router.post("/recovery-kit/saved")
+def recovery_kit_saved(
+    body: RecoveryKitSaved,
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return {"kit_downloaded_at": recovery_kit.record_saved(db, body.fingerprint)}

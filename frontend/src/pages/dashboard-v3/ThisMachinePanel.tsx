@@ -1,7 +1,9 @@
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'react-hot-toast'
 import { useAuth } from '../../hooks/useAuth'
 import { translateBackendKey } from '../../utils/translateBackendKey'
+import RecoveryKitDialog from '../../components/recovery-kit/RecoveryKitDialog'
 import { ThisMachineCard } from './ThisMachineCard'
 import { useThisMachine } from './useThisMachine'
 
@@ -20,29 +22,42 @@ export function ThisMachinePanel() {
   const { hasGlobalPermission } = useAuth()
   const canManage = hasGlobalPermission('settings.system.manage')
   const { status, estimate, setup, dismissNudge, repoint } = useThisMachine({ canManage })
+  const [kitOpen, setKitOpen] = useState(false)
+  // Opens by itself when the first off-machine copy is added while the
+  // dashboard is open; otherwise the card's prompt stays until a kit is saved.
+  const kitPrompt = status.data?.kit_prompt
+  const lastPrompt = useRef(kitPrompt)
+  useEffect(() => {
+    if (canManage && lastPrompt.current === false && kitPrompt) setKitOpen(true)
+    lastPrompt.current = kitPrompt
+  }, [kitPrompt, canManage])
   if (!status.data) return null
   const repositoryId = status.data.repository_id
   const toRepositories = (thisMachine: ThisMachineRepositoryIntent) =>
     navigate('/repositories', { state: { thisMachine } })
 
   return (
-    <ThisMachineCard
-      status={status.data}
-      canManage={canManage}
-      estimate={estimate.data}
-      settingUp={setup.isPending}
-      repointing={repoint.isPending}
-      browseHref={(archiveId) =>
-        archiveId != null
-          ? `/archives/${repositoryId}/${archiveId}`
-          : `/archives?repo=${repositoryId}`
-      }
-      onAddDisk={() => toRepositories({ action: 'add', repositoryLocation: 'local' })}
-      onAddServer={() => toRepositories({ action: 'add', repositoryLocation: 'ssh' })}
-      onCopyToCloud={() => repositoryId && toRepositories({ action: 'edit', repositoryId })}
-      onDismissNudge={() => dismissNudge.mutate(undefined, { onError: showError })}
-      onSetUp={() => setup.mutate(undefined, { onError: showError })}
-      onRepoint={() => repoint.mutate(undefined, { onError: showError })}
-    />
+    <>
+      <ThisMachineCard
+        status={status.data}
+        canManage={canManage}
+        estimate={estimate.data}
+        settingUp={setup.isPending}
+        repointing={repoint.isPending}
+        browseHref={(archiveId) =>
+          archiveId != null
+            ? `/archives/${repositoryId}/${archiveId}`
+            : `/archives?repo=${repositoryId}`
+        }
+        onAddDisk={() => toRepositories({ action: 'add', repositoryLocation: 'local' })}
+        onAddServer={() => toRepositories({ action: 'add', repositoryLocation: 'ssh' })}
+        onCopyToCloud={() => repositoryId && toRepositories({ action: 'edit', repositoryId })}
+        onDismissNudge={() => dismissNudge.mutate(undefined, { onError: showError })}
+        onSetUp={() => setup.mutate(undefined, { onError: showError })}
+        onRepoint={() => repoint.mutate(undefined, { onError: showError })}
+        onSaveKit={() => setKitOpen(true)}
+      />
+      <RecoveryKitDialog open={kitOpen} onClose={() => setKitOpen(false)} />
+    </>
   )
 }

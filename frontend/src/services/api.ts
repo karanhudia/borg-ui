@@ -775,6 +775,9 @@ export const thisMachineAPI = {
   repoint: () => api.post('/this-machine/repoint'),
   attachRepository: (repositoryId: number) =>
     api.post(`/this-machine/repositories/${repositoryId}`),
+  createRecoveryKit: () => api.post('/this-machine/recovery-kit'),
+  recoveryKitSaved: (fingerprint: string) =>
+    api.post('/this-machine/recovery-kit/saved', { fingerprint }),
 }
 
 export const licensingAPI = {
@@ -1153,7 +1156,10 @@ export const repositoriesAPI = {
   // The stored size figures and pending index kinds alone (#981, #1063):
   // no live Borg call, unlike the detail.
   getStorage: (id: number) => api.get<RepositoryStorageResponse>(`/repositories/${id}/storage`),
-  updateRepository: (id: number, data: RepositoryData) => api.put(`/repositories/${id}`, data),
+  // guided: the This machine repository's location or passphrase, changed
+  // through the flow that ends with a new recovery kit.
+  updateRepository: (id: number, data: RepositoryData, guided?: boolean) =>
+    api.put(`/repositories/${id}`, data, guided ? { params: { guided: true } } : undefined),
   deleteRepository: (id: number, confirmSystem?: boolean) =>
     api.delete(`/repositories/${id}`, systemParams(confirmSystem)),
   permanentlyDeleteRepository: (

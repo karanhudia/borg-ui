@@ -5173,6 +5173,7 @@ async def update_repository(
     repo_data: RepositoryUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    guided: bool = False,
 ):
     """Update repository"""
     try:
@@ -5200,6 +5201,16 @@ async def update_repository(
             (repo_data.passphrase or "").strip()
             and repo_data.passphrase != repository.passphrase
         )
+
+        # The This machine repository's location and secrets are in the
+        # recovery kit; checked below, once the SSH path is rebuilt.
+        kit_guarded = bool(repository.system_role) and not guided
+        old_connection_id = repository.connection_id
+        if kit_guarded and passphrase_changed:
+            raise HTTPException(
+                status_code=409,
+                detail={"key": "backend.errors.thisMachine.useGuidedChange"},
+            )
 
         # Store raw path first (will be reconstructed for SSH below)
         raw_path = None
@@ -5775,6 +5786,15 @@ async def update_repository(
 
                 path_changed = path_to_use != old_path
                 repository.path = path_to_use
+
+            # Nothing is committed before this point, so a refusal stores nothing.
+            if kit_guarded and (
+                path_changed or repository.connection_id != old_connection_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail={"key": "backend.errors.thisMachine.useGuidedChange"},
+                )
 
             # If path changed, check if new path is a valid borg repository
             # If not, initialize it (like create mode does)

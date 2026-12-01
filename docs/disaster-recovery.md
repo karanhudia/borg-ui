@@ -242,6 +242,38 @@ Installs that upgrade from a version without This machine see a **Protect this
 machine** prompt on the card, with a size estimate. Admins set it up with one
 click.
 
+### Recovery kit
+
+The snapshots hold everything Borg UI needs, but a fresh install cannot open
+them without the repository's location and passphrase. The recovery kit holds
+those: one file, `borg-ui-recovery-kit-<hostname>-<date>.borgkit`, with every
+repository of the This machine plan (copies off this machine first), the
+passphrase or keyfile of each, the SSH key or cloud remote settings needed to
+reach it, and Borg UI's secret key.
+
+The file is encrypted with a 24-character recovery code shown once, when you
+save the kit. Keep the code apart from the file, in a password manager or on
+paper. Without the code the file cannot be opened, and Borg UI cannot show it
+again.
+
+- **When it is offered.** As soon as the This machine plan has a copy off this
+  machine (a second disk, a server, or a cloud copy), the card asks you to save
+  a kit. Until one is saved for the current setup, the card keeps asking.
+- **Downloading again.** **Settings > Export/Import > Recovery kit** shows when
+  the last kit was saved and downloads a new one. Every download has a new
+  code. Older kits keep working.
+- **When a kit goes out of date.** When a repository on the This machine plan
+  moves, or its passphrase, keyfile, SSH connection or cloud remote changes,
+  when a repository is added to or removed from the plan, or when Borg UI's
+  secret key changes. An older kit still opens the repositories it lists that
+  have not changed; the card asks for a new one so every copy is covered.
+  Changing the This machine repository's location, passphrase or SSH
+  connection from its edit form asks for confirmation and ends with saving a
+  new kit. Repositories outside the plan never touch the kit.
+- **When a kit is refused.** If Borg UI cannot read something a repository
+  needs (a keyfile, or a cloud remote's settings or key file), it does not
+  make a kit that would miss it, and says which one to fix.
+
 ## Rebuild Borg UI
 
 If the Borg UI host is lost but the repositories survive:
