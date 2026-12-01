@@ -156,3 +156,18 @@ def test_referenced_remotes_follow_rclone_quoting():
     section = {"upstreams": '"a:dir with spaces" b:y:ro c:z', "remote": ""}
     assert rk._referenced_remotes(section) == ["a", "b", "c"]
     assert rk._referenced_remotes({"remote": "crypt-base:bucket"}) == ["crypt-base"]
+
+
+def test_local_upstreams_are_not_remotes():
+    section = {"upstreams": "/mnt/copy:ro ./rel:nc b:backup"}
+    assert rk._referenced_remotes(section) == ["b"]
+
+
+@pytest.mark.parametrize(
+    "inline_key,file_key",
+    [("key_pem", "key_file"), ("service_account_credentials", "service_account_file")],
+)
+def test_inline_credentials_win_over_files(tmp_path, inline_key, file_key):
+    """rclone uses the inline value when both are set; the file may be gone."""
+    section = {inline_key: "INLINE", file_key: str(tmp_path / "missing")}
+    assert rk._inline_credential_files(section, name="r") == {inline_key: "INLINE"}

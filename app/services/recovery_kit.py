@@ -227,7 +227,9 @@ def _referenced_remotes(section: dict[str, str]) -> list[str]:
     names = []
     for target in [section.get("remote", ""), *upstreams]:
         name = target.split(":", 1)[0] if ":" in target else ""
-        if name:
+        # Remote names never hold "/": "/mnt/copy:ro" is a local path with
+        # a union tag, not a section.
+        if name and "/" not in name:
             names.append(name)
     return names
 
@@ -251,6 +253,10 @@ def _inline_credential_files(
     for file_key, (inline_key, convert) in CREDENTIAL_FILES.items():
         path = section.get(file_key)
         if not path:
+            continue
+        if section.get(inline_key):
+            # rclone uses the inline value when both are set.
+            del section[file_key]
             continue
         try:
             section[inline_key] = convert(Path(path).expanduser().read_text())
