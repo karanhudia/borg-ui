@@ -1,40 +1,21 @@
 {
-  "generatedAt": "2026-12-01T14:20:45.594Z",
+  "generatedAt": "2026-12-01T14:48:16.643Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1622 visual report",
-    "commitSha": "63472058d948",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46665467583"
+    "commitSha": "6472fbe6ebf9",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46671299219"
   },
   "totals": {
     "baseline": 1422,
     "actual": 1438,
     "compared": 1422,
-    "changed": 1,
+    "changed": 0,
     "added": 16,
     "removed": 0,
-    "unchanged": 1421
+    "unchanged": 1422
   },
-  "changed": [
-    {
-      "fileName": "quick-start-agent-command-copying--without-clipboard-api--mobile.png",
-      "baselinePath": "images/baseline/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
-      "actualPath": "images/actual/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
-      "diffPath": "images/diff/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
-      "diffPixels": 404,
-      "totalPixels": 329160,
-      "diffRatio": 0.001227366630210232,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    }
-  ],
+  "changed": [],
   "added": [
     {
       "fileName": "components-recoverykitdialog--checked--mobile.png",
@@ -3822,6 +3803,9 @@
     },
     {
       "fileName": "pages-repositories-groups--empty-without-quick-start.png"
+    },
+    {
+      "fileName": "quick-start-agent-command-copying--without-clipboard-api--mobile.png"
     },
     {
       "fileName": "quick-start-agent-command-copying--without-clipboard-api.png"
