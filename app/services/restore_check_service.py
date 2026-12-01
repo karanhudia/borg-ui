@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
 import tempfile
 import time
 from datetime import datetime
@@ -24,6 +23,7 @@ from app.services.restore_check_canary import (
     get_restore_canary_archive_paths,
     verify_restored_canary,
 )
+from app.utils.fs import remove_tree_permission_aware
 from app.utils.http_detail import detail_text
 from app.utils.borg_env import (
     build_repository_borg_env,
@@ -430,7 +430,7 @@ class RestoreCheckService:
                     )
                     # Borg 2.0.0b25 refuses to extract into a directory that
                     # is not empty, and the first attempt may have left files.
-                    shutil.rmtree(temp_restore_dir, ignore_errors=True)
+                    remove_tree_permission_aware(temp_restore_dir)
                     Path(temp_restore_dir).mkdir(parents=True, exist_ok=True)
 
                 returncode = await run_extract(attempt_paths)
@@ -510,6 +510,13 @@ class RestoreCheckService:
                 job.progress_message = "Restore verification failed"
                 raw_logs.append(job.error_message)
 
+            if not remove_tree_permission_aware(temp_restore_dir):
+                raw_logs.append(
+                    "Warning: could not fully remove temporary restore directory "
+                    f"{temp_restore_dir}; delete it manually to free space"
+                )
+            temp_restore_dir = None
+
             if raw_logs:
                 self._save_job_logs(job, job_id, raw_logs)
                 logs_saved = True
@@ -548,7 +555,7 @@ class RestoreCheckService:
             self._active_jobs.discard(job_id)
             cleanup_temp_key_file(temp_key_file)
             if temp_restore_dir:
-                shutil.rmtree(temp_restore_dir, ignore_errors=True)
+                remove_tree_permission_aware(temp_restore_dir)
             db.close()
 
     async def _execute_agent_restore_check(

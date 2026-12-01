@@ -1,3 +1,4 @@
+import os
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -1416,3 +1417,87 @@ async def test_agent_archive_listing_waits_for_the_configured_list_timeout(
 
     assert archives == [{"name": "archive-1"}]
     assert wait.await_args.kwargs["timeout_seconds"] == 900
+
+
+def _restore_check_patches(testing_session_local, create_subprocess_exec):
+    stack = ExitStack()
+    for target, kwargs in [
+        ("SessionLocal", {"new": testing_session_local}),
+        ("BorgRouter", {"new": FakeBorgRouter}),
+        ("build_repository_borg_env", {"return_value": ({}, None)}),
+        ("cleanup_temp_key_file", {}),
+        ("get_process_start_time", {"return_value": 123456}),
+        ("asyncio.create_subprocess_exec", {"side_effect": create_subprocess_exec}),
+    ]:
+        stack.enter_context(
+            patch(f"app.services.restore_check_service.{target}", **kwargs)
+        )
+    return stack
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+async def test_restore_check_removes_restored_directories_with_restricted_modes(
+    testing_session_local,
+    restore_check_repository,
+    restore_check_job,
+):
+    restore_dirs = []
+
+    async def extract_restricted_tree(*_cmd, cwd, **_kwargs):
+        restore_dirs.append(Path(cwd))
+        private = Path(cwd) / "host" / "test-source" / "private-directory"
+        private.mkdir(parents=True)
+        (private / "nested.txt").write_text("Restricted directory test")
+        private.chmod(0o000)
+        return FakeRestoreCheckProcess(returncode=0)
+
+    with _restore_check_patches(testing_session_local, extract_restricted_tree):
+        await RestoreCheckService().execute_restore_check(
+            restore_check_job.id, restore_check_repository.id
+        )
+
+    assert restore_dirs and not restore_dirs[0].exists()
+    verification = testing_session_local()
+    job = resolve_maintenance_job(verification, restore_check_job.id, "restore_check")
+    assert job.status == "completed"
+    log_text = Path(job.log_file_path).read_text(encoding="utf-8")
+    assert "could not fully remove" not in log_text
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_restore_check_logs_a_warning_when_cleanup_fails(
+    testing_session_local,
+    restore_check_repository,
+    restore_check_job,
+):
+    restore_dirs = []
+
+    async def extract(*_cmd, cwd, **_kwargs):
+        restore_dirs.append(cwd)
+        return FakeRestoreCheckProcess(returncode=0)
+
+    with (
+        _restore_check_patches(testing_session_local, extract),
+        patch(
+            "app.services.restore_check_service.remove_tree_permission_aware",
+            return_value=False,
+        ),
+    ):
+        await RestoreCheckService().execute_restore_check(
+            restore_check_job.id, restore_check_repository.id
+        )
+
+    verification = testing_session_local()
+    job = resolve_maintenance_job(verification, restore_check_job.id, "restore_check")
+    assert job.status == "completed"
+    log_text = Path(job.log_file_path).read_text(encoding="utf-8")
+    assert (
+        "Warning: could not fully remove temporary restore directory "
+        f"{restore_dirs[0]}" in log_text
+    )
+    verification.close()
+    Path(restore_dirs[0]).rmdir()

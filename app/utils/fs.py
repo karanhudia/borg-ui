@@ -6,7 +6,10 @@ import asyncio
 import os
 import re
 import shlex
+import shutil
+import stat
 import subprocess
+import sys
 import structlog
 from collections.abc import Iterable
 from typing import Optional
@@ -189,6 +192,71 @@ def _remove_same_device_tree(dir_fd: int, device: int, display_path: str) -> boo
             )
             removed_all = False
     return removed_all
+
+
+def remove_tree_permission_aware(path: str) -> bool:
+    """Delete a directory tree, reclaiming its directories as needed.
+
+    A restored tree keeps the archived modes, so a 0o500 or 0o000 directory
+    blocks shutil.rmtree for a process that may chmod but not bypass
+    permission checks (FOWNER without DAC_OVERRIDE). When a first removal
+    leaves anything behind, every directory left in the tree is chowned to
+    the cleanup UID where permitted and gets owner rwx, in one top-down walk,
+    and the removal runs once more. The walk does not
+    follow symlinks and only real directories, checked with lstat, are
+    chowned or chmodded. Returns True when the tree is gone; otherwise logs the
+    remaining path and returns False.
+    """
+    root = os.path.abspath(path)
+    if not os.path.lexists(root):
+        return True
+
+    def make_owner_accessible(target: str) -> None:
+        try:
+            st = os.lstat(target)
+            if not stat.S_ISDIR(st.st_mode):
+                return
+            # Restores keep the archived owner, and owner rwx only helps the
+            # cleanup UID once it owns the directory (CHOWN without DAC_*).
+            reclaimed = False
+            if st.st_uid != os.geteuid():
+                try:
+                    os.chown(target, os.geteuid(), -1, follow_symlinks=False)
+                    reclaimed = True
+                except OSError:
+                    pass
+            if reclaimed or st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.chmod(target, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+        except OSError:
+            pass
+
+    def log_failure(_func, failed_path, exc) -> None:
+        logger.warning(
+            "Could not delete path during cleanup", path=failed_path, error=str(exc)
+        )
+
+    def rmtree(onexc) -> None:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(root, onexc=onexc)
+        else:
+            shutil.rmtree(root, onerror=lambda f, p, info: onexc(f, p, info[1]))
+
+    try:
+        rmtree(lambda *_args: None)
+        if os.path.lexists(root) and not os.path.islink(root):
+            make_owner_accessible(root)
+            # Top-down, so each directory is opened only after it was chmodded.
+            for dirpath, dirnames, _filenames in os.walk(root):
+                for name in dirnames:
+                    make_owner_accessible(os.path.join(dirpath, name))
+            rmtree(log_failure)
+    except RecursionError:
+        # shutil.rmtree and os.walk recurse per level before Python 3.12.
+        logger.warning("Directory tree too deep to remove", path=root)
+    if os.path.lexists(root):
+        logger.warning("Temporary directory was not fully removed", path=root)
+        return False
+    return True
 
 
 async def calculate_path_size_bytes(
