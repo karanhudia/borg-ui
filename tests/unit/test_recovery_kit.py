@@ -132,3 +132,11 @@ def test_fingerprint_ignores_when_and_where_it_was_made():
     assert rk.kit_fingerprint(_payload()) == rk.kit_fingerprint(
         _payload(created_at="2027-01-01T00:00:00", hostname="other")
     )
+
+
+def test_fingerprint_follows_the_borg_version():
+    changed = _payload().model_dump()
+    changed["repositories"][0]["borg_version"] = 2
+    assert rk.kit_fingerprint(_payload()) != rk.kit_fingerprint(
+        rk.KitPayload.model_validate(changed)
+    )

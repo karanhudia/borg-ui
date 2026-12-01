@@ -12,6 +12,7 @@ from app.database.models import (
     BackupPlanRepository,
     RcloneRemote,
     Repository,
+    RepositoryStorage,
     SSHConnection,
     SSHKey,
 )
@@ -322,3 +323,33 @@ def test_kit_refused_when_a_keyfile_is_missing(
         "backend.errors.thisMachine.kitKeyfileMissing"
     )
     assert response.json()["detail"]["params"]["name"] == local.name
+
+
+@pytest.mark.unit
+def test_wrapped_rclone_remote_brings_the_remote_it_wraps(test_db, host, tmp_path):
+    """A crypt or alias remote is useless on a fresh install without the
+    remote it points at."""
+    plan, local = _system(test_db, host)
+    conf = tmp_path / "rclone.conf"
+    conf.write_text(
+        "[secret]\ntype = crypt\nremote = b2:bucket/enc\npassword = x\n\n"
+        "[b2]\ntype = b2\naccount = id\nkey = k\n"
+    )
+    remote = RcloneRemote(name="secret", provider="crypt", config_path=str(conf))
+    test_db.add(remote)
+    test_db.commit()
+    test_db.add(
+        RepositoryStorage(
+            repository_id=local.id,
+            backend="rclone",
+            rclone_remote_id=remote.id,
+            rclone_remote_path="box",
+        )
+    )
+    test_db.commit()
+    test_db.expire_all()
+    kit_rclone = rk.build_kit_payload(test_db).repositories[0].rclone
+    assert kit_rclone.config_section["type"] == "crypt"
+    assert kit_rclone.wrapped_sections == {
+        "b2": {"type": "b2", "account": "id", "key": "k"}
+    }

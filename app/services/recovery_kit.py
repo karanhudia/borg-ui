@@ -14,6 +14,7 @@ import secrets
 import socket
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 from cryptography.exceptions import InvalidTag
@@ -59,6 +60,8 @@ class KitRclone(BaseModel):
     remote_name: str
     remote_path: str
     config_section: dict[str, str]
+    # Remotes a crypt, alias or similar remote points at, by section name.
+    wrapped_sections: dict[str, dict[str, str]] = {}
 
 
 class KitRepository(BaseModel):
@@ -156,6 +159,7 @@ def kit_fingerprint(payload: KitPayload) -> str:
     repositories = sorted(
         (
             repo.path,
+            repo.borg_version,
             repo.passphrase or "",
             repo.keyfile_b64 or "",
             repo.ssh.model_dump_json() if repo.ssh else "",
@@ -193,10 +197,27 @@ def _ssh(repo) -> Optional[KitSsh]:
 
 
 def _rclone_for(remote: RcloneRemote, remote_path: str) -> KitRclone:
+    section = rclone_repository_service._agent_rclone_config(remote)
+    wrapped: dict[str, dict[str, str]] = {}
+    target = section.get("remote", "")
+    # crypt, alias, chunker and union-style remotes name another remote as
+    # "<name>:<path>"; follow the chain so the kit can rebuild all of it.
+    while ":" in target:
+        name = target.split(":", 1)[0]
+        if not name or name in wrapped or name == remote.name:
+            break
+        inner = rclone_repository_service._rclone_config_section(
+            SimpleNamespace(name=name, config_path=remote.config_path)
+        )
+        if not inner:
+            break
+        wrapped[name] = inner
+        target = inner.get("remote", "")
     return KitRclone(
         remote_name=remote.name,
         remote_path=remote_path,
-        config_section=rclone_repository_service._agent_rclone_config(remote),
+        config_section=section,
+        wrapped_sections=wrapped,
     )
 
 
