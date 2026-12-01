@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-01T14:04:50.627Z",
+  "generatedAt": "2026-12-01T14:20:45.594Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1622 visual report",
-    "commitSha": "da223c1b4ae6",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46663092149"
+    "commitSha": "63472058d948",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46665467583"
   },
   "totals": {
     "baseline": 1422,
@@ -21,9 +21,9 @@
       "baselinePath": "images/baseline/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
       "actualPath": "images/actual/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
       "diffPath": "images/diff/quick-start-agent-command-copying--without-clipboard-api--mobile.png",
-      "diffPixels": 508,
+      "diffPixels": 404,
       "totalPixels": 329160,
-      "diffRatio": 0.001543322396402965,
+      "diffRatio": 0.001227366630210232,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
