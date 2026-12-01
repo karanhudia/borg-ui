@@ -165,6 +165,7 @@ def test_the_route_refuses_an_unknown_choice(
 )
 async def test_the_executor_passes_the_choice_to_the_service(params, expected):
     from app.services.operations.executors import restore as executor
+    from app.services.restore_hooks import RestoreHookResult
 
     repository = SimpleNamespace(
         path="/repo", repository_type="local", connection_id=None
@@ -173,6 +174,7 @@ async def test_the_executor_passes_the_choice_to_the_service(params, expected):
     db = SimpleNamespace(
         get=lambda model, _id: repository if model is Repository else operation,
         expire_all=lambda: None,
+        commit=lambda: None,
     )
     ctx = SimpleNamespace(
         db=db,
@@ -194,6 +196,12 @@ async def test_the_executor_passes_the_choice_to_the_service(params, expected):
     with (
         patch.object(executor, "RestoreJobFacade", return_value=facade),
         patch.object(executor, "cancel_watcher", new=AsyncMock()),
+        # no hooks configured (#1518)
+        patch.object(
+            executor,
+            "run_restore_hooks",
+            new=AsyncMock(return_value=RestoreHookResult()),
+        ),
         patch(
             "app.services.restore_service.restore_service.execute_restore",
             new=AsyncMock(),

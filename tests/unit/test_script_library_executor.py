@@ -107,7 +107,13 @@ async def test_execute_hooks_filters_post_backup_scripts_by_status(
     executed_script_ids: list[int] = []
 
     async def fake_execute_script_and_record(
-        self, repo_script, repository, backup_job_id, hook_type, backup_result=None
+        self,
+        repo_script,
+        repository,
+        backup_job_id,
+        hook_type,
+        backup_result=None,
+        extra_env=None,
     ):
         executed_script_ids.append(repo_script.script_id)
         return {"success": True, "logs": [], "exit_code": 0}
@@ -141,7 +147,13 @@ async def test_execute_hooks_treats_cancelled_as_failure_for_run_on_filtering(
     executed_script_ids: list[int] = []
 
     async def fake_execute_script_and_record(
-        self, repo_script, repository, backup_job_id, hook_type, backup_result=None
+        self,
+        repo_script,
+        repository,
+        backup_job_id,
+        hook_type,
+        backup_result=None,
+        extra_env=None,
     ):
         executed_script_ids.append(repo_script.script_id)
         return {"success": True, "logs": [], "exit_code": 0}
