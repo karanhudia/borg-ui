@@ -197,8 +197,13 @@ def test_credential_file_paths_expand_variables(tmp_path, monkeypatch):
     assert section == {"key_pem": "PEM"}
 
 
-def test_ssh_details_come_from_the_url_when_columns_are_empty():
+def test_ssh_details_come_from_the_url_when_columns_are_empty(monkeypatch):
     from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    no_system_key = MagicMock()
+    no_system_key.query.return_value.filter.return_value.first.return_value = None
+    monkeypatch.setattr(rk, "object_session", lambda _repo: no_system_key)
 
     repo = SimpleNamespace(
         repository_connection=None,

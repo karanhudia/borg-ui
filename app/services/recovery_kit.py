@@ -204,15 +204,21 @@ def _ssh(repo) -> Optional[KitSsh]:
     host = connection.host if connection else (repo.host or (url and url.hostname))
     if not host:
         return None
-    key_id = (connection.ssh_key_id if connection else None) or repo.ssh_key_id
-    key = None
-    if key_id:
-        from app.core.security import decrypt_secret
-        from app.database.models import SSHKey
+    from app.core.security import decrypt_secret
+    from app.database.models import SSHKey
 
-        row = object_session(repo).get(SSHKey, key_id)
-        if row is not None and row.private_key:
-            key = _b64(decrypt_secret(row.private_key).encode())
+    db = object_session(repo)
+    key_id = (connection.ssh_key_id if connection else None) or repo.ssh_key_id
+    # Without a key of its own, SSH uses what Borg UI deploys to ~/.ssh at
+    # start-up: the system key.
+    row = (
+        db.get(SSHKey, key_id)
+        if key_id
+        else db.query(SSHKey).filter(SSHKey.is_system_key.is_(True)).first()
+    )
+    key = None
+    if row is not None and row.private_key:
+        key = _b64(decrypt_secret(row.private_key).encode())
     if connection:
         port, username = connection.port, connection.username
     else:

@@ -474,3 +474,35 @@ def test_strict_kit_uses_the_section_it_checked(
     body = response.json()
     payload = rk.open_kit(base64.b64decode(body["kit_b64"]), body["code"])
     assert payload.repositories[0].rclone.config_section["password"] == "real"
+
+
+@pytest.mark.unit
+def test_ssh_repository_without_its_own_key_gets_the_system_key(test_db, host):
+    plan, _ = _system(test_db, host)
+    test_db.add(
+        SSHKey(
+            name="system",
+            public_key="ssh-ed25519 AAAA",
+            private_key=encrypt_secret("SYSTEM"),
+            is_system_key=True,
+        )
+    )
+    conn = SSHConnection(host="nas", username="borg", port=22)
+    test_db.add(conn)
+    test_db.commit()
+    repo = Repository(
+        name="NAS",
+        path="ssh://borg@nas:22/b",
+        repository_type="ssh",
+        connection_id=conn.id,
+    )
+    test_db.add(repo)
+    test_db.commit()
+    test_db.add(
+        BackupPlanRepository(
+            backup_plan_id=plan.id, repository_id=repo.id, execution_order=2
+        )
+    )
+    test_db.commit()
+    nas = rk.build_kit_payload(test_db).repositories[0]
+    assert base64.b64decode(nas.ssh.private_key_b64) == b"SYSTEM"
