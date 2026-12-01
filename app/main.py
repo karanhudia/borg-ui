@@ -74,6 +74,9 @@ ROOT_STATIC_FILES: dict[str, str | None] = {
     "favicon-16x16.png": None,
     "favicon-32x32.png": None,
     "announcements.json": "application/json",
+    "manifest.webmanifest": "application/manifest+json",
+    "icon-192.png": None,
+    "icon-512.png": None,
 }
 
 
@@ -89,6 +92,7 @@ def _prepare_index_html() -> str | None:
         html = html.replace('src="/assets/', f'src="{BASE_PATH}/assets/')
         html = html.replace('href="/favicon', f'href="{BASE_PATH}/favicon')
         html = html.replace('href="/logo', f'href="{BASE_PATH}/logo')
+        html = html.replace('href="/manifest', f'href="{BASE_PATH}/manifest')
         html = html.replace(
             "</head>",
             f"<script>"
