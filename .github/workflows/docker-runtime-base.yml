@@ -149,6 +149,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=runtime-base
           cache-to: type=gha,scope=runtime-base,mode=max
+          sbom: true
+          provenance: mode=max
           build-args: |
             BORG1_VERSION=${{ steps.versions.outputs.borg1 }}
             BORG2_VERSION=${{ steps.versions.outputs.borg2 }}
