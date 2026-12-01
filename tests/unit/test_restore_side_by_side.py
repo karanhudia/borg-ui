@@ -558,3 +558,41 @@ async def test_an_unreadable_record_flags_unknown_owners(tmp_path):
         owners=partial,
     )
     assert result[0]["owners_unknown"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_owner_lookup_stops_the_rest(tmp_path):
+    host = _host(tmp_path)
+    extract = _fake_extract(
+        {"local/etc/nginx/nginx.conf": "x\n", "local/etc/ssh/sshd_config": "y\n"}
+    )
+    asked = []
+
+    async def killed(member: str):
+        asked.append(member)
+        return sbs.owners_from_list_output(-15, "")
+
+    result = await sbs.restore_side_by_side(
+        ["local/etc/nginx", "local/etc/ssh"],
+        destination=tmp_path,
+        host_root=host,
+        fallback_root=host / "var/backups/borg-ui-restored",
+        today=DAY,
+        extract=extract,
+        owners=killed,
+    )
+    assert asked == ["local/etc/nginx"]
+    assert [entry["original"] for entry in result] == ["/etc/nginx"]
+    assert result[0]["owners_unknown"] is True
+
+
+@pytest.mark.unit
+def test_a_long_owner_group_is_split_into_bounded_chown_lines(tmp_path):
+    items = [(f"local/data/file-{n:06d}", 999, 999) for n in range(20_000)]
+    commands = sbs.chown_commands(items, tmp_path, tmp_path)
+    assert len(commands) > 1
+    assert all(c.startswith("sudo chown -h 999:999 ") for c in commands)
+    assert all(len(c) < sbs.CHOWN_BATCH_BYTES + 64 for c in commands)
+    paths = [p for c in commands for p in c.split()[4:]]
+    assert paths == [f"/local/data/file-{n:06d}" for n in range(20_000)]

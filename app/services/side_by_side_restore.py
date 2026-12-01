@@ -26,6 +26,8 @@ from app.database.models import BackupPlan, BackupPlanRepository, Repository
 # Borg 1: "<path>: <syscall>: [Errno 13] Permission denied: '<name>'"
 DENIED = re.compile(r"^(?P<path>.+?): [\w.]+: \[Errno 13\] Permission denied")
 FALLBACK_DIR = "var/backups/borg-ui-restored"
+# Paths per chown line: far below ARG_MAX (about 2 MiB on Linux).
+CHOWN_BATCH_BYTES = 32 * 1024
 
 logger = structlog.get_logger()
 
@@ -147,10 +149,16 @@ def owners_from_json_lines(lines: list[str]) -> list[tuple[str, int, int]]:
     return items
 
 
+class RestoreStopped(RuntimeError):
+    """A Borg child was killed by a signal: the restore was cancelled."""
+
+
 def owners_from_list_output(returncode: int, stdout: str) -> list[tuple[str, int, int]]:
     """Owners from a finished `borg list --json-lines`. Anything but a clean
     exit raises: a warning may mean items are missing, and the job card must
     then say the owners are unknown."""
+    if returncode < 0 or returncode >= 128:
+        raise RestoreStopped(f"borg list killed ({returncode})")
     if returncode != 0:
         raise RuntimeError(f"borg list exited {returncode}")
     return owners_from_json_lines(stdout.splitlines())
@@ -160,16 +168,24 @@ def chown_commands(
     items: list[tuple[str, int, int]], destination: Path, host_root: Optional[Path]
 ) -> list[str]:
     """`sudo chown -h` lines giving every item not root's its archived owner
-    back, one line per owner."""
+    back, one line per owner, split so no line nears the argument limit."""
     groups: dict[tuple[int, int], list[str]] = {}
     for path, uid, gid in items:
         if (uid, gid) != (0, 0):
             host = _host_path(destination / path, host_root)
             groups.setdefault((uid, gid), []).append(shlex.quote(host))
-    return [
-        f"sudo chown -h {uid}:{gid} {' '.join(paths)}"
-        for (uid, gid), paths in sorted(groups.items())
-    ]
+    commands = []
+    for (uid, gid), paths in sorted(groups.items()):
+        batch: list[str] = []
+        size = 0
+        for path in paths:
+            if batch and size + len(path) + 1 > CHOWN_BATCH_BYTES:
+                commands.append(f"sudo chown -h {uid}:{gid} {' '.join(batch)}")
+                batch, size = [], 0
+            batch.append(path)
+            size += len(path) + 1
+        commands.append(f"sudo chown -h {uid}:{gid} {' '.join(batch)}")
+    return commands
 
 
 def _copy_back(
@@ -265,10 +281,13 @@ async def restore_side_by_side(
         original = _host_path(container, host_root)
         shown = _host_path(target, host_root)
         chowns: list[str] = []
-        owners_unknown = False
+        owners_unknown = stopped = False
         if owners is not None:
             try:
                 chowns = chown_commands(await owners(member), destination, host_root)
+            except RestoreStopped:
+                # Cancelled during the lookup: keep this copy, start no more.
+                owners_unknown = stopped = True
             except Exception as exc:  # the copy is still worth offering
                 owners_unknown = True
                 logger.warning(
@@ -289,4 +308,7 @@ async def restore_side_by_side(
                 "owners_unknown": owners_unknown,
             }
         )
+        if stopped:
+            logger.info("Side-by-side restore stopped", member=member)
+            break
     return restored
