@@ -21,7 +21,11 @@ from app.core.borg_errors import (
 )
 from app.services.notification_service import notification_service
 from app.services.script_executor import execute_script
-from app.services.script_library_executor import ScriptLibraryExecutor
+from app.services.script_library_executor import (
+    ScriptLibraryExecutor,
+    hook_timeout,
+    inline_hook_script,
+)
 from app.services.mqtt_service import mqtt_service
 from app.services.mount_service import stable_sshfs_temp_root
 from app.services.operations.backup_facade import (
@@ -314,9 +318,10 @@ class BackupService:
         self,
         db: Session,
         repo_record: Repository,
-        hook_type: str,  # 'pre-backup' or 'post-backup'
-        backup_result: str = None,  # 'success', 'failure', 'warning' (for post-backup)
+        hook_type: str,  # 'pre-backup', 'post-backup', 'pre-restore', 'post-restore'
+        backup_result: str = None,  # 'success', 'failure', 'warning' (for post hooks)
         job_id: int = None,
+        extra_env: dict = None,
     ) -> dict:
         """
         Execute hooks using script library OR inline scripts (backward compatible)
@@ -355,6 +360,7 @@ class BackupService:
                 hook_type=hook_type,
                 backup_result=backup_result,
                 backup_job_id=job_id,
+                extra_env=extra_env,
             )
 
             return {
@@ -369,11 +375,7 @@ class BackupService:
 
         else:
             # Fall back to inline scripts (backward compatibility)
-            inline_script = None
-            if hook_type == "pre-backup":
-                inline_script = repo_record.pre_backup_script
-            elif hook_type == "post-backup":
-                inline_script = repo_record.post_backup_script
+            inline_script = inline_hook_script(repo_record, hook_type)
 
             if not inline_script:
                 # No scripts configured
@@ -394,19 +396,14 @@ class BackupService:
 
             # Execute inline script
             executor = ScriptLibraryExecutor(db)
-            # Use appropriate timeout based on hook type
-            timeout = (
-                repo_record.pre_hook_timeout
-                if hook_type == "pre-backup"
-                else repo_record.post_hook_timeout
-            ) or 300
             result = await executor.execute_inline_script(
                 script_content=inline_script,
                 script_type=hook_type,
-                timeout=timeout,
+                timeout=hook_timeout(repo_record, hook_type),
                 repository=repo_record,
                 backup_job_id=job_id,
                 backup_result=backup_result,
+                extra_env=extra_env,
             )
 
             return {

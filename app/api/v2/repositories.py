@@ -85,6 +85,11 @@ class RepositoryV2Create(BaseModel):
     post_hook_timeout: int = 300
     continue_on_hook_failure: bool = False
     skip_on_hook_failure: bool = False
+    pre_restore_script: Optional[str] = None
+    post_restore_script: Optional[str] = None
+    pre_restore_hook_timeout: int = 300
+    post_restore_hook_timeout: int = 300
+    continue_on_restore_hook_failure: bool = False
     source_connection_id: Optional[int] = None
 
 
@@ -110,6 +115,11 @@ class RepositoryV2Import(BaseModel):
     post_hook_timeout: int = 300
     continue_on_hook_failure: bool = False
     skip_on_hook_failure: bool = False
+    pre_restore_script: Optional[str] = None
+    post_restore_script: Optional[str] = None
+    pre_restore_hook_timeout: int = 300
+    post_restore_hook_timeout: int = 300
+    continue_on_restore_hook_failure: bool = False
     source_connection_id: Optional[int] = None
     keyfile_content: Optional[str] = None
 
@@ -386,6 +396,11 @@ async def create_repository(
         pre_hook_timeout=data.pre_hook_timeout,
         post_hook_timeout=data.post_hook_timeout,
         continue_on_hook_failure=data.continue_on_hook_failure,
+        pre_restore_script=data.pre_restore_script,
+        post_restore_script=data.post_restore_script,
+        pre_restore_hook_timeout=data.pre_restore_hook_timeout,
+        post_restore_hook_timeout=data.post_restore_hook_timeout,
+        continue_on_restore_hook_failure=data.continue_on_restore_hook_failure,
         skip_on_hook_failure=data.skip_on_hook_failure,
         source_ssh_connection_id=source_connection_id,
         source_locations=source_locations_json,
@@ -509,6 +524,11 @@ async def import_repository(
         pre_hook_timeout=data.pre_hook_timeout,
         post_hook_timeout=data.post_hook_timeout,
         continue_on_hook_failure=data.continue_on_hook_failure,
+        pre_restore_script=data.pre_restore_script,
+        post_restore_script=data.post_restore_script,
+        pre_restore_hook_timeout=data.pre_restore_hook_timeout,
+        post_restore_hook_timeout=data.post_restore_hook_timeout,
+        continue_on_restore_hook_failure=data.continue_on_restore_hook_failure,
         skip_on_hook_failure=data.skip_on_hook_failure,
         source_ssh_connection_id=source_connection_id,
         source_locations=source_locations_json,

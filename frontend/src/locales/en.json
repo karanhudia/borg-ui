@@ -5592,7 +5592,9 @@
     "createFirstAgent": "Create the repository first to add agent scripts",
     "addAgentScript": "Add a script the agent publishes",
     "inlineNotRun": "This inline script never runs: an agent repository runs only scripts its agent publishes.",
-    "removeInline": "Remove"
+    "removeInline": "Remove",
+    "preRestore": "Pre-Restore Scripts",
+    "postRestore": "Post-Restore Scripts"
   },
   "scriptEditor": {
     "testRun": "Test Run",
@@ -6241,7 +6243,10 @@
         "destinationNotAllowed": "Restore destination is outside the allowed local mount points: {{path}}",
         "operatorAccessRequired": "Operator or admin access required to restore to an SSH connection",
         "borg2DestinationNotEmpty": "Borg 2 does not restore into a directory that already holds files, and {{path}} is not empty. Choose an empty directory as the destination, or choose “Restore into existing files” in the restore dialog.",
-        "agentCannotRestoreIntoExisting": "The agent of this repository is too old to restore into existing files. Update the agent to 0.1.17 or later, or restore into an empty directory."
+        "agentCannotRestoreIntoExisting": "The agent of this repository is too old to restore into existing files. Update the agent to 0.1.17 or later, or restore into an empty directory.",
+        "preRestoreHooksFailed": "Pre-restore hooks failed: {{failed}}/{{total}} scripts failed",
+        "postRestoreHooksFailed": "Restore succeeded but post-restore hooks failed: {{failed}}/{{total}} scripts failed",
+        "postRestoreHooksAlsoFailed": "Post-restore hooks also failed: {{failed}}/{{total}} scripts failed"
       },
       "schedule": {
         "adminAccessRequired": "Admin access required",
@@ -6443,7 +6448,7 @@
         "cannotEditTemplateScript": "Cannot edit template scripts. Create a copy instead.",
         "cannotDeleteTemplateScript": "Cannot delete template scripts",
         "scriptInUse": "Cannot delete script: it is used in {{count}} {{places}}: {{repos}}",
-        "hookTypeMustBe": "hook_type must be 'pre-backup' or 'post-backup'",
+        "hookTypeMustBe": "hook_type must be 'pre-backup', 'post-backup', 'pre-restore' or 'post-restore'",
         "hookScriptRequired": "A hook must reference either a library script or an agent script, but not both",
         "invalidExecutionTarget": "Run on must be server or source",
         "sourceTargetNeedsSingleHost": "This plan has no source host to run the script on: its remote sources are on more than one SSH host",

@@ -38,12 +38,16 @@ from app.services.repository_executor import (
     queue_agent_script_job,
     wait_for_agent_script_job,
 )
+from app.services.script_library_executor import (
+    HOOK_TYPES,
+    RESTORE_HOOK_TYPES,
+    hook_timeout,
+    inline_hook_script,
+)
 from app.services.template_service import get_system_variables
 from app.utils.http_detail import detail_text
 
 logger = structlog.get_logger()
-
-DEFAULT_HOOK_TIMEOUT_SECONDS = 300
 
 # The post-backup status a skipped backup hands its hooks: only those that
 # run "always" match it.
@@ -68,11 +72,11 @@ class AgentHookResult:
 def unrunnable_repository_scripts(db: Session, repository: Repository) -> list[str]:
     """The hooks of an agent repository its agent cannot run: the inline
     shell scripts and the enabled server library assignments."""
-    names = []
-    if (repository.pre_backup_script or "").strip():
-        names.append("pre-backup inline script")
-    if (repository.post_backup_script or "").strip():
-        names.append("post-backup inline script")
+    names = [
+        f"{hook_type} inline script"
+        for hook_type in HOOK_TYPES
+        if (inline_hook_script(repository, hook_type) or "").strip()
+    ]
     library = (
         db.query(RepositoryScript)
         .options(joinedload(RepositoryScript.script))
@@ -110,7 +114,7 @@ def agent_hooks(
         .order_by(RepositoryScript.execution_order, RepositoryScript.id)
         .all()
     )
-    if hook_type == "post-backup":
+    if hook_type.startswith("post-"):
         hooks = [
             rs
             for rs in hooks
@@ -125,6 +129,7 @@ def _hook_env(
     operation_id: int,
     hook_type: str,
     backup_result: Optional[str],
+    extra_env: Optional[dict[str, str]] = None,
 ) -> dict[str, str]:
     env = get_system_variables(
         repository_id=repository.id,
@@ -134,6 +139,7 @@ def _hook_env(
         hook_type=hook_type,
         job_id=operation_id,
     )
+    env.update(extra_env or {})
     return {key: str(value) for key, value in env.items() if value is not None}
 
 
@@ -147,6 +153,7 @@ async def _run_one(
     hook_type: str,
     backup_result: Optional[str],
     is_cancelled: Optional[Callable[[], bool]],
+    extra_env: Optional[dict[str, str]] = None,
 ) -> tuple[bool, Optional[str]]:
     """Run one agent hook and record it; (hook_ok, message)."""
     from app.services.backup_plan_execution_service import (
@@ -163,7 +170,7 @@ async def _run_one(
         hook_type=hook_type,
         status="running",
         started_at=datetime.utcnow(),
-        triggered_by="backup",
+        triggered_by="restore" if hook_type in RESTORE_HOOK_TYPES else "backup",
     )
     db.add(execution)
     db.commit()
@@ -193,6 +200,7 @@ async def _run_one(
                     operation_id=operation_id,
                     hook_type=hook_type,
                     backup_result=backup_result,
+                    extra_env=extra_env,
                 ),
             )
         except HTTPException as exc:
@@ -206,17 +214,12 @@ async def _run_one(
         db.commit()
         await dispatch_agent_job_best_effort(db, agent_job)
 
-        default_timeout = (
-            repository.pre_hook_timeout
-            if hook_type == "pre-backup"
-            else repository.post_hook_timeout
-        )
         outcome = await wait_for_agent_script_job(
             db,
             agent_job.id,
             is_cancelled=is_cancelled,
             timeout_seconds=float(
-                rs.custom_timeout or default_timeout or DEFAULT_HOOK_TIMEOUT_SECONDS
+                rs.custom_timeout or hook_timeout(repository, hook_type)
             ),
         )
         result = outcome.get("result") or {}
@@ -256,6 +259,7 @@ async def run_agent_repository_hooks(
     hook_type: str,
     backup_result: Optional[str] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
+    extra_env: Optional[dict[str, str]] = None,
 ) -> AgentHookResult:
     """Run the repository's agent hooks of `hook_type` (`agent_hooks`).
 
@@ -286,6 +290,7 @@ async def run_agent_repository_hooks(
             hook_type=hook_type,
             backup_result=backup_result,
             is_cancelled=is_cancelled,
+            extra_env=extra_env,
         )
         result.executed += 1
         if hook_ok:

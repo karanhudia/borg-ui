@@ -5592,7 +5592,9 @@
     "createFirstAgent": "Erstelle das Repository zuerst, um Agent-Skripte hinzuzufügen",
     "addAgentScript": "Ein Skript hinzufügen, das der Agent bereitstellt",
     "inlineNotRun": "Dieses Inline-Skript läuft nie: Ein Agent-Repository führt nur Skripte aus, die sein Agent bereitstellt.",
-    "removeInline": "Entfernen"
+    "removeInline": "Entfernen",
+    "preRestore": "Pre-Wiederherstellungs-Skripte",
+    "postRestore": "Post-Wiederherstellungs-Skripte"
   },
   "scriptEditor": {
     "testRun": "Testausführung",
@@ -6241,7 +6243,10 @@
         "destinationNotAllowed": "Das Wiederherstellungsziel liegt außerhalb der erlaubten lokalen Einhängepunkte: {{path}}",
         "operatorAccessRequired": "Für die Wiederherstellung auf eine SSH-Verbindung ist Operator- oder Administratorzugriff erforderlich",
         "borg2DestinationNotEmpty": "Borg 2 stellt nicht in ein Verzeichnis wieder her, das bereits Dateien enthält, und {{path}} ist nicht leer. Wähle ein leeres Verzeichnis als Ziel oder im Wiederherstellungsdialog „In vorhandene Dateien wiederherstellen“.",
-        "agentCannotRestoreIntoExisting": "Der Agent dieses Repositorys ist zu alt, um in vorhandene Dateien wiederherzustellen. Aktualisiere den Agent auf 0.1.17 oder neuer, oder stelle in ein leeres Verzeichnis wieder her."
+        "agentCannotRestoreIntoExisting": "Der Agent dieses Repositorys ist zu alt, um in vorhandene Dateien wiederherzustellen. Aktualisiere den Agent auf 0.1.17 oder neuer, oder stelle in ein leeres Verzeichnis wieder her.",
+        "preRestoreHooksFailed": "Pre-Wiederherstellungs-Hooks fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen",
+        "postRestoreHooksFailed": "Wiederherstellung erfolgreich, aber Post-Wiederherstellungs-Hooks fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen",
+        "postRestoreHooksAlsoFailed": "Post-Wiederherstellungs-Hooks sind ebenfalls fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen"
       },
       "schedule": {
         "adminAccessRequired": "Administratorzugriff erforderlich",
@@ -6443,7 +6448,7 @@
         "cannotEditTemplateScript": "Vorlagenskripte können nicht bearbeitet werden. Erstellen Sie stattdessen eine Kopie.",
         "cannotDeleteTemplateScript": "Vorlagenskripte können nicht gelöscht werden",
         "scriptInUse": "Skript kann nicht gelöscht werden: Es wird in {{count}} {{places}} verwendet: {{repos}}",
-        "hookTypeMustBe": "hook_type muss 'pre-backup' oder 'post-backup' sein",
+        "hookTypeMustBe": "hook_type muss 'pre-backup', 'post-backup', 'pre-restore' oder 'post-restore' sein",
         "hookScriptRequired": "Ein Hook muss entweder ein Bibliotheksskript oder ein Agent-Skript referenzieren, aber nicht beides",
         "invalidExecutionTarget": "Ausführungsort muss server oder source sein",
         "sourceTargetNeedsSingleHost": "Dieser Plan hat keinen Quellhost für das Skript: Seine Remote-Quellen liegen auf mehr als einem SSH-Host",

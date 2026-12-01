@@ -397,6 +397,15 @@ class Repository(Base):
         Boolean, default=False
     )  # Whether to skip backup gracefully if pre-hook fails (not a failure)
 
+    # Restore hooks (#1518)
+    pre_restore_script = Column(Text, nullable=True)
+    post_restore_script = Column(Text, nullable=True)
+    pre_restore_hook_timeout = Column(Integer, default=300)
+    post_restore_hook_timeout = Column(Integer, default=300)
+    continue_on_restore_hook_failure = Column(
+        Boolean, default=False
+    )  # Whether to restore anyway if a pre-restore hook fails
+
     # Repository mode (for observability-only repos)
     mode = Column(
         String, default="full"

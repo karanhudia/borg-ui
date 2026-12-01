@@ -10,9 +10,15 @@ watches the runner's cancel flag, and turns the row's final status into an
 
 Restore is not exclusive (spec 6.3, Appendix B) and the legacy service took no
 repository lock, so neither does this shell.
+
+The repository's restore hooks (#1518) run here, around every restore however
+it was started: a failed pre-restore hook cancels the restore unless the
+repository continues on hook failure, and the post-restore hooks run on every
+way out, so a service a pre-restore hook stopped is started again.
 """
 
 import asyncio
+from datetime import datetime, timezone
 
 import structlog
 
@@ -25,6 +31,7 @@ from app.services.operations.restore_facade import (
     RestoreJobFacade,
 )
 from app.services.operations.runner import Outcome
+from app.services.restore_hooks import run_restore_hooks
 from app.utils.restore_layout import RESTORE_LAYOUT_PRESERVE_PATH
 
 logger = structlog.get_logger()
@@ -33,8 +40,6 @@ _TERMINAL = ("completed", "completed_with_warnings", "failed", "cancelled")
 
 
 async def run_restore(ctx) -> Outcome:
-    from app.services.restore_service import restore_service
-
     repository = (
         ctx.db.get(Repository, ctx.repository_id)
         if ctx.repository_id is not None
@@ -45,34 +50,55 @@ async def run_restore(ctx) -> Outcome:
 
     job = RestoreJobFacade(ctx.db, ctx.db.get(Operation, ctx.operation_id))
     params = ctx.params
-    watcher = asyncio.create_task(cancel_watcher(ctx, restore_service.cancel_restore))
-    try:
-        await restore_service.execute_restore(
-            ctx.operation_id,
-            repository.path,
-            job.archive,
-            job.destination,
-            list(params.get("paths") or []),
-            repository_type=job.repository_type or repository.repository_type,
-            destination_type=job.destination_type or "local",
-            destination_connection_id=job.destination_connection_id,
-            ssh_connection_id=(
-                repository.connection_id
-                if repository.repository_type == "ssh"
-                else None
-            ),
-            restore_layout=params.get("restore_layout") or RESTORE_LAYOUT_PRESERVE_PATH,
-            path_metadata=list(params.get("path_metadata") or []),
-            existing_files=params.get("existing_files") or "refuse",
-        )
-    finally:
-        watcher.cancel()
+    hook_context = dict(
+        operation_id=ctx.operation_id, archive=job.archive, destination=job.destination
+    )
+    pre = await run_restore_hooks(
+        ctx.db, repository, "pre-restore", is_cancelled=ctx.cancelled, **hook_context
+    )
+    if pre.success or repository.continue_on_restore_hook_failure:
+        await _execute_restore(ctx, repository, job, params)
 
     # The service ran in its own session and committed there. Expire this one
     # so the verdict it wrote is read back rather than assumed.
     ctx.db.expire_all()
     operation = ctx.db.get(Operation, ctx.operation_id)
     job = RestoreJobFacade(ctx.db, operation)
+    hooks_failed = False
+    if not (pre.success or repository.continue_on_restore_hook_failure):
+        hooks_failed = True
+        operation.status = "failed"
+        operation.error_message = pre.error("preRestoreHooksFailed")
+        operation.completed_at = datetime.now(timezone.utc)
+
+    status = "cancelled" if ctx.cancelled() else operation.status
+    post = await run_restore_hooks(
+        ctx.db,
+        repository,
+        "post-restore",
+        restore_result={
+            "completed": "success",
+            "completed_with_warnings": "warning",
+        }.get(status, "failure"),
+        **hook_context,
+    )
+    if not post.success and status != "cancelled":
+        if status in ("completed", "completed_with_warnings"):
+            hooks_failed = True
+            operation.status = "failed"
+            operation.error_message = post.error("postRestoreHooksFailed")
+        else:
+            operation.error_message = (
+                (operation.error_message or "")
+                + "\n"
+                + post.error("postRestoreHooksAlsoFailed")
+            )
+    if pre.logs or post.logs:
+        job.logs = "\n".join([*pre.logs, job.logs, *post.logs])
+    ctx.db.commit()
+    if hooks_failed:
+        # the service notified its own verdict, if it ran; the hooks changed it
+        await _notify_hook_failure(ctx.db, job)
 
     if ctx.cancelled():
         # The cancel route killed the process and wrote `cancelled`; the
@@ -103,6 +129,48 @@ async def run_restore(ctx) -> Outcome:
     # agent that reported `canceled`) reaches the runner as a failure shape
     # with the row already saying cancelled, and the runner keeps the row.
     return Outcome(status="failed", error_message=job.error_message)
+
+
+async def _execute_restore(ctx, repository, job, params) -> None:
+    from app.services.restore_service import restore_service
+
+    watcher = asyncio.create_task(cancel_watcher(ctx, restore_service.cancel_restore))
+    try:
+        await restore_service.execute_restore(
+            ctx.operation_id,
+            repository.path,
+            job.archive,
+            job.destination,
+            list(params.get("paths") or []),
+            repository_type=job.repository_type or repository.repository_type,
+            destination_type=job.destination_type or "local",
+            destination_connection_id=job.destination_connection_id,
+            ssh_connection_id=(
+                repository.connection_id
+                if repository.repository_type == "ssh"
+                else None
+            ),
+            restore_layout=params.get("restore_layout") or RESTORE_LAYOUT_PRESERVE_PATH,
+            path_metadata=list(params.get("path_metadata") or []),
+            existing_files=params.get("existing_files") or "refuse",
+        )
+    finally:
+        watcher.cancel()
+
+
+async def _notify_hook_failure(db, job) -> None:
+    from app.services.notification_service import notification_service
+
+    try:
+        await notification_service.send_restore_failure(
+            db, job.repository, job.archive, job.error_message, None
+        )
+    except Exception as exc:
+        logger.warning(
+            "Failed to send restore hook failure notification",
+            job_id=job.id,
+            error=str(exc),
+        )
 
 
 executors.register("restore", run_restore)
