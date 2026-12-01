@@ -1,11 +1,11 @@
 import os
-import shutil
 import tempfile
 from typing import Awaitable, Callable
 
 from fastapi import HTTPException, status
 
 from app.core.borg_errors import repository_failure_status
+from app.utils.fs import remove_tree_permission_aware
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
@@ -56,8 +56,8 @@ async def extract_file_download(
             path=extracted_file_path,
             filename=os.path.basename(file_path),
             media_type="application/octet-stream",
-            background=BackgroundTask(shutil.rmtree, temp_dir, ignore_errors=True),
+            background=BackgroundTask(remove_tree_permission_aware, temp_dir),
         )
     except Exception:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        remove_tree_permission_aware(temp_dir)
         raise
