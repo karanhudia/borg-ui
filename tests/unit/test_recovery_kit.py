@@ -178,3 +178,35 @@ def test_upstreams_follow_rclone_csv_rules():
     an apostrophe is just a character."""
     section = {"upstreams": '"a:dir with spaces"  b:owner\'s c:z:ro'}
     assert rk._referenced_remotes(section) == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize(
+    "key", ["shared_credentials_file", "client_cert", "client_key"]
+)
+def test_credential_files_without_an_inline_twin_refuse_the_kit(key):
+    with pytest.raises(rk.KitRemoteMissing):
+        rk._inline_credential_files({"type": "s3", key: "/creds"}, name="s3")
+    # The status check stays lenient.
+    assert rk._inline_credential_files({key: "/creds"}, strict=False) == {key: "/creds"}
+
+
+def test_credential_file_paths_expand_variables(tmp_path, monkeypatch):
+    (tmp_path / "id").write_text("PEM")
+    monkeypatch.setenv("KIT_TEST_DIR", str(tmp_path))
+    section = rk._inline_credential_files({"key_file": "${KIT_TEST_DIR}/id"})
+    assert section == {"key_pem": "PEM"}
+
+
+def test_ssh_details_come_from_the_url_when_columns_are_empty():
+    from types import SimpleNamespace
+
+    repo = SimpleNamespace(
+        repository_connection=None,
+        host=None,
+        port=None,
+        username=None,
+        ssh_key_id=None,
+        path="ssh://borg@nas.lan:2222/./backups/box",
+    )
+    ssh = rk._ssh(repo)
+    assert (ssh.host, ssh.port, ssh.username) == ("nas.lan", 2222, "borg")

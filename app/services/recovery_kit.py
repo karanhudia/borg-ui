@@ -16,6 +16,7 @@ import socket
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 from typing import Optional
 
 from cryptography.exceptions import InvalidTag
@@ -197,7 +198,9 @@ def kit_fingerprint(payload: KitPayload) -> str:
 
 def _ssh(repo) -> Optional[KitSsh]:
     connection = repo.repository_connection
-    host = connection.host if connection else repo.host
+    # Older records keep only the ssh:// URL.
+    url = urlsplit(repo.path or "") if (repo.path or "").startswith("ssh://") else None
+    host = connection.host if connection else (repo.host or (url and url.hostname))
     if not host:
         return None
     key_id = (connection.ssh_key_id if connection else None) or repo.ssh_key_id
@@ -209,11 +212,16 @@ def _ssh(repo) -> Optional[KitSsh]:
         row = object_session(repo).get(SSHKey, key_id)
         if row is not None and row.private_key:
             key = _b64(decrypt_secret(row.private_key).encode())
+    if connection:
+        port, username = connection.port, connection.username
+    else:
+        try:
+            port = repo.port or (url and url.port)
+        except ValueError:  # a malformed port in an old URL
+            port = None
+        username = repo.username or (url and url.username)
     return KitSsh(
-        host=host,
-        port=(connection.port if connection else repo.port) or 22,
-        username=(connection.username if connection else repo.username) or "",
-        private_key_b64=key,
+        host=host, port=port or 22, username=username or "", private_key_b64=key
     )
 
 
@@ -248,11 +256,17 @@ CREDENTIAL_FILES = {
 }
 
 
+# Credentials rclone only reads from a file; a fresh host would not have it.
+UNPACKABLE_FILES = ("shared_credentials_file", "client_cert", "client_key")
+
+
 def _inline_credential_files(
     section: dict[str, str], name: str = "", strict: bool = True
 ) -> dict[str, str]:
     """A fresh host has none of this server's files: put the contents in."""
     section = dict(section)
+    if strict and any(section.get(key) for key in UNPACKABLE_FILES):
+        raise KitRemoteMissing(name)
     for file_key, (inline_key, convert) in CREDENTIAL_FILES.items():
         path = section.get(file_key)
         if not path:
@@ -262,7 +276,8 @@ def _inline_credential_files(
             del section[file_key]
             continue
         try:
-            section[inline_key] = convert(Path(path).expanduser().read_text())
+            text = Path(os.path.expandvars(path)).expanduser().read_text()
+            section[inline_key] = convert(text)
         except (OSError, UnicodeError, ValueError):
             if strict:
                 raise KitRemoteMissing(name)
