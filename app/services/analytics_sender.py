@@ -175,9 +175,8 @@ def _enqueue(event: dict) -> None:
 def send(name: str, props: dict, *, hourly_cap: Optional[int] = None) -> None:
     """Queue one app event. With `hourly_cap`, at most that many events of
     this name are queued per rolling hour. The cap is charged on admission so
-    a busy name cannot fill the shared queue; delivery can lag by the queue's
-    drain time (100 events, a 3 s timeout each), so a rolling hour of posts
-    can briefly exceed the cap by that much."""
+    a busy name cannot fill the shared queue. It does not cap posts per
+    rolling hour: delivery lags while the worker drains the queue."""
     try:
         if not settings.error_reporting_enabled:
             return
