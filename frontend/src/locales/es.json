@@ -6531,7 +6531,8 @@
         "adminRequired": "Solo un administrador puede cambiar lo que respalda el plan Este equipo.",
         "setupInProgress": "La protección de este equipo ya se está configurando. Actualiza en un momento.",
         "nameTaken": "Ya existe un plan o repositorio llamado \"Este equipo\", o usa la carpeta que necesita Este equipo. Cámbiale el nombre o muévelo y vuelve a intentarlo.",
-        "notSetUp": "Este equipo aún no está configurado."
+        "notSetUp": "Este equipo aún no está configurado.",
+        "useGuidedChange": "La ubicación, la contraseña y la conexión SSH de Este equipo están en tu kit de recuperación. Cámbialas desde el formulario de edición del repositorio, que termina guardando un kit nuevo."
       }
     },
     "success": {
@@ -7236,5 +7237,28 @@
     "label": "Sistema",
     "tooltip": "Borg UI lo creó para proteger este equipo y a sí mismo.",
     "deleteConfirm": "\"{{name}}\" protege este equipo y el propio Borg UI. Borg UI dejará de hacer copias de este equipo y de sí mismo. ¿Eliminarlo de todos modos?"
+  },
+  "recoveryKit": {
+    "title": "Guarda tu kit de recuperación",
+    "body": "Si pierdes este equipo, una instalación nueva de Borg UI necesita este archivo y este código para recuperarlo todo.",
+    "preparing": "Preparando tu kit de recuperación...",
+    "failed": "No se pudo preparar el kit de recuperación. Inténtalo de nuevo.",
+    "retry": "Reintentar",
+    "codeLabel": "Código de recuperación",
+    "codeHint": "Apunta el código o guárdalo en tu gestor de contraseñas. Sin él, el archivo no se puede abrir.",
+    "confirm": "He guardado el código fuera de este equipo",
+    "download": "Descargar kit de recuperación",
+    "copy": "Copiar código",
+    "copied": "Código copiado",
+    "copyFailed": "No se pudo copiar. Selecciona el código y cópialo a mano.",
+    "prompt": "Tus instantáneas ya tienen una copia fuera de este equipo. Guarda un kit de recuperación para que una instalación nueva pueda llegar a ellas.",
+    "save": "Guardar kit de recuperación",
+    "sectionTitle": "Kit de recuperación",
+    "sectionBody": "Un archivo y un código con los que una instalación nueva de Borg UI lo restaura todo desde las copias de Este equipo. Cada descarga tiene un código nuevo. Los kits anteriores siguen funcionando hasta que cambie la ubicación de la copia, su contraseña o la clave secreta de Borg UI.",
+    "lastSaved": "Guardado por última vez {{when}}. Está al día.",
+    "lastSavedStale": "Guardado por última vez {{when}}. Algo de lo que contiene ha cambiado, así que guarda uno nuevo.",
+    "neverSaved": "Aún no has guardado ningún kit de recuperación.",
+    "downloadNew": "Descargar un kit nuevo",
+    "guidedConfirm": "Esto cambia dónde guarda Este equipo sus instantáneas o cómo se desbloquean. Los kits de recuperación que guardaste antes ya no las abrirán, así que a continuación guardarás uno nuevo. ¿Continuar?"
   }
 }

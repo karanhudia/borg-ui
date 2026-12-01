@@ -112,6 +112,9 @@ repositories:
 Export/import is useful for migration and interoperability. It is not a replacement for backing up `/data`.
 
 For full Borg UI recovery, back up `/data` and see [Disaster Recovery](disaster-recovery).
+The **This machine** plan does that for you, and the **Recovery kit** section
+at the top of this tab saves the file and code a fresh install needs to reach
+those backups. See [Recovery kit](disaster-recovery#recovery-kit).
 
 ## Related
 

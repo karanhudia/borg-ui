@@ -24,6 +24,8 @@ import { Download, Upload, FileText, CheckCircle, AlertCircle } from 'lucide-rea
 import SettingsCard from './SettingsCard'
 import { toast } from 'react-hot-toast'
 import { configExportImportAPI } from '../services/api'
+import { RecoveryKitSection } from './recovery-kit/RecoveryKitSection'
+import { useThisMachine } from '../pages/dashboard-v3/useThisMachine'
 import { translateBackendKey } from '../utils/translateBackendKey'
 import { Repository } from '../types'
 import { useAnalytics } from '../hooks/useAnalytics'
@@ -56,6 +58,8 @@ const ExportImportTab: React.FC = () => {
   const { t } = useTranslation()
   const { hasGlobalPermission } = useAuth()
   const canManageExportImport = hasGlobalPermission('settings.export_import.manage')
+  const canManageSystem = hasGlobalPermission('settings.system.manage')
+  const thisMachine = useThisMachine({ canManage: false }).status.data
   const { trackSystem, EventAction } = useAnalytics()
   // Export state
   const [selectedRepos, setSelectedRepos] = useState<number[]>([])
@@ -219,6 +223,12 @@ const ExportImportTab: React.FC = () => {
 
   return (
     <Box>
+      {canManageSystem && thisMachine?.configured && (
+        <RecoveryKitSection
+          downloadedAt={thisMachine.kit_downloaded_at}
+          current={thisMachine.kit_current}
+        />
+      )}
       {/* Export Section */}
       <Box sx={{ mb: 3 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>

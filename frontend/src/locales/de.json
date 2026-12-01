@@ -6531,7 +6531,8 @@
         "adminRequired": "Nur ein Admin kann ändern, was der Plan „Dieser Rechner“ sichert.",
         "setupInProgress": "Der Schutz für diesen Rechner wird bereits eingerichtet. Lade die Seite gleich neu.",
         "nameTaken": "Ein Plan oder Repository mit dem Namen „Dieser Rechner“ existiert bereits oder nutzt den Ordner, den Dieser Rechner braucht. Benenne ihn um oder verschiebe ihn und versuche es erneut.",
-        "notSetUp": "Dieser Rechner ist noch nicht eingerichtet."
+        "notSetUp": "Dieser Rechner ist noch nicht eingerichtet.",
+        "useGuidedChange": "Ort, Passphrase und SSH-Verbindung von „Dieser Rechner“ stehen in deinem Wiederherstellungs-Kit. Ändere sie im Bearbeitungsformular des Repositorys, das mit dem Speichern eines neuen Kits endet."
       }
     },
     "success": {
@@ -7236,5 +7237,28 @@
     "label": "System",
     "tooltip": "Borg UI hat das angelegt, um diesen Rechner und sich selbst zu schützen.",
     "deleteConfirm": "\"{{name}}\" schützt diesen Rechner und Borg UI selbst. Borg UI sichert dann weder diesen Rechner noch sich selbst. Trotzdem löschen?"
+  },
+  "recoveryKit": {
+    "title": "Wiederherstellungs-Kit speichern",
+    "body": "Wenn dieser Rechner verloren geht, braucht eine neue Borg UI Installation diese Datei und diesen Code, um alles zurückzuholen.",
+    "preparing": "Wiederherstellungs-Kit wird vorbereitet...",
+    "failed": "Das Wiederherstellungs-Kit konnte nicht vorbereitet werden. Versuch es noch einmal.",
+    "retry": "Erneut versuchen",
+    "codeLabel": "Wiederherstellungscode",
+    "codeHint": "Schreib den Code auf oder leg ihn in deinem Passwortmanager ab. Ohne ihn lässt sich die Datei nicht öffnen.",
+    "confirm": "Ich habe den Code außerhalb dieses Rechners gespeichert",
+    "download": "Wiederherstellungs-Kit herunterladen",
+    "copy": "Code kopieren",
+    "copied": "Code kopiert",
+    "copyFailed": "Kopieren fehlgeschlagen. Markiere den Code und kopiere ihn von Hand.",
+    "prompt": "Deine Snapshots haben jetzt eine Kopie außerhalb dieses Rechners. Speichere ein Wiederherstellungs-Kit, damit eine neue Installation sie erreicht.",
+    "save": "Wiederherstellungs-Kit speichern",
+    "sectionTitle": "Wiederherstellungs-Kit",
+    "sectionBody": "Eine Datei und ein Code, mit denen eine neue Borg UI Installation alles aus den Sicherungen von „Dieser Rechner“ wiederherstellt. Jeder Download bekommt einen neuen Code. Ältere Kits funktionieren weiter, bis sich der Sicherungsort, seine Passphrase oder der geheime Schlüssel von Borg UI ändert.",
+    "lastSaved": "Zuletzt gespeichert {{when}}. Es ist aktuell.",
+    "lastSavedStale": "Zuletzt gespeichert {{when}}. Seitdem hat sich etwas darin geändert, speichere ein neues.",
+    "neverSaved": "Noch kein Wiederherstellungs-Kit gespeichert.",
+    "downloadNew": "Neues Kit herunterladen",
+    "guidedConfirm": "Damit änderst du, wo „Dieser Rechner“ seine Snapshots ablegt oder wie sie entsperrt werden. Früher gespeicherte Wiederherstellungs-Kits öffnen sie dann nicht mehr, deshalb speicherst du als Nächstes ein neues Kit. Fortfahren?"
   }
 }

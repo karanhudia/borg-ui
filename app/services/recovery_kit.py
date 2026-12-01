@@ -1,0 +1,273 @@
+"""Recovery kit: everything a fresh install needs to reach the This machine
+backups, sealed with a code the user writes down.
+
+Spec: docs/engineering/specs/2026-11-20-this-machine.md, section 3.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import socket
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from pydantic import BaseModel, ValidationError
+from sqlalchemy.orm import Session, object_session
+
+from app.config import get_runtime_app_version, settings
+from app.services import this_machine as tm
+from app.services import this_machine_status as tms
+
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+CODE_LENGTH = 24
+FORMAT = "borgkit"
+VERSION = 1
+SCRYPT_N = 2**15
+# A kit is untrusted input: cap the cost it can ask for.
+MAX_SCRYPT_N = 2**17
+
+
+class KitInvalid(Exception):
+    """Not a recovery kit, or one this version cannot read."""
+
+
+class KitCodeMismatch(Exception):
+    """The code does not open this kit (wrong code or a changed file)."""
+
+
+class KitSsh(BaseModel):
+    host: str
+    port: int = 22
+    username: str
+    private_key_b64: Optional[str] = None
+
+
+class KitRclone(BaseModel):
+    remote_name: str
+    remote_path: str
+    config_section: dict[str, str]
+
+
+class KitRepository(BaseModel):
+    name: str
+    path: str
+    borg_version: int = 1
+    encryption: Optional[str] = None
+    passphrase: Optional[str] = None
+    keyfile_b64: Optional[str] = None
+    ssh: Optional[KitSsh] = None
+    rclone: Optional[KitRclone] = None
+
+
+class KitPayload(BaseModel):
+    repositories: list[KitRepository]
+    secret_key_b64: str
+    created_at: str
+    hostname: str
+    borg_ui_version: str
+
+
+def generate_recovery_code() -> str:
+    chars = "".join(secrets.choice(CROCKFORD) for _ in range(CODE_LENGTH))
+    return "-".join(chars[i : i + 4] for i in range(0, CODE_LENGTH, 4))
+
+
+def normalize_code(code: str) -> str:
+    cleaned = code.upper().replace("-", "").replace(" ", "")
+    return cleaned.translate(str.maketrans({"O": "0", "I": "1", "L": "1"}))
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+def _key(code: str, salt: bytes, n: int, r: int, p: int) -> bytes:
+    return Scrypt(salt=salt, length=32, n=n, r=r, p=p).derive(
+        normalize_code(code).encode()
+    )
+
+
+def _aad(envelope: dict) -> bytes:
+    return json.dumps({"format": envelope["format"], "v": envelope["v"]}).encode()
+
+
+def seal(payload: KitPayload, code: str) -> bytes:
+    salt, nonce = os.urandom(16), os.urandom(12)
+    envelope = {
+        "format": FORMAT,
+        "v": VERSION,
+        "kdf": "scrypt",
+        "n": SCRYPT_N,
+        "r": 8,
+        "p": 1,
+        "salt": _b64(salt),
+        "nonce": _b64(nonce),
+    }
+    key = _key(code, salt, SCRYPT_N, 8, 1)
+    ct = AESGCM(key).encrypt(nonce, payload.model_dump_json().encode(), _aad(envelope))
+    envelope["ct"] = _b64(ct)
+    return json.dumps(envelope).encode()
+
+
+def open_kit(data: bytes, code: str) -> KitPayload:
+    try:
+        envelope = json.loads(data)
+        if not isinstance(envelope, dict) or envelope.get("format") != FORMAT:
+            raise KitInvalid()
+        if envelope.get("v") != VERSION or envelope.get("kdf") != "scrypt":
+            raise KitInvalid()
+        n, r, p = int(envelope["n"]), int(envelope["r"]), int(envelope["p"])
+        if not (2 <= n <= MAX_SCRYPT_N and 1 <= r <= 16 and 1 <= p <= 4):
+            raise KitInvalid()
+        salt = base64.b64decode(envelope["salt"], validate=True)
+        nonce = base64.b64decode(envelope["nonce"], validate=True)
+        ct = base64.b64decode(envelope["ct"], validate=True)
+        key = _key(code, salt, n, r, p)
+    except KitInvalid:
+        raise
+    except (ValueError, KeyError, TypeError) as exc:
+        raise KitInvalid() from exc
+    try:
+        plain = AESGCM(key).decrypt(nonce, ct, _aad(envelope))
+    except (InvalidTag, ValueError) as exc:
+        raise KitCodeMismatch() from exc
+    try:
+        return KitPayload.model_validate_json(plain)
+    except ValidationError as exc:
+        raise KitInvalid() from exc
+
+
+def kit_fingerprint(payload: KitPayload) -> str:
+    """Changes when a kit made now would open different repositories or
+    hold a different key; not when it was made or on which host."""
+    repositories = sorted(
+        (
+            repo.path,
+            repo.passphrase or "",
+            repo.keyfile_b64 or "",
+            repo.ssh.model_dump_json() if repo.ssh else "",
+            repo.rclone.model_dump_json() if repo.rclone else "",
+        )
+        for repo in payload.repositories
+    )
+    material = json.dumps([repositories, payload.secret_key_b64])
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+# What a kit made now would hold.
+
+
+def _ssh(repo) -> Optional[KitSsh]:
+    connection = repo.repository_connection
+    host = connection.host if connection else repo.host
+    if not host:
+        return None
+    key_id = (connection.ssh_key_id if connection else None) or repo.ssh_key_id
+    key = None
+    if key_id:
+        from app.core.security import decrypt_secret
+        from app.database.models import SSHKey
+
+        row = object_session(repo).get(SSHKey, key_id)
+        if row is not None and row.private_key:
+            key = _b64(decrypt_secret(row.private_key).encode())
+    return KitSsh(
+        host=host,
+        port=(connection.port if connection else repo.port) or 22,
+        username=(connection.username if connection else repo.username) or "",
+        private_key_b64=key,
+    )
+
+
+def _rclone(repo) -> Optional[KitRclone]:
+    storage = repo.storage
+    if storage is None or not storage.rclone_remote_id or storage.rclone_remote is None:
+        return None
+    from app.services.rclone_repository_service import rclone_repository_service
+
+    remote = storage.rclone_remote
+    return KitRclone(
+        remote_name=remote.name,
+        remote_path=storage.rclone_remote_path or "",
+        config_section=rclone_repository_service._agent_rclone_config(remote),
+    )
+
+
+def _keyfile(repo) -> Optional[str]:
+    if not repo.has_keyfile:
+        return None
+    from app.api.repositories import _borg_keyfile_name
+
+    # ponytail: only keyfiles Borg UI wrote under its own naming convention
+    # (upload, import). A keyfile Borg named by hash is not found; the system
+    # repository is repokey, so that only affects repositories users add.
+    path = Path("~/.config/borg/keys").expanduser() / _borg_keyfile_name(repo.path)
+    try:
+        return _b64(path.read_bytes())
+    except OSError:
+        return None
+
+
+def build_kit_payload(db: Session) -> KitPayload:
+    plan = tm.system_plan(db)
+    repositories = tms._plan_repositories(db, plan) if plan else []
+    host_root = tm._host_root()
+    host_dev = tms._device(host_root or Path(settings.data_dir))
+    # Off-machine copies first: they survive the disk this one is on.
+    repositories.sort(key=lambda repo: not tms.is_off_machine(repo, host_dev))
+    return KitPayload(
+        repositories=[
+            KitRepository(
+                name=repo.name,
+                path=repo.path,
+                borg_version=repo.borg_version or 1,
+                encryption=repo.encryption,
+                passphrase=repo.passphrase,
+                keyfile_b64=_keyfile(repo),
+                ssh=_ssh(repo),
+                rclone=_rclone(repo),
+            )
+            for repo in repositories
+        ],
+        secret_key_b64=_b64(settings.secret_key.encode()),
+        created_at=datetime.utcnow().replace(microsecond=0).isoformat(),
+        hostname=socket.gethostname(),
+        borg_ui_version=get_runtime_app_version(),
+    )
+
+
+def _filename(hostname: str, now: datetime) -> str:
+    host = re.sub(r"[^A-Za-z0-9.-]+", "-", hostname).strip("-.") or "borg-ui"
+    return f"borg-ui-recovery-kit-{host}-{now:%Y-%m-%d}.borgkit"
+
+
+def create_kit(db: Session) -> dict:
+    """A new code and kit. Nothing is recorded until the user saves it."""
+    payload = build_kit_payload(db)
+    code = generate_recovery_code()
+    return {
+        "code": code,
+        "filename": _filename(payload.hostname, datetime.utcnow()),
+        "kit_b64": _b64(seal(payload, code)),
+        "fingerprint": kit_fingerprint(payload),
+    }
+
+
+def record_saved(db: Session, fingerprint: str) -> datetime:
+    """The user downloaded a kit; it covers the state it was made from."""
+    row = tms._settings_row(db)
+    row.recovery_kit_fingerprint = fingerprint
+    row.recovery_kit_downloaded_at = datetime.utcnow()
+    db.commit()
+    return row.recovery_kit_downloaded_at
+
+
+def kit_current(db: Session, stored: Optional[str]) -> bool:
+    return bool(stored) and stored == kit_fingerprint(build_kit_payload(db))

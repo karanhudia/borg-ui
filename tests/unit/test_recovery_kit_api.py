@@ -1,0 +1,219 @@
+"""Recovery kit download, staleness and the guided-change guard (phase 3)."""
+
+import base64
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from app.config import settings
+from app.core.security import encrypt_secret
+from app.database.models import (
+    BackupPlanRepository,
+    Repository,
+    SSHConnection,
+    SSHKey,
+)
+from app.services import recovery_kit as rk
+from app.services import this_machine_status as tms
+
+from tests.unit.test_this_machine_status import NOW, _system
+
+# The This machine host fixture, shared with the status tests.
+pytest_plugins = ["tests.unit.test_this_machine_status"]
+
+URL = "/api/this-machine/recovery-kit"
+
+
+@pytest.fixture(autouse=True)
+def fast_kdf(monkeypatch):
+    monkeypatch.setattr(rk, "SCRYPT_N", 2**10)
+
+
+def _offsite(test_db, plan) -> Repository:
+    key = SSHKey(
+        name="offsite-key",
+        public_key="ssh-ed25519 AAAA",
+        private_key=encrypt_secret("PRIVATE"),
+    )
+    test_db.add(key)
+    test_db.commit()
+    conn = SSHConnection(host="nas", username="borg", port=2222, ssh_key_id=key.id)
+    test_db.add(conn)
+    test_db.commit()
+    repo = Repository(
+        name="Offsite",
+        path="ssh://borg@nas:2222/backups/box",
+        repository_type="ssh",
+        connection_id=conn.id,
+        encryption="repokey-blake2",
+        passphrase="offsite-pass",
+    )
+    test_db.add(repo)
+    test_db.commit()
+    test_db.add(
+        BackupPlanRepository(
+            backup_plan_id=plan.id, repository_id=repo.id, execution_order=2
+        )
+    )
+    test_db.commit()
+    return repo
+
+
+def _download(test_client, headers) -> rk.KitPayload:
+    response = test_client.post(URL, headers=headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["filename"].startswith("borg-ui-recovery-kit-")
+    assert body["filename"].endswith(".borgkit")
+    saved = test_client.post(
+        f"{URL}/saved", json={"fingerprint": body["fingerprint"]}, headers=headers
+    )
+    assert saved.status_code == 200, saved.text
+    return rk.open_kit(base64.b64decode(body["kit_b64"]), body["code"])
+
+
+@pytest.mark.unit
+def test_kit_opens_with_its_code_and_lists_off_machine_first(
+    test_client, admin_headers, test_db, host
+):
+    plan, local = _system(test_db, host)
+    local.passphrase = "local-pass"
+    test_db.commit()
+    _offsite(test_db, plan)
+
+    payload = _download(test_client, admin_headers)
+
+    assert [r.name for r in payload.repositories] == ["Offsite", local.name]
+    offsite = payload.repositories[0]
+    assert offsite.passphrase == "offsite-pass"
+    assert (offsite.ssh.host, offsite.ssh.port, offsite.ssh.username) == (
+        "nas",
+        2222,
+        "borg",
+    )
+    assert base64.b64decode(offsite.ssh.private_key_b64) == b"PRIVATE"
+    assert payload.repositories[1].passphrase == "local-pass"
+    assert base64.b64decode(payload.secret_key_b64).decode() == settings.secret_key
+
+
+@pytest.mark.unit
+def test_every_download_gets_a_new_code(test_client, admin_headers, test_db, host):
+    _system(test_db, host)
+    first = test_client.post(URL, headers=admin_headers).json()["code"]
+    second = test_client.post(URL, headers=admin_headers).json()["code"]
+    assert first != second
+
+
+@pytest.mark.unit
+def test_kit_needs_the_plan_and_an_admin(
+    test_client, admin_headers, auth_headers, test_db, host
+):
+    assert test_client.post(URL, headers=admin_headers).status_code == 404
+    _system(test_db, host)
+    assert test_client.post(URL, headers=auth_headers).status_code == 403
+    saved = test_client.post(
+        f"{URL}/saved", json={"fingerprint": "a" * 64}, headers=auth_headers
+    )
+    assert saved.status_code == 403
+    bad = test_client.post(
+        f"{URL}/saved", json={"fingerprint": "nope"}, headers=admin_headers
+    )
+    assert bad.status_code == 422
+
+
+@pytest.fixture
+def borg_accepts_passphrases():
+    """Passphrase changes are checked against the repository with Borg."""
+    with patch("app.api.repositories._verify_updated_passphrase", new=AsyncMock()):
+        yield
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("borg_accepts_passphrases")
+def test_prompt_and_staleness(test_client, admin_headers, test_db, host, tmp_path):
+    plan, local = _system(test_db, host)
+    status = tms.build_status(test_db, now=NOW)
+    assert status["kit_current"] is False and status["kit_prompt"] is False
+
+    _offsite(test_db, plan)
+    test_db.expire_all()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["kit_prompt"] is True
+
+    # Making a kit is not saving it: closing the dialog keeps the prompt.
+    assert test_client.post(URL, headers=admin_headers).status_code == 200
+    test_db.expire_all()
+    assert tms.build_status(test_db, now=NOW)["kit_prompt"] is True
+
+    _download(test_client, admin_headers)
+    test_db.expire_all()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["kit_current"] is True and status["kit_prompt"] is False
+    assert status["kit_downloaded_at"] is not None
+
+    # An ordinary repository changing does not touch the kit.
+    other = Repository(name="Photos", path=str(tmp_path / "p"), passphrase="a")
+    test_db.add(other)
+    test_db.commit()
+    response = test_client.put(
+        f"/api/repositories/{other.id}",
+        json={"passphrase": "b"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200, response.text
+    test_db.expire_all()
+    assert tms.build_status(test_db, now=NOW)["kit_current"] is True
+
+    # A guided passphrase change on the system repository makes it stale.
+    response = test_client.put(
+        f"/api/repositories/{local.id}?guided=true",
+        json={"passphrase": "new-local-pass"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200, response.text
+    test_db.expire_all()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["kit_current"] is False and status["kit_prompt"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "change",
+    [{"passphrase": "new"}, {"path": "/elsewhere/repo"}, {"connection_id": 7}],
+)
+def test_system_repository_location_and_secrets_need_the_guided_flow(
+    test_client, admin_headers, test_db, host, change
+):
+    _, local = _system(test_db, host)
+    local.passphrase = "old"
+    test_db.commit()
+    old_path = local.path
+    response = test_client.put(
+        f"/api/repositories/{local.id}", json=change, headers=admin_headers
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["key"] == (
+        "backend.errors.thisMachine.useGuidedChange"
+    )
+    test_db.expire_all()
+    assert (local.path, local.passphrase, local.connection_id) == (
+        old_path,
+        "old",
+        None,
+    )
+
+
+@pytest.mark.unit
+def test_other_system_repository_edits_stay_ordinary(
+    test_client, admin_headers, test_db, host
+):
+    _, local = _system(test_db, host)
+    local.passphrase = "old"
+    test_db.commit()
+    response = test_client.put(
+        f"/api/repositories/{local.id}",
+        # The edit form resends the unchanged path and a blank passphrase.
+        json={"compression": "zstd,3", "path": local.path, "passphrase": ""},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200, response.text

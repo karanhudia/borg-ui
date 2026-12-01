@@ -1,0 +1,134 @@
+import base64
+import json
+import re
+
+import pytest
+
+from app.services import recovery_kit as rk
+
+
+def _payload(**overrides):
+    data = {
+        "repositories": [
+            {
+                "name": "Offsite",
+                "path": "ssh://u@h:22/backups/repo",
+                "borg_version": 1,
+                "encryption": "repokey-blake2",
+                "passphrase": "pass-a",
+                "ssh": {
+                    "host": "h",
+                    "port": 22,
+                    "username": "u",
+                    "private_key_b64": base64.b64encode(b"KEY").decode(),
+                },
+            },
+            {
+                "name": "This machine (local)",
+                "path": "/local/var/backups/borg-ui",
+                "borg_version": 1,
+                "encryption": "repokey-blake2",
+                "passphrase": "pass-b",
+            },
+        ],
+        "secret_key_b64": base64.b64encode(b"secret").decode(),
+        "created_at": "2026-12-01T00:00:00",
+        "hostname": "box",
+        "borg_ui_version": "2.4.11",
+    }
+    data.update(overrides)
+    return rk.KitPayload.model_validate(data)
+
+
+@pytest.fixture(autouse=True)
+def fast_kdf(monkeypatch):
+    # The real cost (2**15) is covered by one test below.
+    monkeypatch.setattr(rk, "SCRYPT_N", 2**10)
+
+
+def test_code_is_24_crockford_chars_in_groups_of_four():
+    code = rk.generate_recovery_code()
+    assert re.fullmatch(r"([0-9A-HJKMNP-TV-Z]{4}-){5}[0-9A-HJKMNP-TV-Z]{4}", code)
+    assert rk.generate_recovery_code() != code
+
+
+def test_normalize_accepts_lowercase_spaces_and_lookalikes():
+    assert rk.normalize_code("abcd-o1il 2345") == "ABCD01112345"
+
+
+def test_round_trip():
+    code = rk.generate_recovery_code()
+    payload = _payload()
+    assert rk.open_kit(rk.seal(payload, code), code.lower()) == payload
+
+
+def test_envelope_is_versioned_json_with_the_real_cost(monkeypatch):
+    monkeypatch.setattr(rk, "SCRYPT_N", 2**15)
+    envelope = json.loads(rk.seal(_payload(), rk.generate_recovery_code()))
+    assert envelope["format"] == "borgkit"
+    assert envelope["v"] == 1
+    assert envelope["kdf"] == "scrypt"
+    assert (envelope["n"], envelope["r"], envelope["p"]) == (2**15, 8, 1)
+
+
+def test_wrong_code_is_a_mismatch():
+    data = rk.seal(_payload(), rk.generate_recovery_code())
+    with pytest.raises(rk.KitCodeMismatch):
+        rk.open_kit(data, rk.generate_recovery_code())
+
+
+def test_flipped_ciphertext_byte_is_a_mismatch():
+    code = rk.generate_recovery_code()
+    envelope = json.loads(rk.seal(_payload(), code))
+    ct = bytearray(base64.b64decode(envelope["ct"]))
+    ct[0] ^= 1
+    envelope["ct"] = base64.b64encode(bytes(ct)).decode()
+    with pytest.raises(rk.KitCodeMismatch):
+        rk.open_kit(json.dumps(envelope).encode(), code)
+
+
+@pytest.mark.parametrize(
+    "data", [b"not json", b"[]", b'{"format": "zip"}', b'{"format": "borgkit"}']
+)
+def test_garbage_is_invalid(data):
+    with pytest.raises(rk.KitInvalid):
+        rk.open_kit(data, rk.generate_recovery_code())
+
+
+def test_unknown_version_is_invalid():
+    code = rk.generate_recovery_code()
+    envelope = json.loads(rk.seal(_payload(), code))
+    envelope["v"] = 2
+    with pytest.raises(rk.KitInvalid):
+        rk.open_kit(json.dumps(envelope).encode(), code)
+
+
+def test_absurd_kdf_cost_is_invalid_not_a_hang():
+    code = rk.generate_recovery_code()
+    envelope = json.loads(rk.seal(_payload(), code))
+    envelope["n"] = 2**30
+    with pytest.raises(rk.KitInvalid):
+        rk.open_kit(json.dumps(envelope).encode(), code)
+
+
+def test_fingerprint_follows_secrets_not_order():
+    payload = _payload()
+    swapped = _payload(
+        repositories=list(reversed(payload.model_dump()["repositories"]))
+    )
+    assert rk.kit_fingerprint(payload) == rk.kit_fingerprint(swapped)
+
+    changed = payload.model_dump()
+    changed["repositories"][1]["passphrase"] = "other"
+    assert rk.kit_fingerprint(payload) != rk.kit_fingerprint(
+        rk.KitPayload.model_validate(changed)
+    )
+    assert rk.kit_fingerprint(payload) != rk.kit_fingerprint(
+        _payload(secret_key_b64=base64.b64encode(b"rotated").decode())
+    )
+
+
+def test_fingerprint_ignores_when_and_where_it_was_made():
+    assert rk.kit_fingerprint(_payload()) == rk.kit_fingerprint(
+        _payload(created_at="2027-01-01T00:00:00", hostname="other")
+    )

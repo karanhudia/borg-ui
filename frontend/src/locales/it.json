@@ -6531,7 +6531,8 @@
         "adminRequired": "Solo un amministratore può cambiare ciò che il piano Questa macchina salva.",
         "setupInProgress": "La protezione di questa macchina è già in configurazione. Aggiorna tra un momento.",
         "nameTaken": "Esiste già un piano o repository chiamato \"Questa macchina\", oppure usa la cartella che serve a Questa macchina. Rinominalo o spostalo e riprova.",
-        "notSetUp": "Questa macchina non è ancora configurata."
+        "notSetUp": "Questa macchina non è ancora configurata.",
+        "useGuidedChange": "Posizione, passphrase e connessione SSH di Questa macchina sono nel tuo kit di ripristino. Cambiale dal modulo di modifica del repository, che termina con il salvataggio di un nuovo kit."
       }
     },
     "success": {
@@ -7236,5 +7237,28 @@
     "label": "Sistema",
     "tooltip": "Borg UI l'ha creato per proteggere questa macchina e sé stesso.",
     "deleteConfirm": "\"{{name}}\" protegge questa macchina e Borg UI stesso. Borg UI non eseguirà più il backup di questa macchina né di sé stesso. Eliminarlo comunque?"
+  },
+  "recoveryKit": {
+    "title": "Salva il tuo kit di ripristino",
+    "body": "Se perdi questa macchina, una nuova installazione di Borg UI ha bisogno di questo file e di questo codice per recuperare tutto.",
+    "preparing": "Preparazione del kit di ripristino...",
+    "failed": "Impossibile preparare il kit di ripristino. Riprova.",
+    "retry": "Riprova",
+    "codeLabel": "Codice di ripristino",
+    "codeHint": "Scrivi il codice o salvalo nel tuo gestore di password. Senza di esso il file non si apre.",
+    "confirm": "Ho salvato il codice fuori da questa macchina",
+    "download": "Scarica il kit di ripristino",
+    "copy": "Copia codice",
+    "copied": "Codice copiato",
+    "copyFailed": "Copia non riuscita. Seleziona il codice e copialo a mano.",
+    "prompt": "I tuoi snapshot ora hanno una copia fuori da questa macchina. Salva un kit di ripristino così una nuova installazione può raggiungerli.",
+    "save": "Salva kit di ripristino",
+    "sectionTitle": "Kit di ripristino",
+    "sectionBody": "Un file e un codice con cui una nuova installazione di Borg UI ripristina tutto dai backup di Questa macchina. Ogni download ha un codice nuovo. I kit precedenti continuano a funzionare finché non cambiano la posizione del backup, la sua passphrase o la chiave segreta di Borg UI.",
+    "lastSaved": "Ultimo salvataggio {{when}}. È aggiornato.",
+    "lastSavedStale": "Ultimo salvataggio {{when}}. Da allora è cambiato qualcosa al suo interno, quindi salvane uno nuovo.",
+    "neverSaved": "Nessun kit di ripristino salvato finora.",
+    "downloadNew": "Scarica un nuovo kit",
+    "guidedConfirm": "Così cambi dove Questa macchina tiene i suoi snapshot o come vengono sbloccati. I kit di ripristino salvati prima non li apriranno più, quindi dopo salverai un nuovo kit. Continuare?"
   }
 }

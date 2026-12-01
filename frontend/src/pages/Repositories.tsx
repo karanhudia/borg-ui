@@ -1,4 +1,6 @@
 import React, { useRef, useState } from 'react'
+import RecoveryKitDialog from '../components/recovery-kit/RecoveryKitDialog'
+import { changesKitSecrets } from '../components/recovery-kit/changesKitSecrets'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -171,6 +173,7 @@ export default function Repositories() {
     RepositoryWizardInitialValues | undefined
   >(undefined)
   const [wizardRepository, setWizardRepository] = useState<Repository | null>(null)
+  const [kitOpen, setKitOpen] = useState(false)
   // Set when the This machine nudge opened the wizard: the new repository
   // joins the system plan instead of getting a plan of its own.
   const [attachToThisMachine, setAttachToThisMachine] = useState(false)
@@ -994,8 +997,17 @@ export default function Repositories() {
   const handleWizardSubmit = async (data: RepositoryData, keyfile?: File | null) => {
     try {
       if (wizardMode === 'edit' && wizardRepository) {
-        await repositoriesAPI.updateRepository(wizardRepository.id, data)
+        // This machine's location and passphrase are in the recovery kit:
+        // changing them ends with saving a new one.
+        const guided =
+          Boolean(wizardRepository.system_role) && changesKitSecrets(wizardRepository, data)
+        if (guided && !window.confirm(t('recoveryKit.guidedConfirm'))) return
+        await repositoriesAPI.updateRepository(wizardRepository.id, data, guided)
         toast.success(t('repositories.toasts.updated'))
+        if (guided) {
+          queryClient.invalidateQueries({ queryKey: ['this-machine'] })
+          setKitOpen(true)
+        }
       } else if (wizardMode === 'import') {
         // Include keyfile content in the import request so the backend can write it
         // to disk before running `borg info` to verify the repository.
@@ -1349,6 +1361,7 @@ export default function Repositories() {
         canUseRclone={canUseRclone}
         onSubmit={handleWizardSubmit}
       />
+      <RecoveryKitDialog open={kitOpen} onClose={() => setKitOpen(false)} />
     </Box>
   )
 }

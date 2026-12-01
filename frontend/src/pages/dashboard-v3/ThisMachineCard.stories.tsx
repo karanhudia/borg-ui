@@ -106,3 +106,10 @@ export const Mobile: Story = {
   args: { status: { ...protectedStatus, off_machine: false } },
   globals: { viewport: { value: 'mobile1' } },
 }
+
+export const KitPrompt: Story = {
+  args: {
+    status: { ...protectedStatus, kit_current: false, kit_prompt: true },
+    onSaveKit: fn(),
+  },
+}

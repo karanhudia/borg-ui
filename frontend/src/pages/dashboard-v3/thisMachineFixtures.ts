@@ -31,7 +31,9 @@ export const protectedStatus: ThisMachineStatus = {
   in_data_volume: false,
   sources_missing: false,
   nudge_dismissed_until: null,
-  kit_current: false,
+  kit_current: true,
+  kit_prompt: false,
+  kit_downloaded_at: new Date(BASE - 3 * 24 * HOUR).toISOString(),
   new_databases: [],
   timeline: fixtureTimeline,
 }

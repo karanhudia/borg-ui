@@ -6531,7 +6531,8 @@
         "adminRequired": "Only an admin can change what the This machine plan backs up.",
         "setupInProgress": "Protection for this machine is already being set up. Refresh in a moment.",
         "nameTaken": "A plan or repository named \"This machine\" already exists, or uses the folder This machine needs. Rename or move it, then try again.",
-        "notSetUp": "This machine isn't set up yet."
+        "notSetUp": "This machine isn't set up yet.",
+        "useGuidedChange": "This machine's location, passphrase and SSH connection are in your recovery kit. Change them from the repository's edit form, which ends with saving a new kit."
       }
     },
     "success": {
@@ -7236,5 +7237,28 @@
     "label": "System",
     "tooltip": "Borg UI made this to protect this machine and itself.",
     "deleteConfirm": "\"{{name}}\" protects this machine and Borg UI itself. Borg UI will no longer back up this machine or itself. Delete it anyway?"
+  },
+  "recoveryKit": {
+    "title": "Save your recovery kit",
+    "body": "If this machine is lost, a fresh Borg UI install needs this file and this code to bring everything back.",
+    "preparing": "Preparing your recovery kit...",
+    "failed": "Couldn't prepare the recovery kit. Try again.",
+    "retry": "Try again",
+    "codeLabel": "Recovery code",
+    "codeHint": "Write the code down or put it in your password manager. The file alone can't be opened without it.",
+    "confirm": "I saved the code somewhere off this machine",
+    "download": "Download recovery kit",
+    "copy": "Copy code",
+    "copied": "Code copied",
+    "copyFailed": "Couldn't copy. Select the code and copy it by hand.",
+    "prompt": "Your snapshots now have a copy off this machine. Save a recovery kit so a fresh install can reach them.",
+    "save": "Save recovery kit",
+    "sectionTitle": "Recovery kit",
+    "sectionBody": "One file and a code that let a fresh Borg UI install restore everything from the This machine backups. Each download gets a new code. Older kits keep working until the backup location, its passphrase or Borg UI's secret key changes.",
+    "lastSaved": "Last saved {{when}}. It's up to date.",
+    "lastSavedStale": "Last saved {{when}}. Something it holds has changed since, so save a new one.",
+    "neverSaved": "No recovery kit saved yet.",
+    "downloadNew": "Download a new kit",
+    "guidedConfirm": "This changes where This machine keeps its snapshots or how they're unlocked. Recovery kits you saved before won't open them anymore, so you'll save a new kit next. Continue?"
   }
 }

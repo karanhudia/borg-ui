@@ -1565,6 +1565,9 @@ class SystemSettings(Base):
     log_retention_days = Column(Integer, default=30)
     # The "This machine" off-machine nudge stays hidden until then.
     this_machine_nudge_dismissed_until = Column(DateTime, nullable=True)
+    # What the last downloaded recovery kit covers (recovery_kit.kit_fingerprint).
+    recovery_kit_fingerprint = Column(String, nullable=True)
+    recovery_kit_downloaded_at = Column(DateTime, nullable=True)
     log_save_policy = Column(
         String, default="failed_and_warnings"
     )  # Options: "failed_only", "failed_and_warnings", "all_jobs"

@@ -242,6 +242,32 @@ Installs that upgrade from a version without This machine see a **Protect this
 machine** prompt on the card, with a size estimate. Admins set it up with one
 click.
 
+### Recovery kit
+
+The snapshots hold everything Borg UI needs, but a fresh install cannot open
+them without the repository's location and passphrase. The recovery kit holds
+those: one file, `borg-ui-recovery-kit-<hostname>-<date>.borgkit`, with every
+repository of the This machine plan (copies off this machine first), the
+passphrase or keyfile of each, the SSH key or cloud remote settings needed to
+reach it, and Borg UI's secret key.
+
+The file is encrypted with a 24-character recovery code shown once, when you
+save the kit. Keep the code apart from the file, in a password manager or on
+paper. Without the code the file cannot be opened, and Borg UI cannot show it
+again.
+
+- **When it is offered.** As soon as the This machine plan has a copy off this
+  machine (a second disk, a server, or a cloud copy), the card asks you to save
+  a kit. Until one is saved for the current setup, the card keeps asking.
+- **Downloading again.** **Settings > Export/Import > Recovery kit** shows when
+  the last kit was saved and downloads a new one. Every download has a new
+  code. Older kits keep working.
+- **When a kit stops working.** Only when the This machine repository moves,
+  its passphrase or SSH connection changes, or Borg UI's secret key changes.
+  Changing the repository's location, passphrase or SSH connection from its
+  edit form asks for confirmation and ends with saving a new kit. Adding or
+  editing any other repository never touches the kit.
+
 ## Rebuild Borg UI
 
 If the Borg UI host is lost but the repositories survive:

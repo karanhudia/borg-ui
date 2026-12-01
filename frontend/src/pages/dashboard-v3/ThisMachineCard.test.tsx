@@ -135,4 +135,16 @@ describe('ThisMachineCard', () => {
     renderCard({ self_backup_supported: false })
     expect(screen.getByText(/Borg UI settings are not backed up/)).toBeInTheDocument()
   })
+
+  it('asks admins to save a recovery kit when one is due', () => {
+    const onSaveKit = vi.fn()
+    renderCard({ kit_prompt: true, kit_current: false }, { onSaveKit })
+    fireEvent.click(screen.getByRole('button', { name: 'Save recovery kit' }))
+    expect(onSaveKit).toHaveBeenCalled()
+  })
+
+  it('keeps the kit prompt from non-admins', () => {
+    renderCard({ kit_prompt: true }, { canManage: false, onSaveKit: vi.fn() })
+    expect(screen.queryByRole('button', { name: 'Save recovery kit' })).not.toBeInTheDocument()
+  })
 })
