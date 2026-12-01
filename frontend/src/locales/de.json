@@ -7262,6 +7262,7 @@
     "neverSaved": "Noch kein Wiederherstellungs-Kit gespeichert.",
     "downloadNew": "Neues Kit herunterladen",
     "guidedConfirm": "Damit änderst du, wo „Dieser Rechner“ seine Snapshots ablegt oder wie sie entsperrt werden. Früher gespeicherte Wiederherstellungs-Kits öffnen sie dann nicht mehr, deshalb speicherst du als Nächstes ein neues Kit. Fortfahren?",
-    "saveFailed": "Das Kit wurde heruntergeladen, aber Borg UI konnte nicht vermerken, dass du es gespeichert hast. Die Karte fragt weiter, bis das klappt."
+    "saveFailed": "Das Kit wurde heruntergeladen, aber Borg UI konnte nicht vermerken, dass du es gespeichert hast. Die Karte fragt weiter, bis das klappt.",
+    "downloadFailed": "Die Kit-Datei konnte nicht gespeichert werden. Versuch es noch einmal."
   }
 }

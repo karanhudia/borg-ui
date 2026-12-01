@@ -210,3 +210,7 @@ def test_ssh_details_come_from_the_url_when_columns_are_empty():
     )
     ssh = rk._ssh(repo)
     assert (ssh.host, ssh.port, ssh.username) == ("nas.lan", 2222, "borg")
+
+
+def test_normalize_drops_any_whitespace():
+    assert rk.normalize_code("abcd\t-efgh\n jkmn\u00a0pqrs") == "ABCDEFGHJKMNPQRS"

@@ -7262,6 +7262,7 @@
     "neverSaved": "No recovery kit saved yet.",
     "downloadNew": "Download a new kit",
     "guidedConfirm": "This changes where This machine keeps its snapshots or how they're unlocked. Recovery kits you saved before won't open them anymore, so you'll save a new kit next. Continue?",
-    "saveFailed": "The kit downloaded, but Borg UI couldn't record that you saved it. The card keeps asking until it can."
+    "saveFailed": "The kit downloaded, but Borg UI couldn't record that you saved it. The card keeps asking until it can.",
+    "downloadFailed": "Couldn't save the kit file. Try again."
   }
 }

@@ -111,7 +111,8 @@ def generate_recovery_code() -> str:
 
 
 def normalize_code(code: str) -> str:
-    cleaned = code.upper().replace("-", "").replace(" ", "")
+    # Pasted codes can carry tabs, line breaks or non-breaking spaces.
+    cleaned = re.sub(r"[\s-]", "", code.upper())
     return cleaned.translate(str.maketrans({"O": "0", "I": "1", "L": "1"}))
 
 

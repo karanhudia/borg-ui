@@ -7262,6 +7262,7 @@
     "neverSaved": "Aún no has guardado ningún kit de recuperación.",
     "downloadNew": "Descargar un kit nuevo",
     "guidedConfirm": "Esto cambia dónde guarda Este equipo sus instantáneas o cómo se desbloquean. Los kits de recuperación que guardaste antes ya no las abrirán, así que a continuación guardarás uno nuevo. ¿Continuar?",
-    "saveFailed": "El kit se descargó, pero Borg UI no pudo registrar que lo guardaste. La tarjeta seguirá pidiéndolo hasta que pueda."
+    "saveFailed": "El kit se descargó, pero Borg UI no pudo registrar que lo guardaste. La tarjeta seguirá pidiéndolo hasta que pueda.",
+    "downloadFailed": "No se pudo guardar el archivo del kit. Inténtalo de nuevo."
   }
 }

@@ -103,4 +103,20 @@ describe('RecoveryKitDialog', () => {
     )
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('does not claim a download when the file could not be saved', async () => {
+    vi.spyOn(thisMachineAPI, 'createRecoveryKit').mockResolvedValue({
+      data: { ...kit, kit_b64: '***not base64***' },
+    } as never)
+    const saved = vi.spyOn(thisMachineAPI, 'recoveryKitSaved')
+    const error = vi.spyOn(toast, 'error')
+    renderWithProviders(<RecoveryKitDialog open onClose={vi.fn()} />)
+    await screen.findByTestId('recovery-code')
+    fireEvent.click(screen.getByLabelText('I saved the code somewhere off this machine'))
+    fireEvent.click(screen.getByRole('button', { name: /Download recovery kit/ }))
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith("Couldn't save the kit file. Try again.")
+    )
+    expect(saved).not.toHaveBeenCalled()
+  })
 })

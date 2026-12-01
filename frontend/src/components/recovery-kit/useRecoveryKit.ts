@@ -4,6 +4,8 @@ import { thisMachineAPI } from '../../services/api'
 import { translateBackendKey } from '../../utils/translateBackendKey'
 import i18n from '../../i18n'
 
+const DOWNLOAD_FAILED = 'download-failed'
+
 export interface RecoveryKit {
   code: string
   filename: string
@@ -38,11 +40,22 @@ export function useRecoveryKit() {
   })
   const save = useMutation({
     mutationFn: async (kit: RecoveryKit) => {
-      saveFile(kit)
+      try {
+        saveFile(kit)
+      } catch {
+        throw new Error(DOWNLOAD_FAILED)
+      }
       await thisMachineAPI.recoveryKitSaved(kit.fingerprint)
     },
-    // The file is on disk by then; say that only the record failed.
-    onError: () => toast.error(i18n.t('recoveryKit.saveFailed')),
+    // After the file is saved, only the record can fail; say which.
+    onError: (error) =>
+      toast.error(
+        i18n.t(
+          error.message === DOWNLOAD_FAILED
+            ? 'recoveryKit.downloadFailed'
+            : 'recoveryKit.saveFailed'
+        )
+      ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['this-machine'] }),
   })
   return { create, save }

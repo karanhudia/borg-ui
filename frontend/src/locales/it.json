@@ -7262,6 +7262,7 @@
     "neverSaved": "Nessun kit di ripristino salvato finora.",
     "downloadNew": "Scarica un nuovo kit",
     "guidedConfirm": "Così cambi dove Questa macchina tiene i suoi snapshot o come vengono sbloccati. I kit di ripristino salvati prima non li apriranno più, quindi dopo salverai un nuovo kit. Continuare?",
-    "saveFailed": "Il kit è stato scaricato, ma Borg UI non è riuscito a registrare che l'hai salvato. La scheda continuerà a chiederlo finché non ci riesce."
+    "saveFailed": "Il kit è stato scaricato, ma Borg UI non è riuscito a registrare che l'hai salvato. La scheda continuerà a chiederlo finché non ci riesce.",
+    "downloadFailed": "Impossibile salvare il file del kit. Riprova."
   }
 }
