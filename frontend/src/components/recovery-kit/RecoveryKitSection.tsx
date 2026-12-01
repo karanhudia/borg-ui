@@ -17,6 +17,8 @@ export interface RecoveryKitSectionProps {
 export function RecoveryKitSection({ downloadedAt, current, now }: RecoveryKitSectionProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
+  // Render must stay pure (react/purity), and a Settings visit is short:
+  // "3 days ago" does not drift while the page is open.
   const [mountedAt] = useState(() => new Date())
   const last = downloadedAt
     ? t(current ? 'recoveryKit.lastSaved' : 'recoveryKit.lastSavedStale', {

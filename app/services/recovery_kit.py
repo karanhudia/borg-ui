@@ -196,23 +196,28 @@ def _ssh(repo) -> Optional[KitSsh]:
     )
 
 
+def _referenced_remotes(section: dict[str, str]) -> list[str]:
+    targets = [section.get("remote", ""), *section.get("upstreams", "").split()]
+    return [t.split(":", 1)[0] for t in targets if ":" in t and t.split(":", 1)[0]]
+
+
 def _rclone_for(remote: RcloneRemote, remote_path: str) -> KitRclone:
     section = rclone_repository_service._agent_rclone_config(remote)
     wrapped: dict[str, dict[str, str]] = {}
-    target = section.get("remote", "")
-    # crypt, alias, chunker and union-style remotes name another remote as
-    # "<name>:<path>"; follow the chain so the kit can rebuild all of it.
-    while ":" in target:
-        name = target.split(":", 1)[0]
-        if not name or name in wrapped or name == remote.name:
-            break
+    # crypt, alias and chunker remotes name another as "<name>:<path>" in
+    # "remote"; union lists several in "upstreams". Follow them all so the
+    # kit can rebuild the whole chain.
+    pending = _referenced_remotes(section)
+    while pending:
+        name = pending.pop()
+        if name in wrapped or name == remote.name:
+            continue
         inner = rclone_repository_service._rclone_config_section(
             SimpleNamespace(name=name, config_path=remote.config_path)
         )
-        if not inner:
-            break
-        wrapped[name] = inner
-        target = inner.get("remote", "")
+        if inner:
+            wrapped[name] = inner
+            pending += _referenced_remotes(inner)
     return KitRclone(
         remote_name=remote.name,
         remote_path=remote_path,

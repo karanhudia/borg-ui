@@ -353,3 +353,25 @@ def test_wrapped_rclone_remote_brings_the_remote_it_wraps(test_db, host, tmp_pat
     assert kit_rclone.wrapped_sections == {
         "b2": {"type": "b2", "account": "id", "key": "k"}
     }
+
+
+@pytest.mark.unit
+def test_union_remote_brings_every_upstream(test_db, host, tmp_path):
+    _, local = _system(test_db, host)
+    conf = tmp_path / "rclone.conf"
+    conf.write_text(
+        "[both]\ntype = union\nupstreams = a:x b:y:ro\n\n"
+        "[a]\ntype = local\n\n[b]\ntype = crypt\nremote = c:z\n\n[c]\ntype = s3\n"
+    )
+    remote = RcloneRemote(name="both", provider="union", config_path=str(conf))
+    test_db.add(remote)
+    test_db.commit()
+    test_db.add(
+        RepositoryStorage(
+            repository_id=local.id, backend="rclone", rclone_remote_id=remote.id
+        )
+    )
+    test_db.commit()
+    test_db.expire_all()
+    kit_rclone = rk.build_kit_payload(test_db).repositories[0].rclone
+    assert sorted(kit_rclone.wrapped_sections) == ["a", "b", "c"]
