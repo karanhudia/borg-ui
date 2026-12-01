@@ -1,21 +1,24 @@
 """ "This machine" API: set up and report on the host protection plan."""
 
 from dataclasses import asdict
-from typing import Optional
+from datetime import datetime
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.config import settings
+from app.api.backup_plans import require_link_can_run
 from app.core.security import (
+    check_repo_access,
     get_current_admin_user,
     get_current_user,
     refuse_mcp_internal,
 )
 from app.database.database import get_db
-from app.database.models import User
+from app.database.models import Repository, User
 from app.services import this_machine as tm
+from app.services import this_machine_status as tms
 
 router = APIRouter(
     prefix="/this-machine",
@@ -24,38 +27,82 @@ router = APIRouter(
 )
 
 
+class RestoreCheck(BaseModel):
+    status: str
+    finished_at: Optional[datetime] = None
+
+
+class TimelineEntry(BaseModel):
+    archive_id: int
+    name: str
+    created_at: datetime
+    changed_bytes: Optional[int] = None
+
+
 class ThisMachineStatus(BaseModel):
     configured: bool
     plan_id: Optional[int] = None
     repository_id: Optional[int] = None
-    in_data_volume: bool
+    state: Literal["protected", "running", "warning", "failed", "not_set_up"]
+    last_snapshot_at: Optional[datetime] = None
+    next_snapshot_at: Optional[datetime] = None
+    space_used_bytes: Optional[int] = None
+    last_restore_check: Optional[RestoreCheck] = None
     self_backup_supported: bool
+    self_backup_included_last_run: bool
     read_all_access: bool
-
-
-def _self_backup_supported() -> bool:
-    return settings.database_url.startswith("sqlite")
+    skipped_paths: list[str]
+    off_machine: bool
+    in_data_volume: bool
+    sources_missing: bool
+    nudge_dismissed_until: Optional[datetime] = None
+    kit_current: bool
+    new_databases: list[str]
+    timeline: list[TimelineEntry]
 
 
 @router.get("", response_model=ThisMachineStatus)
 def get_status(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> ThisMachineStatus:
-    plan = tm.system_plan(db)
-    repository = tm.system_repository(db)
-    if repository is not None:
-        in_data_volume = tm.repository_in_data_volume(repository)
-    else:
-        _, _, _, in_data_volume = tm.plan_sources()
-    return ThisMachineStatus(
-        configured=plan is not None,
-        plan_id=plan.id if plan else None,
-        repository_id=repository.id if repository else None,
-        in_data_volume=in_data_volume,
-        self_backup_supported=_self_backup_supported(),
-        read_all_access=tm.has_read_all(tm._host_root()),
+) -> dict:
+    status = tms.build_status(db)
+    repository = (
+        db.get(Repository, status["repository_id"]) if status["repository_id"] else None
     )
+    if not _can_view(db, current_user, repository):
+        status.update(timeline=[], skipped_paths=[])
+    return status
+
+
+def _can_view(db: Session, user: User, repository: Optional[Repository]) -> bool:
+    """Archive names and host paths are the repository's to show. With no
+    system repository left, only admins see them."""
+    if user.role == "admin":
+        return True
+    if repository is None:
+        return False
+    try:
+        check_repo_access(db, user, repository, "viewer")
+    except HTTPException:
+        return False
+    return True
+
+
+@router.post("/nudge/dismiss")
+def dismiss_nudge(
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return {"nudge_dismissed_until": tms.dismiss_nudge(db)}
+
+
+@router.post("/repoint")
+async def repoint(
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return await tms.repoint(db, current_user)
 
 
 @router.get("/estimate")
@@ -75,3 +122,28 @@ async def setup(
     db: Session = Depends(get_db),
 ) -> dict:
     return asdict(await tm.setup_this_machine(db, current_user))
+
+
+@router.post("/repositories/{repository_id}")
+def attach_repository(
+    repository_id: int,
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The nudge's "add a disk / server" flow: back This machine up there too."""
+    plan = tm.system_plan(db)
+    repository = db.get(Repository, repository_id)
+    if plan is None or repository is None:
+        raise HTTPException(
+            status_code=404, detail={"key": "backend.errors.thisMachine.notSetUp"}
+        )
+    link = next(
+        (item for item in plan.repositories if item.repository_id == repository.id),
+        None,
+    )
+    if link is None or not link.enabled:
+        require_link_can_run(
+            db, plan, repository, link.custom_flags_override if link else None
+        )
+    tm._ensure_link(db, plan, repository)
+    return {"plan_id": plan.id, "repository_id": repository.id}

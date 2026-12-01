@@ -764,6 +764,19 @@ export const dashboardAPI = {
     api.get('/dashboard/overview', { params: timezone ? { timezone } : undefined }),
 }
 
+const systemParams = (confirmSystem?: boolean) =>
+  confirmSystem ? { params: { confirm_system: true } } : undefined
+
+export const thisMachineAPI = {
+  status: () => api.get('/this-machine'),
+  estimate: () => api.get('/this-machine/estimate'),
+  setup: () => api.post('/this-machine/setup'),
+  dismissNudge: () => api.post('/this-machine/nudge/dismiss'),
+  repoint: () => api.post('/this-machine/repoint'),
+  attachRepository: (repositoryId: number) =>
+    api.post(`/this-machine/repositories/${repositoryId}`),
+}
+
 export const licensingAPI = {
   refresh: () => api.post('/system/licensing/refresh'),
   activate: (licenseKey: string) =>
@@ -1141,9 +1154,13 @@ export const repositoriesAPI = {
   // no live Borg call, unlike the detail.
   getStorage: (id: number) => api.get<RepositoryStorageResponse>(`/repositories/${id}/storage`),
   updateRepository: (id: number, data: RepositoryData) => api.put(`/repositories/${id}`, data),
-  deleteRepository: (id: number) => api.delete(`/repositories/${id}`),
-  permanentlyDeleteRepository: (id: number, data: RepositoryPermanentDeleteRequest) =>
-    api.post(`/repositories/${id}/permanent-delete`, data),
+  deleteRepository: (id: number, confirmSystem?: boolean) =>
+    api.delete(`/repositories/${id}`, systemParams(confirmSystem)),
+  permanentlyDeleteRepository: (
+    id: number,
+    data: RepositoryPermanentDeleteRequest,
+    confirmSystem?: boolean
+  ) => api.post(`/repositories/${id}/permanent-delete`, data, systemParams(confirmSystem)),
   checkRepository: (id: number, maxDuration: number = 3600) =>
     api.post(`/repositories/${id}/check`, { max_duration: maxDuration }),
   restoreCheckRepository: (
@@ -1254,7 +1271,8 @@ export const backupPlansAPI = {
     }>(`/backup-plans/from-repository/${id}`, data),
   get: (id: number) => api.get(`/backup-plans/${id}`),
   update: (id: number, data: BackupPlanData) => api.put(`/backup-plans/${id}`, data),
-  delete: (id: number) => api.delete(`/backup-plans/${id}`),
+  delete: (id: number, confirmSystem?: boolean) =>
+    api.delete(`/backup-plans/${id}`, systemParams(confirmSystem)),
   toggle: (id: number) => api.post(`/backup-plans/${id}/toggle`),
   toggleRepository: (id: number, repositoryId: number) =>
     api.post(`/backup-plans/${id}/repositories/${repositoryId}/toggle`),

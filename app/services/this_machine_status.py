@@ -1,0 +1,340 @@
+"""What the "This machine" dashboard card shows, plus its nudge and re-point.
+
+Spec: docs/engineering/specs/2026-11-20-this-machine.md, section 6.
+"""
+
+import json
+import os
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.utils.source_locations import normalize_source_locations
+from app.database.models import (
+    Archive,
+    BackupPlan,
+    BackupPlanRepository,
+    BackupPlanRun,
+    BackupPlanRunRepository,
+    Operation,
+    Repository,
+    SystemSettings,
+    User,
+)
+from app.services import this_machine as tm
+from app.services.self_backup import WARNING_PREFIX
+
+PREVIOUS_HOST_REPOSITORY_NAME = "This machine (local, previous host)"
+NUDGE_SNOOZE = timedelta(days=30)
+TIMELINE_LENGTH = 48
+MAX_SKIPPED_PATHS = 20
+ACTIVE_RUN_STATUSES = ("pending", "running")
+# Runs that did nothing say nothing about how protected the machine is.
+IGNORED_RUN_STATUSES = ("skipped", "cancelled")
+FAILED_RUN_STATUSES = ("failed", "partial")
+# Borg 1: "<path>: <syscall>: [Errno 13] Permission denied: '<name>'"
+PERMISSION_DENIED = re.compile(r"^(/.+?): [\w.]+: \[Errno 13\] Permission denied")
+
+
+def skipped_paths_from_log(text: str, host_root: Optional[Path]) -> list[str]:
+    """Paths Borg could not read, as the host sees them, at most 20."""
+    prefix = str(host_root).rstrip("/") if host_root else ""
+    paths: list[str] = []
+    for line in text.splitlines():
+        match = PERMISSION_DENIED.match(line.strip())
+        if not match:
+            continue
+        path = match.group(1)
+        if prefix and path.startswith(prefix + "/"):
+            path = path[len(prefix) :]
+        if path not in paths:
+            paths.append(path)
+        if len(paths) == MAX_SKIPPED_PATHS:
+            break
+    return paths
+
+
+def _device(path: Path) -> Optional[int]:
+    """The device of the path, or of its nearest existing parent."""
+    for candidate in (path, *path.parents):
+        try:
+            return os.stat(candidate).st_dev
+        except OSError:
+            continue
+    return None
+
+
+def is_off_machine(repo: Any, host_root_dev: Optional[int]) -> bool:
+    """A copy survives this disk dying: SSH, an agent, an rclone mirror, or a
+    local path on another device."""
+    if repo.repository_type in ("ssh", "sftp") or repo.connection_id:
+        return True
+    if repo.executor_type == "agent":
+        return True
+    storage = repo.storage
+    if storage is not None and storage.rclone_remote_id:
+        return True
+    return host_root_dev is not None and _device(Path(repo.path)) != host_root_dev
+
+
+def _plan_repositories(db: Session, plan: BackupPlan) -> list[Repository]:
+    return (
+        db.query(Repository)
+        .join(BackupPlanRepository, BackupPlanRepository.repository_id == Repository.id)
+        .filter(
+            BackupPlanRepository.backup_plan_id == plan.id,
+            BackupPlanRepository.enabled.is_(True),
+        )
+        .all()
+    )
+
+
+def _sources_missing(plan: BackupPlan, repository: Optional[Repository]) -> bool:
+    """The plan points at folders of another host (restored onto a new one)."""
+    sources = json.loads(plan.source_directories or "[]")
+    if sources and not any(Path(p).exists() for p in sources):
+        return True
+    return repository is not None and _repository_gone(repository)
+
+
+def _repository_gone(repository: Repository) -> bool:
+    """No Borg repository at the path; on a new host the folder may exist
+    empty."""
+    return not (Path(repository.path) / "config").exists()
+
+
+def _settings_row(db: Session) -> SystemSettings:
+    row = db.query(SystemSettings).first()
+    if row is None:
+        row = SystemSettings()
+        db.add(row)
+        db.commit()
+    return row
+
+
+def _last_run(db: Session, plan: BackupPlan) -> Optional[BackupPlanRun]:
+    return (
+        db.query(BackupPlanRun)
+        .filter(
+            BackupPlanRun.backup_plan_id == plan.id,
+            BackupPlanRun.status.notin_(IGNORED_RUN_STATUSES),
+        )
+        .order_by(BackupPlanRun.created_at.desc(), BackupPlanRun.id.desc())
+        .first()
+    )
+
+
+def _state(
+    last_run: Optional[BackupPlanRun],
+    active: bool,
+    read_all: bool,
+    has_snapshot: bool,
+) -> str:
+    if active:
+        return "running"
+    status = last_run.status if last_run else None
+    if status in FAILED_RUN_STATUSES:
+        return "failed"
+    if status == "completed_with_warnings" or not read_all:
+        return "warning"
+    if status == "completed" or has_snapshot:
+        return "protected"
+    return "warning"
+
+
+def _skipped_paths(
+    db: Session, run: Optional[BackupPlanRun], host_root: Optional[Path]
+) -> list[str]:
+    if run is None:
+        return []
+    paths: list[str] = []
+    operations = (
+        db.query(Operation)
+        .join(
+            BackupPlanRunRepository,
+            BackupPlanRunRepository.backup_operation_id == Operation.id,
+        )
+        .filter(BackupPlanRunRepository.backup_plan_run_id == run.id)
+        .all()
+    )
+    for operation in operations:
+        if not operation.log_file_path:
+            continue
+        try:
+            text = Path(operation.log_file_path).read_text(errors="replace")
+        except OSError:
+            continue
+        for path in skipped_paths_from_log(text, host_root):
+            if path not in paths:
+                paths.append(path)
+    return paths[:MAX_SKIPPED_PATHS]
+
+
+def _last_restore_check(db: Session, repository: Optional[Repository]):
+    if repository is None:
+        return None
+    operation = (
+        db.query(Operation)
+        .filter(
+            Operation.repository_id == repository.id,
+            Operation.kind == "restore_check",
+            Operation.completed_at.isnot(None),
+        )
+        .order_by(Operation.completed_at.desc())
+        .first()
+    )
+    if operation is None:
+        return None
+    return {"status": operation.status, "finished_at": operation.completed_at}
+
+
+def _timeline(db: Session, repository: Optional[Repository]) -> list[dict]:
+    if repository is None:
+        return []
+    archives = (
+        db.query(Archive)
+        .filter(Archive.repository_id == repository.id)
+        .order_by(Archive.start.desc())
+        .limit(TIMELINE_LENGTH)
+        .all()
+    )
+    return [
+        {
+            "archive_id": archive.id,
+            "name": archive.name,
+            "created_at": archive.start,
+            "changed_bytes": archive.deduplicated_size,
+        }
+        for archive in reversed(archives)
+    ]
+
+
+def build_status(db: Session, now: Optional[datetime] = None) -> dict:
+    plan = tm.system_plan(db)
+    repository = tm.system_repository(db)
+    host_root = tm._host_root()
+    read_all = tm.has_read_all(host_root)
+    if repository is not None:
+        in_data_volume = tm.repository_in_data_volume(repository)
+    else:
+        _, _, _, in_data_volume = tm.plan_sources()
+    status = {
+        "configured": plan is not None,
+        "plan_id": plan.id if plan else None,
+        "repository_id": repository.id if repository else None,
+        "state": "not_set_up",
+        "last_snapshot_at": repository.last_backup if repository else None,
+        "next_snapshot_at": plan.next_run if plan else None,
+        "space_used_bytes": repository.total_size_bytes if repository else None,
+        "last_restore_check": _last_restore_check(db, repository),
+        "self_backup_supported": settings.database_url.startswith("sqlite"),
+        "self_backup_included_last_run": False,
+        "read_all_access": read_all,
+        "skipped_paths": [],
+        "off_machine": False,
+        "in_data_volume": in_data_volume,
+        "sources_missing": False,
+        "nudge_dismissed_until": _settings_row(db).this_machine_nudge_dismissed_until,
+        # Filled by the recovery kit (phase 3).
+        "kit_current": False,
+        # ponytail: database discovery is Pro (app/core/features.py) and keeps
+        # no record of what it found, so nothing to compare against yet.
+        "new_databases": [],
+        "timeline": _timeline(db, repository),
+    }
+    if plan is None:
+        return status
+
+    last_run = _last_run(db, plan)
+    active = (
+        db.query(BackupPlanRun.id)
+        .filter(
+            BackupPlanRun.backup_plan_id == plan.id,
+            BackupPlanRun.status.in_(ACTIVE_RUN_STATUSES),
+        )
+        .first()
+        is not None
+    )
+    finished = (
+        last_run if last_run and last_run.status not in ACTIVE_RUN_STATUSES else None
+    )
+    host_dev = _device(host_root) if host_root else _device(Path(settings.data_dir))
+    status.update(
+        state=_state(
+            finished, active, read_all, status["last_snapshot_at"] is not None
+        ),
+        self_backup_included_last_run=(
+            finished is not None
+            and finished.status in ("completed", "completed_with_warnings")
+            and WARNING_PREFIX not in (finished.error_message or "")
+        ),
+        skipped_paths=_skipped_paths(db, finished, host_root),
+        off_machine=any(
+            is_off_machine(repo, host_dev) for repo in _plan_repositories(db, plan)
+        ),
+        sources_missing=_sources_missing(plan, repository),
+    )
+    return status
+
+
+def dismiss_nudge(db: Session, now: Optional[datetime] = None) -> datetime:
+    row = _settings_row(db)
+    row.this_machine_nudge_dismissed_until = (now or datetime.utcnow()) + NUDGE_SNOOZE
+    db.commit()
+    return row.this_machine_nudge_dismissed_until
+
+
+async def repoint(db: Session, user: User) -> dict:
+    """Point This machine at the host Borg UI runs on now. Folders and
+    excludes are worked out again; a local repository that is gone is
+    replaced, and its record is kept, renamed and unlinked."""
+    async with tm._setup_lock:
+        plan = tm.system_plan(db)
+        if plan is None:
+            raise HTTPException(
+                status_code=404, detail={"key": "backend.errors.thisMachine.notSetUp"}
+            )
+        sources, excludes, repo_path, _ = tm.plan_sources()
+        repository = tm.system_repository(db)
+        if repository is not None and _repository_gone(repository):
+            db.query(BackupPlanRepository).filter(
+                BackupPlanRepository.backup_plan_id == plan.id,
+                BackupPlanRepository.repository_id == repository.id,
+            ).delete()
+            repository.system_role = None
+            # Names and paths are unique and the default folder is the same
+            # on every host, so the kept record moves aside to free both. The
+            # id keeps a second move from clashing with the first.
+            taken = (
+                db.query(Repository.id)
+                .filter(Repository.name == PREVIOUS_HOST_REPOSITORY_NAME)
+                .first()
+            )
+            repository.name = (
+                f"{PREVIOUS_HOST_REPOSITORY_NAME} {repository.id}"
+                if taken
+                else PREVIOUS_HOST_REPOSITORY_NAME
+            )
+            repository.path = f"{repository.path} (previous host {repository.id})"
+            db.commit()
+            repository = None
+        if repository is None:
+            repository = await tm._create_repository(db, user, repo_path)
+        # Outside the create: a retry after a failed first try fills it in.
+        await tm._ensure_restore_check(db, user, repository)
+        plan.source_directories = json.dumps(sources)
+        # Backups read source_locations first, so both move together.
+        plan.source_locations = json.dumps(
+            normalize_source_locations(source_type="local", source_directories=sources)
+        )
+        plan.exclude_patterns = json.dumps(
+            tm._excludes_for(tm._host_root(), repository, excludes, repo_path)
+        )
+        db.commit()
+        tm._ensure_link(db, plan, repository)
+        return {"plan_id": plan.id, "repository_id": repository.id}

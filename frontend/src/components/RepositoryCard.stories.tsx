@@ -214,6 +214,14 @@ export const ArchiveSyncRecovered: Story = {
 
 /** The delete is out (#1197): the delete action is disabled and shows a
  * spinner until the list no longer has the repository. */
+export const SystemRepository: Story = {
+  args: {
+    ...defaultArgs,
+    repository: { ...sampleRepository, name: 'This machine (local)', system_role: 'this_machine' },
+  },
+  render: Default.render,
+}
+
 export const Deleting: Story = {
   args: { ...defaultArgs, isDeleting: true },
   render: Default.render,

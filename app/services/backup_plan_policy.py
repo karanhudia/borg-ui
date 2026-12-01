@@ -83,11 +83,14 @@ def evaluate_backup_plan_feature_access(
     repository_run_mode: str,
     source_locations: Optional[list[dict[str, Any]]] = None,
     commit: bool = True,
+    system_role: Optional[str] = None,
 ) -> BackupPlanFeatureDecision:
     current_plan = get_current_plan(db, commit=commit)
     feature = BACKUP_PLAN_ADVANCED_FEATURE
     reason: Optional[str] = None
-    if enabled_repository_count > 1:
+    # This machine is free on every plan, and its nudge asks for a second
+    # disk or server: more repositories must not make it Pro.
+    if enabled_repository_count > 1 and not system_role:
         reason = "multi_repository"
     elif repository_run_mode == "parallel":
         reason = "parallel"
@@ -127,6 +130,7 @@ def evaluate_backup_plan_access(
             source_directories=_decode_plan_source_directories(plan),
         ),
         commit=commit,
+        system_role=plan.system_role,
     )
     # an existing refusal comes first; an allowed plan still needs Borg 2 for
     # its Borg 2 repositories, whatever else an override grants it
@@ -168,11 +172,13 @@ def require_backup_plan_feature_access(
     enabled_repository_count: int,
     repository_run_mode: str,
     source_locations: Optional[list[dict[str, Any]]] = None,
+    system_role: Optional[str] = None,
 ) -> None:
     decision = evaluate_backup_plan_feature_access(
         db,
         enabled_repository_count=enabled_repository_count,
         repository_run_mode=repository_run_mode,
         source_locations=source_locations,
+        system_role=system_role,
     )
     raise_backup_plan_feature_error(decision)

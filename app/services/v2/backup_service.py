@@ -109,6 +109,21 @@ class BackupV2Service:
             archive_name,
         ]
 
+    def build_archive_items_command(
+        self, repository_path: str, archive_name: str, paths: List[str]
+    ) -> List[str]:
+        validate_operand(archive_name, "archive selector")
+        return [
+            borg2.borg_cmd,
+            "-r",
+            repository_path,
+            "list",
+            "--json-lines",
+            "--",
+            archive_name,
+            *paths,
+        ]
+
     def build_repo_list_command(self, repository_path: str) -> List[str]:
         return [borg2.borg_cmd, "-r", repository_path, "repo-list", "--json"]
 

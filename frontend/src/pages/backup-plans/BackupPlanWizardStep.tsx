@@ -21,6 +21,7 @@ export function BackupPlanWizardStep({
   loadingRepositories,
   loadingScripts,
   canUseMultiRepository,
+  canSelectMultipleRepositories,
   canUseBorg2,
   canUseMixedSourceTypes,
   canUseDatabaseDiscovery,
@@ -69,7 +70,7 @@ export function BackupPlanWizardStep({
         basicRepositoryOpen={basicRepositoryOpen}
         fullRepositories={fullRepositories}
         loadingRepositories={loadingRepositories}
-        canUseMultiRepository={canUseMultiRepository}
+        canUseMultiRepository={canSelectMultipleRepositories}
         canUseBorg2={canUseBorg2}
         repositoryCreatePending={repositoryCreatePending}
         updateBasicRepositoryState={updateBasicRepositoryState}

@@ -3,6 +3,7 @@ import { RefreshCw, CheckCircle, AlertCircle, Clock, AlertTriangle } from 'lucid
 import { useTranslation } from 'react-i18next'
 import { formatTimeRange, formatDurationSeconds, formatRelativeTime } from '../utils/dateUtils'
 import { translateBackendKey } from '../utils/translateBackendKey'
+import { RestoreSideBySide, type SideBySideEntry } from './RestoreSideBySide'
 
 interface RestoreJob {
   id: number
@@ -14,6 +15,7 @@ interface RestoreJob {
   completed_at?: string
   progress?: number
   error_message?: string
+  side_by_side?: SideBySideEntry[]
   progress_details?: {
     nfiles: number
     current_file: string
@@ -255,6 +257,8 @@ export default function RestoreJobCard({ job, showJobId = true }: RestoreJobCard
           </Typography>
         </Alert>
       )}
+
+      <RestoreSideBySide entries={job.side_by_side} />
 
       {/* Running: current file */}
       {job.status === 'running' && job.progress_details?.current_file && (

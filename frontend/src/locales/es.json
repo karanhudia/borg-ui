@@ -969,6 +969,51 @@
       "restore_failed": "Restauración fallida",
       "restore_running": "Restauración en curso",
       "restore_pending": "Restauración pendiente"
+    },
+    "thisMachine": {
+      "title": "Este equipo",
+      "state": {
+        "protected": "Protegido",
+        "running": "Creando una instantánea",
+        "warning": "Requiere atención",
+        "failed": "La última instantánea falló",
+        "not_set_up": "Sin configurar"
+      },
+      "lastSnapshot": "Última instantánea",
+      "nextSnapshot": "Próxima instantánea",
+      "spaceUsed": "Espacio usado",
+      "restoreCheck": "Prueba de restauración",
+      "never": "Nunca",
+      "notYet": "Todavía no",
+      "restoreCheckPassed": "Superada {{when}}",
+      "restoreCheckFailed": "Fallida {{when}}",
+      "timelineLabel": "Últimas 48 instantáneas",
+      "timelineEmpty": "La primera instantánea aparecerá aquí.",
+      "snapshotBar": "Instantánea {{date}}, {{size}} cambiados",
+      "snapshotBarUnknown": "Instantánea {{date}}",
+      "browse": "Ver instantáneas",
+      "setupTitle": "Proteger este equipo",
+      "setupBody": "Borg UI hace una copia de este equipo cada hora: ajustes, carpetas personales, datos de aplicaciones y el propio Borg UI. No tienes que elegir nada.",
+      "estimate": "Unos {{size}} por copiar.",
+      "estimatePartial": "Al menos {{size}} por copiar.",
+      "setUp": "Configurar",
+      "settingUp": "Configurando",
+      "nudgeSameDisk": "Tus instantáneas están en el mismo disco que tus datos. Ayudan si borras o rompes algo, pero no si el disco falla.",
+      "nudgeDataVolume": "Tus instantáneas están en el mismo disco que tus datos. Ayudan si borras o rompes algo, pero no si el disco falla o si se elimina el volumen de Borg UI.",
+      "addDisk": "Añadir un segundo disco",
+      "addServer": "Añadir un NAS o servidor",
+      "copyToCloud": "Copiar a la nube",
+      "remindLater": "Recordármelo en 30 días",
+      "skipped_one": "Se omitió {{count}} carpeta porque Borg UI no puede leerla.",
+      "skipped_other": "Se omitieron {{count}} carpetas porque Borg UI no puede leerlas.",
+      "grantReadAll": "Dar acceso de lectura completo",
+      "newDatabase": "Nueva base de datos encontrada: {{name}}.",
+      "addDatabase": "Añadirla a este equipo",
+      "moved": "Las carpetas de este equipo no están en este host.",
+      "repoint": "Apuntar este equipo a este host",
+      "selfBackupUnsupported": "Los ajustes de Borg UI no se copian en instalaciones con PostgreSQL. Para ellas, sigue la guía de recuperación ante desastres.",
+      "selfBackupMissed": "La última instantánea no incluyó los ajustes de Borg UI.",
+      "attachFailed": "Este equipo no puede hacer copias ahí. El repositorio se creó; añádelo a Este equipo desde Planes de copia."
     }
   },
   "backup": {
@@ -4481,7 +4526,14 @@
     "speed": "Velocidad:",
     "eta": "ETA:",
     "currentFile": "Archivo actual:",
-    "duration": "Duración:"
+    "duration": "Duración:",
+    "sideBySide": {
+      "intro": "Algunos archivos pertenecen a root, así que se restauraron junto a los originales. Para volver a ponerlos en su sitio, ejecuta:",
+      "copy": "Copiar comando",
+      "copied": "Comando copiado",
+      "copyFailed": "No se pudo copiar. Selecciona el comando y cópialo a mano.",
+      "ownersUnknown": "Borg UI no pudo leer a quién pertenecían estos archivos en la instantánea, así que la copia los deja como propiedad de root. Revisa los propietarios y corrígelos con chown si hace falta."
+    }
   },
   "analyticsConsent": {
     "title": "Ayuda a mejorar Borg UI",
@@ -6478,7 +6530,8 @@
         "confirmDelete": "Este plan o repositorio protege este equipo y el propio Borg UI. Confirma para eliminarlo de todos modos.",
         "adminRequired": "Solo un administrador puede cambiar lo que respalda el plan Este equipo.",
         "setupInProgress": "La protección de este equipo ya se está configurando. Actualiza en un momento.",
-        "nameTaken": "Ya existe un plan o repositorio llamado \"Este equipo\", o usa la carpeta que necesita Este equipo. Cámbiale el nombre o muévelo y vuelve a intentarlo."
+        "nameTaken": "Ya existe un plan o repositorio llamado \"Este equipo\", o usa la carpeta que necesita Este equipo. Cámbiale el nombre o muévelo y vuelve a intentarlo.",
+        "notSetUp": "Este equipo aún no está configurado."
       }
     },
     "success": {
@@ -7178,5 +7231,10 @@
       "loadFailed": "No se pudieron cargar tus conexiones MCP.",
       "retry": "Reintentar"
     }
+  },
+  "systemChip": {
+    "label": "Sistema",
+    "tooltip": "Borg UI lo creó para proteger este equipo y a sí mismo.",
+    "deleteConfirm": "\"{{name}}\" protege este equipo y el propio Borg UI. Borg UI dejará de hacer copias de este equipo y de sí mismo. ¿Eliminarlo de todos modos?"
   }
 }

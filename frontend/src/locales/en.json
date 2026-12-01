@@ -969,6 +969,51 @@
       "restore_failed": "Restore failed",
       "restore_running": "Restore running",
       "restore_pending": "Restore pending"
+    },
+    "thisMachine": {
+      "title": "This machine",
+      "state": {
+        "protected": "Protected",
+        "running": "Taking a snapshot",
+        "warning": "Needs attention",
+        "failed": "Last snapshot failed",
+        "not_set_up": "Not set up"
+      },
+      "lastSnapshot": "Last snapshot",
+      "nextSnapshot": "Next snapshot",
+      "spaceUsed": "Space used",
+      "restoreCheck": "Restore check",
+      "never": "Never",
+      "notYet": "Not yet",
+      "restoreCheckPassed": "Passed {{when}}",
+      "restoreCheckFailed": "Failed {{when}}",
+      "timelineLabel": "Last 48 snapshots",
+      "timelineEmpty": "The first snapshot will show up here.",
+      "snapshotBar": "Snapshot {{date}}, {{size}} changed",
+      "snapshotBarUnknown": "Snapshot {{date}}",
+      "browse": "Browse snapshots",
+      "setupTitle": "Protect this machine",
+      "setupBody": "Borg UI backs up this machine every hour: settings, home folders, app data, and Borg UI itself. Nothing to choose.",
+      "estimate": "About {{size}} to back up.",
+      "estimatePartial": "At least {{size}} to back up.",
+      "setUp": "Set up",
+      "settingUp": "Setting up",
+      "nudgeSameDisk": "Your snapshots are on the same disk as your data. They help if you delete or break something, not if the disk dies.",
+      "nudgeDataVolume": "Your snapshots are on the same disk as your data. They help if you delete or break something, not if the disk dies or if the Borg UI volume is removed.",
+      "addDisk": "Add a second disk",
+      "addServer": "Add a NAS or server",
+      "copyToCloud": "Copy to cloud",
+      "remindLater": "Remind me in 30 days",
+      "skipped_one": "{{count}} folder was skipped because Borg UI can't read it.",
+      "skipped_other": "{{count}} folders were skipped because Borg UI can't read them.",
+      "grantReadAll": "Grant full read access",
+      "newDatabase": "New database found: {{name}}.",
+      "addDatabase": "Add it to This machine",
+      "moved": "This machine's folders aren't on this host.",
+      "repoint": "Re-point This machine to this host",
+      "selfBackupUnsupported": "Borg UI settings are not backed up on PostgreSQL installs. Follow the disaster recovery guide for those.",
+      "selfBackupMissed": "The last snapshot did not include Borg UI's settings.",
+      "attachFailed": "This machine could not back up there. The repository was created; add it to This machine from Backup plans."
     }
   },
   "backup": {
@@ -4481,7 +4526,14 @@
     "speed": "Speed:",
     "eta": "ETA:",
     "currentFile": "Current File:",
-    "duration": "Duration:"
+    "duration": "Duration:",
+    "sideBySide": {
+      "intro": "Some files belong to root, so they were restored next to the originals. To put them back, run:",
+      "copy": "Copy command",
+      "copied": "Command copied",
+      "copyFailed": "Copy failed. Select the command and copy it by hand.",
+      "ownersUnknown": "Borg UI could not read who owned these files in the snapshot, so the copy leaves them owned by root. Check the owners and fix any with chown."
+    }
   },
   "analyticsConsent": {
     "title": "Help Improve Borg UI",
@@ -6478,7 +6530,8 @@
         "confirmDelete": "This is the plan or repository that protects this machine and Borg UI itself. Confirm to delete it anyway.",
         "adminRequired": "Only an admin can change what the This machine plan backs up.",
         "setupInProgress": "Protection for this machine is already being set up. Refresh in a moment.",
-        "nameTaken": "A plan or repository named \"This machine\" already exists, or uses the folder This machine needs. Rename or move it, then try again."
+        "nameTaken": "A plan or repository named \"This machine\" already exists, or uses the folder This machine needs. Rename or move it, then try again.",
+        "notSetUp": "This machine isn't set up yet."
       }
     },
     "success": {
@@ -7178,5 +7231,10 @@
       "loadFailed": "Could not load your MCP connections.",
       "retry": "Try again"
     }
+  },
+  "systemChip": {
+    "label": "System",
+    "tooltip": "Borg UI made this to protect this machine and itself.",
+    "deleteConfirm": "\"{{name}}\" protects this machine and Borg UI itself. Borg UI will no longer back up this machine or itself. Delete it anyway?"
   }
 }

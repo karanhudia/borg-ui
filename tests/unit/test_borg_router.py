@@ -1703,3 +1703,43 @@ async def test_agent_prune_with_a_filter_needs_the_capability(capabilities, refu
             )
             operation = mock_agent.await_args.kwargs["operation"]
             assert operation["match_archives"] == "nas-[0-9]*"
+
+
+@pytest.mark.unit
+def test_build_archive_items_command_for_v1():
+    repo = SimpleNamespace(borg_version=1)
+    cmd = BorgRouter(repo).build_archive_items_command(
+        repository_path="/repos/v1",
+        archive_name="manual-1",
+        paths=["etc/nginx"],
+        bypass_lock=True,
+    )
+    assert cmd == [
+        "borg",
+        "list",
+        "--json-lines",
+        "--bypass-lock",
+        "--",
+        "/repos/v1::manual-1",
+        "etc/nginx",
+    ]
+
+
+@pytest.mark.unit
+def test_build_archive_items_command_for_v2():
+    from app.core.borg2 import borg2
+
+    repo = SimpleNamespace(borg_version=2)
+    cmd = BorgRouter(repo).build_archive_items_command(
+        repository_path="/repos/v2", archive_name="manual-1", paths=["etc/nginx"]
+    )
+    assert cmd == [
+        borg2.borg_cmd,
+        "-r",
+        "/repos/v2",
+        "list",
+        "--json-lines",
+        "--",
+        "manual-1",
+        "etc/nginx",
+    ]

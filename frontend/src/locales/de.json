@@ -969,6 +969,51 @@
       "restore_failed": "Wiederherstellung fehlgeschlagen",
       "restore_running": "Wiederherstellung läuft",
       "restore_pending": "Wiederherstellung ausstehend"
+    },
+    "thisMachine": {
+      "title": "Dieser Rechner",
+      "state": {
+        "protected": "Geschützt",
+        "running": "Snapshot läuft",
+        "warning": "Braucht Aufmerksamkeit",
+        "failed": "Letzter Snapshot fehlgeschlagen",
+        "not_set_up": "Nicht eingerichtet"
+      },
+      "lastSnapshot": "Letzter Snapshot",
+      "nextSnapshot": "Nächster Snapshot",
+      "spaceUsed": "Belegter Speicher",
+      "restoreCheck": "Wiederherstellungstest",
+      "never": "Nie",
+      "notYet": "Noch nicht",
+      "restoreCheckPassed": "Bestanden {{when}}",
+      "restoreCheckFailed": "Fehlgeschlagen {{when}}",
+      "timelineLabel": "Die letzten 48 Snapshots",
+      "timelineEmpty": "Der erste Snapshot erscheint hier.",
+      "snapshotBar": "Snapshot {{date}}, {{size}} geändert",
+      "snapshotBarUnknown": "Snapshot {{date}}",
+      "browse": "Snapshots durchsuchen",
+      "setupTitle": "Diesen Rechner schützen",
+      "setupBody": "Borg UI sichert diesen Rechner jede Stunde: Einstellungen, Home-Ordner, App-Daten und Borg UI selbst. Du musst nichts auswählen.",
+      "estimate": "Etwa {{size}} zu sichern.",
+      "estimatePartial": "Mindestens {{size}} zu sichern.",
+      "setUp": "Einrichten",
+      "settingUp": "Wird eingerichtet",
+      "nudgeSameDisk": "Deine Snapshots liegen auf derselben Festplatte wie deine Daten. Sie helfen, wenn du etwas löschst oder kaputt machst, aber nicht, wenn die Festplatte ausfällt.",
+      "nudgeDataVolume": "Deine Snapshots liegen auf derselben Festplatte wie deine Daten. Sie helfen, wenn du etwas löschst oder kaputt machst, aber nicht, wenn die Festplatte ausfällt oder das Borg-UI-Volume entfernt wird.",
+      "addDisk": "Zweite Festplatte hinzufügen",
+      "addServer": "NAS oder Server hinzufügen",
+      "copyToCloud": "In die Cloud kopieren",
+      "remindLater": "In 30 Tagen erinnern",
+      "skipped_one": "{{count}} Ordner wurde übersprungen, weil Borg UI ihn nicht lesen kann.",
+      "skipped_other": "{{count}} Ordner wurden übersprungen, weil Borg UI sie nicht lesen kann.",
+      "grantReadAll": "Vollen Lesezugriff erlauben",
+      "newDatabase": "Neue Datenbank gefunden: {{name}}.",
+      "addDatabase": "Zu diesem Rechner hinzufügen",
+      "moved": "Die Ordner dieses Rechners gibt es auf diesem Host nicht.",
+      "repoint": "Auf diesen Host umstellen",
+      "selfBackupUnsupported": "Bei PostgreSQL-Installationen werden die Einstellungen von Borg UI nicht gesichert. Folge dafür der Anleitung zur Notfallwiederherstellung.",
+      "selfBackupMissed": "Der letzte Snapshot enthielt die Einstellungen von Borg UI nicht.",
+      "attachFailed": "Dieser Rechner kann dort nicht sichern. Das Repository wurde angelegt; füge es unter Backup-Pläne zu Dieser Rechner hinzu."
     }
   },
   "backup": {
@@ -4481,7 +4526,14 @@
     "speed": "Geschwindigkeit:",
     "eta": "Verbleibend:",
     "currentFile": "Aktuelle Datei:",
-    "duration": "Dauer:"
+    "duration": "Dauer:",
+    "sideBySide": {
+      "intro": "Einige Dateien gehören root, deshalb wurden sie neben den Originalen wiederhergestellt. Um sie zurückzulegen, führe aus:",
+      "copy": "Befehl kopieren",
+      "copied": "Befehl kopiert",
+      "copyFailed": "Kopieren fehlgeschlagen. Markiere den Befehl und kopiere ihn von Hand.",
+      "ownersUnknown": "Borg UI konnte nicht lesen, wem diese Dateien im Snapshot gehörten. Nach dem Kopieren gehören sie root. Prüfe die Besitzer und korrigiere sie bei Bedarf mit chown."
+    }
   },
   "analyticsConsent": {
     "title": "Hilf uns, Borg UI zu verbessern",
@@ -6478,7 +6530,8 @@
         "confirmDelete": "Dieser Plan oder dieses Repository schützt diesen Rechner und Borg UI selbst. Bestätige, um es trotzdem zu löschen.",
         "adminRequired": "Nur ein Admin kann ändern, was der Plan „Dieser Rechner“ sichert.",
         "setupInProgress": "Der Schutz für diesen Rechner wird bereits eingerichtet. Lade die Seite gleich neu.",
-        "nameTaken": "Ein Plan oder Repository mit dem Namen „Dieser Rechner“ existiert bereits oder nutzt den Ordner, den Dieser Rechner braucht. Benenne ihn um oder verschiebe ihn und versuche es erneut."
+        "nameTaken": "Ein Plan oder Repository mit dem Namen „Dieser Rechner“ existiert bereits oder nutzt den Ordner, den Dieser Rechner braucht. Benenne ihn um oder verschiebe ihn und versuche es erneut.",
+        "notSetUp": "Dieser Rechner ist noch nicht eingerichtet."
       }
     },
     "success": {
@@ -7178,5 +7231,10 @@
       "loadFailed": "Ihre MCP-Verbindungen konnten nicht geladen werden.",
       "retry": "Erneut versuchen"
     }
+  },
+  "systemChip": {
+    "label": "System",
+    "tooltip": "Borg UI hat das angelegt, um diesen Rechner und sich selbst zu schützen.",
+    "deleteConfirm": "\"{{name}}\" schützt diesen Rechner und Borg UI selbst. Borg UI sichert dann weder diesen Rechner noch sich selbst. Trotzdem löschen?"
   }
 }

@@ -969,6 +969,51 @@
       "restore_failed": "Ripristino fallito",
       "restore_running": "Ripristino in corso",
       "restore_pending": "Ripristino in attesa"
+    },
+    "thisMachine": {
+      "title": "Questa macchina",
+      "state": {
+        "protected": "Protetta",
+        "running": "Snapshot in corso",
+        "warning": "Richiede attenzione",
+        "failed": "Ultimo snapshot non riuscito",
+        "not_set_up": "Non configurata"
+      },
+      "lastSnapshot": "Ultimo snapshot",
+      "nextSnapshot": "Prossimo snapshot",
+      "spaceUsed": "Spazio usato",
+      "restoreCheck": "Verifica di ripristino",
+      "never": "Mai",
+      "notYet": "Non ancora",
+      "restoreCheckPassed": "Superata {{when}}",
+      "restoreCheckFailed": "Non riuscita {{when}}",
+      "timelineLabel": "Ultimi 48 snapshot",
+      "timelineEmpty": "Il primo snapshot comparirà qui.",
+      "snapshotBar": "Snapshot {{date}}, {{size}} modificati",
+      "snapshotBarUnknown": "Snapshot {{date}}",
+      "browse": "Sfoglia gli snapshot",
+      "setupTitle": "Proteggi questa macchina",
+      "setupBody": "Borg UI esegue il backup di questa macchina ogni ora: impostazioni, cartelle home, dati delle app e Borg UI stesso. Non devi scegliere nulla.",
+      "estimate": "Circa {{size}} da salvare.",
+      "estimatePartial": "Almeno {{size}} da salvare.",
+      "setUp": "Configura",
+      "settingUp": "Configurazione in corso",
+      "nudgeSameDisk": "I tuoi snapshot sono sullo stesso disco dei tuoi dati. Aiutano se elimini o rompi qualcosa, non se il disco si guasta.",
+      "nudgeDataVolume": "I tuoi snapshot sono sullo stesso disco dei tuoi dati. Aiutano se elimini o rompi qualcosa, non se il disco si guasta o se il volume di Borg UI viene rimosso.",
+      "addDisk": "Aggiungi un secondo disco",
+      "addServer": "Aggiungi un NAS o un server",
+      "copyToCloud": "Copia nel cloud",
+      "remindLater": "Ricordamelo tra 30 giorni",
+      "skipped_one": "{{count}} cartella è stata saltata perché Borg UI non può leggerla.",
+      "skipped_other": "{{count}} cartelle sono state saltate perché Borg UI non può leggerle.",
+      "grantReadAll": "Concedi l'accesso completo in lettura",
+      "newDatabase": "Nuovo database trovato: {{name}}.",
+      "addDatabase": "Aggiungilo a questa macchina",
+      "moved": "Le cartelle di questa macchina non sono su questo host.",
+      "repoint": "Punta questa macchina a questo host",
+      "selfBackupUnsupported": "Le impostazioni di Borg UI non vengono salvate nelle installazioni con PostgreSQL. Per queste segui la guida al ripristino di emergenza.",
+      "selfBackupMissed": "L'ultimo snapshot non includeva le impostazioni di Borg UI.",
+      "attachFailed": "Questa macchina non può eseguire il backup lì. Il repository è stato creato; aggiungilo a Questa macchina da Piani di backup."
     }
   },
   "backup": {
@@ -4481,7 +4526,14 @@
     "speed": "Velocità:",
     "eta": "Tempo Stimato:",
     "currentFile": "File Corrente:",
-    "duration": "Durata:"
+    "duration": "Durata:",
+    "sideBySide": {
+      "intro": "Alcuni file appartengono a root, quindi sono stati ripristinati accanto agli originali. Per rimetterli al loro posto, esegui:",
+      "copy": "Copia comando",
+      "copied": "Comando copiato",
+      "copyFailed": "Copia non riuscita. Seleziona il comando e copialo a mano.",
+      "ownersUnknown": "Borg UI non è riuscito a leggere a chi appartenevano questi file nello snapshot, quindi la copia li lascia di proprietà di root. Controlla i proprietari e correggili con chown se serve."
+    }
   },
   "analyticsConsent": {
     "title": "Aiuta a Migliorare Borg UI",
@@ -6478,7 +6530,8 @@
         "confirmDelete": "Questo piano o repository protegge questa macchina e Borg UI stesso. Conferma per eliminarlo comunque.",
         "adminRequired": "Solo un amministratore può cambiare ciò che il piano Questa macchina salva.",
         "setupInProgress": "La protezione di questa macchina è già in configurazione. Aggiorna tra un momento.",
-        "nameTaken": "Esiste già un piano o repository chiamato \"Questa macchina\", oppure usa la cartella che serve a Questa macchina. Rinominalo o spostalo e riprova."
+        "nameTaken": "Esiste già un piano o repository chiamato \"Questa macchina\", oppure usa la cartella che serve a Questa macchina. Rinominalo o spostalo e riprova.",
+        "notSetUp": "Questa macchina non è ancora configurata."
       }
     },
     "success": {
@@ -7178,5 +7231,10 @@
       "loadFailed": "Impossibile caricare le tue connessioni MCP.",
       "retry": "Riprova"
     }
+  },
+  "systemChip": {
+    "label": "Sistema",
+    "tooltip": "Borg UI l'ha creato per proteggere questa macchina e sé stesso.",
+    "deleteConfirm": "\"{{name}}\" protegge questa macchina e Borg UI stesso. Borg UI non eseguirà più il backup di questa macchina né di sé stesso. Eliminarlo comunque?"
   }
 }

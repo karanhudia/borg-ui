@@ -57,6 +57,7 @@ import type { RepoAction } from '../hooks/usePermissions'
 import OperationalCard from './OperationalCard'
 import RepositorySyncWarning from './RepositorySyncWarning'
 import { archivesMayArrive, repositoryStatItems, stateText } from '../utils/repositoryStats'
+import { SystemChip } from './shared/SystemChip'
 
 interface RepositoryCardProps {
   repository: Repository
@@ -682,6 +683,7 @@ export default function RepositoryCard({
                 >
                   {repository.name}
                 </Typography>
+                <SystemChip systemRole={repository.system_role} />
                 {repository.mode === 'observe' && (
                   <Chip
                     label={t('repositoryCard.observeOnly')}

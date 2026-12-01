@@ -1,0 +1,138 @@
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen } from '@testing-library/react'
+import { renderWithProviders } from '../../test/test-utils'
+import { ThisMachineCard, type ThisMachineCardProps } from './ThisMachineCard'
+import { notSetUpStatus, protectedStatus } from './thisMachineFixtures'
+import type { ThisMachineStatus } from './useThisMachine'
+
+const NOW = new Date(Date.UTC(2026, 10, 28, 12, 0))
+
+function renderCard(
+  status: Partial<ThisMachineStatus> = {},
+  props: Partial<ThisMachineCardProps> = {}
+) {
+  const handlers = {
+    browseHref: (archiveId?: number) =>
+      archiveId ? `/archives/1/${archiveId}` : '/archives?repo=1',
+    onAddDisk: vi.fn(),
+    onAddServer: vi.fn(),
+    onCopyToCloud: vi.fn(),
+    onDismissNudge: vi.fn(),
+    onSetUp: vi.fn(),
+    onRepoint: vi.fn(),
+  }
+  renderWithProviders(
+    <ThisMachineCard
+      status={{ ...protectedStatus, ...status }}
+      canManage
+      now={NOW}
+      {...handlers}
+      {...props}
+    />
+  )
+  return handlers
+}
+
+const sameDisk = 'Your snapshots are on the same disk as your data.'
+
+describe('ThisMachineCard', () => {
+  it.each([
+    ['protected', 'Protected'],
+    ['running', 'Taking a snapshot'],
+    ['warning', 'Needs attention'],
+    ['failed', 'Last snapshot failed'],
+  ] as const)('shows the %s state', (state, label) => {
+    renderCard({ state })
+    expect(screen.getByText(label)).toBeInTheDocument()
+  })
+
+  it('offers setup to admins when not set up', () => {
+    const { onSetUp } = renderCard(notSetUpStatus, {
+      estimate: { bytes: 4_500_000_000, complete: true, in_data_volume: false },
+    })
+    expect(screen.getByText('Protect this machine')).toBeInTheDocument()
+    expect(screen.getByText(/About 4\.\d+ GB/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Set up' }))
+    expect(onSetUp).toHaveBeenCalled()
+  })
+
+  it('hides the setup prompt from non-admins', () => {
+    renderCard(notSetUpStatus, { canManage: false })
+    expect(screen.queryByText('Protect this machine')).not.toBeInTheDocument()
+  })
+
+  it('lists each new database', () => {
+    renderCard({ new_databases: ['postgres', 'mariadb'] })
+    expect(screen.getByText(/New database found: postgres/)).toBeInTheDocument()
+    expect(screen.getByText(/New database found: mariadb/)).toBeInTheDocument()
+  })
+
+  it('offers re-point only when the sources are missing', () => {
+    renderCard()
+    expect(screen.queryByRole('button', { name: /Re-point/ })).not.toBeInTheDocument()
+    const { onRepoint } = renderCard({ sources_missing: true })
+    fireEvent.click(screen.getByRole('button', { name: /Re-point/ }))
+    expect(onRepoint).toHaveBeenCalled()
+  })
+
+  it('nudges only while every copy is on this disk and not dismissed', () => {
+    renderCard({ off_machine: true })
+    expect(screen.queryByText(new RegExp(sameDisk))).not.toBeInTheDocument()
+  })
+
+  it('shows the nudge and its actions on the same disk', () => {
+    const h = renderCard({ off_machine: false })
+    expect(screen.getByText(new RegExp(sameDisk))).toBeInTheDocument()
+    expect(screen.queryByText(/Borg UI volume is removed/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add a second disk' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add a NAS or server' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy to cloud' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remind me in 30 days' }))
+    expect(h.onAddDisk).toHaveBeenCalled()
+    expect(h.onAddServer).toHaveBeenCalled()
+    expect(h.onCopyToCloud).toHaveBeenCalled()
+    expect(h.onDismissNudge).toHaveBeenCalled()
+  })
+
+  it('hides a dismissed nudge until the date passes', () => {
+    renderCard({ off_machine: false, nudge_dismissed_until: '2026-12-20T00:00:00' })
+    expect(screen.queryByText(new RegExp(sameDisk))).not.toBeInTheDocument()
+  })
+
+  it('adds the data volume wording only in the data volume', () => {
+    renderCard({ off_machine: false, in_data_volume: true })
+    expect(screen.getByText(/or if the Borg UI volume is removed\./)).toBeInTheDocument()
+  })
+
+  it('reports skipped folders only when there are some', () => {
+    renderCard()
+    expect(screen.queryByText(/were skipped/)).not.toBeInTheDocument()
+    renderCard({ skipped_paths: ['/root', '/etc/shadow'] })
+    expect(
+      screen.getByText("2 folders were skipped because Borg UI can't read them.")
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Grant full read access' })).toBeInTheDocument()
+  })
+
+  it('opens a snapshot from the timeline', () => {
+    renderCard()
+    const bars = screen.getAllByRole('link', { name: /^Snapshot / })
+    expect(bars).toHaveLength(48)
+    expect(bars[47]).toHaveAttribute('href', '/archives/1/147')
+  })
+
+  it('counts a restore check with warnings as passed', () => {
+    renderCard({
+      last_restore_check: {
+        status: 'completed_with_warnings',
+        finished_at: new Date(NOW.getTime() - 3_600_000).toISOString(),
+      },
+    })
+    expect(screen.getByText(/^Passed /)).toBeInTheDocument()
+  })
+
+  it('says when Borg UI settings are not included', () => {
+    renderCard({ self_backup_supported: false })
+    expect(screen.getByText(/Borg UI settings are not backed up/)).toBeInTheDocument()
+  })
+})

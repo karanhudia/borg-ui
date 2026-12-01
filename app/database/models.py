@@ -1563,6 +1563,8 @@ class SystemSettings(Base):
         Boolean, default=False, server_default="0", nullable=False
     )
     log_retention_days = Column(Integer, default=30)
+    # The "This machine" off-machine nudge stays hidden until then.
+    this_machine_nudge_dismissed_until = Column(DateTime, nullable=True)
     log_save_policy = Column(
         String, default="failed_and_warnings"
     )  # Options: "failed_only", "failed_and_warnings", "all_jobs"
