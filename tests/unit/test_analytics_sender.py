@@ -94,3 +94,13 @@ def test_send_never_raises(monkeypatch):
     monkeypatch.setattr(requests, "post", boom)
     send("MCP - ToolCall", {"tool": "get_overview"})
     flush()
+
+
+def test_failed_consent_read_is_not_cached(monkeypatch):
+    def unreadable():
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(analytics_sender, "SessionLocal", unreadable)
+
+    assert analytics_sender._consent() == (True, None, None)
+    assert analytics_sender._consent_cache is None

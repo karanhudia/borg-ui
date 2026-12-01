@@ -95,6 +95,7 @@ def _consent() -> tuple[bool, Optional[str], Optional[str]]:
             return _consent_cache[1], _consent_cache[2], _consent_cache[3]
         generation = _consent_generation
     allowed, key, plan = True, None, None
+    read_ok = False
     try:
         db = SessionLocal()
         try:
@@ -112,10 +113,13 @@ def _consent() -> tuple[bool, Optional[str], Optional[str]]:
                 plan = "community"
         finally:
             db.close()
+        read_ok = True
     except Exception:
         pass
+    # Only a real answer is cached: after a failed read, the next post asks
+    # again, so an opt-out applies as soon as the database is back.
     with _consent_lock:
-        if generation == _consent_generation:
+        if read_ok and generation == _consent_generation:
             _consent_cache = (now + CONSENT_TTL, allowed, key, plan)
     return allowed, key, plan
 
