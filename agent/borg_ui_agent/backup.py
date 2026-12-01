@@ -22,6 +22,7 @@ from agent.borg_ui_agent.borg_flags import parse_borg_flags
 from agent.borg_ui_agent.children import track_child
 from agent.borg_ui_agent.cancel import (
     cancel_requested,
+    kill_group_after_grace,
     start_cancel_poller,
     start_keepalive,
 )
@@ -765,8 +766,17 @@ def _run_backup_create(
                     # may have asked the server): that run is its verdict
                     cancelled.set()
                     _terminate_process(process)
+                    # No poller follows a SIGTERM from this thread.
+                    threading.Thread(
+                        target=kill_group_after_grace,
+                        args=(process, done),
+                        daemon=True,
+                    ).start()
                     break
         return_code = process.wait()
+        # A child of borg's that ignored SIGTERM may still hold stdout;
+        # whoever sent it kills the group unless `done` is set first.
+        stdout_thread.join()
     except BaseException:
         # A report that failed (the server unreachable) unwinds this worker;
         # borg create must not run on unsupervised, holding the repository.
@@ -774,7 +784,6 @@ def _run_backup_create(
         raise
     finally:
         done.set()
-    stdout_thread.join()
 
     if cancelled.is_set():
         client.send_log(

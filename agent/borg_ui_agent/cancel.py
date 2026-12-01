@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from typing import Any, Optional
 
@@ -128,6 +129,43 @@ def start_keepalive(
                 pass
 
     threading.Thread(target=_loop, daemon=True).start()
+
+
+def kill_group_after_grace(process: subprocess.Popen, done: threading.Event) -> None:
+    """For a process the caller has just terminated: SIGKILL what is left
+    of its group when `done` is not set `KILL_GROUP_AFTER_SECONDS` later. A
+    child that ignored SIGTERM may keep the pipes, and the worker reading
+    them, open for as long as it lives.
+
+    The kill follows the caller's decision to end the job, not the signal:
+    a process that exits in the instant before the SIGTERM leaves its
+    children without one, and they are killed all the same. The caller has
+    taken the job's verdict from the process by then (cancelled, timed out,
+    refused), so nothing they would still write counts. The cancel poller
+    does the same.
+
+    The group is watched from the start and given up once it is empty: its
+    id is free for a new process from then on, so a group found under it
+    later is not this one. A process that left nothing behind, and whose
+    worker is merely slow to finish, gets no signal at all."""
+    deadline = time.monotonic() + KILL_GROUP_AFTER_SECONDS
+    while not done.is_set() and _process_group_alive(process):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            kill_process_group(process)
+            return
+        if done.wait(min(CANCEL_POLL_SECONDS, remaining)):
+            return
+
+
+def _process_group_alive(process: subprocess.Popen) -> bool:
+    if os.name != "posix":
+        return False
+    try:
+        os.killpg(process.pid, 0)
+    except OSError:
+        return False
+    return True
 
 
 def kill_process_group(process: subprocess.Popen) -> None:
