@@ -452,3 +452,25 @@ def test_file_backed_rclone_credentials_are_inlined(test_db, host, tmp_path):
         rk._inline_credential_files(
             {"key_file": str(tmp_path / "gone.pem")}, name="nas"
         )
+
+
+@pytest.mark.unit
+def test_strict_kit_uses_the_section_it_checked(
+    test_client, admin_headers, test_db, host, tmp_path, monkeypatch
+):
+    """rclone.conf vanishing between reads must not let the redacted copy in."""
+    _rclone_system(test_db, host, "[secret]\ntype = crypt\npassword = real\n", tmp_path)
+    service = rk.rclone_repository_service
+    real_read = service._rclone_config_section
+    reads = []
+
+    def flaky(remote):
+        reads.append(remote.name)
+        return real_read(remote) if len(reads) == 1 else {}
+
+    monkeypatch.setattr(service, "_rclone_config_section", flaky)
+    response = test_client.post(URL, headers=admin_headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    payload = rk.open_kit(base64.b64decode(body["kit_b64"]), body["code"])
+    assert payload.repositories[0].rclone.config_section["password"] == "real"

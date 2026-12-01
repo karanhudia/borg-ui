@@ -6,12 +6,12 @@ Spec: docs/engineering/specs/2026-11-20-this-machine.md, section 3.
 
 import base64
 import configparser
+import csv
 import hashlib
 import json
 import os
 import re
 import secrets
-import shlex
 import socket
 from datetime import datetime
 from pathlib import Path
@@ -219,11 +219,14 @@ def _ssh(repo) -> Optional[KitSsh]:
 
 def _referenced_remotes(section: dict[str, str]) -> list[str]:
     """Remotes a section points at: "remote" (crypt, alias, chunker) and
-    "upstreams" (union, space separated, double quotes around spaces)."""
-    try:
-        upstreams = shlex.split(section.get("upstreams", ""))
-    except ValueError:
-        upstreams = section.get("upstreams", "").split()
+    "upstreams" (union). rclone reads upstreams as space-separated CSV:
+    double quotes group, anything else is literal."""
+    upstreams = [
+        field
+        for row in csv.reader([section.get("upstreams", "")], delimiter=" ")
+        for field in row
+        if field
+    ]
     names = []
     for target in [section.get("remote", ""), *upstreams]:
         name = target.split(":", 1)[0] if ":" in target else ""
@@ -276,12 +279,16 @@ def _rclone_for(
             SimpleNamespace(name=name, config_path=remote.config_path)
         )
 
-    # With no readable section this falls back to the display copy, whose
-    # secrets are "***": fine for the staleness check, never for a kit.
-    if strict and not read(remote.name):
+    # Read once: with no readable section the helper falls back to the
+    # display copy, whose secrets are "***": fine for the staleness check,
+    # never for a kit.
+    values = read(remote.name)
+    if strict and not values:
         raise KitRemoteMissing(remote.name)
     section = _inline_credential_files(
-        rclone_repository_service._agent_rclone_config(remote), remote.name, strict
+        rclone_repository_service._agent_rclone_config(remote, values),
+        remote.name,
+        strict,
     )
     wrapped: dict[str, dict[str, str]] = {}
     pending = _referenced_remotes(section)

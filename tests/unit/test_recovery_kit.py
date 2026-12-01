@@ -171,3 +171,10 @@ def test_inline_credentials_win_over_files(tmp_path, inline_key, file_key):
     """rclone uses the inline value when both are set; the file may be gone."""
     section = {inline_key: "INLINE", file_key: str(tmp_path / "missing")}
     assert rk._inline_credential_files(section, name="r") == {inline_key: "INLINE"}
+
+
+def test_upstreams_follow_rclone_csv_rules():
+    """rclone reads upstreams as space-separated CSV: double quotes group,
+    an apostrophe is just a character."""
+    section = {"upstreams": '"a:dir with spaces"  b:owner\'s c:z:ro'}
+    assert rk._referenced_remotes(section) == ["a", "b", "c"]

@@ -333,14 +333,20 @@ class RcloneRepositoryService:
             return {}
         return dict(parser.items(remote.name))
 
-    def _agent_rclone_config(self, remote: RcloneRemote) -> dict[str, str]:
+    def _agent_rclone_config(
+        self, remote: RcloneRemote, values: dict[str, str] | None = None
+    ) -> dict[str, str]:
         # The agent writes these into its own rclone.conf and runs rclone
         # against it, so the values have to be the real ones. Building this
         # from redacted_config sent "***" as token, client_id and
         # client_secret, and rclone failed before touching the network with
         # "invalid character '*' looking for beginning of value" -- which
         # surfaces only as "exited with code 1".
-        values = self._rclone_config_section(remote)
+        # values: a section the caller already read (the recovery kit checks
+        # it first and must not read a different one).
+        if values is None:
+            values = self._rclone_config_section(remote)
+        values = dict(values)
         if not values:
             # No readable section: fall back to what is known rather than
             # sending nothing, so a misconfigured path fails in rclone with
