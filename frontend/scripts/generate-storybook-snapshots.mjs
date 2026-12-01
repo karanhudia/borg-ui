@@ -78,6 +78,8 @@ async function fileExists(filePath) {
   }
 }
 
+const snapshotServerPort = Number(process.env.STORYBOOK_SNAPSHOT_PORT || 6007)
+
 function startStaticServer(rootDir) {
   const server = createServer(async (request, response) => {
     try {
@@ -122,7 +124,9 @@ function startStaticServer(rootDir) {
 
   return new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
+    // Fixed port: stories render window.location.origin (install commands, MCP
+    // snippets), so a random port showed up as a visual diff on every PR.
+    server.listen(snapshotServerPort, '127.0.0.1', () => {
       const address = server.address()
       if (!address || typeof address === 'string') {
         reject(new Error('Unable to determine Storybook snapshot server address.'))
