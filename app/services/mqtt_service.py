@@ -9,7 +9,8 @@ Home Assistant sensor state is always published from database state so that:
 
 import datetime
 import json
-from typing import Any, Dict, List, Optional, Set
+import threading
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import structlog
 from sqlalchemy.orm import Session
@@ -758,6 +759,24 @@ def build_mqtt_runtime_config(settings_obj: Any) -> Dict[str, Any]:
     }
 
 
+class PendingStateSync:
+    """A state sync whose reads run in a thread: what
+    `MQTTService.begin_state_sync` hands out."""
+
+    def __init__(self, order: int, reason: str, client):
+        self.order = order
+        self.reason = reason
+        # the client its topics are built for
+        self.client = client
+        self.repositories = 0
+        # (full topic, payload, qos), in the order they are to be sent
+        self.publishes: List[Tuple[str, str, int]] = []
+        # False when a topic could not be built from what was read
+        self.complete = False
+        # True when `publish_read_state` dropped it for another state sync
+        self.overtaken = False
+
+
 class MQTTService:
     """Service for publishing MQTT messages and Home Assistant discovery/state."""
 
@@ -790,6 +809,16 @@ class MQTTService:
         self._discovery_publisher = HomeAssistantDiscoveryPublisher(self)
         self._server_state_publisher = ServerStatePublisher(self)
         self._repository_state_publisher = RepositoryStatePublisher(self)
+        # The order of the state syncs (`begin_state_sync`): how many have
+        # begun or ended, and how many are under way. The lock is held for
+        # the counting, and while `publish_read_state` sends: never while
+        # anything queries.
+        self._state_sync_lock = threading.Lock()
+        self._state_sync_order = 0
+        self._state_syncs_under_way = 0
+        # Where the publishes of this thread go while it reads for a
+        # `PendingStateSync`, in place of the broker.
+        self._reading = threading.local()
 
     # ------------------------------------------------------------------
     # Configuration
@@ -957,6 +986,9 @@ class MQTTService:
             payload_json = json.dumps(payload)
             final_qos = qos if qos is not None else self.config["qos"]
 
+            if self._kept_for_later(full_topic, payload_json, final_qos):
+                return True
+
             result = self.client.publish(
                 full_topic,
                 payload_json,
@@ -1009,6 +1041,9 @@ class MQTTService:
                 f"{base_topic}/{topic}" if use_base_topic and base_topic else topic
             )
             final_qos = qos if qos is not None else self.config["qos"]
+
+            if self._kept_for_later(full_topic, payload, final_qos):
+                return True
 
             result = self.client.publish(
                 full_topic,
@@ -1238,6 +1273,7 @@ class MQTTService:
             return False
 
         repositories: List[Repository] = []
+        self._state_sync_begins()
         try:
             logger.info("Starting MQTT DB-derived state sync", reason=reason)
 
@@ -1255,13 +1291,7 @@ class MQTTService:
                 previously_synced_repo_ids - current_repo_ids
             ) | pending_deleted_repo_ids
 
-            success = True
-            if not self.publish_availability():
-                success = False
-            if not self.setup_home_assistant_sensors():
-                success = False
-            if not self._publish_server_state_from_db(db):
-                success = False
+            success = self._publish_server_topics(db)
 
             cleaned_stale_repo_ids: Set[int] = set()
             for stale_repo_id in sorted(stale_repo_ids):
@@ -1278,23 +1308,8 @@ class MQTTService:
                 if stale_cleanup_success:
                     cleaned_stale_repo_ids.add(stale_repo_id)
 
-            path_to_id = {repo.path: repo.id for repo in repositories}
-            failed_repository_ids = self._fetch_failed_repositories(db, path_to_id)
-            latest_jobs_by_repository = self._fetch_latest_backup_jobs_by_repository(db)
-            running_jobs_by_repository = self._fetch_running_backup_jobs_by_repository(
-                db
-            )
-
-            for repo in repositories:
-                if not self.setup_repository_sensors(repo.id, repo.name, repo.path):
-                    success = False
-                if not self.publish_repository_data(
-                    repo,
-                    failed_repository_ids,
-                    latest_jobs_by_repository,
-                    running_jobs_by_repository,
-                ):
-                    success = False
+            if not self._publish_repository_topics(db, repositories):
+                success = False
 
             if success:
                 pending_deleted_after_sync = (
@@ -1334,6 +1349,178 @@ class MQTTService:
                 "Failed MQTT DB-derived state sync", reason=reason, error=str(e)
             )
             return False
+        finally:
+            self._state_sync_ends()
+
+    def _publish_server_topics(self, db: Session) -> bool:
+        """Availability, the server's discovery and its state."""
+        success = True
+        if not self.publish_availability():
+            success = False
+        if not self.setup_home_assistant_sensors():
+            success = False
+        if not self._publish_server_state_from_db(db):
+            success = False
+        return success
+
+    def _publish_repository_topics(
+        self, db: Session, repositories: List[Repository]
+    ) -> bool:
+        """Each repository's discovery and its state."""
+        success = True
+        path_to_id = {repo.path: repo.id for repo in repositories}
+        failed_repository_ids = self._fetch_failed_repositories(db, path_to_id)
+        latest_jobs_by_repository = self._fetch_latest_backup_jobs_by_repository(db)
+        running_jobs_by_repository = self._fetch_running_backup_jobs_by_repository(db)
+
+        for repo in repositories:
+            if not self.setup_repository_sensors(repo.id, repo.name, repo.path):
+                success = False
+            if not self.publish_repository_data(
+                repo,
+                failed_repository_ids,
+                latest_jobs_by_repository,
+                running_jobs_by_repository,
+            ):
+                success = False
+        return success
+
+    # ------------------------------------------------------------------
+    # State sync with its reads in a thread
+    # ------------------------------------------------------------------
+
+    def _state_sync_begins(self) -> None:
+        with self._state_sync_lock:
+            self._state_sync_order += 1
+            self._state_syncs_under_way += 1
+
+    def _state_sync_ends(self) -> None:
+        with self._state_sync_lock:
+            self._state_sync_order += 1
+            self._state_syncs_under_way -= 1
+
+    def _kept_for_later(self, full_topic: str, payload: str, qos: int) -> bool:
+        publishes = getattr(self._reading, "publishes", None)
+        if publishes is None:
+            return False
+        publishes.append((full_topic, payload, qos))
+        return True
+
+    def begin_state_sync(self, reason: str = "manual") -> Optional[PendingStateSync]:
+        """Begin a state sync for a caller on the event loop that must not
+        query there: this on the loop, `read_state` in a thread, then
+        `publish_read_state` on the loop again. None when there is nothing
+        to sync to.
+
+        The state syncs of the loop keep their order by running there in one
+        piece each: what is published last was read last. One that reads in
+        a thread and publishes afterwards may have read before another that
+        has published meanwhile, and would put the older state over the
+        newer one. So it publishes only if no other state sync has begun or
+        ended since it was begun here and none is under way; otherwise what
+        it read is dropped (`overtaken`), and the other one's state stands.
+        So is one whose topics were built before the service was configured
+        anew.
+        What was dropped may have been read later than what stands: a
+        caller that wants the newest state published begins once more. A
+        state sync of another thread (the one of a reconnect) that begins
+        while this one sends waits until it has sent.
+
+        It publishes the state only. Removing the discovery of deleted
+        repositories and recording the synced ones stay with
+        `sync_state_with_db`, which writes."""
+        if not self.config["enabled"]:
+            logger.debug("MQTT not enabled, skipping DB state sync", reason=reason)
+            return None
+
+        if not self.is_connected():
+            logger.debug("MQTT not connected, skipping DB state sync", reason=reason)
+            return None
+
+        with self._state_sync_lock:
+            return PendingStateSync(self._state_sync_order, reason, self.client)
+
+    def read_state(self, pending: PendingStateSync, db: Session) -> None:
+        """The reads of `pending`, with `db`, in a thread. Nothing is sent
+        here. Raises what a read raises; `pending` then has nothing to
+        publish."""
+        logger.info("Starting MQTT DB-derived state sync", reason=pending.reason)
+        publishes: List[Tuple[str, str, int]] = []
+        self._reading.publishes = publishes
+        try:
+            repositories = db.query(Repository).all()
+            complete = self._publish_server_topics(db)
+            if not self._publish_repository_topics(db, repositories):
+                complete = False
+        finally:
+            self._reading.publishes = None
+        pending.repositories = len(repositories)
+        pending.publishes = publishes
+        pending.complete = complete
+
+    def publish_read_state(self, pending: PendingStateSync) -> bool:
+        """Send what `read_state` read, on the event loop, unless another
+        state sync has overtaken `pending` (`begin_state_sync`). False when
+        it was dropped, or when a topic was not built or not taken."""
+        success = pending.complete
+        # Sent to the client the topics were built for, also if the service
+        # is configured anew while they are sent.
+        client = pending.client
+        with self._state_sync_lock:
+            pending.overtaken = (
+                self._state_sync_order != pending.order
+                or self._state_syncs_under_way > 0
+                or self.client is not client
+            )
+            if not pending.overtaken and self.is_connected():
+                self._state_sync_order += 1
+                for full_topic, payload, qos in pending.publishes:
+                    if not self._send(client, full_topic, payload, qos):
+                        success = False
+                sent = True
+            else:
+                sent = False
+
+        if pending.overtaken:
+            logger.info(
+                "Dropped MQTT DB-derived state sync; another one has published",
+                reason=pending.reason,
+            )
+            return False
+        if not sent:
+            logger.debug(
+                "MQTT not connected, skipping DB state sync", reason=pending.reason
+            )
+            return False
+        if not success:
+            logger.warning(
+                "MQTT DB-derived state sync had publish failures",
+                reason=pending.reason,
+            )
+        logger.info(
+            "Completed MQTT DB-derived state sync",
+            reason=pending.reason,
+            repositories=pending.repositories,
+        )
+        return success
+
+    def _send(self, client, full_topic: str, payload: str, qos: int) -> bool:
+        try:
+            result = client.publish(full_topic, payload, qos=qos, retain=True)
+        except Exception as e:
+            logger.error(
+                "Exception publishing MQTT message", topic=full_topic, error=str(e)
+            )
+            return False
+        if result.rc == mqtt.MQTT_ERR_SUCCESS:
+            return True
+        logger.error(
+            "Failed to publish MQTT message",
+            topic=full_topic,
+            rc=result.rc,
+            message=mqtt.error_string(result.rc),
+        )
+        return False
 
     def queue_deleted_repository_cleanup(self, db: Session, repository_id: int) -> None:
         """
