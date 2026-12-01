@@ -561,6 +561,7 @@
     "thisMachine": {
       "adminRequired": "Only an admin can change what the This machine plan backs up.",
       "confirmDelete": "This is the plan or repository that protects this machine and Borg UI itself. Confirm to delete it anyway.",
+      "kitKeyfileMissing": "Borg UI couldn't find the keyfile of {{name}} on this server, so a kit made now couldn't open it. Copy its keyfile into the borg_keys folder of Borg UI's data directory, then try again.",
       "nameTaken": "A plan or repository named \"This machine\" already exists, or uses the folder This machine needs. Rename or move it, then try again.",
       "notSetUp": "This machine isn't set up yet.",
       "setupInProgress": "Protection for this machine is already being set up. Refresh in a moment.",

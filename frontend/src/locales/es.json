@@ -6532,7 +6532,8 @@
         "setupInProgress": "La protección de este equipo ya se está configurando. Actualiza en un momento.",
         "nameTaken": "Ya existe un plan o repositorio llamado \"Este equipo\", o usa la carpeta que necesita Este equipo. Cámbiale el nombre o muévelo y vuelve a intentarlo.",
         "notSetUp": "Este equipo aún no está configurado.",
-        "useGuidedChange": "La ubicación, la contraseña y la conexión SSH de Este equipo están en tu kit de recuperación. Cámbialas desde el formulario de edición del repositorio, que termina guardando un kit nuevo."
+        "useGuidedChange": "La ubicación, la contraseña y la conexión SSH de Este equipo están en tu kit de recuperación. Cámbialas desde el formulario de edición del repositorio, que termina guardando un kit nuevo.",
+        "kitKeyfileMissing": "Borg UI no encontró el archivo de clave de {{name}} en este servidor, así que un kit creado ahora no podría abrirlo. Copia su archivo de clave en la carpeta borg_keys del directorio de datos de Borg UI y vuelve a intentarlo."
       }
     },
     "success": {
@@ -7259,6 +7260,7 @@
     "lastSavedStale": "Guardado por última vez {{when}}. Algo de lo que contiene ha cambiado, así que guarda uno nuevo.",
     "neverSaved": "Aún no has guardado ningún kit de recuperación.",
     "downloadNew": "Descargar un kit nuevo",
-    "guidedConfirm": "Esto cambia dónde guarda Este equipo sus instantáneas o cómo se desbloquean. Los kits de recuperación que guardaste antes ya no las abrirán, así que a continuación guardarás uno nuevo. ¿Continuar?"
+    "guidedConfirm": "Esto cambia dónde guarda Este equipo sus instantáneas o cómo se desbloquean. Los kits de recuperación que guardaste antes ya no las abrirán, así que a continuación guardarás uno nuevo. ¿Continuar?",
+    "saveFailed": "El kit se descargó, pero Borg UI no pudo registrar que lo guardaste. La tarjeta seguirá pidiéndolo hasta que pueda."
   }
 }

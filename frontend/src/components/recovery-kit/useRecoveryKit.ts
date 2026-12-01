@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'react-hot-toast'
 import { thisMachineAPI } from '../../services/api'
 import { translateBackendKey } from '../../utils/translateBackendKey'
 import i18n from '../../i18n'
@@ -40,6 +41,8 @@ export function useRecoveryKit() {
       saveFile(kit)
       await thisMachineAPI.recoveryKitSaved(kit.fingerprint)
     },
+    // The file is on disk by then; say that only the record failed.
+    onError: () => toast.error(i18n.t('recoveryKit.saveFailed')),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['this-machine'] }),
   })
   return { create, save }

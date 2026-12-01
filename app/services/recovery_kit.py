@@ -5,6 +5,7 @@ Spec: docs/engineering/specs/2026-11-20-this-machine.md, section 3.
 """
 
 import base64
+import configparser
 import hashlib
 import json
 import os
@@ -22,8 +23,10 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session, object_session
 
 from app.config import get_runtime_app_version, settings
+from app.database.models import RcloneRemote
 from app.services import this_machine as tm
 from app.services import this_machine_status as tms
+from app.services.rclone_repository_service import rclone_repository_service
 
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 CODE_LENGTH = 24
@@ -32,6 +35,9 @@ VERSION = 1
 SCRYPT_N = 2**15
 # A kit is untrusted input: cap the cost it can ask for.
 MAX_SCRYPT_N = 2**17
+# Docker symlinks it to /data/borg_keys (entrypoint), like the keyfile routes.
+KEYS_DIR = Path("~/.config/borg/keys").expanduser()
+DIRECT_RCLONE = re.compile(r"^rclone:([^:/]+):(.+)$")
 
 
 class KitInvalid(Exception):
@@ -186,56 +192,108 @@ def _ssh(repo) -> Optional[KitSsh]:
     )
 
 
-def _rclone(repo) -> Optional[KitRclone]:
-    storage = repo.storage
-    if storage is None or not storage.rclone_remote_id or storage.rclone_remote is None:
-        return None
-    from app.services.rclone_repository_service import rclone_repository_service
-
-    remote = storage.rclone_remote
+def _rclone_for(remote: RcloneRemote, remote_path: str) -> KitRclone:
     return KitRclone(
         remote_name=remote.name,
-        remote_path=storage.rclone_remote_path or "",
+        remote_path=remote_path,
         config_section=rclone_repository_service._agent_rclone_config(remote),
     )
 
 
+def _rclone(repo) -> Optional[KitRclone]:
+    storage = repo.storage
+    if storage is not None and storage.rclone_remote is not None:
+        return _rclone_for(storage.rclone_remote, storage.rclone_remote_path or "")
+    # A direct rclone repository (Borg 2) names its remote in the path:
+    # rclone:<remote>:<path>.
+    match = DIRECT_RCLONE.match(repo.path or "")
+    if match is None:
+        return None
+    remote = (
+        object_session(repo)
+        .query(RcloneRemote)
+        .filter(RcloneRemote.name == match.group(1))
+        .first()
+    )
+    return _rclone_for(remote, match.group(2)) if remote else None
+
+
+def _repository_id(repo) -> Optional[str]:
+    """The id Borg wrote into a local repository's config."""
+    parser = configparser.RawConfigParser()
+    try:
+        parser.read_string((Path(repo.path) / "config").read_text())
+        return parser.get("repository", "id").strip()
+    except (OSError, UnicodeError, configparser.Error):
+        return None
+
+
 def _keyfile(repo) -> Optional[str]:
+    """The keyfile of a repository that keeps one on this server: the name
+    Borg UI gives uploaded and imported keys, else, for a local repository,
+    the file whose first line names its id (Borg's own naming)."""
     if not repo.has_keyfile:
         return None
     from app.api.repositories import _borg_keyfile_name
 
-    # ponytail: only keyfiles Borg UI wrote under its own naming convention
-    # (upload, import). A keyfile Borg named by hash is not found; the system
-    # repository is repokey, so that only affects repositories users add.
-    path = Path("~/.config/borg/keys").expanduser() / _borg_keyfile_name(repo.path)
     try:
-        return _b64(path.read_bytes())
+        return _b64((KEYS_DIR / _borg_keyfile_name(repo.path)).read_bytes())
+    except OSError:
+        pass
+    repo_id = _repository_id(repo)
+    if not repo_id:
+        return None
+    header = f"BORG_KEY {repo_id}".encode()
+    try:
+        files = sorted(KEYS_DIR.iterdir())
     except OSError:
         return None
+    for path in files:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if data.split(b"\n", 1)[0].strip() == header:
+            return _b64(data)
+    # ponytail: an SSH repository's key under a name Borg chose is not found;
+    # create_kit refuses then instead of saving a kit that cannot open it.
+    return None
 
 
-def build_kit_payload(db: Session) -> KitPayload:
+class KitKeyfileMissing(Exception):
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.name = name
+
+
+def build_kit_payload(db: Session, require_keys: bool = False) -> KitPayload:
+    """require_keys: refuse (KitKeyfileMissing) rather than leave out the
+    key of a repository that has a keyfile."""
     plan = tm.system_plan(db)
     repositories = tms._plan_repositories(db, plan) if plan else []
     host_root = tm._host_root()
     host_dev = tms._device(host_root or Path(settings.data_dir))
     # Off-machine copies first: they survive the disk this one is on.
     repositories.sort(key=lambda repo: not tms.is_off_machine(repo, host_dev))
-    return KitPayload(
-        repositories=[
+    entries = []
+    for repo in repositories:
+        keyfile = _keyfile(repo)
+        if require_keys and repo.has_keyfile and keyfile is None:
+            raise KitKeyfileMissing(repo.name)
+        entries.append(
             KitRepository(
                 name=repo.name,
                 path=repo.path,
                 borg_version=repo.borg_version or 1,
                 encryption=repo.encryption,
                 passphrase=repo.passphrase,
-                keyfile_b64=_keyfile(repo),
+                keyfile_b64=keyfile,
                 ssh=_ssh(repo),
                 rclone=_rclone(repo),
             )
-            for repo in repositories
-        ],
+        )
+    return KitPayload(
+        repositories=entries,
         secret_key_b64=_b64(settings.secret_key.encode()),
         created_at=datetime.utcnow().replace(microsecond=0).isoformat(),
         hostname=socket.gethostname(),
@@ -250,7 +308,7 @@ def _filename(hostname: str, now: datetime) -> str:
 
 def create_kit(db: Session) -> dict:
     """A new code and kit. Nothing is recorded until the user saves it."""
-    payload = build_kit_payload(db)
+    payload = build_kit_payload(db, require_keys=True)
     code = generate_recovery_code()
     return {
         "code": code,

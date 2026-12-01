@@ -70,9 +70,9 @@ def _device(path: Path) -> Optional[int]:
 
 
 def is_off_machine(repo: Any, host_root_dev: Optional[int]) -> bool:
-    """A copy survives this disk dying: SSH, an agent, an rclone mirror, or a
-    local path on another device."""
-    if repo.repository_type in ("ssh", "sftp") or repo.connection_id:
+    """A copy survives this disk dying: SSH, an agent, rclone (direct or a
+    mirror), or a local path on another device."""
+    if repo.repository_type in ("ssh", "sftp", "rclone") or repo.connection_id:
         return True
     if repo.executor_type == "agent":
         return True

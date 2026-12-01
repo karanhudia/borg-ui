@@ -6532,7 +6532,8 @@
         "setupInProgress": "Protection for this machine is already being set up. Refresh in a moment.",
         "nameTaken": "A plan or repository named \"This machine\" already exists, or uses the folder This machine needs. Rename or move it, then try again.",
         "notSetUp": "This machine isn't set up yet.",
-        "useGuidedChange": "This machine's location, passphrase and SSH connection are in your recovery kit. Change them from the repository's edit form, which ends with saving a new kit."
+        "useGuidedChange": "This machine's location, passphrase and SSH connection are in your recovery kit. Change them from the repository's edit form, which ends with saving a new kit.",
+        "kitKeyfileMissing": "Borg UI couldn't find the keyfile of {{name}} on this server, so a kit made now couldn't open it. Copy its keyfile into the borg_keys folder of Borg UI's data directory, then try again."
       }
     },
     "success": {
@@ -7259,6 +7260,7 @@
     "lastSavedStale": "Last saved {{when}}. Something it holds has changed since, so save a new one.",
     "neverSaved": "No recovery kit saved yet.",
     "downloadNew": "Download a new kit",
-    "guidedConfirm": "This changes where This machine keeps its snapshots or how they're unlocked. Recovery kits you saved before won't open them anymore, so you'll save a new kit next. Continue?"
+    "guidedConfirm": "This changes where This machine keeps its snapshots or how they're unlocked. Recovery kits you saved before won't open them anymore, so you'll save a new kit next. Continue?",
+    "saveFailed": "The kit downloaded, but Borg UI couldn't record that you saved it. The card keeps asking until it can."
   }
 }

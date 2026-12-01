@@ -174,7 +174,16 @@ def create_recovery_kit(
         raise HTTPException(
             status_code=404, detail={"key": "backend.errors.thisMachine.notSetUp"}
         )
-    return recovery_kit.create_kit(db)
+    try:
+        return recovery_kit.create_kit(db)
+    except recovery_kit.KitKeyfileMissing as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "key": "backend.errors.thisMachine.kitKeyfileMissing",
+                "params": {"name": exc.name},
+            },
+        )
 
 
 @router.post("/recovery-kit/saved")

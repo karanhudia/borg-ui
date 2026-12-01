@@ -1,6 +1,7 @@
 """Recovery kit download, staleness and the guided-change guard (phase 3)."""
 
 import base64
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -9,6 +10,7 @@ from app.config import settings
 from app.core.security import encrypt_secret
 from app.database.models import (
     BackupPlanRepository,
+    RcloneRemote,
     Repository,
     SSHConnection,
     SSHKey,
@@ -179,12 +181,17 @@ def test_prompt_and_staleness(test_client, admin_headers, test_db, host, tmp_pat
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "change",
-    [{"passphrase": "new"}, {"path": "/elsewhere/repo"}, {"connection_id": 7}],
+    [{"passphrase": "new"}, {"path": "/elsewhere/repo"}, {"connection_id": "nas"}],
 )
 def test_system_repository_location_and_secrets_need_the_guided_flow(
     test_client, admin_headers, test_db, host, change
 ):
     _, local = _system(test_db, host)
+    if change.get("connection_id") == "nas":
+        conn = SSHConnection(host="nas", username="borg", port=22)
+        test_db.add(conn)
+        test_db.commit()
+        change = {"connection_id": conn.id}
     local.passphrase = "old"
     test_db.commit()
     old_path = local.path
@@ -217,3 +224,101 @@ def test_other_system_repository_edits_stay_ordinary(
         headers=admin_headers,
     )
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.unit
+def test_ssh_system_repository_resending_its_path_is_not_a_move(
+    test_client, admin_headers, test_db, host
+):
+    """The edit form sends an SSH repository's path without the ssh:// part."""
+    _, local = _system(test_db, host)
+    conn = SSHConnection(host="nas", username="borg", port=22)
+    test_db.add(conn)
+    test_db.commit()
+    local.repository_type = "ssh"
+    local.connection_id = conn.id
+    local.path = "ssh://borg@nas:22/backups/box"
+    test_db.commit()
+    response = test_client.put(
+        f"/api/repositories/{local.id}",
+        json={
+            "compression": "zstd,3",
+            "path": "/backups/box",
+            "connection_id": conn.id,
+        },
+        headers=admin_headers,
+    )
+    assert response.status_code == 200, response.text
+    moved = test_client.put(
+        f"/api/repositories/{local.id}",
+        json={"path": "/backups/other", "connection_id": conn.id},
+        headers=admin_headers,
+    )
+    assert moved.status_code == 409
+
+
+@pytest.mark.unit
+def test_direct_rclone_repository_carries_its_remote(test_db, host, monkeypatch):
+    plan, _ = _system(test_db, host)
+    remote = RcloneRemote(name="b2", provider="b2")
+    test_db.add(remote)
+    repo = Repository(
+        name="Cloud",
+        path="rclone:b2:bucket/box",
+        repository_type="rclone",
+        borg_version=2,
+        passphrase="p",
+    )
+    test_db.add(repo)
+    test_db.commit()
+    test_db.add(
+        BackupPlanRepository(
+            backup_plan_id=plan.id, repository_id=repo.id, execution_order=2
+        )
+    )
+    test_db.commit()
+    monkeypatch.setattr(
+        rk.rclone_repository_service,
+        "_rclone_config_section",
+        lambda remote: {"type": "b2", "account": "id", "key": "secret"},
+    )
+    payload = rk.build_kit_payload(test_db)
+    cloud = payload.repositories[0]
+    assert cloud.name == "Cloud"
+    assert cloud.rclone.remote_name == "b2"
+    assert cloud.rclone.remote_path == "bucket/box"
+    assert cloud.rclone.config_section["key"] == "secret"
+
+
+@pytest.mark.unit
+def test_keyfile_found_by_repository_id(test_db, host, tmp_path, monkeypatch):
+    _, local = _system(test_db, host)
+    (Path(local.path) / "config").write_text("[repository]\nid = abc123\n")
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    (keys / "some_name_borg_chose").write_text("BORG_KEY abc123\nDATA\n")
+    monkeypatch.setattr(rk, "KEYS_DIR", keys)
+    local.has_keyfile = True
+    local.encryption = "keyfile-blake2"
+    test_db.commit()
+    payload = rk.build_kit_payload(test_db)
+    assert base64.b64decode(payload.repositories[0].keyfile_b64).startswith(
+        b"BORG_KEY abc123"
+    )
+
+
+@pytest.mark.unit
+def test_kit_refused_when_a_keyfile_is_missing(
+    test_client, admin_headers, test_db, host, tmp_path, monkeypatch
+):
+    _, local = _system(test_db, host)
+    monkeypatch.setattr(rk, "KEYS_DIR", tmp_path / "none")
+    local.has_keyfile = True
+    local.encryption = "keyfile-blake2"
+    test_db.commit()
+    response = test_client.post(URL, headers=admin_headers)
+    assert response.status_code == 409
+    assert response.json()["detail"]["key"] == (
+        "backend.errors.thisMachine.kitKeyfileMissing"
+    )
+    assert response.json()["detail"]["params"]["name"] == local.name

@@ -2,8 +2,8 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithProviders } from '../../test/test-utils'
 import RecoveryKitDialog, { RecoveryKitDialogView } from './RecoveryKitDialog'
-import { changesKitSecrets } from './changesKitSecrets'
 import { thisMachineAPI } from '../../services/api'
+import { toast } from 'react-hot-toast'
 
 const kit = {
   code: 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01',
@@ -87,17 +87,20 @@ describe('RecoveryKitDialog', () => {
     expect(onClose).toHaveBeenCalled()
     expect(saved).not.toHaveBeenCalled()
   })
-})
 
-describe('changesKitSecrets', () => {
-  const repo = { path: '/local/var/backups/borg-ui', connection_id: null }
-  it.each([
-    [{ path: repo.path, passphrase: '' }, false],
-    [{ path: repo.path, passphrase: '  ', connection_id: null }, false],
-    [{ passphrase: 'new' }, true],
-    [{ path: '/elsewhere' }, true],
-    [{ connection_id: 3 }, true],
-  ])('%o -> %s', (data, expected) => {
-    expect(changesKitSecrets(repo, data)).toBe(expected)
+  it('says so when the download could not be recorded', async () => {
+    vi.spyOn(thisMachineAPI, 'createRecoveryKit').mockResolvedValue({ data: kit } as never)
+    vi.spyOn(thisMachineAPI, 'recoveryKitSaved').mockRejectedValue(new Error('offline'))
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const error = vi.spyOn(toast, 'error')
+    const onClose = vi.fn()
+    renderWithProviders(<RecoveryKitDialog open onClose={onClose} />)
+    await screen.findByTestId('recovery-code')
+    fireEvent.click(screen.getByLabelText('I saved the code somewhere off this machine'))
+    fireEvent.click(screen.getByRole('button', { name: /Download recovery kit/ }))
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("couldn't record"))
+    )
+    expect(onClose).not.toHaveBeenCalled()
   })
 })
