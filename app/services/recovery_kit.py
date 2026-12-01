@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import socket
 from datetime import datetime
 from pathlib import Path
@@ -47,6 +48,26 @@ class KitInvalid(Exception):
 
 class KitCodeMismatch(Exception):
     """The code does not open this kit (wrong code or a changed file)."""
+
+
+class KitIncomplete(Exception):
+    """A kit made now could not reach this repository or remote (name)."""
+
+    key = ""
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.name = name
+
+
+class KitKeyfileMissing(KitIncomplete):
+    key = "kitKeyfileMissing"
+
+
+class KitRemoteMissing(KitIncomplete):
+    """An rclone remote whose real settings this server cannot read."""
+
+    key = "kitRemoteMissing"
 
 
 class KitSsh(BaseModel):
@@ -141,7 +162,7 @@ def open_kit(data: bytes, code: str) -> KitPayload:
         key = _key(code, salt, n, r, p)
     except KitInvalid:
         raise
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
         raise KitInvalid() from exc
     try:
         plain = AESGCM(key).decrypt(nonce, ct, _aad(envelope))
@@ -197,27 +218,78 @@ def _ssh(repo) -> Optional[KitSsh]:
 
 
 def _referenced_remotes(section: dict[str, str]) -> list[str]:
-    targets = [section.get("remote", ""), *section.get("upstreams", "").split()]
-    return [t.split(":", 1)[0] for t in targets if ":" in t and t.split(":", 1)[0]]
+    """Remotes a section points at: "remote" (crypt, alias, chunker) and
+    "upstreams" (union, space separated, double quotes around spaces)."""
+    try:
+        upstreams = shlex.split(section.get("upstreams", ""))
+    except ValueError:
+        upstreams = section.get("upstreams", "").split()
+    names = []
+    for target in [section.get("remote", ""), *upstreams]:
+        name = target.split(":", 1)[0] if ":" in target else ""
+        if name:
+            names.append(name)
+    return names
 
 
-def _rclone_for(remote: RcloneRemote, remote_path: str) -> KitRclone:
-    section = rclone_repository_service._agent_rclone_config(remote)
+# rclone reads these credentials from a file; each has an inline twin.
+CREDENTIAL_FILES = {
+    # Single line, line breaks written as \n (rclone sftp docs).
+    "key_file": ("key_pem", lambda text: text.strip().replace("\n", "\\n")),
+    "service_account_file": (
+        "service_account_credentials",
+        lambda text: json.dumps(json.loads(text)),
+    ),
+}
+
+
+def _inline_credential_files(
+    section: dict[str, str], name: str = "", strict: bool = True
+) -> dict[str, str]:
+    """A fresh host has none of this server's files: put the contents in."""
+    section = dict(section)
+    for file_key, (inline_key, convert) in CREDENTIAL_FILES.items():
+        path = section.get(file_key)
+        if not path:
+            continue
+        try:
+            section[inline_key] = convert(Path(path).expanduser().read_text())
+        except (OSError, UnicodeError, ValueError):
+            if strict:
+                raise KitRemoteMissing(name)
+            continue
+        del section[file_key]
+    return section
+
+
+def _rclone_for(
+    remote: RcloneRemote, remote_path: str, strict: bool = False
+) -> KitRclone:
+    def read(name: str) -> dict[str, str]:
+        return rclone_repository_service._rclone_config_section(
+            SimpleNamespace(name=name, config_path=remote.config_path)
+        )
+
+    # With no readable section this falls back to the display copy, whose
+    # secrets are "***": fine for the staleness check, never for a kit.
+    if strict and not read(remote.name):
+        raise KitRemoteMissing(remote.name)
+    section = _inline_credential_files(
+        rclone_repository_service._agent_rclone_config(remote), remote.name, strict
+    )
     wrapped: dict[str, dict[str, str]] = {}
-    # crypt, alias and chunker remotes name another as "<name>:<path>" in
-    # "remote"; union lists several in "upstreams". Follow them all so the
-    # kit can rebuild the whole chain.
     pending = _referenced_remotes(section)
     while pending:
         name = pending.pop()
         if name in wrapped or name == remote.name:
             continue
-        inner = rclone_repository_service._rclone_config_section(
-            SimpleNamespace(name=name, config_path=remote.config_path)
-        )
-        if inner:
-            wrapped[name] = inner
-            pending += _referenced_remotes(inner)
+        inner = read(name)
+        if not inner:
+            if strict:
+                raise KitRemoteMissing(name)
+            continue
+        wrapped[name] = _inline_credential_files(inner, name, strict)
+        pending += _referenced_remotes(inner)
     return KitRclone(
         remote_name=remote.name,
         remote_path=remote_path,
@@ -226,10 +298,12 @@ def _rclone_for(remote: RcloneRemote, remote_path: str) -> KitRclone:
     )
 
 
-def _rclone(repo) -> Optional[KitRclone]:
+def _rclone(repo, strict: bool = False) -> Optional[KitRclone]:
     storage = repo.storage
     if storage is not None and storage.rclone_remote is not None:
-        return _rclone_for(storage.rclone_remote, storage.rclone_remote_path or "")
+        return _rclone_for(
+            storage.rclone_remote, storage.rclone_remote_path or "", strict
+        )
     # A direct rclone repository (Borg 2) names its remote in the path:
     # rclone:<remote>:<path>.
     match = DIRECT_RCLONE.match(repo.path or "")
@@ -241,7 +315,11 @@ def _rclone(repo) -> Optional[KitRclone]:
         .filter(RcloneRemote.name == match.group(1))
         .first()
     )
-    return _rclone_for(remote, match.group(2)) if remote else None
+    if remote is None:
+        if strict:
+            raise KitRemoteMissing(match.group(1))
+        return None
+    return _rclone_for(remote, match.group(2), strict)
 
 
 def _repository_id(repo) -> Optional[str]:
@@ -286,15 +364,9 @@ def _keyfile(repo) -> Optional[str]:
     return None
 
 
-class KitKeyfileMissing(Exception):
-    def __init__(self, name: str):
-        super().__init__(name)
-        self.name = name
-
-
-def build_kit_payload(db: Session, require_keys: bool = False) -> KitPayload:
-    """require_keys: refuse (KitKeyfileMissing) rather than leave out the
-    key of a repository that has a keyfile."""
+def build_kit_payload(db: Session, strict: bool = False) -> KitPayload:
+    """strict: refuse (KitIncomplete) rather than make
+    a kit that could not reach a repository. The staleness check is lenient."""
     plan = tm.system_plan(db)
     repositories = tms._plan_repositories(db, plan) if plan else []
     host_root = tm._host_root()
@@ -304,7 +376,7 @@ def build_kit_payload(db: Session, require_keys: bool = False) -> KitPayload:
     entries = []
     for repo in repositories:
         keyfile = _keyfile(repo)
-        if require_keys and repo.has_keyfile and keyfile is None:
+        if strict and repo.has_keyfile and keyfile is None:
             raise KitKeyfileMissing(repo.name)
         entries.append(
             KitRepository(
@@ -315,7 +387,7 @@ def build_kit_payload(db: Session, require_keys: bool = False) -> KitPayload:
                 passphrase=repo.passphrase,
                 keyfile_b64=keyfile,
                 ssh=_ssh(repo),
-                rclone=_rclone(repo),
+                rclone=_rclone(repo, strict),
             )
         )
     return KitPayload(
@@ -334,7 +406,7 @@ def _filename(hostname: str, now: datetime) -> str:
 
 def create_kit(db: Session) -> dict:
     """A new code and kit. Nothing is recorded until the user saves it."""
-    payload = build_kit_payload(db, require_keys=True)
+    payload = build_kit_payload(db, strict=True)
     code = generate_recovery_code()
     return {
         "code": code,

@@ -176,11 +176,11 @@ def create_recovery_kit(
         )
     try:
         return recovery_kit.create_kit(db)
-    except recovery_kit.KitKeyfileMissing as exc:
+    except recovery_kit.KitIncomplete as exc:
         raise HTTPException(
             status_code=409,
             detail={
-                "key": "backend.errors.thisMachine.kitKeyfileMissing",
+                "key": f"backend.errors.thisMachine.{exc.key}",
                 "params": {"name": exc.name},
             },
         )

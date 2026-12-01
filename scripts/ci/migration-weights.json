@@ -14,5 +14,6 @@
   "tests/migrations/test_system_role_upgrade.py": 51,
   "tests/migrations/test_this_machine_nudge_upgrade.py": 51,
   "tests/migrations/test_upgrade_paths.py": 195,
-  "tests/migrations/test_upgrade_paths_catch_failures.py": 90
+  "tests/migrations/test_upgrade_paths_catch_failures.py": 90,
+  "tests/migrations/test_recovery_kit_state_upgrade.py": 51
 }

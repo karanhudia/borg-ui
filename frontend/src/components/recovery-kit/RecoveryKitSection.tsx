@@ -18,13 +18,14 @@ export function RecoveryKitSection({ downloadedAt, current, now }: RecoveryKitSe
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   // Render must stay pure (react/purity), and a Settings visit is short:
-  // "3 days ago" does not drift while the page is open.
+  // "3 days ago" does not drift while the page is open. A kit saved after
+  // the page opened reads as just saved, never as in the future.
   const [mountedAt] = useState(() => new Date())
-  const last = downloadedAt
+  const savedAt = downloadedAt ? parseBackendDate(downloadedAt) : null
+  const reference = now ?? (savedAt && savedAt > mountedAt ? savedAt : mountedAt)
+  const last = savedAt
     ? t(current ? 'recoveryKit.lastSaved' : 'recoveryKit.lastSavedStale', {
-        when: formatDistance(parseBackendDate(downloadedAt), now ?? mountedAt, {
-          addSuffix: true,
-        }),
+        when: formatDistance(savedAt, reference, { addSuffix: true }),
       })
     : t('recoveryKit.neverSaved')
   return (

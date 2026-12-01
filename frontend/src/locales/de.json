@@ -6533,7 +6533,8 @@
         "nameTaken": "Ein Plan oder Repository mit dem Namen „Dieser Rechner“ existiert bereits oder nutzt den Ordner, den Dieser Rechner braucht. Benenne ihn um oder verschiebe ihn und versuche es erneut.",
         "notSetUp": "Dieser Rechner ist noch nicht eingerichtet.",
         "useGuidedChange": "Ort, Passphrase und SSH-Verbindung von „Dieser Rechner“ stehen in deinem Wiederherstellungs-Kit. Ändere sie im Bearbeitungsformular des Repositorys, das mit dem Speichern eines neuen Kits endet.",
-        "kitKeyfileMissing": "Borg UI hat die Schlüsseldatei von {{name}} auf diesem Server nicht gefunden, ein jetzt erstelltes Kit könnte es also nicht öffnen. Kopiere die Schlüsseldatei in den Ordner borg_keys im Datenverzeichnis von Borg UI und versuch es dann noch einmal."
+        "kitKeyfileMissing": "Borg UI hat die Schlüsseldatei von {{name}} auf diesem Server nicht gefunden, ein jetzt erstelltes Kit könnte es also nicht öffnen. Kopiere die Schlüsseldatei in den Ordner borg_keys im Datenverzeichnis von Borg UI und versuch es dann noch einmal.",
+        "kitRemoteMissing": "Borg UI kann die vollständigen Einstellungen des rclone-Remotes {{name}} nicht lesen, ein jetzt erstelltes Kit käme also nicht an diese Kopie heran. Prüfe das Remote unter Cloud-Speicher und versuch es dann noch einmal."
       }
     },
     "success": {

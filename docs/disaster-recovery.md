@@ -262,11 +262,17 @@ again.
 - **Downloading again.** **Settings > Export/Import > Recovery kit** shows when
   the last kit was saved and downloads a new one. Every download has a new
   code. Older kits keep working.
-- **When a kit stops working.** Only when the This machine repository moves,
-  its passphrase or SSH connection changes, or Borg UI's secret key changes.
-  Changing the repository's location, passphrase or SSH connection from its
-  edit form asks for confirmation and ends with saving a new kit. Adding or
-  editing any other repository never touches the kit.
+- **When a kit goes out of date.** When a repository on the This machine plan
+  moves, or its passphrase, keyfile, SSH connection or cloud remote changes,
+  when a repository is added to or removed from the plan, or when Borg UI's
+  secret key changes. An older kit still opens the repositories it lists that
+  have not changed; the card asks for a new one so every copy is covered.
+  Changing the This machine repository's location, passphrase or SSH
+  connection from its edit form asks for confirmation and ends with saving a
+  new kit. Repositories outside the plan never touch the kit.
+- **When a kit is refused.** If Borg UI cannot read something a repository
+  needs (a keyfile, or a cloud remote's settings or key file), it does not
+  make a kit that would miss it, and says which one to fix.
 
 ## Rebuild Borg UI
 

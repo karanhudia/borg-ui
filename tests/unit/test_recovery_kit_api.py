@@ -375,3 +375,80 @@ def test_union_remote_brings_every_upstream(test_db, host, tmp_path):
     test_db.expire_all()
     kit_rclone = rk.build_kit_payload(test_db).repositories[0].rclone
     assert sorted(kit_rclone.wrapped_sections) == ["a", "b", "c"]
+
+
+def _rclone_system(test_db, host, conf_text, tmp_path, name="secret"):
+    _, local = _system(test_db, host)
+    conf = tmp_path / "rclone.conf"
+    if conf_text is not None:
+        conf.write_text(conf_text)
+    remote = RcloneRemote(
+        name=name,
+        provider="crypt",
+        config_path=str(conf),
+        redacted_config={"type": "crypt", "password": "***"},
+    )
+    test_db.add(remote)
+    test_db.commit()
+    test_db.add(
+        RepositoryStorage(
+            repository_id=local.id, backend="rclone", rclone_remote_id=remote.id
+        )
+    )
+    test_db.commit()
+    test_db.expire_all()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "conf_text",
+    [
+        None,  # rclone.conf unreadable: only redacted values would be left
+        "[other]\ntype = s3\n",  # the remote's own section is gone
+        "[secret]\ntype = crypt\nremote = b2:bucket\n",  # wraps a missing remote
+    ],
+)
+def test_kit_refused_when_a_remote_cannot_be_rebuilt(
+    test_client, admin_headers, test_db, host, tmp_path, conf_text
+):
+    _rclone_system(test_db, host, conf_text, tmp_path)
+    response = test_client.post(URL, headers=admin_headers)
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["key"] == (
+        "backend.errors.thisMachine.kitRemoteMissing"
+    )
+    # The dashboard status still works.
+    assert (
+        test_client.get("/api/this-machine", headers=admin_headers).status_code == 200
+    )
+
+
+@pytest.mark.unit
+def test_file_backed_rclone_credentials_are_inlined(test_db, host, tmp_path):
+    pem = tmp_path / "sftp.pem"
+    pem.write_text("-----BEGIN KEY-----\nAAA\n-----END KEY-----\n")
+    sa = tmp_path / "sa.json"
+    sa.write_text('{\n  "type": "service_account"\n}\n')
+    _rclone_system(
+        test_db,
+        host,
+        f"[secret]\ntype = crypt\nremote = nas:enc\n\n"
+        f"[nas]\ntype = sftp\nhost = nas\nkey_file = {pem}\n\n",
+        tmp_path,
+    )
+    kit_rclone = rk.build_kit_payload(test_db, strict=True).repositories[0].rclone
+    nas = kit_rclone.wrapped_sections["nas"]
+    assert "key_file" not in nas
+    assert nas["key_pem"] == "-----BEGIN KEY-----\\nAAA\\n-----END KEY-----"
+
+    section = rk._inline_credential_files(
+        {"type": "drive", "service_account_file": str(sa)}
+    )
+    assert section == {
+        "type": "drive",
+        "service_account_credentials": '{"type": "service_account"}',
+    }
+    with pytest.raises(rk.KitRemoteMissing):
+        rk._inline_credential_files(
+            {"key_file": str(tmp_path / "gone.pem")}, name="nas"
+        )

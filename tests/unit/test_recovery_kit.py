@@ -140,3 +140,19 @@ def test_fingerprint_follows_the_borg_version():
     assert rk.kit_fingerprint(_payload()) != rk.kit_fingerprint(
         rk.KitPayload.model_validate(changed)
     )
+
+
+@pytest.mark.parametrize("cost", [float("inf"), "abc", [1], 1.5])
+def test_odd_kdf_costs_are_invalid(cost):
+    code = rk.generate_recovery_code()
+    envelope = json.loads(rk.seal(_payload(), code))
+    envelope["n"] = cost
+    data = json.dumps(envelope).encode()
+    with pytest.raises(rk.KitInvalid):
+        rk.open_kit(data, code)
+
+
+def test_referenced_remotes_follow_rclone_quoting():
+    section = {"upstreams": '"a:dir with spaces" b:y:ro c:z', "remote": ""}
+    assert rk._referenced_remotes(section) == ["a", "b", "c"]
+    assert rk._referenced_remotes({"remote": "crypt-base:bucket"}) == ["crypt-base"]

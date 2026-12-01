@@ -6533,7 +6533,8 @@
         "nameTaken": "Ya existe un plan o repositorio llamado \"Este equipo\", o usa la carpeta que necesita Este equipo. Cámbiale el nombre o muévelo y vuelve a intentarlo.",
         "notSetUp": "Este equipo aún no está configurado.",
         "useGuidedChange": "La ubicación, la contraseña y la conexión SSH de Este equipo están en tu kit de recuperación. Cámbialas desde el formulario de edición del repositorio, que termina guardando un kit nuevo.",
-        "kitKeyfileMissing": "Borg UI no encontró el archivo de clave de {{name}} en este servidor, así que un kit creado ahora no podría abrirlo. Copia su archivo de clave en la carpeta borg_keys del directorio de datos de Borg UI y vuelve a intentarlo."
+        "kitKeyfileMissing": "Borg UI no encontró el archivo de clave de {{name}} en este servidor, así que un kit creado ahora no podría abrirlo. Copia su archivo de clave en la carpeta borg_keys del directorio de datos de Borg UI y vuelve a intentarlo.",
+        "kitRemoteMissing": "Borg UI no puede leer la configuración completa del remoto de rclone {{name}}, así que un kit creado ahora no podría llegar a esa copia. Revisa el remoto en Almacenamiento cloud y vuelve a intentarlo."
       }
     },
     "success": {
