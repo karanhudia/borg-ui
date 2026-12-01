@@ -439,6 +439,37 @@ class TestCatchAll:
         )
         assert response is sentinel_response
 
+    @pytest.mark.asyncio
+    async def test_serves_web_app_manifest(self):
+        from app.main import catch_all
+
+        with patch(
+            "app.main.os.path.exists",
+            side_effect=lambda path: path == "app/static/manifest.webmanifest",
+        ):
+            with patch("app.main.FileResponse") as mock_file_response:
+                await catch_all("manifest.webmanifest")
+
+        mock_file_response.assert_called_once_with(
+            "app/static/manifest.webmanifest",
+            media_type="application/manifest+json",
+        )
+
+    def test_base_path_rewrites_manifest_link(self, tmp_path, monkeypatch):
+        import app.main as main
+
+        index = tmp_path / "app" / "static" / "index.html"
+        index.parent.mkdir(parents=True)
+        index.write_text(
+            '<head><link rel="manifest" href="/manifest.webmanifest" /></head>'
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(main, "BASE_PATH", "/borg-ui")
+
+        html = main._prepare_index_html()
+
+        assert 'href="/borg-ui/manifest.webmanifest"' in html
+
 
 class TestStartupBuildsSchema:
     """The regression the smoke tests caught: startup left the database empty.
