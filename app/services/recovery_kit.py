@@ -198,17 +198,23 @@ def kit_fingerprint(payload: KitPayload) -> str:
 
 
 def _ssh(repo) -> Optional[KitSsh]:
-    connection = repo.repository_connection
-    # Older records keep only the ssh:// URL.
+    from app.core.security import decrypt_secret
+    from app.database.models import SSHKey
+    from app.utils.ssh_utils import resolve_repository_ssh_connection
+
+    db = object_session(repo)
+    # The connection and key Borg itself uses (resolve_repo_ssh_key_file):
+    # the repository's connection, else its own key, else a connection that
+    # matches its ssh:// URL.
+    connection = resolve_repository_ssh_connection(repo, db)
     url = urlsplit(repo.path or "") if (repo.path or "").startswith("ssh://") else None
     host = connection.host if connection else (repo.host or (url and url.hostname))
     if not host:
         return None
-    from app.core.security import decrypt_secret
-    from app.database.models import SSHKey
-
-    db = object_session(repo)
-    key_id = (connection.ssh_key_id if connection else None) or repo.ssh_key_id
+    if repo.ssh_key_id and not repo.connection_id:
+        key_id = repo.ssh_key_id
+    else:
+        key_id = connection.ssh_key_id if connection else None
     # Without a key of its own, SSH uses what Borg UI deploys to ~/.ssh at
     # start-up: the system key.
     row = (

@@ -506,3 +506,37 @@ def test_ssh_repository_without_its_own_key_gets_the_system_key(test_db, host):
     test_db.commit()
     nas = rk.build_kit_payload(test_db).repositories[0]
     assert base64.b64decode(nas.ssh.private_key_b64) == b"SYSTEM"
+
+
+@pytest.mark.unit
+def test_url_only_ssh_repository_uses_its_matching_connection_key(test_db, host):
+    """Same key Borg uses (resolve_repo_ssh_key_file), before the system key."""
+    plan, _ = _system(test_db, host)
+    for name, secret, system in (("system", "SYSTEM", True), ("nas-key", "NAS", False)):
+        test_db.add(
+            SSHKey(
+                name=name,
+                public_key="ssh-ed25519 AAAA",
+                private_key=encrypt_secret(secret),
+                is_system_key=system,
+            )
+        )
+    test_db.commit()
+    nas_key = test_db.query(SSHKey).filter_by(name="nas-key").one()
+    test_db.add(
+        SSHConnection(host="nas", username="borg", port=2222, ssh_key_id=nas_key.id)
+    )
+    repo = Repository(
+        name="Old NAS", path="ssh://borg@nas:2222/b", repository_type="ssh"
+    )
+    test_db.add(repo)
+    test_db.commit()
+    test_db.add(
+        BackupPlanRepository(
+            backup_plan_id=plan.id, repository_id=repo.id, execution_order=2
+        )
+    )
+    test_db.commit()
+    old = rk.build_kit_payload(test_db).repositories[0]
+    assert base64.b64decode(old.ssh.private_key_b64) == b"NAS"
+    assert (old.ssh.host, old.ssh.port, old.ssh.username) == ("nas", 2222, "borg")
