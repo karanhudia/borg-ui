@@ -30,7 +30,8 @@ const browseItems = [
 ]
 
 const focusFilterSpy = vi.fn()
-let lastActiveIndex: number | undefined
+const activeIndexSpy = vi.fn()
+const lastActiveIndex = () => activeIndexSpy.mock.lastCall?.[0]
 
 function MockArchivePathSelector({
   data,
@@ -43,12 +44,14 @@ function MockArchivePathSelector({
   onBrowseStateChange?: (state: ArchiveBrowseState) => void
   activeIndex?: number
 }) {
-  lastActiveIndex = activeIndex
+  activeIndexSpy(activeIndex)
   // The real selector publishes callbacks that read the current selection
   // through refs, so a state published once still toggles against what is
   // selected now. The mock reads `data` at call time for the same reason.
   const dataRef = useRef(data)
-  dataRef.current = data
+  useEffect(() => {
+    dataRef.current = data
+  })
   useEffect(() => {
     onBrowseStateChange?.({
       currentPath: 'home/alex',
@@ -290,18 +293,18 @@ describe('ArchiveFilesTab', () => {
     it('drives the visible cursor so arrow keys have something to move', () => {
       const root = renderTab()
       fireEvent.keyDown(root, { key: 'ArrowDown' })
-      expect(lastActiveIndex).toBe(1)
+      expect(lastActiveIndex()).toBe(1)
       fireEvent.keyDown(root, { key: 'ArrowUp' })
-      expect(lastActiveIndex).toBe(0)
+      expect(lastActiveIndex()).toBe(0)
     })
 
     it('keeps the cursor hidden until the keyboard is used and hides it again on a click', () => {
       const root = renderTab()
-      expect(lastActiveIndex).toBeUndefined()
+      expect(lastActiveIndex()).toBeUndefined()
       fireEvent.keyDown(root, { key: 'ArrowDown' })
-      expect(lastActiveIndex).toBe(1)
+      expect(lastActiveIndex()).toBe(1)
       fireEvent.mouseDown(screen.getByTestId('archive-path-selector'))
-      expect(lastActiveIndex).toBeUndefined()
+      expect(lastActiveIndex()).toBeUndefined()
     })
 
     it('focuses the folder filter on "/"', () => {

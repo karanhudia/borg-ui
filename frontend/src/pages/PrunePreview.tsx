@@ -162,6 +162,10 @@ export default function PrunePreview() {
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [logOpen, setLogOpen] = useState(false)
+  // The candidate the page is waiting on a running comparison for. Nothing
+  // is on screen until it lands, and if the comparison never produces it
+  // (too few archives, maintenance pending) the dry run takes over.
+  const [wantedKey, setWantedKey] = useState<string | null>(null)
 
   // Previews already run in this visit, by retention. Clicking back and
   // forth across the compared policies is reading, not re-measuring: each
@@ -355,10 +359,6 @@ export default function PrunePreview() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [comparison, comparisonQuery.isFetching, pendingOpId, repositoryId])
 
-  // The candidate the page is waiting on a running comparison for. Nothing
-  // is on screen until it lands, and if the comparison never produces it
-  // (too few archives, maintenance pending) the dry run takes over.
-  const [wantedKey, setWantedKey] = useState<string | null>(null)
   useEffect(() => {
     if (wantedKey === null || !comparison) return
     const row = comparison.candidates.find((c) => c.key === wantedKey)
