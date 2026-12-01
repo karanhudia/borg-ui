@@ -13,6 +13,11 @@ from app.database.models import (
     SystemSettings,
 )
 from app.services.archive_browse_service import parse_archive_items
+from tests.utils.downloads import (
+    BEFORE_THE_FIRST_BYTES,
+    WAYS_TO_LEAVE,
+    AbandonedTarDownload,
+)
 from tests.utils.operations import seed_job_operation
 
 
@@ -1043,6 +1048,30 @@ class TestV2ArchiveRoutes:
         assert response.content == b"agent-tar"
         stream_agent.assert_awaited_once_with(test_db, repo, "archive-1", "/Documents")
         export.assert_not_called()
+
+    @pytest.mark.parametrize("leaves", WAYS_TO_LEAVE)
+    async def test_a_client_that_goes_away_ends_the_tar_export(self, leaves):
+        """Borg is stopped when the download ends early, however the server
+        learns that its client is gone."""
+        from app.api.v2.archives import _tar_download_response
+
+        download = AbandonedTarDownload(leaves)
+        response = await _tar_download_response(download, "/documents/Projects")
+        await download.serve(response)
+
+        assert download.killed
+
+    async def test_a_cancelled_wait_for_the_first_bytes_ends_the_tar_export(self):
+        """Borg is stopped when the request is cancelled before Borg has sent
+        anything."""
+        from app.api.v2.archives import _tar_download_response
+
+        download = AbandonedTarDownload(BEFORE_THE_FIRST_BYTES)
+        await download.cancel(
+            lambda: _tar_download_response(download, "/documents/Projects")
+        )
+
+        assert download.killed
 
     def test_download_file_uses_archive_id_selector(
         self, test_client: TestClient, admin_headers, test_db, tmp_path

@@ -4,6 +4,7 @@ Mirrors the shape of api/archives.py but uses borg2 exclusively.
 All routes accept a `repository` query param (the repo path).
 """
 
+import asyncio
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import structlog
 from app.api.archive_download import extract_file_download
 from app.api.archives import (
     agent_file_download,
+    _ClosingStreamingResponse,
     _content_disposition_attachment,
     _remote_path_ending_read,
     _stream_agent_archive_tar,
@@ -778,19 +780,21 @@ async def _tar_download_response(stream, directory_path: str) -> StreamingRespon
                 detail=f"Failed to download folder: {stream.stderr or 'Borg export failed'}",
             ) from None
         first_chunk = None
+    except asyncio.CancelledError:
+        # The stream does not stop Borg when its read is cancelled.
+        await stream.close()
+        raise
 
     async def body():
-        try:
-            if first_chunk is not None:
-                yield first_chunk
-            async for chunk in iterator:
-                yield chunk
-        finally:
-            await stream.close()
+        if first_chunk is not None:
+            yield first_chunk
+        async for chunk in iterator:
+            yield chunk
 
     filename = f"{os.path.basename(directory_path.rstrip('/')) or 'archive'}.tar"
-    return StreamingResponse(
+    return _ClosingStreamingResponse(
         body(),
+        on_end=stream.close,
         media_type="application/x-tar",
         headers={"Content-Disposition": _content_disposition_attachment(filename)},
     )

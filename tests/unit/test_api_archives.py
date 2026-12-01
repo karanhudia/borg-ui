@@ -26,6 +26,11 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from app.core.security import get_password_hash
 from app.services.operations.job_facade import resolve_maintenance_job
+from tests.utils.downloads import (
+    BEFORE_THE_FIRST_BYTES,
+    WAYS_TO_LEAVE,
+    AbandonedTarDownload,
+)
 from tests.utils.operations import seed_job_operation
 from tests.utils.ssh import ssh_connection
 from app.database.models import (
@@ -900,6 +905,56 @@ class TestDownloadFolderEndpoint:
         assert exc_info.value.status_code == 504
         abandon.assert_called_once()
         relay.unregister.assert_called_once_with(17)
+
+    @pytest.mark.parametrize("leaves", WAYS_TO_LEAVE)
+    async def test_a_client_that_goes_away_ends_the_server_tar_export(
+        self, tmp_path, leaves
+    ):
+        """Borg is stopped and the key file removed when the download ends
+        early, however the server learns that its client is gone."""
+        from app.api import archives
+
+        key_file = tmp_path / "ssh-key"
+        key_file.write_text("key")
+        download = AbandonedTarDownload(leaves)
+        repo = SimpleNamespace(path="/tmp/repo", passphrase=None, bypass_lock=False)
+        with (
+            patch("app.api.archives._build_repo_env", return_value=({}, str(key_file))),
+            patch("app.api.archives._remote_path_ending_read", return_value=None),
+            patch("app.api.archives.borg.export_archive_tar", return_value=download),
+        ):
+            response = await archives._stream_server_archive_tar(
+                repo, "archive-1", "/documents/Projects", Mock()
+            )
+            await download.serve(response)
+
+        assert download.killed
+        assert not key_file.exists()
+
+    async def test_a_cancelled_wait_for_the_first_bytes_ends_the_server_tar_export(
+        self, tmp_path
+    ):
+        """Borg is stopped and the key file removed when the request is
+        cancelled before Borg has sent anything."""
+        from app.api import archives
+
+        key_file = tmp_path / "ssh-key"
+        key_file.write_text("key")
+        download = AbandonedTarDownload(BEFORE_THE_FIRST_BYTES)
+        repo = SimpleNamespace(path="/tmp/repo", passphrase=None, bypass_lock=False)
+        with (
+            patch("app.api.archives._build_repo_env", return_value=({}, str(key_file))),
+            patch("app.api.archives._remote_path_ending_read", return_value=None),
+            patch("app.api.archives.borg.export_archive_tar", return_value=download),
+        ):
+            await download.cancel(
+                lambda: archives._stream_server_archive_tar(
+                    repo, "archive-1", "/documents/Projects", Mock()
+                )
+            )
+
+        assert download.killed
+        assert not key_file.exists()
 
 
 @pytest.mark.unit
