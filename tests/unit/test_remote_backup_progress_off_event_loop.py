@@ -180,17 +180,18 @@ def _prints_progress(process: Process, files: int) -> None:
     )
 
 
-async def _prints_until_written(process, database, job_id, files: int) -> int:
-    """Borg prints progress, `files` and then more, until a write of the
-    backup has carried one of them; what it printed last is returned."""
+async def _prints_until_written(process, database, job_id, at_least: int) -> int:
+    """Borg prints progress, `at_least` and then more, until a write of
+    the backup has carried `at_least` or more; what it printed last is returned."""
     deadline = asyncio.get_running_loop().time() + 20
+    files = at_least
     while True:
         _prints_progress(process, files)
         await until(
             lambda: process.stdout.has_read(process.stdout.printed),
             "the backup reads the line",
         )
-        if (database.job(job_id)["nfiles"] or 0) >= files:
+        if (database.job(job_id)["nfiles"] or 0) >= at_least:
             return files
         assert asyncio.get_running_loop().time() < deadline, "never written"
         await asyncio.sleep(0.005)
@@ -274,7 +275,11 @@ async def test_a_remote_backup_holds_no_connection_while_borg_runs(database, bac
         lambda: database.engine.pool.checkedout() == 0,
         "the backup has given its connection back",
     )
-    await _prints_until_written(process, database, job_id, 1)
+    written = await _prints_until_written(process, database, job_id, 1)
+    await until(
+        lambda: database.job(job_id) == _written(written),
+        "what it printed last is written: no write is under way or to follow",
+    )
     await until(
         lambda: database.engine.pool.checkedout() == 0,
         "the backup holds no connection between two writes",

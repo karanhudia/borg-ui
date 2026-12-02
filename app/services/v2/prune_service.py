@@ -1,7 +1,6 @@
 """Borg 2 prune service for shared scheduled/manual maintenance flows."""
 
 import asyncio
-import contextlib
 from datetime import datetime, timezone
 from pathlib import Path
 import structlog
@@ -214,11 +213,21 @@ class PruneV2Service:
             try:
                 stdout_bytes, stderr_bytes = await process.communicate()
             finally:
-                # A heartbeat in its turn is waited for: its thread uses the
-                # session.
+                # A heartbeat in its turn is waited for, also by a task that
+                # is cancelled meanwhile: its thread uses the session. That
+                # cancellation is raised when the heartbeat has ended.
                 check_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await check_task
+                cancelled = None
+                while not check_task.done():
+                    try:
+                        await asyncio.wait({check_task})
+                    except asyncio.CancelledError as exc:
+                        cancelled = exc
+                if cancelled is not None:
+                    check_task.cancelled() or check_task.exception()
+                    raise cancelled
+                if not check_task.cancelled():
+                    check_task.result()
 
             stdout = stdout_bytes.decode() if stdout_bytes else ""
             stderr = stderr_bytes.decode() if stderr_bytes else ""

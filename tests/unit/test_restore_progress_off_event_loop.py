@@ -215,17 +215,18 @@ def _prints_progress(process: Process, step: int) -> None:
     )
 
 
-async def _prints_until_written(process, database, job_id, step: int) -> int:
-    """Borg prints progress, `step` and then more, until a write of the
-    restore has carried one of them; what it printed last is returned."""
+async def _prints_until_written(process, database, job_id, at_least: int) -> int:
+    """Borg prints progress, `at_least` and then more, until a write of
+    the restore has carried `at_least` or more; what it printed last is returned."""
     deadline = asyncio.get_running_loop().time() + 20
+    step = at_least
     while True:
         _prints_progress(process, step)
         await until(
             lambda: process.stderr.has_read(process.stderr.printed),
             "the restore reads the line",
         )
-        if (database.job(job_id)["restored_size"] or 0) >= _restored(step):
+        if (database.job(job_id)["restored_size"] or 0) >= _restored(at_least):
             return step
         assert asyncio.get_running_loop().time() < deadline, "never written"
         await asyncio.sleep(0.005)

@@ -322,12 +322,13 @@ def _write_at_every_line(kind, monkeypatch) -> None:
     monkeypatch.setattr(kind.module, "PROGRESS_WRITE_INTERVAL", 0)
 
 
-async def _prints_until_written(kind, process, database, job_id, step: int) -> int:
-    """Borg prints progress, `step` and then more, until a write of the job
-    has carried one of them; what it printed last is returned. A line that
+async def _prints_until_written(kind, process, database, job_id, at_least: int) -> int:
+    """Borg prints progress, `at_least` and then more, until a write of the
+    job has carried `at_least` or more; what it printed last is returned. A line that
     comes while the job's previous write is still under way is not written
     by itself: the next one carries the newer values."""
     deadline = asyncio.get_running_loop().time() + 20
+    step = at_least
     while True:
         kind.prints_progress(process, step)
         await until(
@@ -335,7 +336,10 @@ async def _prints_until_written(kind, process, database, job_id, step: int) -> i
             "the job reads the line",
         )
         message = database.job(job_id, kind.operation)["progress_message"] or ""
-        if message.startswith("Working (") and int(message[9:].split("/")[0]) >= step:
+        if (
+            message.startswith("Working (")
+            and int(message[9:].split("/")[0]) >= at_least
+        ):
             return step
         assert asyncio.get_running_loop().time() < deadline, "never written"
         await asyncio.sleep(0.005)
@@ -679,3 +683,42 @@ async def test_a_first_message_leaves_the_progress_unknown(
     process.exits(0)
     await task
     assert database.job(job_id, kind.operation)["status"] == "completed"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "kind",
+    [kind for kind in SERVICES if kind.name == "prune-2"],
+    ids=str,
+    indirect=True,
+)
+async def test_a_prune_cancelled_after_borg_ended_waits_for_its_heartbeat_turn(
+    kind, database, jobs, heartbeats, monkeypatch
+):
+    """Borg 2's prune has ended and the job waits for its heartbeat, which
+    reads in a thread. The task is cancelled meanwhile: it does not go on
+    to write the job's end with the session while that thread still uses
+    it, and it ends cancelled, not as if nobody had cancelled it."""
+    _heartbeat_often(kind, monkeypatch)
+    job_id, process, task = await jobs.start()
+    heartbeats.go_on.clear()
+    try:
+        await until(heartbeats.waiting.is_set, "the heartbeat reads in its thread")
+        process.exits(0)
+        await a_while()
+        assert not task.done()
+
+        task.cancel()
+        await a_while()
+        assert not task.done()
+        assert database.job(job_id, kind.operation)["status"] == "running"
+    finally:
+        heartbeats.go_on.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    statements_when_it_ended = database.statements.count
+    assert database.job(job_id, kind.operation)["status"] == "running"
+
+    await every_thread_is_free()
+    assert database.statements.count == statements_when_it_ended
