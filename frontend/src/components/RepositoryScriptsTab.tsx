@@ -346,6 +346,8 @@ export default function RepositoryScriptsTab({
 
   const renderScriptList = () => {
     const isPreBackup = hookType === 'pre-backup'
+    // A failing pre-restore hook can also continue; only pre-backup can skip.
+    const isPreHook = hookType.startsWith('pre-')
     return scripts.map((script) => {
       const effectiveTimeout = script.custom_timeout || script.default_timeout
       const effectiveRunOn = script.custom_run_on || script.default_run_on
@@ -361,7 +363,7 @@ export default function RepositoryScriptsTab({
         script.is_agent_script && t('repositoryScripts.caption.agent'),
         hookType === 'post-backup' && t(`repositoryScripts.caption.runOn.${effectiveRunOn}`),
         isPreBackup && skipsOnFailure && t('repositoryScripts.caption.skipsGracefully'),
-        isPreBackup && continuesOnError && t('repositoryScripts.caption.continuesOnError'),
+        isPreHook && continuesOnError && t('repositoryScripts.caption.continuesOnError'),
         parameterCount > 0 && t('repositoryScripts.parameterCount', { count: parameterCount }),
       ]
         .filter(Boolean)

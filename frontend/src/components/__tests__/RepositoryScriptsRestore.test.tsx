@@ -55,7 +55,7 @@ describe('RepositoryScriptsSection', () => {
             ? {
                 pre_backup: [hook(3, 'dump-db', { continue_on_error: true })],
                 post_backup: [hook(4, 'notify', { custom_run_on: 'success' })],
-                pre_restore: [hook(1, 'stop-app')],
+                pre_restore: [hook(1, 'stop-app', { continue_on_error: true })],
                 post_restore: [hook(2, 'start-app')],
               }
             : [],
@@ -79,6 +79,8 @@ describe('RepositoryScriptsSection', () => {
 
     const preRestore = screen.getByRole('region', { name: 'Pre-Restore Scripts' })
     expect(within(preRestore).getByText('stop-app')).toBeInTheDocument()
+    // a pre-restore hook can continue on error too
+    expect(within(preRestore).getByText('#1 · 300s · continues on error')).toBeInTheDocument()
     expect(
       within(screen.getByRole('region', { name: 'Post-Restore Scripts' })).getByText('start-app')
     ).toBeInTheDocument()
@@ -91,7 +93,8 @@ describe('RepositoryScriptsSection', () => {
   it('sums each script up in one caption line', async () => {
     renderSection()
 
-    expect(await screen.findByText('#1 · 300s · continues on error')).toBeInTheDocument()
+    const pre = screen.getByRole('region', { name: 'Pre-Backup Scripts' })
+    expect(await within(pre).findByText('#1 · 300s · continues on error')).toBeInTheDocument()
     expect(await screen.findByText('#1 · 300s · after success')).toBeInTheDocument()
   })
 
@@ -129,6 +132,10 @@ describe('RepositoryScriptsSection add menu', () => {
 })
 
 describe('RepositoryScriptsSection for a repository not created yet', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
   it('offers only inline scripts and says when library scripts arrive', async () => {
     const user = userEvent.setup()
     const onOpenPre = vi.fn()
