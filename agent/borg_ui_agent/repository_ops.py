@@ -36,6 +36,7 @@ from agent.borg_ui_agent.cancel import (
     KILL_GROUP_AFTER_SECONDS,
     SELF_CANCELLING_JOB_KINDS,
     cancel_requested,
+    kill_group_after_grace,
     kill_process_group,
     start_cancel_poller,
     start_keepalive,
@@ -1258,16 +1259,20 @@ def _execute_limited_output_repository_operation(
     line_count = 0
     line_count_exceeded = False
     return_code: int | None = None
-    if process.stdout is not None:
-        for line in process.stdout:
-            line_count += 1
-            if line_count > max_lines:
-                line_count_exceeded = True
-                return_code = _terminate_process(process)
-                break
-            stdout_lines.append(line.rstrip("\n"))
+    stderr_read = threading.Event()
+    try:
+        if process.stdout is not None:
+            for line in process.stdout:
+                line_count += 1
+                if line_count > max_lines:
+                    line_count_exceeded = True
+                    return_code = _terminate_unwatched(process, stderr_read)
+                    break
+                stdout_lines.append(line.rstrip("\n"))
 
-    stderr = process.stderr.read() if process.stderr is not None else ""
+        stderr = process.stderr.read() if process.stderr is not None else ""
+    finally:
+        stderr_read.set()
     if return_code is None:
         return_code = process.wait()
 
@@ -1440,7 +1445,10 @@ def _execute_streaming_artifact_operation(
     upload is reading. A watchdog terminates borg if it wedges past a deadline,
     and a poller of `should_cancel` terminates it on cancellation, so a hung
     process can't pin this worker — terminating closes stdout, which unblocks
-    the upload read below.
+    the upload read below. A child of borg's that ignored the SIGTERM and
+    keeps a pipe open goes with the process group
+    `KILL_GROUP_AFTER_SECONDS` later, whoever sent it: the watchdog, the
+    cancel poller, or this worker after a broken or refused upload.
 
     The deadline is `idle_timeout_seconds` without stdout activity (an extract
     that stopped producing bytes is wedged), `max_duration_seconds` since the
@@ -1537,6 +1545,9 @@ def _execute_streaming_artifact_operation(
                 timeout_reason.append(f"no output for {idle_timeout_seconds:g}s")
                 timed_out.set()
                 _terminate_process(process)
+                # As after a cancel: a child that ignored the SIGTERM may
+                # hold stdout, which the upload is still reading, or stderr.
+                kill_group_after_grace(process, watchdog_done)
                 return
             if (
                 max_duration_seconds is not None
@@ -1545,6 +1556,7 @@ def _execute_streaming_artifact_operation(
                 timeout_reason.append(f"ran longer than {max_duration_seconds:g}s")
                 timed_out.set()
                 _terminate_process(process)
+                kill_group_after_grace(process, watchdog_done)
                 return
 
     watchdog = threading.Thread(target=_watchdog, daemon=True)
@@ -1565,7 +1577,7 @@ def _execute_streaming_artifact_operation(
         # A broken upload leaves nobody reading stdout. Closing the pipe
         # ends borg only at its next write, and a diff comparing unchanged
         # paths may not write for a long time; end it now instead.
-        _terminate_process(process)
+        _terminate_unwatched(process, watchdog_done)
     finally:
         # Closing stdout makes borg see EPIPE and exit if the upload broke;
         # the reader's selector goes with it.
@@ -1582,11 +1594,11 @@ def _execute_streaming_artifact_operation(
         # still comparing: nothing will take the rest, so borg does not
         # run it (it would otherwise hold the repository until the
         # deadline, kept alive by the keepalives).
-        _terminate_process(process)
+        _terminate_unwatched(process, watchdog_done)
 
     return_code = process.wait()
-    # A child of Borg's that ignored SIGTERM may still hold stderr; the
-    # cancel poller kills the group unless `watchdog_done` is set first.
+    # A child of Borg's that ignored SIGTERM may still hold stderr; whoever
+    # sent it kills the group unless `watchdog_done` is set first.
     stderr_thread.join()
     watchdog_done.set()
     watchdog.join(timeout=5)
@@ -2413,6 +2425,25 @@ def _terminate_process(process: subprocess.Popen) -> int | None:
         except Exception:
             return process.poll()
         return process.wait(timeout=10)
+
+
+def _terminate_unwatched(
+    process: subprocess.Popen, done: threading.Event
+) -> int | None:
+    """`_terminate_process` from a worker that no poller or watchdog follows
+    and that goes on to read a pipe to its end: a child that ignored the
+    SIGTERM may hold that pipe, so the group is killed unless `done` is set
+    `KILL_GROUP_AFTER_SECONDS` later. A process found already ended is left
+    alone with whatever it left behind: nothing ended it. One that ends
+    between that look and the SIGTERM counts as ended here
+    (`kill_group_after_grace`)."""
+    if process.poll() is not None:
+        return process.returncode
+    return_code = _terminate_process(process)
+    threading.Thread(
+        target=kill_group_after_grace, args=(process, done), daemon=True
+    ).start()
+    return return_code
 
 
 def execute_storage_usage_job(

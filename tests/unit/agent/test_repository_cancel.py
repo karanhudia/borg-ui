@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from agent.borg_ui_agent import backup, repository_ops
+from agent.borg_ui_agent import backup, cancel, repository_ops
 from agent.borg_ui_agent.backup import execute_backup_create_job
 from agent.borg_ui_agent.repository_ops import (
     RepositoryOperationPayload,
@@ -34,6 +34,7 @@ SILENT = [sys.executable, "-c", "import time; time.sleep(30)"]
 class RecordingClient:
     def __init__(self):
         self.calls: list[tuple] = []
+        self.failure_reports: list[dict] = []
 
     def send_log(self, job_id, *, sequence, stream, message):
         self.calls.append(("log", stream, message))
@@ -46,6 +47,7 @@ class RecordingClient:
 
     def fail_job(self, job_id, *, error_message, return_code=None, **report):
         self.calls.append(("fail", error_message))
+        self.failure_reports.append(report)
 
     def cancel_job(self, job_id):
         self.calls.append(("cancel", job_id))
@@ -285,8 +287,6 @@ def test_a_cancelled_stream_kills_a_child_that_holds_only_stderr(monkeypatch):
     """Borg ends on SIGTERM, a child that ignores it keeps only stderr open:
     the worker reads stderr to its end, so the group kill must still come
     or the cancel is never reported."""
-    from agent.borg_ui_agent import cancel
-
     monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.5)
     wrapper = (
         "import subprocess, time; "
@@ -319,6 +319,171 @@ def test_a_cancelled_stream_kills_a_child_that_holds_only_stderr(monkeypatch):
     assert result.status == "canceled"
     assert time.monotonic() - started < 15
     assert ("cancel", 16) in client.calls
+
+
+# A stand-in for Borg that starts a child which ignores SIGTERM, and once
+# the child does, writes a line to stderr and `ready` to stdout.
+_BORG_WITH_A_DEAF_CHILD = """
+import os, subprocess, sys, time
+ready, started = os.pipe()
+subprocess.Popen(
+    [
+        "sh",
+        "-c",
+        f'trap "" TERM; echo >&{started}; exec sleep 30 {started}>&- DROPPED',
+    ],
+    pass_fds=(started,),
+)
+os.close(started)
+os.read(ready, 1)
+print("borg said so", file=sys.stderr, flush=True)
+print("ready\\n" * LINES, end="", flush=True)
+time.sleep(30)
+"""
+
+
+def _borg_with_a_deaf_child(child_keeps, lines=1):
+    """The child keeps one of Borg's pipes, `child_keeps`; Borg writes
+    `ready` to stdout `lines` times."""
+    dropped = {"stderr": ">/dev/null", "stdout": "2>/dev/null"}[child_keeps]
+    return [
+        sys.executable,
+        "-c",
+        _BORG_WITH_A_DEAF_CHILD.replace("DROPPED", dropped).replace(
+            "LINES", str(lines)
+        ),
+    ]
+
+
+def _diff_job(job_id, **operation):
+    return {
+        "id": job_id,
+        "payload": {
+            "schema_version": 1,
+            "job_kind": "repository.diff",
+            "repository": {"path": "/agent/repo", "borg_version": 1},
+            "operation": {"archive": "daily-2", "predecessor": "daily-1", **operation},
+        },
+    }
+
+
+def _read_until_ready(data):
+    seen = b""
+    while b"ready" not in seen:
+        chunk = data.read(65536)
+        if not chunk:
+            break
+        seen += chunk
+
+
+@pytest.mark.parametrize("child_keeps", ["stderr", "stdout"])
+def test_a_stream_ended_by_its_deadline_kills_a_child_that_holds_a_pipe(
+    monkeypatch, child_keeps
+):
+    """No cancel poller follows the watchdog's SIGTERM: the group kill must
+    come from the watchdog, or the worker reads the child's pipe for as
+    long as the child lives and the job never gets its failure."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.5)
+    monkeypatch.setattr(
+        RepositoryOperationPayload,
+        "build_command",
+        lambda self: _borg_with_a_deaf_child(child_keeps),
+    )
+    client = ArtifactClient()
+    started = time.monotonic()
+
+    result = execute_repository_operation_job(
+        _diff_job(17, timeout_seconds=1.5), client, should_cancel=lambda: False
+    )
+
+    assert time.monotonic() - started < 15
+    assert result.status == "failed"
+    assert "stopped by the watchdog" in result.message
+    assert client.kinds()[-1] == "fail"
+    assert client.failure_reports[-1]["stderr_tail"] == "borg said so"
+
+
+class BrokenUploadClient(RecordingClient):
+    def upload_artifact(self, job_id, data):
+        _read_until_ready(data)
+        raise RuntimeError("connection reset")
+
+
+class RefusingClient(RecordingClient):
+    def upload_artifact(self, job_id, data):
+        _read_until_ready(data)
+        return {"accepted": False}
+
+
+@pytest.mark.parametrize(
+    "client_class,expected",
+    [
+        (BrokenUploadClient, "artifact upload failed: connection reset"),
+        (RefusingClient, "artifact not delivered"),
+    ],
+)
+def test_a_stream_ended_for_its_upload_kills_a_child_that_holds_stderr(
+    monkeypatch, client_class, expected
+):
+    """The worker ends Borg itself when the upload broke or the server took
+    no delivery; a child that ignored that SIGTERM must not hold the
+    failure report, which carries what Borg wrote to stderr."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.5)
+    monkeypatch.setattr(
+        RepositoryOperationPayload,
+        "build_command",
+        lambda self: _borg_with_a_deaf_child("stderr"),
+    )
+    client = client_class()
+    started = time.monotonic()
+
+    result = execute_repository_operation_job(
+        _diff_job(18), client, should_cancel=lambda: False
+    )
+
+    assert time.monotonic() - started < 15
+    assert result.status == "failed"
+    assert expected in result.message
+    assert client.kinds()[-1] == "fail"
+    assert client.failure_reports[-1]["stderr_tail"] == "borg said so"
+
+
+def test_a_listing_ended_at_its_line_limit_kills_a_child_that_holds_stderr(
+    monkeypatch,
+):
+    """The worker ends Borg itself once the listing is over its limit, and
+    then reads stderr to its end; a child that ignored that SIGTERM must
+    not hold the report."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.5)
+    monkeypatch.setattr(
+        RepositoryOperationPayload,
+        "build_command",
+        lambda self: _borg_with_a_deaf_child("stderr", lines=2),
+    )
+    client = RecordingClient()
+    started = time.monotonic()
+
+    result = execute_repository_operation_job(
+        {
+            "id": 19,
+            "payload": {
+                "schema_version": 1,
+                "job_kind": "repository.list_archive_contents",
+                "repository": {"path": "/agent/repo", "borg_version": 1},
+                "operation": {"archive": "daily-1", "max_lines": 1},
+            },
+        },
+        client,
+        should_cancel=lambda: False,
+    )
+
+    assert time.monotonic() - started < 15
+    assert result.status == "completed"
+    assert "exceeded max line count" in result.message
+    kind, report = client.calls[-1]
+    assert kind == "complete"
+    assert report["line_count_exceeded"] is True
+    assert report["stderr"] == "borg said so\n"
 
 
 def test_a_base64_extract_without_a_cancel_returns_its_bytes(monkeypatch):
@@ -456,6 +621,60 @@ def test_a_silent_backup_is_cancelled(monkeypatch):
     assert ("cancel", 11) in client.calls
 
 
+def test_a_backup_cancelled_while_silent_kills_a_child_that_holds_stdout(
+    monkeypatch,
+):
+    """Borg ends on SIGTERM, a child that ignores it keeps only stdout
+    open: the worker reads stdout to its end for the result document, so
+    the poller's group kill must still come or the cancel is never
+    reported."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.5)
+    monkeypatch.setattr(
+        backup.BackupCreatePayload,
+        "build_command",
+        lambda self: _borg_with_a_deaf_child("stdout"),
+    )
+    client = RecordingClient()
+    started = time.monotonic()
+
+    result = execute_backup_create_job(
+        _backup_job(21), client, should_cancel=_cancel_after(1.0)
+    )
+
+    assert time.monotonic() - started < 15
+    assert result.status == "canceled"
+    assert ("cancel", 21) in client.calls
+
+
+def test_a_backup_cancelled_at_a_line_kills_a_child_that_holds_stdout(monkeypatch):
+    """The check after a line of output sends the SIGTERM from the worker
+    itself, and no poller follows that one."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.5)
+    monkeypatch.setattr(
+        backup.BackupCreatePayload,
+        "build_command",
+        lambda self: _borg_with_a_deaf_child("stdout"),
+    )
+    borg_spoke = threading.Event()
+
+    class Client(RecordingClient):
+        def send_log(self, job_id, *, sequence, stream, message):
+            super().send_log(job_id, sequence=sequence, stream=stream, message=message)
+            if message == "borg said so":
+                borg_spoke.set()
+
+    client = Client()
+    started = time.monotonic()
+
+    result = execute_backup_create_job(
+        _backup_job(22), client, should_cancel=borg_spoke.is_set
+    )
+
+    assert time.monotonic() - started < 15
+    assert result.status == "canceled"
+    assert ("cancel", 22) in client.calls
+
+
 def test_a_backup_cancelled_before_it_starts_runs_nothing(monkeypatch):
     def no_process(*args, **kwargs):
         raise AssertionError("no process may start")
@@ -542,8 +761,6 @@ def test_a_cancel_answered_after_the_process_ended_ends_nothing():
 def test_a_silent_operation_reports_a_keepalive(monkeypatch):
     """The server reaps a job without activity; a reaped one could no longer
     be cancelled while Borg runs on."""
-    from agent.borg_ui_agent import cancel
-
     monkeypatch.setattr(cancel, "KEEPALIVE_SECONDS", 0.1)
     client = RecordingClient()
 
@@ -652,8 +869,6 @@ def test_a_failed_report_does_not_leave_borg_running(monkeypatch):
 def test_a_child_that_ignores_sigterm_is_killed_with_its_group(monkeypatch):
     """A wrapper's child that ignores SIGTERM keeps the output pipe open:
     after the grace the whole group goes, and the worker gets its verdict."""
-    from agent.borg_ui_agent import cancel
-
     monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.5)
     wrapper = (
         "import subprocess, time; "
@@ -677,11 +892,45 @@ def test_a_child_that_ignores_sigterm_is_killed_with_its_group(monkeypatch):
     assert time.monotonic() - started < 15
 
 
+@pytest.mark.parametrize(
+    "group_seen",
+    [
+        # Borg left nothing behind; its worker is slow to finish.
+        [False, True],
+        # What Borg left behind ended during the grace.
+        [True, False, True],
+    ],
+)
+def test_a_group_seen_empty_is_not_killed_later(monkeypatch, group_seen):
+    """An empty group's id is free: a group found under it once the grace
+    is over belongs to a new process."""
+    import signal as signal_module
+
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.3)
+    monkeypatch.setattr(cancel, "CANCEL_POLL_SECONDS", 0.1)
+    seen = iter(group_seen)
+    sent = []
+
+    def killpg(pgid, sig):
+        sent.append(sig)
+        if sig == 0 and not next(seen, True):
+            raise ProcessLookupError
+
+    monkeypatch.setattr(cancel.os, "killpg", killpg)
+
+    class Reaped:
+        pid = 4242
+
+    started = time.monotonic()
+    cancel.kill_group_after_grace(Reaped(), threading.Event())
+
+    assert signal_module.SIGKILL not in sent
+    assert time.monotonic() - started < 0.3
+
+
 def test_an_empty_process_group_is_not_signalled(monkeypatch):
     """An empty group's pid may already belong to a new process."""
     import signal as signal_module
-
-    from agent.borg_ui_agent import cancel
 
     sent = []
 
