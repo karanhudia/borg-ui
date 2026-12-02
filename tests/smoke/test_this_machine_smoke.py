@@ -70,12 +70,18 @@ def main() -> int:
         setup = client.request_ok(
             "POST", "/api/this-machine/setup", expected=(200, 201)
         ).json()
+        if not setup.get("created"):
+            # Someone set it up between the check above and this call; the
+            # clean-up below must not delete their plan and repository.
+            client.log("This machine was set up by another client; skipping")
+            return 0
         plan_id, repository_id = setup["plan_id"], setup["repository_id"]
         again = client.request_ok(
             "POST", "/api/this-machine/setup", expected=(200, 201)
         ).json()
         _expect(
-            (again["plan_id"], again["repository_id"]) == (plan_id, repository_id),
+            (again["plan_id"], again["repository_id"]) == (plan_id, repository_id)
+            and not again["created"],
             f"setup is not idempotent: {setup} then {again}",
         )
         client.log(f"This machine set up (plan {plan_id}, repository {repository_id})")
@@ -163,8 +169,8 @@ def main() -> int:
         client.log("This machine smoke passed")
         return 0
     finally:
-        # Only what this run created (it refuses to run on an existing
-        # setup); the system plan and repository need the confirmation. Both
+        # Only what this run created (setup said "created"); the system plan
+        # and repository need the confirmation. Both
         # are tried, and a failed delete fails the run.
         failures = []
         if plan_id is not None:

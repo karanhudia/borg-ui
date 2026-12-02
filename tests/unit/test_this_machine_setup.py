@@ -145,6 +145,7 @@ async def test_setup_is_idempotent(test_db, admin_user, tmp_path):
         second.plan_id,
         second.repository_id,
     )
+    assert (first.created, second.created) == (True, False)
     assert test_db.query(BackupPlan).count() == 1
 
 

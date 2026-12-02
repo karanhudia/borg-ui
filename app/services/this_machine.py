@@ -68,6 +68,9 @@ class SetupResult:
     repository_id: int
     in_data_volume: bool
     skipped_roots: list[str]
+    # True only when this call made both the plan and the repository, so a
+    # caller can tell its own setup from one that was already there.
+    created: bool = False
 
 
 @dataclass(frozen=True)
@@ -460,6 +463,7 @@ async def _setup(db: Session, user: User) -> SetupResult:
     try:
         plan = system_plan(db)
         repository = system_repository(db) or (plan and _linked_repository(db, plan))
+        created = plan is None and repository is None
         if repository is None:
             _refuse_taken_names(db, repo_path, need_plan=plan is None)
             repository = await _create_repository(db, user, repo_path)
@@ -486,6 +490,7 @@ async def _setup(db: Session, user: User) -> SetupResult:
         repository_id=repository.id,
         in_data_volume=repository_in_data_volume(repository),
         skipped_roots=skipped,
+        created=created,
     )
 
 

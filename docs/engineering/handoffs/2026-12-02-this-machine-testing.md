@@ -93,12 +93,20 @@ stopping when its worker exits with code 3.
 
 ### 2.5 Reset between scenarios
 
-Scenarios A, B.1, B.4, C and D build on one instance, and E restores what D
-left, so do **not** reset anywhere between A and E. F and G can follow E on
-the restored instance. B.2, B.3 and H's SECRET_KEY case each need a different
-`docker run`: do them last, resetting before each.
+Run the scenarios in this order: A, B.1, B.4, C, D, E, G, F, H, then B.2 and
+B.3. A to D build on one instance and E restores what D left, so do **not**
+reset anywhere between A and E. G runs on the instance E restored.
+
+Two kinds of reset:
 
 ```bash
+# Wipe the instance only. $T/host keeps the This machine repository, so a
+# fresh install can restore from it (F, H's SECRET_KEY case).
+docker rm -f tm-1 tm-2; docker volume rm tm-data-1 tm-data-2
+```
+
+```bash
+# Full reset: also removes the repositories (B.2, B.3, the smoke in I).
 docker rm -f tm-1 tm-2; docker volume rm tm-data-1 tm-data-2
 rm -rf $T/host/var/backups/borg-ui* $T/disk2/*
 ```
@@ -133,13 +141,19 @@ Variants worth a short clip:
 
 ### B. The card's states and nudges
 
+B.1 and B.4 run on the instance from A. B.2 and B.3 come last: each starts
+from a full reset (2.5) with a different `docker run`, and the new instance
+has no This machine yet. Sign in, pick **Start fresh** on the welcome screen,
+**Protect this machine**, and wait for the first snapshot to finish before
+looking at the card.
+
 1. **Same disk nudge:** with only the local repository, the card says the
    snapshots are on the same disk, with **Add a second disk**, **Add a NAS or
    server**, **Copy to cloud**, **Remind me in 30 days**. Press remind: it
    goes away.
-2. **No read-all access:** restart the instance without `--cap-add
-   DAC_READ_SEARCH` (reset first). The card shows **Needs attention** and a
-   "Grant full read access" link.
+2. **No read-all access:** start the instance without `--cap-add
+   DAC_READ_SEARCH`. The card shows **Needs attention** and a "Grant full read
+   access" link.
 3. **Skipped folders:** on a Linux host, make a root-only folder in the fake
    host (`sudo mkdir -m 700 $T/host/root`) and start the container as in 2.3
    but without `--cap-add DAC_READ_SEARCH`, without `--privileged` (the
@@ -205,7 +219,9 @@ Variants worth a short clip:
 
 ### F. Restore without a kit
 
-Same as E, but on the kit step pick **I don't have a kit, enter a repository
+Run it after G. Wipe the instance only (2.5, keeps `$T/host`), `run_instance 2`,
+sign in with `admin` / `admin123` and set any password. Then follow E.5 to
+E.10, but on the kit step pick **I don't have a kit, enter a repository
 instead** and give `/local/var/backups/borg-ui` and its passphrase. Borg UI
 generates that passphrase at setup and does not show it, so use the one you
 set yourself in D.4 (the guided passphrase change). Without D.4, skip F.
@@ -223,14 +239,20 @@ Record each refusal and its message:
 - **Wrong code** (E.6).
 - **Not a kit:** choose any other file as the kit. "That file isn't a Borg UI
   recovery kit."
-- **SECRET_KEY override:** reset, run instance 2 with `-e SECRET_KEY=other`,
-  restore. Expect a refusal that explains SECRET_KEY must match or be removed.
+- **SECRET_KEY override:** wipe the instance only (2.5, keeps `$T/host` and
+  its snapshots), `run_instance 2 -e SECRET_KEY=other`, then restore with the
+  kit from D.5. Expect a refusal that explains SECRET_KEY must match or be
+  removed.
 - **Second restore while one is staged:** press Restore twice quickly (or from
   two tabs). The second gets "A restore is already under way."
 - **Unreachable repository:** on the manual path, give a path that does not
   exist. "Couldn't open the repository: ..."
 
 ### I. API smoke (no video needed)
+
+Run it on a fresh instance: full reset (2.5), then `run_instance 1`. On an
+instance where This machine is already set up it logs "This machine is
+already set up here; skipping" and exits 0 without running any check.
 
 `tests/smoke/test_this_machine_smoke.py --url http://localhost:18181` runs the
 setup, snapshot, kit, wrong code, inspect and stale-restore checks against a
