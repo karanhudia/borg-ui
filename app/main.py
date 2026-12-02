@@ -874,42 +874,59 @@ async def catch_all(full_path: str):
     )
 
 
-@app.middleware("http")
-async def log_requests(request: Request, call_next):
-    """Log all requests (except static assets and SSE streams)"""
-    # Every response from Borg UI itself carries an ID its error reports share
-    # (see report_exception); a proxy's own error page does not.
-    request.state.request_id = uuid.uuid4().hex
+class RequestLogMiddleware:
+    """Log all requests (except static assets and SSE streams) and give each
+    response its request ID.
+
+    A plain ASGI middleware: Starlette's `BaseHTTPMiddleware` ends the body of
+    a streamed response whose app raised or stopped mid-body as if it were
+    complete, so a download that failed after its headers would reach the
+    browser as a finished file."""
+
     # Skip logging for static assets and SSE streams to reduce noise
-    skip_paths = ["/assets/", "/static/", "/api/events/stream"]
-    should_log = not any(request.url.path.startswith(path) for path in skip_paths)
+    SKIP_PATHS = ("/assets/", "/static/", "/api/events/stream")
 
-    if should_log:
-        logger.info(
-            "request_received",
-            method=request.method,
-            path=request.url.path,
-            client_ip=request.client.host if request.client else None,
-        )
+    def __init__(self, app) -> None:
+        self.app = app
 
-    response = await call_next(request)
-    response.headers["X-Request-ID"] = request.state.request_id
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-    if should_log:
-        # Log errors and warnings with more detail
-        if response.status_code >= 400:
-            logger.warning(
-                "request_failed",
-                method=request.method,
-                path=request.url.path,
-                status_code=response.status_code,
-            )
-        else:
+        request = Request(scope)
+        # Every response from Borg UI itself carries an ID its error reports
+        # share (see report_exception); a proxy's own error page does not.
+        request_id = uuid.uuid4().hex
+        request.state.request_id = request_id
+        path = request.url.path
+        should_log = not path.startswith(self.SKIP_PATHS)
+
+        if should_log:
             logger.info(
-                "request_completed",
+                "request_received",
                 method=request.method,
-                path=request.url.path,
-                status_code=response.status_code,
+                path=path,
+                client_ip=request.client.host if request.client else None,
             )
 
-    return response
+        async def send_with_request_id(message) -> None:
+            if message["type"] == "http.response.start":
+                message["headers"] = list(message.get("headers", []))
+                MutableHeaders(scope=message)["X-Request-ID"] = request_id
+                if should_log:
+                    status_code = message["status"]
+                    # Log errors and warnings with more detail
+                    log = logger.warning if status_code >= 400 else logger.info
+                    log(
+                        "request_failed" if status_code >= 400 else "request_completed",
+                        method=request.method,
+                        path=path,
+                        status_code=status_code,
+                    )
+            await send(message)
+
+        await self.app(scope, receive, send_with_request_id)
+
+
+app.add_middleware(RequestLogMiddleware)

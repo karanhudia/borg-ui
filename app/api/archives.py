@@ -134,6 +134,12 @@ ARTIFACT_UPLOAD_CAPABILITY = "artifact.upload"
 AGENT_ARTIFACT_FIRST_BYTE_TIMEOUT = 60.0
 # Max gap between chunks before a stalled stream is abandoned.
 AGENT_ARTIFACT_IDLE_TIMEOUT = 60.0
+# How long a streamed download waits, once the agent's upload ended, for the
+# job's verdict. The upload ends the same way whether Borg finished or
+# failed; the agent reports the verdict once Borg exited, normally at once,
+# and a process Borg left holding its output delays it by the agent's kill
+# grace.
+AGENT_DOWNLOAD_VERDICT_TIMEOUT = 30
 # How long taking a streamed download's job back waits for its cancel to be
 # sent to the agent; the send itself goes on.
 AGENT_CANCEL_SEND_TIMEOUT = 5.0
@@ -233,16 +239,32 @@ async def agent_file_download(
     )
 
 
+class _DownloadIncomplete(Exception):
+    """Raised by a streamed download's body when what it sent is not the
+    whole download: the response then ends without the end of its body."""
+
+
 class _ClosingStreamingResponse(StreamingResponse):
     """A streamed download that closes its body when the response ends:
     Starlette leaves a body it stopped reading (a client that went away)
     suspended, and the body's cleanup ends what feeds the download.
     `on_end` runs after that, also for a body that never started: closing
-    one skips its cleanup."""
+    one skips its cleanup.
+
+    A body that raises `_DownloadIncomplete` ends the response without its
+    last message: the server closes the connection before the end of the
+    body (HTTP/1.1: no terminating chunk), and the browser fails the
+    download instead of keeping a file that looks complete."""
 
     def __init__(self, content, *, on_end=None, **kwargs) -> None:
         super().__init__(content, **kwargs)
         self._on_end = on_end
+
+    async def stream_response(self, send) -> None:
+        try:
+            await super().stream_response(send)
+        except _DownloadIncomplete:
+            pass
 
     async def __call__(self, scope, receive, send) -> None:
         try:
@@ -278,25 +300,60 @@ async def _take_back_streamed_agent_job(db: Session, agent_job_id: int) -> None:
             )
 
 
+async def _await_download_verdict(db: Session, agent_job_id: int) -> None:
+    """Wait for the verdict of a streamed download's job; raises unless the
+    job succeeded (HTTPException, as any agent repository operation)."""
+    await wait_for_agent_repository_operation_job(
+        db, agent_job_id, timeout_seconds=AGENT_DOWNLOAD_VERDICT_TIMEOUT
+    )
+
+
 async def _agent_download_body(first_chunk, stream, db: Session, agent_job_id: int):
-    """The chunks of a streamed agent download, first one included."""
+    """The chunks of a streamed agent download, first one included. The
+    body ends only once the job succeeded; a stream that broke off or a job
+    that failed ends it incomplete."""
     delivered = False
     try:
-        if first_chunk is not None:
+        try:
             yield first_chunk
-        async for chunk in stream:
-            yield chunk
+            async for chunk in stream:
+                yield chunk
+            await _await_download_verdict(db, agent_job_id)
+        except (TimeoutError, RuntimeError, HTTPException) as exc:
+            # The job row keeps the agent's reason; the log only names the
+            # job and how the download ended.
+            logger.warning(
+                "Streamed agent download ended incomplete",
+                agent_job_id=agent_job_id,
+                cause=type(exc).__name__,
+                status_code=getattr(exc, "status_code", None),
+            )
+            raise _DownloadIncomplete() from exc
         delivered = True
     finally:
-        # After the end of the stream the agent reports its completion;
-        # a cancel then would turn a delivered download into a failure.
+        # Once the job succeeded a cancel would turn a delivered download
+        # into a failure; any other end takes a live job back.
         if not delivered:
             await _take_back_streamed_agent_job(db, agent_job_id)
 
 
+async def _empty_agent_download(
+    db: Session, agent_job_id: int, **response_kwargs
+) -> Response:
+    """An upload that ended without a byte: Borg may have failed before
+    writing anything, so the job's verdict decides between an empty file
+    and an error status before any header is sent."""
+    try:
+        await _await_download_verdict(db, agent_job_id)
+    except BaseException:
+        await _take_back_streamed_agent_job(db, agent_job_id)
+        raise
+    return Response(b"", **response_kwargs)
+
+
 async def _stream_agent_archive_file(
     db: Session, repo: Repository, archive: str, file_path: str
-) -> StreamingResponse:
+) -> Response:
     """Proxy a single archived file from the agent straight to the client.
 
     The agent runs `borg extract --stdout` and streams it to
@@ -335,7 +392,7 @@ async def _stream_agent_archive_file(
     try:
         first_chunk = await stream.__anext__()
     except StopAsyncIteration:
-        first_chunk = None  # empty file
+        first_chunk = None  # an empty file, or no file at all
     except asyncio.CancelledError:
         # the request itself ended (a shutdown, a dropped connection)
         await _take_back_streamed_agent_job(db, agent_job.id)
@@ -354,10 +411,14 @@ async def _stream_agent_archive_file(
         ) from exc
 
     filename = os.path.basename(file_path) or "download"
+    response_kwargs = {
+        "media_type": "application/octet-stream",
+        "headers": {"Content-Disposition": _content_disposition_attachment(filename)},
+    }
+    if first_chunk is None:
+        return await _empty_agent_download(db, agent_job.id, **response_kwargs)
     return _ClosingStreamingResponse(
-        _agent_download_body(first_chunk, stream, db, agent_job.id),
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": _content_disposition_attachment(filename)},
+        _agent_download_body(first_chunk, stream, db, agent_job.id), **response_kwargs
     )
 
 
@@ -368,7 +429,7 @@ def _tar_strip_components(directory_path: str) -> int:
 
 async def _stream_agent_archive_tar(
     db: Session, repo: Repository, archive: str, directory_path: str
-) -> StreamingResponse:
+) -> Response:
     """Proxy a tar export from an agent without buffering it on either side."""
     agent_job = queue_agent_repository_operation_job(
         db,
@@ -425,10 +486,14 @@ async def _stream_agent_archive_tar(
         ) from exc
 
     filename = f"{os.path.basename(directory_path.rstrip('/')) or 'archive'}.tar"
+    response_kwargs = {
+        "media_type": "application/x-tar",
+        "headers": {"Content-Disposition": _content_disposition_attachment(filename)},
+    }
+    if first_chunk is None:
+        return await _empty_agent_download(db, agent_job.id, **response_kwargs)
     return _ClosingStreamingResponse(
-        _agent_download_body(first_chunk, stream, db, agent_job.id),
-        media_type="application/x-tar",
-        headers={"Content-Disposition": _content_disposition_attachment(filename)},
+        _agent_download_body(first_chunk, stream, db, agent_job.id), **response_kwargs
     )
 
 
