@@ -1,7 +1,6 @@
 import { Box, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import ExcludePatternInput from '../ExcludePatternInput'
-import AdvancedRepositoryOptions from '../AdvancedRepositoryOptions'
 import CompressionSettings from '../CompressionSettings'
 
 type OnFailureMode = 'fail' | 'continue' | 'skip'
@@ -20,27 +19,19 @@ export interface BackupConfigStepData {
 }
 
 interface WizardStepBackupConfigProps {
-  repositoryId?: number | null
-  borgVersion?: 1 | 2
-  repositoryPath?: string
   dataSource: 'local' | 'remote'
   repositoryMode: 'full' | 'observe'
   data: BackupConfigStepData
   onChange: (data: Partial<BackupConfigStepData>) => void
   onBrowseExclude?: () => void
-  showAdvancedOptions?: boolean
 }
 
 export default function WizardStepBackupConfig({
-  repositoryId,
-  borgVersion,
-  repositoryPath,
   dataSource,
   repositoryMode,
   data,
   onChange,
   onBrowseExclude,
-  showAdvancedOptions = true,
 }: WizardStepBackupConfigProps) {
   const { t } = useTranslation()
 
@@ -70,31 +61,6 @@ export default function WizardStepBackupConfig({
         >
           {t('wizard.backupConfig.remoteSshfsNote')}
         </Typography>
-      )}
-
-      {showAdvancedOptions && (
-        <AdvancedRepositoryOptions
-          repositoryId={repositoryId}
-          mode={repositoryMode}
-          borgVersion={borgVersion}
-          repositoryPath={repositoryPath}
-          remotePath={data.remotePath}
-          preBackupScript={data.preBackupScript}
-          postBackupScript={data.postBackupScript}
-          preHookTimeout={data.preHookTimeout}
-          postHookTimeout={data.postHookTimeout}
-          hookFailureMode={data.hookFailureMode}
-          customFlags={data.customFlags}
-          uploadRatelimitMb={data.uploadRatelimitMb}
-          onRemotePathChange={(value) => onChange({ remotePath: value })}
-          onPreBackupScriptChange={(value) => onChange({ preBackupScript: value })}
-          onPostBackupScriptChange={(value) => onChange({ postBackupScript: value })}
-          onPreHookTimeoutChange={(value) => onChange({ preHookTimeout: value })}
-          onPostHookTimeoutChange={(value) => onChange({ postHookTimeout: value })}
-          onHookFailureModeChange={(value) => onChange({ hookFailureMode: value })}
-          onCustomFlagsChange={(value) => onChange({ customFlags: value })}
-          onUploadRatelimitMbChange={(value) => onChange({ uploadRatelimitMb: value })}
-        />
       )}
     </Box>
   )

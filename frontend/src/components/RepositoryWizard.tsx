@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DialogActions, Box, Button, CircularProgress } from '@mui/material'
-import { Cloud, FolderOpen, Database, Shield, Settings, CheckCircle } from 'lucide-react'
+import { Cloud, FolderOpen, Database, Shield, Gauge, FileCode, CheckCircle } from 'lucide-react'
 import WizardDialog from './shared/WizardDialog'
 import {
   RcloneRemoteDialog,
@@ -12,7 +12,8 @@ import {
   WizardStepLocation,
   WizardStepDataSource,
   WizardStepSecurity,
-  WizardStepRepositoryAdvanced,
+  WizardStepRepositoryPerformance,
+  WizardStepRepositoryScripts,
   WizardStepBackupConfig,
   WizardStepReview,
 } from './wizard'
@@ -384,10 +385,20 @@ const RepositoryWizard = ({
     })
 
     baseSteps.push({
-      key: 'advanced',
-      label: t('repositoryWizard.steps.advanced'),
-      icon: <Settings size={14} />,
+      key: 'performance',
+      label: t('repositoryWizard.steps.performance'),
+      icon: <Gauge size={14} />,
     })
+
+    // Hooks run around backups and restores, which an observe-only
+    // repository never does.
+    if (wizardState.repositoryMode === 'full') {
+      baseSteps.push({
+        key: 'scripts',
+        label: t('repositoryWizard.steps.scripts'),
+        icon: <FileCode size={14} />,
+      })
+    }
 
     if (showLegacyBackupSteps) {
       baseSteps.push({
@@ -404,7 +415,7 @@ const RepositoryWizard = ({
     })
 
     return baseSteps
-  }, [isDirectRclone, showLegacyBackupSteps, showSourceStep, t])
+  }, [isDirectRclone, showLegacyBackupSteps, showSourceStep, wizardState.repositoryMode, t])
 
   useEffect(() => {
     setActiveStep((prev) => Math.min(prev, steps.length - 1))
@@ -1419,9 +1430,9 @@ const RepositoryWizard = ({
           />
         )
 
-      case 'advanced':
+      case 'performance':
         return (
-          <WizardStepRepositoryAdvanced
+          <WizardStepRepositoryPerformance
             repositoryId={mode === 'edit' ? repository?.id : null}
             borgVersion={wizardState.borgVersion}
             repositoryPath={wizardState.path}
@@ -1429,15 +1440,25 @@ const RepositoryWizard = ({
             data={{
               compression: wizardState.compression,
               remotePath: wizardState.remotePath,
+              customFlags: wizardState.customFlags,
+              uploadRatelimitMb: wizardState.uploadRatelimitMb,
+              indexMode: wizardState.indexMode,
+              historyIndexExcludes: wizardState.historyIndexExcludes,
+            }}
+            onChange={handleStateChange}
+          />
+        )
+
+      case 'scripts':
+        return (
+          <WizardStepRepositoryScripts
+            repositoryId={mode === 'edit' ? repository?.id : null}
+            data={{
               preBackupScript: wizardState.preBackupScript,
               postBackupScript: wizardState.postBackupScript,
               preHookTimeout: wizardState.preHookTimeout,
               postHookTimeout: wizardState.postHookTimeout,
               hookFailureMode: wizardState.hookFailureMode,
-              customFlags: wizardState.customFlags,
-              uploadRatelimitMb: wizardState.uploadRatelimitMb,
-              indexMode: wizardState.indexMode,
-              historyIndexExcludes: wizardState.historyIndexExcludes,
             }}
             onChange={handleStateChange}
             // A hook is assigned to the saved repository at once, so an edit
@@ -1453,9 +1474,6 @@ const RepositoryWizard = ({
       case 'config':
         return (
           <WizardStepBackupConfig
-            repositoryId={mode === 'edit' ? repository?.id : null}
-            borgVersion={wizardState.borgVersion}
-            repositoryPath={wizardState.path}
             dataSource={wizardState.dataSource}
             repositoryMode={wizardState.repositoryMode}
             data={{
@@ -1476,7 +1494,6 @@ const RepositoryWizard = ({
                 ? undefined
                 : () => setShowExcludeExplorer(true)
             }
-            showAdvancedOptions={false}
           />
         )
 

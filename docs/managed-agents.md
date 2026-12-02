@@ -514,8 +514,8 @@ only scripts it publishes, executable files in its scripts directory
 (`/etc/borg-ui-agent/scripts.d` on Linux, `scripts.d` next to `config.toml` on
 macOS, or `BORG_UI_AGENT_SCRIPTS_DIR`).
 
-In the repository's scripts section, **Add** lists the scripts the agent
-publishes. Each hook has the usual failure choice (fail, continue or skip the
+In the Scripts step of the repository dialog, **Add** lists the scripts the
+agent publishes. Each hook has the usual failure choice (fail, continue or skip the
 backup) and an optional timeout; without one, the repository's hook timeout
 (300 seconds by default) applies. Exit code 0 is success, 1 a warning, and
 anything higher a failure. Once a pre-backup hook ran, the post-backup hooks

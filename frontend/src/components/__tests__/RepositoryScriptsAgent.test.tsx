@@ -92,7 +92,7 @@ describe('RepositoryScriptsSection for an agent repository', () => {
     renderSection({ agentRepository: true })
 
     expect(await screen.findByText('backup-postgres')).toBeInTheDocument()
-    expect(screen.getByText('Agent')).toBeInTheDocument()
+    expect(screen.getByText(/agent script/)).toBeInTheDocument()
     expect(await screen.findByText('Never runs')).toBeInTheDocument()
     // a test run goes to the server: no row of an agent repository offers it
     expect(screen.queryAllByLabelText(/test/i)).toHaveLength(0)
@@ -150,8 +150,10 @@ describe('RepositoryScriptsSection for an agent repository', () => {
   it('keeps the inline script and the library for a server repository', async () => {
     renderSection()
 
-    expect(screen.getAllByText('Inline Script')).toHaveLength(2)
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/scripts'))
+    // both backup hooks hold a library script, which replaces the inline one
+    expect(await screen.findByText('start-database')).toBeInTheDocument()
+    expect(screen.queryByText('Inline Script')).not.toBeInTheDocument()
     // a server repository's library script can still be test-run
     expect(await screen.findAllByLabelText(/test/i)).toHaveLength(1)
     expect(api.get).not.toHaveBeenCalledWith('/repositories/7/agent-scripts')

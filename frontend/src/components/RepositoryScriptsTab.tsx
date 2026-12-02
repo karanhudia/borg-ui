@@ -13,7 +13,6 @@ import {
   FormControl,
   FormControlLabel,
   FormLabel,
-  IconButton,
   InputLabel,
   MenuItem,
   Paper,
@@ -22,20 +21,10 @@ import {
   Select,
   TextField,
   Typography,
-  Tooltip,
 } from '@mui/material'
 
 type OnFailureMode = 'fail' | 'continue' | 'skip'
-import {
-  Trash2,
-  FileCode,
-  Clock,
-  AlertTriangle,
-  Settings,
-  Play,
-  CheckCircle,
-  XCircle,
-} from 'lucide-react'
+import { Play, CheckCircle, XCircle } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import api from '../services/api'
 import type { AgentScript, AgentScriptsResponse } from '../services/api'
@@ -43,6 +32,7 @@ import { translateBackendKey } from '../utils/translateBackendKey'
 import ScriptParameterInputs, { ScriptParameter } from './ScriptParameterInputs'
 import { useAnalytics } from '../hooks/useAnalytics'
 import { usePendingDeletes } from '../hooks/usePendingDeletes'
+import { ScriptRow } from './ScriptLane'
 
 interface Script {
   id: number
@@ -80,7 +70,10 @@ interface RepositoryScriptsTabProps {
   repositoryId: number
   hookType: HookType
   onUpdate?: () => void
-  onScriptsChange?: (hasScripts: boolean) => void
+  onScriptsChange?: (count: number) => void
+  /** The add dialog is opened by the lane that holds this list. */
+  addOpen?: boolean
+  onAddClose?: () => void
   hasInlineScript?: boolean
   onClearInlineScript?: () => void
   // An agent repository runs only scripts its agent publishes (#1386).
@@ -94,6 +87,8 @@ export default function RepositoryScriptsTab({
   hookType,
   onUpdate,
   onScriptsChange,
+  addOpen = false,
+  onAddClose,
   hasInlineScript,
   onClearInlineScript,
   agentRepository = false,
@@ -104,7 +99,6 @@ export default function RepositoryScriptsTab({
   const removingScripts = usePendingDeletes()
   const [availableScripts, setAvailableScripts] = useState<Script[]>([])
   const [loading, setLoading] = useState(true)
-  const [addDialogOpen, setAddDialogOpen] = useState(false)
   const [selectedScriptId, setSelectedScriptId] = useState<number | ''>('')
   const [agentScripts, setAgentScripts] = useState<AgentScript[]>([])
   const [agentScriptsState, setAgentScriptsState] = useState<AgentScriptsState>('loading')
@@ -141,7 +135,7 @@ export default function RepositoryScriptsTab({
         }))
       )
       setScripts(scriptsData || [])
-      onScriptsChange?.(scriptsData && scriptsData.length > 0)
+      onScriptsChange?.(scriptsData?.length ?? 0)
     } catch (error) {
       console.error('Failed to fetch assigned scripts:', error)
       toast.error(t('repositoryScriptsTab.failedToLoad'))
@@ -182,11 +176,11 @@ export default function RepositoryScriptsTab({
   // An agent that was offline may have connected since: ask it again
   // whenever the dialog opens.
   useEffect(() => {
-    if (agentRepository && addDialogOpen) {
+    if (agentRepository && addOpen) {
       setAgentScriptsState('loading')
       fetchAvailableScripts()
     }
-  }, [agentRepository, addDialogOpen, fetchAvailableScripts])
+  }, [agentRepository, addOpen, fetchAvailableScripts])
 
   const handleAddScript = async (assignmentData: AssignmentData) => {
     if (agentRepository ? !selectedAgentScript : !selectedScriptId) return
@@ -216,10 +210,9 @@ export default function RepositoryScriptsTab({
 
       toast.success(t('repositoryScriptsTab.assignedSuccessfully'))
       fetchAssignedScripts()
-      setAddDialogOpen(false)
+      onAddClose?.()
       setSelectedScriptId('')
       setSelectedAgentScript('')
-      if (onUpdate) onUpdate()
       if (onUpdate) onUpdate()
       const addedScript = agentRepository
         ? { name: selectedAgentScript }
@@ -351,246 +344,95 @@ export default function RepositoryScriptsTab({
     return hasOrphanedParams
   }
 
-  // Expose function to parent to open dialog - MUST be before any conditional returns (Rules of Hooks)
-  React.useLayoutEffect(() => {
-    const key = `openScriptDialog_${repositoryId}_${hookType}`
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ;(window as any)[key] = () => setAddDialogOpen(true)
-    return () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      delete (window as any)[key]
-    }
-  }, [repositoryId, hookType])
-
-  const getRunOnColor = (runOn: string) => {
-    switch (runOn) {
-      case 'success':
-        return 'success'
-      case 'failure':
-        return 'error'
-      case 'warning':
-        return 'warning'
-      case 'always':
-        return 'info'
-      default:
-        return 'default'
-    }
-  }
-
   const renderScriptList = () => {
-    if (scripts.length === 0) {
-      return null
-    }
+    const isPreBackup = hookType === 'pre-backup'
+    return scripts.map((script) => {
+      const effectiveTimeout = script.custom_timeout || script.default_timeout
+      const effectiveRunOn = script.custom_run_on || script.default_run_on
+      const skipsOnFailure = script.skip_on_failure === true
+      // Default to true if not set (migration fallback / new default)
+      const continuesOnError =
+        !skipsOnFailure && (script.continue_on_error !== null ? script.continue_on_error : true)
+      const parameterCount = script.parameters?.length ?? 0
 
-    return (
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-        {scripts.map((script) => {
-          const effectiveTimeout = script.custom_timeout || script.default_timeout
-          const effectiveRunOn = script.custom_run_on || script.default_run_on
-          const effectiveSkipOnFailure = script.skip_on_failure === true
-          // Default to true if not set (migration fallback / new default)
-          const effectiveContinueOnError =
-            !effectiveSkipOnFailure &&
-            (script.continue_on_error !== null ? script.continue_on_error : true)
+      const caption = [
+        `#${script.execution_order}`,
+        `${effectiveTimeout}s`,
+        script.is_agent_script && t('repositoryScripts.caption.agent'),
+        hookType === 'post-backup' && t(`repositoryScripts.caption.runOn.${effectiveRunOn}`),
+        isPreBackup && skipsOnFailure && t('repositoryScripts.caption.skipsGracefully'),
+        isPreBackup && continuesOnError && t('repositoryScripts.caption.continuesOnError'),
+        parameterCount > 0 && t('repositoryScripts.parameterCount', { count: parameterCount }),
+      ]
+        .filter(Boolean)
+        .join(' · ')
 
-          const isPre = hookType.startsWith('pre-')
+      const warnings = [
+        agentRepository &&
+          !script.is_agent_script && {
+            label: t('repositoryScripts.chips.notRunOnAgent'),
+            tooltip: t('repositoryScripts.tooltips.notRunOnAgent'),
+          },
+        areParametersOutOfSync(script) && {
+          label: t('repositoryScripts.chips.outOfSync'),
+          tooltip: t('repositoryScripts.tooltips.parametersOutOfSync'),
+        },
+      ].filter((w): w is { label: string; tooltip: string } => Boolean(w))
 
-          return (
-            <Box
-              key={script.id}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1,
-                p: 0.75,
-                border: 1,
-                borderColor: 'divider',
-                borderRadius: 1,
-                bgcolor: 'background.paper',
-                '&:hover': {
-                  bgcolor: 'action.hover',
-                },
-              }}
-            >
-              {/* Script Icon & Name */}
-              <FileCode size={16} style={{ flexShrink: 0, opacity: 0.6 }} />
-              <Typography
-                variant="body2"
-                noWrap
-                title={script.script_name}
-                sx={{ fontWeight: 500, minWidth: 0, flex: 1 }}
-              >
-                {script.script_name}
-              </Typography>
-
-              {/* Badges */}
-              <Chip
-                label={`#${script.execution_order}`}
-                size="small"
-                sx={{ height: 20, fontSize: '0.7rem' }}
-              />
-              {script.is_agent_script && (
-                <Chip
-                  label={t('repositoryScripts.chips.agentScript')}
-                  size="small"
-                  color="primary"
-                  variant="outlined"
-                  sx={{ height: 20, fontSize: '0.7rem' }}
-                />
-              )}
-              {agentRepository && !script.is_agent_script && (
-                <Tooltip title={t('repositoryScripts.tooltips.notRunOnAgent')}>
-                  <Chip
-                    icon={<AlertTriangle size={12} />}
-                    label={t('repositoryScripts.chips.notRunOnAgent')}
-                    size="small"
-                    color="warning"
-                    sx={{ height: 20, fontSize: '0.7rem' }}
-                  />
-                </Tooltip>
-              )}
-              {script.parameters && script.parameters.length > 0 && (
-                <Tooltip
-                  title={t('repositoryScripts.parametersConfigured', {
-                    count: script.parameters.length,
-                  })}
-                >
-                  <Chip
-                    label={t('repositoryScripts.parameterCount', {
-                      count: script.parameters.length,
-                    })}
-                    size="small"
-                    color="info"
-                    variant="outlined"
-                    sx={{ height: 20, fontSize: '0.7rem' }}
-                  />
-                </Tooltip>
-              )}
-              {areParametersOutOfSync(script) && (
-                <Tooltip title={t('repositoryScripts.tooltips.parametersOutOfSync')}>
-                  <Chip
-                    icon={<AlertTriangle size={12} />}
-                    label={t('repositoryScripts.chips.outOfSync')}
-                    size="small"
-                    color="warning"
-                    sx={{ height: 20, fontSize: '0.7rem' }}
-                  />
-                </Tooltip>
-              )}
-              {!isPre && (
-                <Chip
-                  label={effectiveRunOn}
-                  size="small"
-                  color={
-                    getRunOnColor(effectiveRunOn) as
-                      'success' | 'error' | 'warning' | 'info' | 'default'
-                  }
-                  sx={{ height: 20, fontSize: '0.7rem' }}
-                />
-              )}
-              {isPre && effectiveSkipOnFailure && (
-                <Chip
-                  label={t('repositoryScripts.chips.skipsGracefully')}
-                  size="small"
-                  color="info"
-                  variant="outlined"
-                  sx={{ height: 20, fontSize: '0.7rem' }}
-                />
-              )}
-              {isPre && effectiveContinueOnError && (
-                <Chip
-                  label={t('repositoryScripts.chips.continuesOnError')}
-                  size="small"
-                  color="warning"
-                  variant="outlined"
-                  sx={{ height: 20, fontSize: '0.7rem' }}
-                />
-              )}
-
-              {/* Timeout */}
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                <Clock size={12} style={{ opacity: 0.6 }} />
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: 'text.secondary',
-                  }}
-                >
-                  {effectiveTimeout}s
-                </Typography>
-              </Box>
-
-              {/* Actions */}
-              <Box sx={{ display: 'flex', gap: 0.25, ml: 'auto' }}>
-                {/* a test run goes to the server: none for an agent repository */}
-                {!script.is_agent_script && !agentRepository && (
-                  <Tooltip title={t('repositoryScripts.tooltips.testScript')}>
-                    <IconButton
-                      size="small"
-                      onClick={() => handleTestScript(script)}
-                      color="success"
-                      sx={{ p: 0.5 }}
-                    >
-                      <Play size={16} />
-                    </IconButton>
-                  </Tooltip>
-                )}
-                {script.parameters && script.parameters.length > 0 && (
-                  <Tooltip title={t('repositoryScripts.tooltips.configureParameters')}>
-                    <IconButton
-                      size="small"
-                      onClick={() => setEditParametersDialog({ open: true, script })}
-                      color="primary"
-                      sx={{ p: 0.5 }}
-                    >
-                      <Settings size={16} />
-                    </IconButton>
-                  </Tooltip>
-                )}
-                <Tooltip
-                  title={
-                    removingScripts.isDeleting(script.id)
-                      ? t('common.buttons.deleting')
-                      : t('repositoryScripts.tooltips.remove')
-                  }
-                >
-                  <span>
-                    <IconButton
-                      size="small"
-                      onClick={() => handleRemoveScript(script.id)}
-                      disabled={removingScripts.isDeleting(script.id)}
-                      color="error"
-                      sx={{ p: 0.5 }}
-                    >
-                      {removingScripts.isDeleting(script.id) ? (
-                        <CircularProgress size={14} color="inherit" />
-                      ) : (
-                        <Trash2 size={16} />
-                      )}
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </Box>
-            </Box>
-          )
-        })}
-      </Box>
-    )
+      return (
+        <ScriptRow
+          key={script.id}
+          name={script.script_name}
+          caption={caption}
+          warnings={warnings}
+          // a test run goes to the server: none for an agent repository
+          primaryAction={
+            !script.is_agent_script && !agentRepository
+              ? {
+                  label: t('repositoryScripts.tooltips.testScript'),
+                  icon: <Play size={16} />,
+                  onClick: () => handleTestScript(script),
+                }
+              : undefined
+          }
+          menuActions={[
+            ...(parameterCount > 0
+              ? [
+                  {
+                    label: t('repositoryScripts.tooltips.configureParameters'),
+                    onClick: () => setEditParametersDialog({ open: true, script }),
+                  },
+                ]
+              : []),
+            {
+              label: t('repositoryScripts.tooltips.remove'),
+              onClick: () => handleRemoveScript(script.id),
+              destructive: true,
+            },
+          ]}
+          busy={removingScripts.isDeleting(script.id)}
+        />
+      )
+    })
   }
 
   if (loading) {
-    return <Typography>{t('repositoryScriptsTab.loading')}</Typography>
+    return (
+      <Typography variant="body2" sx={{ color: 'text.secondary', py: 0.5 }}>
+        {t('repositoryScriptsTab.loading')}
+      </Typography>
+    )
   }
 
   return (
-    <Box>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
       {renderScriptList()}
 
       {/* Add Script Dialog */}
       <RepositoryScriptDialog
-        open={addDialogOpen}
+        open={addOpen}
         onClose={() => {
-          setAddDialogOpen(false)
+          onAddClose?.()
           setSelectedScriptId('')
           setSelectedAgentScript('')
         }}

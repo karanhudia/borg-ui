@@ -5385,8 +5385,6 @@
     "noJobsDesc": "Crea il tuo primo job di backup pianificato"
   },
   "advancedRepositoryOptions": {
-    "title": "Opzioni Avanzate",
-    "subtitle": "Configura percorso borg remoto, flag personalizzati e hook di backup per casi d'uso avanzati",
     "remoteBorgPath": "Percorso Borg Remoto (Opzionale)",
     "remoteBorgPathHint": "Percorso del binario borg sul server remoto (lascia vuoto per il predefinito)",
     "customFlags": "Flag Personalizzati (Opzionale)",
@@ -5395,12 +5393,14 @@
     "uploadSpeedLimitHint": "MB/s. Vuoto significa senza limite. Le impostazioni del piano di backup possono sovrascrivere questo valore predefinito.",
     "uploadSpeedLimitBorg2": "Borg 2 non ha un limite di upload. Questa impostazione vale per i repository Borg 1 e per i repository Borg 2 dietro rclone.",
     "uploadSpeedLimitRclone": "MB/s. Vuoto significa senza limite. Applicato come limite di banda di rclone durante i backup, poiché Borg 2 non ha un proprio limite di upload.",
-    "scripts": "Script",
-    "scriptsOptional": "(Opzionale)",
     "scriptsHint": "Configura script inline o assegna script riutilizzabili dalla tua Libreria Script.",
     "preBackupScript": "Script Pre-Backup",
     "postBackupScript": "Script Post-Backup",
     "agentScriptsHint": "Un repository agente esegue gli script pubblicati dal suo agente, sulla macchina dell'agente. Gli script inline e della libreria verrebbero eseguiti sul server, quindi non sono proposti."
+  },
+  "repositoryPerformance": {
+    "expertTitle": "Opzioni per esperti",
+    "expertSubtitle": "Percorso remoto di borg, flag personalizzati e indicizzazione. La maggior parte dei repository non ne ha mai bisogno."
   },
   "archiveBrowser": {
     "title": "Sfoglia Archivio",
@@ -5586,16 +5586,24 @@
     "preBackup": "Script Pre-Backup",
     "postBackup": "Script Post-Backup",
     "createFirst": "Crea prima il repository per aggiungere script dalla libreria",
-    "addFromLibrary": "Aggiungi script dalla libreria",
     "add": "Aggiungi",
     "inlineScript": "Script Inline",
-    "configured": "Configurato",
     "createFirstAgent": "Crea prima il repository per aggiungere script dell'agente",
-    "addAgentScript": "Aggiungi uno script pubblicato dall'agente",
     "inlineNotRun": "Questo script inline non viene mai eseguito: un repository agente esegue solo gli script pubblicati dal suo agente.",
     "removeInline": "Rimuovi",
     "preRestore": "Script pre-ripristino",
-    "postRestore": "Script post-ripristino"
+    "postRestore": "Script post-ripristino",
+    "empty": "Nessuno script",
+    "fromLibrary": "Dalla libreria di script",
+    "fromAgent": "Dall'agente",
+    "writeInline": "Scrivi script inline",
+    "editInline": "Modifica script inline",
+    "moreActions": "Altre azioni per {{name}}",
+    "kindLabel": "Tipo di script",
+    "kind": {
+      "backup": "Backup",
+      "restore": "Ripristino"
+    }
   },
   "scriptEditor": {
     "testRun": "Esecuzione Test",
@@ -5641,7 +5649,8 @@
       "source": "Sorgente",
       "cloudMirror": "mirror cloud",
       "security": "Sicurezza",
-      "advanced": "Avanzate",
+      "performance": "Prestazioni",
+      "scripts": "Script",
       "config": "Configurazione",
       "review": "Riepilogo"
     },
@@ -5874,7 +5883,6 @@
       "failedToUpdateParameters": "Impossibile aggiornare i parametri dello script"
     },
     "confirmRemove": "Rimuovere questo script dal repository?",
-    "parametersConfigured": "{{count}} parametro(i) configurati",
     "parameterCount_one": "{{count}} parametro",
     "parameterCount_other": "{{count}} parametri",
     "tooltips": {
@@ -5886,10 +5894,18 @@
     },
     "chips": {
       "outOfSync": "Non Sincronizzato",
-      "continuesOnError": "Continua su Errore",
-      "skipsGracefully": "Salta",
-      "agentScript": "Agente",
       "notRunOnAgent": "Mai eseguito"
+    },
+    "caption": {
+      "agent": "script dell'agente",
+      "continuesOnError": "continua in caso di errore",
+      "skipsGracefully": "salta il backup in caso di errore",
+      "runOn": {
+        "success": "dopo un successo",
+        "failure": "dopo un errore",
+        "warning": "dopo avvisi",
+        "always": "sempre"
+      }
     },
     "dialog": {
       "assignTitle": "Assegna Script al Repository",
