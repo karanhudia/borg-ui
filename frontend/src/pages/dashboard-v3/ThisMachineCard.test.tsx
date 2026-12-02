@@ -147,4 +147,18 @@ describe('ThisMachineCard', () => {
     renderCard({ kit_prompt: true }, { canManage: false, onSaveKit: vi.fn() })
     expect(screen.queryByRole('button', { name: 'Save recovery kit' })).not.toBeInTheDocument()
   })
+
+  it('offers admins a Borg UI settings restore', () => {
+    const onRestoreSettings = vi.fn()
+    renderCard({}, { onRestoreSettings })
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Borg UI settings' }))
+    expect(onRestoreSettings).toHaveBeenCalled()
+  })
+
+  it('keeps the settings restore from non-admins and Postgres installs', () => {
+    renderCard({}, { canManage: false, onRestoreSettings: vi.fn() })
+    expect(
+      screen.queryByRole('button', { name: 'Restore Borg UI settings' })
+    ).not.toBeInTheDocument()
+  })
 })

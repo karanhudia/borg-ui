@@ -816,6 +816,26 @@ def upgrade_from_settings() -> UpgradeReport:
     return alembic_init(Path(settings.data_dir) / "borg.db", settings.database_url)
 
 
+def apply_pending_restore_from_settings():
+    """Swap a staged Borg UI restore in, upgrading the restored database.
+
+    SQLite only: self-backup does not cover Postgres installs.
+    """
+    from app.config import resolve_secret_key_file, settings
+    from app.services.self_restore_swap import SwapResult, apply_pending_restore
+
+    url = make_url(settings.database_url)
+    if url.get_backend_name() != "sqlite" or not url.database:
+        return SwapResult("none")
+    return apply_pending_restore(
+        Path(settings.data_dir),
+        db_path=Path(url.database),
+        secret_key_file=resolve_secret_key_file(settings.data_dir),
+        ssh_keys_dir=Path(settings.ssh_keys_dir),
+        upgrade=upgrade_from_settings,
+    )
+
+
 def _finalise(source_path: Path, target_path: Path | None, to_postgres: bool) -> Path:
     """Settle where the databases live once the transfer has succeeded.
 
@@ -876,7 +896,13 @@ if __name__ == "__main__":
         stream=sys.stdout,
     )
     try:
-        report = upgrade_from_settings()
+        swap = apply_pending_restore_from_settings()
+        if swap.status == "rolled_back":
+            log.error(
+                "Restoring Borg UI failed, kept the current state: %s", swap.error
+            )
+        # A restore that applied already upgraded the restored database.
+        report = None if swap.status == "applied" else upgrade_from_settings()
     except SchemaFromNewerRelease as exc:
         log.error("%s", exc)
         sys.exit(1)
@@ -898,5 +924,8 @@ if __name__ == "__main__":
         except Exception:
             pass
         raise
-    for line in report.lines():
-        log.info(line)
+    if report is None:
+        log.info("Restored Borg UI from a backup")
+    else:
+        for line in report.lines():
+            log.info(line)

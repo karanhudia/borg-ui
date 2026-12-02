@@ -274,9 +274,56 @@ again.
   needs (a keyfile, or a cloud remote's settings or key file), it does not
   make a kit that would miss it, and says which one to fix.
 
-## Rebuild Borg UI
+## Restore Borg UI from a recovery kit
 
-If the Borg UI host is lost but the repositories survive:
+This is the main way back when the machine Borg UI ran on is lost or
+reinstalled. It brings back users and passwords, repositories, plans,
+schedules, SSH keys, keyfiles and job history from the newest This machine
+snapshot.
+
+1. If the old Borg UI still runs anywhere, turn it off, so both don't write to
+   the same repositories.
+2. Install Borg UI on the new machine and sign in.
+3. On the **Welcome to Borg UI** screen, pick **Restore from a Borg UI backup**.
+4. Choose the recovery kit file and type its recovery code. Without a kit,
+   pick **I don't have a kit, enter a repository instead** and give the path
+   of a This machine repository this server can reach, and its passphrase.
+5. Pick a snapshot. The newest is selected. Snapshots made by a newer Borg UI
+   are listed but can't be picked: update this Borg UI first.
+6. Confirm. Borg UI restarts, swaps the restored settings in before it opens
+   its database, and the page reloads on its own. Sign in with the restored
+   account.
+
+If the swap fails (for example a database upgrade error), Borg UI puts back
+exactly what it had before, starts as it was, and the dashboard says what went
+wrong. The previous state of the last successful restore is kept in
+`restore-rollback/` in the data folder.
+
+From a running Borg UI, **Restore Borg UI settings** on the This machine card
+does the same from this machine's own repositories, with no kit. It replaces
+everything in this Borg UI too. Files on disk are not touched by it; restore
+those from a snapshot with **Browse snapshots**.
+
+Notes:
+
+- Docker restarts the container by itself (`restart: unless-stopped`). Native
+  installs restart through the service unit.
+- If you set `SECRET_KEY` in the environment, it wins over the restored key.
+  Set it to the old value, or remove it so the restored `.secret_key` is used.
+- Paths of the old machine stay as they were. If this machine's folders
+  differ, the card offers **Re-point This machine to this host**.
+- If the only copy that survived is a cloud mirror (rclone), copy that
+  repository back to storage this server can reach first, for example with
+  `rclone copy`. Then choose **I don't have a kit, enter a repository instead**
+  and give its local path and passphrase. Restoring straight from the cloud is
+  not supported yet.
+- Copies in Borg 2 repositories are skipped for now; the This machine
+  repository is Borg 1.
+
+## Rebuild Borg UI by hand
+
+Without a This machine backup, if the Borg UI host is lost but the repositories
+survive:
 
 1. Recreate the Docker Compose file and `.env`.
 2. Restore the Borg UI `/data` volume, including `borg.db` and `.secret_key`.

@@ -36,6 +36,35 @@ class SelfBackupUnsupported(RuntimeError):
     with Postgres tools."""
 
 
+# Archive comment key: marks archives that carry Borg UI's own state.
+COMMENT_KEY = "borg_ui_self_backup"
+
+
+def self_backup_comment(db: Session) -> str:
+    """What the restore engine needs to find and judge a self-backup archive
+    without reading its files: who made it and where the staging folder and
+    keys sit inside it. `borg list --format {comment}` returns it for every
+    archive in one call."""
+    return json.dumps(
+        {
+            COMMENT_KEY: MANIFEST_FORMAT,
+            "borg_ui_version": get_runtime_app_version(),
+            "alembic_revision": _alembic_revision(db),
+            "data_dir": str(Path(settings.data_dir)),
+            "ssh_keys_dir": str(Path(settings.ssh_keys_dir)),
+        },
+        separators=(",", ":"),
+    )
+
+
+def with_self_backup_comment(flags: list[str], db: Session) -> list[str]:
+    """This machine archives say they carry Borg UI's own state. Last, so it
+    wins over a --comment in the user's custom flags."""
+    # Borg expands {placeholders} in --comment; doubled braces are literal.
+    escaped = self_backup_comment(db).replace("{", "{{").replace("}", "}}")
+    return [*(flags or []), "--comment", escaped]
+
+
 def read_all_env(read_all: bool) -> dict[str, str]:
     """The flag the image's `borg` wrapper needs, besides the start-up marker,
     to run Borg with read-all access. Only the This machine plan sets it."""

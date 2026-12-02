@@ -113,3 +113,7 @@ export const KitPrompt: Story = {
     onSaveKit: fn(),
   },
 }
+
+export const WithSettingsRestore: Story = {
+  args: { onRestoreSettings: fn() },
+}

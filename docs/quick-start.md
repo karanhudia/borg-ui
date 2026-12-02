@@ -10,10 +10,24 @@ Quick Start is the fastest way to a working backup. It asks a few plain
 questions and then creates everything for you: the repository, and a backup
 plan with a schedule and automatic cleanup.
 
-Open it from **New backup** at the top of the sidebar. On a fresh install with
-no repositories and no backup plans, it also opens once by itself on the
-Dashboard. You can also start it from the empty Repositories and Backup Plans
-pages.
+Open it from **New backup** at the top of the sidebar. You can also start it
+from the empty Repositories and Backup Plans pages.
+
+## First start
+
+On a fresh install with no repositories and no backup plans, the Dashboard
+opens **Welcome to Borg UI** once:
+
+- **Start fresh** protects the machine Borg UI runs on straight away: its
+  config, home folders, app data and databases, every hour, with an estimate
+  of the size first. It takes the first snapshot and then opens Quick Start
+  for anything else you want to back up.
+- **Restore from a Borg UI backup** brings back a previous Borg UI from its
+  recovery kit. See
+  [Restore Borg UI from a recovery kit](disaster-recovery#restore-borg-ui-from-a-recovery-kit).
+
+**Not now** closes it; Quick Start stays in the sidebar. Accounts that can't
+change system settings get Quick Start instead of this screen.
 
 Quick Start needs an account that can create repositories. Accounts without
 that permission do not see the button.

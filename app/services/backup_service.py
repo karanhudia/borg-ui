@@ -46,7 +46,7 @@ from app.utils.fs import (
     remove_tree_without_crossing_mounts,
 )
 from app.utils.ssh_paths import resolve_sshfs_source_path
-from app.services.self_backup import read_all_env
+from app.services.self_backup import read_all_env, with_self_backup_comment
 from app.utils.source_locations import (
     decode_source_locations,
     flatten_source_locations,
@@ -2424,6 +2424,8 @@ class BackupService:
             )
             # A stored value the allowlist rejects fails the job here.
             custom_flag_list = parse_borg_flags(custom_flags_text, "create")
+            if read_all:
+                custom_flag_list = with_self_backup_comment(custom_flag_list, db)
             if custom_flag_list:
                 logger.info(
                     "Added custom flags to borg create command",

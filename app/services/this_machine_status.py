@@ -28,6 +28,7 @@ from app.database.models import (
 )
 from app.services import this_machine as tm
 from app.services.self_backup import WARNING_PREFIX
+from app.services.self_restore_swap import last_restore
 
 PREVIOUS_HOST_REPOSITORY_NAME = "This machine (local, previous host)"
 NUDGE_SNOOZE = timedelta(days=30)
@@ -243,6 +244,7 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
         "kit_current": False,
         "kit_prompt": False,
         "kit_downloaded_at": _settings_row(db).recovery_kit_downloaded_at,
+        "last_restore": last_restore(Path(settings.data_dir)),
         # ponytail: database discovery is Pro (app/core/features.py) and keeps
         # no record of what it found, so nothing to compare against yet.
         "new_databases": [],

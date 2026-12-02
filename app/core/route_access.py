@@ -422,6 +422,8 @@ ROUTE_ACCESS_REGISTRY: dict[tuple[str, str], AccessLevel] = {
     ("POST", "/api/this-machine/repositories/{repository_id}"): "admin",
     ("POST", "/api/this-machine/recovery-kit"): "admin",
     ("POST", "/api/this-machine/recovery-kit/saved"): "admin",
+    ("POST", "/api/this-machine/restore/inspect"): "admin",
+    ("POST", "/api/this-machine/restore"): "admin",
     ("GET", "/openapi.json"): "public",
     ("HEAD", "/openapi.json"): "public",
     ("MOUNT", "/static"): "public",

@@ -1,0 +1,384 @@
+"""Swap a staged Borg UI restore in, before the database opens.
+
+Runs from `python -m app.database.db_upgrade` in the start scripts, before the
+application is imported, so it uses the standard library only.
+
+Spec: docs/engineering/specs/2026-11-20-this-machine.md, section 4 (step 6).
+"""
+
+import errno
+import json
+import os
+import shutil
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Literal, Optional
+
+PENDING = "restore-pending"
+ROLLBACK = "restore-rollback"
+APPLIED_REPORT = "restore-applied.json"
+FAILED_REPORT = "restore-failed.json"
+
+
+@dataclass
+class SwapResult:
+    status: Literal["none", "applied", "rolled_back"]
+    error: Optional[str] = None
+
+
+def pending_dir(data_dir: Path) -> Path:
+    return Path(data_dir) / PENDING
+
+
+def _sqlite_files(db_path: Path) -> list[Path]:
+    return [
+        db_path,
+        *(db_path.with_name(f"{db_path.name}{s}") for s in ("-wal", "-shm")),
+    ]
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif path.exists() or path.is_symlink():
+        path.unlink()
+
+
+def _report(data_dir: Path, name: str, body: dict) -> None:
+    for old in (APPLIED_REPORT, FAILED_REPORT):
+        (data_dir / old).unlink(missing_ok=True)
+    (data_dir / name).write_text(json.dumps(body))
+
+
+def _move(src: Path, dest: Path) -> None:
+    # shutil.move, not os.replace: the SSH keys folder can sit on another
+    # filesystem than the data folder.
+    shutil.move(str(src), str(dest))
+
+
+JOURNAL = "JOURNAL.json"
+
+
+def _fsync_dir(path: Path) -> None:
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_journal(
+    rollback: Path, archive, entries: list[dict], committed: bool = False
+) -> None:
+    """On disk before the step it describes, power loss included."""
+    tmp = rollback / f"{JOURNAL}.tmp"
+    with open(tmp, "w") as handle:
+        json.dump(
+            {"archive": archive, "entries": entries, "committed": committed}, handle
+        )
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, rollback / JOURNAL)
+    _fsync_dir(rollback)
+
+
+def _move_aside(live: Path, dest: Path) -> None:
+    """Atomic on one filesystem. Across filesystems the copy is finished under
+    a temporary name first, so a crash never leaves a half copy that looks
+    complete; the caller removes the original only after recording it."""
+    try:
+        os.rename(live, dest)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    partial = dest.with_name(f"{dest.name}.partial")
+    _remove(partial)
+    if live.is_dir() and not live.is_symlink():
+        shutil.copytree(live, partial, symlinks=True)
+    else:
+        shutil.copy2(live, partial, follow_symlinks=False)
+    os.rename(partial, dest)
+
+
+def _undo(rollback: Path) -> Optional[str]:
+    """Put back what the journal says moved. Each step is recorded, so an
+    undo that is itself interrupted resumes without touching what it already
+    put back. Returns what could not be put back; the rollback folder is then
+    kept for a person to finish."""
+    journal = json.loads((rollback / JOURNAL).read_text())
+    entries = journal["entries"]
+
+    def save() -> None:
+        _write_journal(rollback, journal.get("archive"), entries)
+
+    problems = []
+    # A restored item that would not go: its original stays in the rollback
+    # folder rather than being mistaken for the original itself.
+    stuck: set[str] = set()
+    for entry in entries:
+        if not entry.get("placed") or entry.get("removed"):
+            continue
+        live = Path(entry["live"])
+        # Restored database: also what SQLite wrote beside it since.
+        targets = _sqlite_files(live) if entry.get("database") else [live]
+        try:
+            for target in targets:
+                _remove(target)
+        except OSError as exc:
+            problems.append(f"{live}: {exc}")
+            stuck.add(entry["live"])
+            continue
+        entry["removed"] = True
+        save()
+    for entry in reversed(entries):
+        aside = entry.get("aside")
+        if not aside or entry.get("restored") or entry["live"] in stuck:
+            continue
+        live, kept = Path(entry["live"]), rollback / aside
+        present = live.exists() or live.is_symlink()
+        try:
+            if present and not (entry.get("removing") or entry.get("returning")):
+                # The original never left (the move aside had not happened,
+                # or a cross-filesystem copy was still running): the copy,
+                # finished or not, is the spare.
+                _remove(kept.with_name(f"{aside}.partial"))
+                _remove(kept)
+            elif kept.exists() or kept.is_symlink():
+                # Moved, or its removal had begun: the copy is the original.
+                # Recorded first, so a put-back cut off half way (a copy
+                # across filesystems) is redone from the copy next time.
+                entry["returning"] = True
+                save()
+                _remove(live)
+                _move(kept, live)
+        except OSError as exc:
+            problems.append(f"{live}: {exc}")
+            continue
+        entry["restored"] = True
+        save()
+    if problems:
+        return "; ".join(problems)
+    shutil.rmtree(rollback, ignore_errors=True)
+    return None
+
+
+def _failed(
+    data_dir: Path, error: str, archive, at: datetime, rollback, recovery_error
+) -> SwapResult:
+    shutil.rmtree(pending_dir(data_dir), ignore_errors=True)
+    body = {"error": error, "archive": archive, "at": at.isoformat()}
+    if recovery_error:
+        body.update(recovery_error=recovery_error, rollback_dir=str(rollback))
+    _report(data_dir, FAILED_REPORT, body)
+    return SwapResult("rolled_back", error)
+
+
+def _recover_interrupted(data_dir: Path) -> Optional[SwapResult]:
+    """A swap that never finished (the process died mid-way): undo it before
+    anything else touches the data folder."""
+    root = data_dir / ROLLBACK
+    if not root.is_dir():
+        return None
+    result = None
+    # Oldest first, so the newest outcome is the one reported.
+    for rollback in sorted(root.iterdir()):
+        if not (rollback / JOURNAL).is_file():
+            continue
+        journal = json.loads((rollback / JOURNAL).read_text())
+        archive = journal.get("archive")
+        if journal.get("committed"):
+            # Everything was in place; only the clean-up was left.
+            result = _commit(data_dir, rollback, archive, datetime.now(timezone.utc))
+            continue
+        recovery_error = _undo(rollback)
+        result = _failed(
+            data_dir,
+            "The last restore was interrupted; the previous state was put back.",
+            archive,
+            datetime.now(timezone.utc),
+            rollback,
+            recovery_error,
+        )
+    return result
+
+
+def _restore_pause(db_path: Path, paused_before: Optional[list]) -> None:
+    """The restore paused background work in the running instance's database
+    before staging. When that database comes back, so does the user's own
+    setting."""
+    if paused_before is None or not Path(db_path).is_file():
+        return
+    import sqlite3
+
+    try:
+        db = sqlite3.connect(str(db_path))
+        try:
+            db.execute(
+                "update system_settings set paused_stages = ?",
+                [json.dumps(paused_before)],
+            )
+            db.commit()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        pass  # Resume it from Activity; the restore outcome still stands.
+
+
+def apply_pending_restore(
+    data_dir: Path,
+    db_path: Path,
+    secret_key_file: Path,
+    ssh_keys_dir: Path,
+    upgrade: Callable[[], object],
+) -> SwapResult:
+    """See _apply_pending_restore. Afterwards, a restore that did not take
+    gives back the pause state it found."""
+    try:
+        staged = json.loads((pending_dir(data_dir) / "READY").read_text())
+    except (OSError, ValueError):
+        staged = {}
+    result = _apply_pending_restore(
+        Path(data_dir), Path(db_path), secret_key_file, ssh_keys_dir, upgrade
+    )
+    if result.status == "rolled_back":
+        _restore_pause(Path(db_path), staged.get("paused_before"))
+    return result
+
+
+def _apply_pending_restore(
+    data_dir: Path,
+    db_path: Path,
+    secret_key_file: Path,
+    ssh_keys_dir: Path,
+    upgrade: Callable[[], object],
+) -> SwapResult:
+    """Put the staged database, secret key and keys in place and upgrade the
+    database. On any failure, every original file is put back exactly and
+    restore-failed.json says why. Each step is journaled, so a swap the
+    process never finished is undone at the next start."""
+    data_dir = Path(data_dir)
+    recovered = _recover_interrupted(data_dir)
+    pending = pending_dir(data_dir)
+    ready = pending / "READY"
+    if not ready.is_file():
+        return recovered or SwapResult("none")
+    try:
+        archive = json.loads(ready.read_text()).get("archive")
+    except (OSError, ValueError):
+        archive = None
+
+    now = datetime.now(timezone.utc)
+    if not ((pending / "borg.db").is_file() and (pending / ".secret_key").is_file()):
+        return _failed(
+            data_dir, "The staged restore is incomplete.", archive, now, None, None
+        )
+
+    rollback = data_dir / ROLLBACK / now.strftime("%Y%m%dT%H%M%S%fZ")
+    entries: list[dict] = []
+    try:
+        rollback.mkdir(parents=True)
+        _fsync_dir(rollback.parent)
+        # Nothing has moved yet: without a journal there is nothing to undo.
+        _write_journal(rollback, archive, entries)
+    except OSError as exc:
+        shutil.rmtree(rollback, ignore_errors=True)
+        return _failed(
+            data_dir, f"{type(exc).__name__}: {exc}", archive, now, None, None
+        )
+    db_path = Path(db_path)
+    # (live location, name in the rollback folder, staged item)
+    aside = [(f, f.name) for f in _sqlite_files(db_path)] + [
+        (Path(secret_key_file), ".secret_key"),
+        (Path(ssh_keys_dir), "ssh_keys"),
+        (data_dir / "borg_keys", "borg_keys"),
+    ]
+    staged = [
+        (db_path, pending / "borg.db"),
+        (Path(secret_key_file), pending / ".secret_key"),
+        (Path(ssh_keys_dir), pending / "ssh_keys"),
+        (data_dir / "borg_keys", pending / "borg_keys"),
+    ]
+    try:
+        # Aside first, byte for byte: the app is not running, nothing holds
+        # the database open, and an old write-ahead log must never sit beside
+        # the restored database.
+        for live, name in aside:
+            if live.exists() or live.is_symlink():
+                entry = {"live": str(live), "aside": name}
+                entries.append(entry)
+                _write_journal(rollback, archive, entries)
+                _move_aside(live, rollback / name)
+                if live.exists() or live.is_symlink():
+                    # Across filesystems the original is still there.
+                    entry["removing"] = True
+                    _write_journal(rollback, archive, entries)
+                    _remove(live)
+                else:
+                    _write_journal(rollback, archive, entries)
+        for live, item in staged:
+            if item.exists():
+                live.parent.mkdir(parents=True, exist_ok=True)
+                entries.append(
+                    {"live": str(live), "placed": True, "database": live == db_path}
+                )
+                _write_journal(rollback, archive, entries)
+                _move(item, live)
+        upgrade()
+    except BaseException as exc:
+        try:
+            recovery_error = _undo(rollback)
+        except Exception as undo_exc:
+            # The original failure stays the one reported.
+            recovery_error = f"{type(undo_exc).__name__}: {undo_exc}"
+        result = _failed(
+            data_dir,
+            f"{type(exc).__name__}: {exc}",
+            archive,
+            now,
+            rollback,
+            recovery_error,
+        )
+        if not isinstance(exc, Exception):
+            raise
+        return result
+
+    _write_journal(rollback, archive, entries, committed=True)
+    return _commit(data_dir, rollback, archive, now)
+
+
+def _commit(data_dir: Path, rollback: Path, archive, at: datetime) -> SwapResult:
+    """Finish an applied restore. Safe to run again after a crash."""
+    shutil.rmtree(pending_dir(data_dir), ignore_errors=True)
+    # One rollback is kept, the newest; never one whose originals could not
+    # be put back (its journal stays until they are).
+    for older in (data_dir / ROLLBACK).iterdir():
+        if older != rollback and not (older / JOURNAL).exists():
+            shutil.rmtree(older, ignore_errors=True)
+    _report(data_dir, APPLIED_REPORT, {"archive": archive, "at": at.isoformat()})
+    (rollback / JOURNAL).unlink(missing_ok=True)
+    return SwapResult("applied")
+
+
+def last_restore(data_dir: Path) -> Optional[dict]:
+    """The outcome of the last restore, for the dashboard to show."""
+    for name, status in ((APPLIED_REPORT, "applied"), (FAILED_REPORT, "rolled_back")):
+        try:
+            body = json.loads((Path(data_dir) / name).read_text())
+        except (OSError, ValueError):
+            continue
+        return {
+            "status": status,
+            "error": body.get("error"),
+            "at": body.get("at"),
+            # Set when not everything could be put back.
+            "recovery_error": body.get("recovery_error"),
+            "rollback_dir": body.get("rollback_dir"),
+        }
+    return None

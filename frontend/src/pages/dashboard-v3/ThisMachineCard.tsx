@@ -41,6 +41,7 @@ export interface ThisMachineCardProps {
   onRepoint: () => void
   onAddDatabase?: (name: string) => void
   onSaveKit?: () => void
+  onRestoreSettings?: () => void
 }
 
 const STATE_LOOK: Record<ThisMachineState, { icon: LucideIcon; color: (T: Tokens) => string }> = {
@@ -229,16 +230,29 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
             </Stack>
           )}
         </Stack>
-        {status.configured && status.timeline.length > 0 && (
-          <Button
-            size="small"
-            component={RouterLink}
-            to={props.browseHref()}
-            // The negative margin lines the label up with the card edge when it wraps.
-            sx={{ textTransform: 'none', flexShrink: 0, minHeight: 36, px: 1, mx: -1 }}
-          >
-            {t('dashboard.thisMachine.browse')}
-          </Button>
+        {status.configured && (
+          // The negative margin lines the first label up with the card edge when it wraps.
+          <Stack direction="row" spacing={1} sx={{ flexShrink: 0, mx: -1 }}>
+            {canManage && status.self_backup_supported && props.onRestoreSettings && (
+              <Button
+                size="small"
+                onClick={props.onRestoreSettings}
+                sx={{ textTransform: 'none', minHeight: 36, px: 1 }}
+              >
+                {t('dashboard.thisMachine.restoreSettings')}
+              </Button>
+            )}
+            {status.timeline.length > 0 && (
+              <Button
+                size="small"
+                component={RouterLink}
+                to={props.browseHref()}
+                sx={{ textTransform: 'none', minHeight: 36, px: 1 }}
+              >
+                {t('dashboard.thisMachine.browse')}
+              </Button>
+            )}
+          </Stack>
         )}
       </Stack>
 

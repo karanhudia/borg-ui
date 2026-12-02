@@ -778,6 +778,10 @@ export const thisMachineAPI = {
   createRecoveryKit: () => api.post('/this-machine/recovery-kit'),
   recoveryKitSaved: (fingerprint: string) =>
     api.post('/this-machine/recovery-kit/saved', { fingerprint }),
+  // Restore Borg UI itself: a kit file and code, a repository typed in, or
+  // (from the dashboard) this machine's own repositories.
+  inspectRestore: (source: FormData) => api.post('/this-machine/restore/inspect', source),
+  restore: (source: FormData) => api.post('/this-machine/restore', source),
 }
 
 export const licensingAPI = {
