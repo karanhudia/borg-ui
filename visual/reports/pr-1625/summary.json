@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-01T16:21:40.006Z",
+  "generatedAt": "2026-12-02T03:29:45.909Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1625 visual report",
-    "commitSha": "129cd954c2e9",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46689952672"
+    "commitSha": "404cc127b7ac",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46802770418"
   },
   "totals": {
-    "baseline": 1422,
+    "baseline": 1438,
     "actual": 1440,
-    "compared": 1422,
+    "compared": 1438,
     "changed": 16,
-    "added": 18,
+    "added": 2,
     "removed": 0,
-    "unchanged": 1406
+    "unchanged": 1422
   },
   "changed": [
     {
@@ -313,70 +313,6 @@
     {
       "fileName": "components-advancedrepositoryoptions--agent-repository-with-restore-hooks.png",
       "actualPath": "images/actual/components-advancedrepositoryoptions--agent-repository-with-restore-hooks.png"
-    },
-    {
-      "fileName": "components-recoverykitdialog--checked--mobile.png",
-      "actualPath": "images/actual/components-recoverykitdialog--checked--mobile.png"
-    },
-    {
-      "fileName": "components-recoverykitdialog--checked.png",
-      "actualPath": "images/actual/components-recoverykitdialog--checked.png"
-    },
-    {
-      "fileName": "components-recoverykitdialog--default--mobile.png",
-      "actualPath": "images/actual/components-recoverykitdialog--default--mobile.png"
-    },
-    {
-      "fileName": "components-recoverykitdialog--default.png",
-      "actualPath": "images/actual/components-recoverykitdialog--default.png"
-    },
-    {
-      "fileName": "components-recoverykitdialog--error--mobile.png",
-      "actualPath": "images/actual/components-recoverykitdialog--error--mobile.png"
-    },
-    {
-      "fileName": "components-recoverykitdialog--error.png",
-      "actualPath": "images/actual/components-recoverykitdialog--error.png"
-    },
-    {
-      "fileName": "components-recoverykitdialog--preparing--mobile.png",
-      "actualPath": "images/actual/components-recoverykitdialog--preparing--mobile.png"
-    },
-    {
-      "fileName": "components-recoverykitdialog--preparing.png",
-      "actualPath": "images/actual/components-recoverykitdialog--preparing.png"
-    },
-    {
-      "fileName": "components-recoverykitsection--never-saved--mobile.png",
-      "actualPath": "images/actual/components-recoverykitsection--never-saved--mobile.png"
-    },
-    {
-      "fileName": "components-recoverykitsection--never-saved.png",
-      "actualPath": "images/actual/components-recoverykitsection--never-saved.png"
-    },
-    {
-      "fileName": "components-recoverykitsection--stale--mobile.png",
-      "actualPath": "images/actual/components-recoverykitsection--stale--mobile.png"
-    },
-    {
-      "fileName": "components-recoverykitsection--stale.png",
-      "actualPath": "images/actual/components-recoverykitsection--stale.png"
-    },
-    {
-      "fileName": "components-recoverykitsection--up-to-date--mobile.png",
-      "actualPath": "images/actual/components-recoverykitsection--up-to-date--mobile.png"
-    },
-    {
-      "fileName": "components-recoverykitsection--up-to-date.png",
-      "actualPath": "images/actual/components-recoverykitsection--up-to-date.png"
-    },
-    {
-      "fileName": "pages-dashboardv3-thismachinecard--kit-prompt--mobile.png",
-      "actualPath": "images/actual/pages-dashboardv3-thismachinecard--kit-prompt--mobile.png"
-    },
-    {
-      "fileName": "pages-dashboardv3-thismachinecard--kit-prompt.png",
-      "actualPath": "images/actual/pages-dashboardv3-thismachinecard--kit-prompt.png"
     }
   ],
   "removed": [],
@@ -2344,6 +2280,48 @@
       "fileName": "components-rcloneremoteselect--empty-state.png"
     },
     {
+      "fileName": "components-recoverykitdialog--checked--mobile.png"
+    },
+    {
+      "fileName": "components-recoverykitdialog--checked.png"
+    },
+    {
+      "fileName": "components-recoverykitdialog--default--mobile.png"
+    },
+    {
+      "fileName": "components-recoverykitdialog--default.png"
+    },
+    {
+      "fileName": "components-recoverykitdialog--error--mobile.png"
+    },
+    {
+      "fileName": "components-recoverykitdialog--error.png"
+    },
+    {
+      "fileName": "components-recoverykitdialog--preparing--mobile.png"
+    },
+    {
+      "fileName": "components-recoverykitdialog--preparing.png"
+    },
+    {
+      "fileName": "components-recoverykitsection--never-saved--mobile.png"
+    },
+    {
+      "fileName": "components-recoverykitsection--never-saved.png"
+    },
+    {
+      "fileName": "components-recoverykitsection--stale--mobile.png"
+    },
+    {
+      "fileName": "components-recoverykitsection--stale.png"
+    },
+    {
+      "fileName": "components-recoverykitsection--up-to-date--mobile.png"
+    },
+    {
+      "fileName": "components-recoverykitsection--up-to-date.png"
+    },
+    {
       "fileName": "components-reposelect--labelled--mobile.png"
     },
     {
@@ -3818,6 +3796,12 @@
     },
     {
       "fileName": "pages-dashboardv3-thismachinecard--first-snapshot-pending.png"
+    },
+    {
+      "fileName": "pages-dashboardv3-thismachinecard--kit-prompt--mobile.png"
+    },
+    {
+      "fileName": "pages-dashboardv3-thismachinecard--kit-prompt.png"
     },
     {
       "fileName": "pages-dashboardv3-thismachinecard--mobile--mobile.png"
