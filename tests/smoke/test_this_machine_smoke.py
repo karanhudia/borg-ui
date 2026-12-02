@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Black-box smoke coverage for This machine: protect, self-backup, recovery
+kit and restore inspection, against a running Borg UI.
+
+The restore itself restarts Borg UI (it exits so Docker or systemd starts it
+again with the restored state), which this harness cannot bring back, so the
+run stops at the last step before staging. docs/engineering/handoffs covers
+the full restore by hand.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import sys
+import time
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests.smoke.live_helpers import SmokeClient, SmokeFailure
+
+WRONG_CODE = "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA"
+
+
+def _expect(condition: bool, message: str) -> None:
+    if not condition:
+        raise SmokeFailure(message)
+
+
+def _error_key(response) -> str:
+    try:
+        return response.json()["detail"]["key"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
+def _wait_for_snapshot(client: SmokeClient, timeout: float = 240) -> dict:
+    deadline = time.time() + timeout
+    status: dict = {}
+    while time.time() < deadline:
+        status = client.request_ok("GET", "/api/this-machine").json()
+        if status["state"] != "running" and status["last_snapshot_at"]:
+            return status
+        time.sleep(1)
+    raise SmokeFailure(f"This machine snapshot did not finish: {status}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run This machine smoke test")
+    parser.add_argument("--url", default="http://localhost:8082")
+    args = parser.parse_args()
+
+    client = SmokeClient(args.url)
+    plan_id = repository_id = None
+    try:
+        client.authenticate()
+
+        estimate = client.request_ok("GET", "/api/this-machine/estimate").json()
+        _expect("bytes" in estimate, f"estimate has no size: {estimate}")
+
+        setup = client.request_ok(
+            "POST", "/api/this-machine/setup", expected=(200, 201)
+        ).json()
+        plan_id, repository_id = setup["plan_id"], setup["repository_id"]
+        again = client.request_ok(
+            "POST", "/api/this-machine/setup", expected=(200, 201)
+        ).json()
+        _expect(
+            (again["plan_id"], again["repository_id"]) == (plan_id, repository_id),
+            f"setup is not idempotent: {setup} then {again}",
+        )
+        client.log(f"This machine set up (plan {plan_id}, repository {repository_id})")
+
+        client.request_ok(
+            "POST", f"/api/backup-plans/{plan_id}/run", expected=(200, 201, 202)
+        )
+        status = _wait_for_snapshot(client)
+        # Without the read-all capability (no cap_add) the card warns by
+        # design; the snapshot itself must still have succeeded.
+        _expect(
+            status["state"] == "protected"
+            or (status["state"] == "warning" and not status["read_all_access"]),
+            f"not protected after a run: {status}",
+        )
+        _expect(
+            status["self_backup_included_last_run"],
+            f"Borg UI's settings missing from the snapshot: {status}",
+        )
+        client.log(f"Snapshot taken at {status['last_snapshot_at']}")
+
+        kit = client.request_ok("POST", "/api/this-machine/recovery-kit").json()
+        _expect(
+            kit["filename"].startswith("borg-ui-recovery-kit-")
+            and kit["filename"].endswith(".borgkit"),
+            f"unexpected kit filename: {kit['filename']}",
+        )
+        client.request_ok(
+            "POST",
+            "/api/this-machine/recovery-kit/saved",
+            json={"fingerprint": kit["fingerprint"]},
+        )
+        kit_bytes = base64.b64decode(kit["kit_b64"])
+        client.log("Recovery kit downloaded and recorded")
+
+        def inspect(**form):
+            files = {"kit": ("kit.borgkit", kit_bytes)} if "code" in form else None
+            return client.request(
+                "POST", "/api/this-machine/restore/inspect", data=form, files=files
+            )
+
+        wrong = inspect(code=WRONG_CODE)
+        _expect(
+            wrong.status_code == 400
+            and _error_key(wrong) == "backend.errors.thisMachine.kitCodeMismatch",
+            f"wrong code not refused as a mismatch: {wrong.status_code} {wrong.text}",
+        )
+
+        for label, form in (
+            ("kit", {"code": kit["code"]}),
+            ("this machine", {"this_machine": "true"}),
+        ):
+            response = inspect(**form)
+            _expect(
+                response.status_code == 200,
+                f"inspect ({label}) failed: {response.status_code} {response.text}",
+            )
+            archives = response.json()
+            _expect(archives, f"inspect ({label}) found no snapshot")
+            newest = archives[0]
+            _expect(newest["compatible"], f"newest snapshot not restorable: {newest}")
+            _expect(
+                newest["manifest"].get("borg_ui_self_backup") == 1,
+                f"snapshot lacks the restore marker: {newest}",
+            )
+            client.log(f"Inspect via {label}: {len(archives)} snapshot(s)")
+
+        # A stale list is refused before anything is staged or restarted.
+        stale = client.request(
+            "POST",
+            "/api/this-machine/restore",
+            data={
+                "this_machine": "true",
+                "archive": newest["archive"],
+                "repository_index": "0",
+                "repository_path": "/not/the/listed/repository",
+            },
+        )
+        _expect(
+            stale.status_code == 409
+            and _error_key(stale) == "backend.errors.thisMachine.restoreSourceChanged",
+            f"stale restore not refused: {stale.status_code} {stale.text}",
+        )
+
+        client.log("This machine smoke passed")
+        return 0
+    finally:
+        # The system plan and repository need the explicit confirmation.
+        if plan_id is not None:
+            client.request("DELETE", f"/api/backup-plans/{plan_id}?confirm_system=true")
+        if repository_id is not None:
+            client.request(
+                "DELETE", f"/api/repositories/{repository_id}?confirm_system=true"
+            )
+        client.cleanup()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
