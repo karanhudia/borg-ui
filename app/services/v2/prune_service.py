@@ -1,14 +1,13 @@
 """Borg 2 prune service for shared scheduled/manual maintenance flows."""
 
 import asyncio
-import contextlib
 from datetime import datetime, timezone
 from pathlib import Path
 import structlog
 
 from app.config import settings
 from app.core.borg2 import _get_borg2_binary, borg2, ensure_borg2_repository_url
-from app.database.database import SessionLocal
+from app.database.database import JobSessionTurns, SessionLocal
 from app.database.models import Repository
 from app.services.operations.job_facade import (
     claim_running,
@@ -27,6 +26,9 @@ from app.utils.borg_env import (
 )
 
 logger = structlog.get_logger()
+
+# How often a running prune reads its status to hear of a cancel request.
+CANCELLATION_HEARTBEAT_INTERVAL = 1.0
 
 
 class PruneV2Service:
@@ -180,6 +182,13 @@ class PruneV2Service:
                 command=" ".join(cmd),
             )
 
+            # While Borg runs, the session and the job's rows are used in
+            # threads only, one turn at a time. The session's read ends here,
+            # and with it its hold on a pooled connection; before Borg is
+            # started, so that a rollback that fails leaves no Borg behind.
+            turns = JobSessionTurns(db, job_id=job_id, job_type="prune")
+            db.rollback()
+
             process = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
@@ -188,11 +197,14 @@ class PruneV2Service:
             )
             self.running_processes[job_id] = process
 
+            def read_status_turn():
+                refresh_job(db, job)
+                return job.status
+
             async def check_cancellation():
                 while process.returncode is None:
-                    await asyncio.sleep(1)
-                    refresh_job(db, job)
-                    if job.status == "cancelled":
+                    await asyncio.sleep(CANCELLATION_HEARTBEAT_INTERVAL)
+                    if await turns.heartbeat(read_status_turn) == "cancelled":
                         logger.info("Borg2 prune cancelled, terminating", job_id=job_id)
                         await terminate_process(process, job_id, "borg2 prune")
                         break
@@ -201,9 +213,21 @@ class PruneV2Service:
             try:
                 stdout_bytes, stderr_bytes = await process.communicate()
             finally:
+                # A heartbeat in its turn is waited for, also by a task that
+                # is cancelled meanwhile: its thread uses the session. That
+                # cancellation is raised when the heartbeat has ended.
                 check_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await check_task
+                cancelled = None
+                while not check_task.done():
+                    try:
+                        await asyncio.wait({check_task})
+                    except asyncio.CancelledError as exc:
+                        cancelled = exc
+                if cancelled is not None:
+                    check_task.cancelled() or check_task.exception()
+                    raise cancelled
+                if not check_task.cancelled():
+                    check_task.result()
 
             stdout = stdout_bytes.decode() if stdout_bytes else ""
             stderr = stderr_bytes.decode() if stderr_bytes else ""

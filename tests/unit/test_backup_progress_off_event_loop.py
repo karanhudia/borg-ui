@@ -8,229 +8,46 @@ write that failed failed the backup. So did its MQTT state sync: it reads
 in a thread now and still publishes on the loop, in the order of the other
 state syncs.
 
-The waits are laid out with the write lock, the job's rows or every pooled
-connection held by the test. The test gives them back itself once it has seen
-the loop run meanwhile. With the work back on the loop the test's coroutine
-cannot take its turn: a timer gives back what is held, and the test fails. No
-test depends on how long anything takes.
+The waits are laid out as in `tests/utils/off_loop.py`: no test depends on
+how long anything takes.
 
 The tests run on SQLite and, with BORG_TEST_POSTGRES_URL set, on PostgreSQL.
 """
 
 import asyncio
 import json
-import os
 import threading
-import uuid
-from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import NullPool, QueuePool
+from sqlalchemy.orm import Session
 from structlog.testing import capture_logs
 
 import app.database.database as database_module
 import app.services.backup_service as backup_module
-from app.database.database import Base, register_utc_session_timezone, run_off_loop
+from app.database.database import run_off_loop
 from app.database.models import Repository
 from app.services.backup_service import BackupService
 from app.services.mqtt_service import MQTTService
 from app.services.operations.backup_facade import resolve_backup_job
+from tests.utils.off_loop import (
+    DEADLINE_SECONDS,
+    HOLD_SECONDS,
+    IMPATIENT_SECONDS,
+    KINDS,
+    Database,
+    a_while,
+    databases,
+    every_thread_is_free,
+    until,
+    warnings,
+)
 from tests.utils.operations import seed_job_operation
 
-POSTGRES_URL = os.getenv("BORG_TEST_POSTGRES_URL")
-# After this a timer gives back what the test holds: a wait on the loop ends
-# and the test fails instead of hanging.
-HOLD_SECONDS = 5
-# Ends a test that hangs; nothing waits this long when the code is right.
-DEADLINE_SECONDS = 20
-# Connections in the app's pool: one per backup of the largest test and two
-# to spare.
-POOL_SIZE = database_module._OFF_LOOP_WORKERS + 4
-# How long the app's connections wait for a lock where a test wants a
-# progress write to fail.
-IMPATIENT_SECONDS = 1
 
-
-def _sqlite_engine(url, *, pool=QueuePool, busy_seconds):
-    pooled = (
-        {
-            "pool_size": POOL_SIZE,
-            "max_overflow": 0,
-            "pool_timeout": DEADLINE_SECONDS,
-        }
-        if pool is QueuePool
-        else {}
-    )
-    engine = create_engine(
-        url,
-        connect_args={"check_same_thread": False, "timeout": busy_seconds},
-        poolclass=pool,
-        **pooled,
-    )
-
-    @event.listens_for(engine, "connect")
-    def pragmas(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    return engine
-
-
-@contextmanager
-def _sqlite_engines(tmp_path, lock_wait_seconds):
-    url = f"sqlite:///{tmp_path / 'backup-progress.db'}"
-    engine = _sqlite_engine(url, busy_seconds=lock_wait_seconds)
-    # The test's own connections: a write gives up after a second.
-    side = _sqlite_engine(url, pool=NullPool, busy_seconds=1)
-    try:
-        Base.metadata.create_all(engine)
-        yield engine, side
-    finally:
-        engine.dispose()
-        side.dispose()
-
-
-@contextmanager
-def _postgres_engines(lock_wait_seconds):
-    """The app's pooled engine and one for the test's own connections, on a
-    schema of their own: the other PostgreSQL tests drop `public`."""
-    schema = f"backup_progress_{uuid.uuid4().hex}"
-    admin = create_engine(POSTGRES_URL)
-    with admin.begin() as conn:
-        conn.execute(text(f"CREATE SCHEMA {schema}"))
-    in_schema = f"-c search_path={schema}"
-    engine = create_engine(
-        POSTGRES_URL,
-        connect_args={
-            "options": f"{in_schema} -c lock_timeout={lock_wait_seconds * 1000}"
-        },
-        poolclass=QueuePool,
-        pool_size=POOL_SIZE,
-        max_overflow=0,
-        pool_timeout=DEADLINE_SECONDS,
-    )
-    side = create_engine(
-        POSTGRES_URL, connect_args={"options": in_schema}, poolclass=NullPool
-    )
-    register_utc_session_timezone(engine)
-    register_utc_session_timezone(side)
-    try:
-        Base.metadata.create_all(engine)
-        yield engine, side
-    finally:
-        engine.dispose()
-        side.dispose()
-        with admin.begin() as conn:
-            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
-        admin.dispose()
-
-
-class Held:
-    """What the test holds and the backup waits for. The test gives it back;
-    when the loop stands and the test cannot, the timer does."""
-
-    def __init__(self, give_back) -> None:
-        self._give_back = give_back
-        self._once = threading.Lock()
-        self._given_back = False
-        self.by_timer = False
-        self._timer = threading.Timer(HOLD_SECONDS, self._on_time)
-        self._timer.start()
-
-    def _on_time(self) -> None:
-        with self._once:
-            if self._given_back:
-                return
-            self.by_timer = True
-        self.release()
-
-    def release(self) -> None:
-        self._timer.cancel()
-        with self._once:
-            if self._given_back:
-                return
-            self._given_back = True
-            self._give_back()
-
-    def still_held(self) -> bool:
-        """Checked before the test goes on: the loop ran while it was held."""
-        with self._once:
-            return not self._given_back and not self.by_timer
-
-
-class Statements:
-    """What the app's engine executes, and in which thread."""
-
-    def __init__(self, engine) -> None:
-        self._lock = threading.Lock()
-        self._loop_thread = None
-        self._under_way = set()
-        self.on_loop = []
-        self.checkouts_on_loop = 0
-        self.count = 0
-        event.listen(engine, "checkout", self._checkout)
-        event.listen(engine, "before_cursor_execute", self._before)
-        event.listen(engine, "after_cursor_execute", self._after)
-        event.listen(engine, "handle_error", self._failed)
-
-    def watch_from_the_loop(self) -> None:
-        """From here on, a statement in this thread is one on the loop."""
-        with self._lock:
-            self._loop_thread = threading.get_ident()
-            self.on_loop = []
-            self.checkouts_on_loop = 0
-
-    def stop_watching(self) -> list:
-        with self._lock:
-            self._loop_thread = None
-            return list(self.on_loop)
-
-    def _checkout(self, dbapi_connection, connection_record, connection_proxy):
-        with self._lock:
-            if threading.get_ident() == self._loop_thread:
-                self.checkouts_on_loop += 1
-
-    def _before(self, conn, cursor, statement, parameters, context, executemany):
-        thread = threading.get_ident()
-        with self._lock:
-            self.count += 1
-            if thread == self._loop_thread:
-                self.on_loop.append(statement)
-            else:
-                self._under_way.add(thread)
-
-    def _after(self, conn, cursor, statement, parameters, context, executemany):
-        with self._lock:
-            self._under_way.discard(threading.get_ident())
-
-    def _failed(self, context) -> None:
-        with self._lock:
-            self._under_way.discard(threading.get_ident())
-
-    def under_way_in_threads(self) -> int:
-        """Statements a thread has sent and not got back: waiting ones."""
-        with self._lock:
-            return len(self._under_way)
-
-
-class Database:
-    """The app's sessions on a pool as in production, and the test's own
-    connections beside that pool."""
-
-    def __init__(self, kind: str, engine, side) -> None:
-        self.kind = kind
-        self.engine = engine
-        self.side = side
-        self.sessions = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-        self.statements = Statements(engine)
-
+class BackupDatabase(Database):
     def job(self, job_id: int) -> dict:
         """The backup as another connection sees it."""
         with Session(self.side) as session:
@@ -247,73 +64,19 @@ class Database:
             resolve_backup_job(session, job_id).status = status
             session.commit()
 
-    def hold_writes(self, *job_ids: int) -> Held:
-        """What a progress write of these backups waits for: SQLite's one
-        write lock, on PostgreSQL the locks of their rows."""
-        holder = self.side.connect()
-        if self.kind == "sqlite":
-            holder.exec_driver_sql("BEGIN IMMEDIATE")
-        else:
-            ids = {"ids": list(job_ids)}
-            holder.execute(
-                text("SELECT id FROM operations WHERE id = ANY(:ids) FOR UPDATE"), ids
-            )
-            holder.execute(
-                text(
-                    "SELECT operation_id FROM operation_backup_details "
-                    "WHERE operation_id = ANY(:ids) FOR UPDATE"
-                ),
-                ids,
-            )
-
-        def give_back() -> None:
-            holder.rollback()
-            holder.close()
-
-        return Held(give_back)
-
-    async def hold_every_connection(self) -> Held:
-        # taken in a thread: what holds one now may need the loop to give it back
-        held = await asyncio.to_thread(
-            lambda: [self.engine.connect() for _ in range(POOL_SIZE)]
-        )
-
-        def give_back() -> None:
-            for connection in held:
-                connection.close()
-
-        return Held(give_back)
-
 
 def _database(kind, tmp_path, monkeypatch, lock_wait_seconds=DEADLINE_SECONDS):
-    engines = (
-        _postgres_engines(lock_wait_seconds)
-        if kind == "postgresql"
-        else _sqlite_engines(tmp_path, lock_wait_seconds)
-    )
-    with engines as (engine, side):
-        db = Database(kind, engine, side)
+    for db in databases(kind, tmp_path, lock_wait_seconds, cls=BackupDatabase):
         monkeypatch.setattr(backup_module, "SessionLocal", db.sessions)
         yield db
 
 
-_KINDS = [
-    "sqlite",
-    pytest.param(
-        "postgresql",
-        marks=pytest.mark.skipif(
-            not POSTGRES_URL, reason="BORG_TEST_POSTGRES_URL is not set"
-        ),
-    ),
-]
-
-
-@pytest.fixture(params=_KINDS)
+@pytest.fixture(params=KINDS)
 def database(request, tmp_path, monkeypatch):
     yield from _database(request.param, tmp_path, monkeypatch)
 
 
-@pytest.fixture(params=_KINDS)
+@pytest.fixture(params=KINDS)
 def impatient_database(request, tmp_path, monkeypatch):
     """The app's connections give up on a lock after a second."""
     yield from _database(request.param, tmp_path, monkeypatch, IMPATIENT_SECONDS)
@@ -437,7 +200,7 @@ class Backups:
             self.service.execute_backup(job_id, str(repo_path), None)
         )
         self.tasks.append(task)
-        await _until(
+        await until(
             lambda: borg.asked == 1 or task.done(), "the backup reads Borg's output"
         )
         assert not task.done(), task
@@ -549,33 +312,6 @@ async def impatient_backups(impatient_database, mqtt, tmp_path, monkeypatch):
         yield backups
 
 
-async def _until(condition, what: str) -> None:
-    deadline = asyncio.get_running_loop().time() + DEADLINE_SECONDS
-    while not condition():
-        assert asyncio.get_running_loop().time() < deadline, f"never: {what}"
-        await asyncio.sleep(0.005)
-
-
-async def _a_while() -> None:
-    """Time for something that must not happen to happen."""
-    await asyncio.sleep(0.05)
-
-
-async def _every_thread_is_free() -> None:
-    """Every thread of `run_off_loop` takes work at the same time: none is
-    still at work for a backup."""
-    together = threading.Barrier(database_module._OFF_LOOP_WORKERS)
-    await asyncio.wait_for(
-        asyncio.gather(
-            *[
-                run_off_loop(together.wait, DEADLINE_SECONDS)
-                for _ in range(database_module._OFF_LOOP_WORKERS)
-            ]
-        ),
-        DEADLINE_SECONDS * 2,
-    )
-
-
 async def _prints_until_written(borg, database, job_id, at_least: int) -> int:
     """Borg prints progress, `at_least` files and then more, until a write
     of the backup has carried `at_least` files; what it printed last is
@@ -586,16 +322,12 @@ async def _prints_until_written(borg, database, job_id, at_least: int) -> int:
     files = at_least
     while True:
         borg.prints_progress(files=files)
-        await _until(lambda: borg.has_read(borg.printed), "the backup reads the line")
+        await until(lambda: borg.has_read(borg.printed), "the backup reads the line")
         if (database.job(job_id)["nfiles"] or 0) >= at_least:
             return files
         assert asyncio.get_running_loop().time() < deadline, "never written"
         await asyncio.sleep(0.005)
         files += 1
-
-
-def _warnings(logs) -> list:
-    return [entry for entry in logs if entry["log_level"] == "warning"]
 
 
 def _write_at_every_line(monkeypatch) -> None:
@@ -614,14 +346,14 @@ async def test_the_loop_runs_while_a_progress_write_waits_for_a_lock(database, b
     held = database.hold_writes(job_id)
     try:
         borg.prints_progress(files=1)
-        await _until(
+        await until(
             lambda: database.statements.under_way_in_threads() or not held.still_held(),
             "the progress write waits for the lock",
         )
         assert held.still_held(), "the progress write waited on the loop"
 
         borg.prints_progress(files=2)
-        await _until(lambda: borg.has_read(2), "the backup reads on meanwhile")
+        await until(lambda: borg.has_read(2), "the backup reads on meanwhile")
         assert held.still_held()
         assert database.job(job_id)["nfiles"] in (None, 0)
     finally:
@@ -648,10 +380,10 @@ async def test_the_loop_runs_while_a_backup_waits_for_a_connection(
     monkeypatch.setattr(backup_module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.01)
     job_id, borg, task = await backups.start()
     borg.prints_progress(files=1)
-    await _until(
+    await until(
         lambda: database.job(job_id)["nfiles"] == 1, "the first progress is written"
     )
-    await _until(
+    await until(
         lambda: database.engine.pool.checkedout() == 0,
         "the backup holds no connection between two turns",
     )
@@ -659,11 +391,11 @@ async def test_the_loop_runs_while_a_backup_waits_for_a_connection(
     held = await database.hold_every_connection()
     try:
         borg.prints_progress(files=2)
-        await _until(
+        await until(
             lambda: borg.has_read(2) or not held.still_held(),
             "the backup reads on while it has no connection",
         )
-        await _a_while()
+        await a_while()
         assert held.still_held(), "the backup waited for a connection on the loop"
         assert database.job(job_id)["nfiles"] == 1
     finally:
@@ -685,11 +417,11 @@ async def test_a_backup_holds_no_connection_once_borg_runs(database, backups):
     nothing follows."""
     job_id, borg, task = await backups.start()
     assert backups.checked_out_at_start == [0]
-    await _until(
+    await until(
         lambda: database.engine.pool.checkedout() == 0,
         "the backup has given its connection back",
     )
-    await _a_while()
+    await a_while()
     assert database.engine.pool.checkedout() == 0
 
     borg.exits(0)
@@ -721,10 +453,10 @@ async def test_no_statement_runs_on_the_loop_while_borg_runs(
 
     written = await _prints_until_written(borg, database, job_id, at_least=1)
     await _prints_until_written(borg, database, job_id, at_least=written + 1)
-    await _until(
+    await until(
         lambda: len(heartbeats) >= read_before + 3, "heartbeats have read meanwhile"
     )
-    await _until(
+    await until(
         lambda: broker.state_syncs() >= synced + 3, "progress syncs have published"
     )
     on_loop = database.statements.stop_watching()
@@ -760,14 +492,14 @@ async def test_the_loop_runs_while_the_progress_sync_waits_for_a_connection(
     monkeypatch.setattr(mqtt, "read_state", read_state_seen)
     job_id, borg, task = await backups.start()
     synced = broker.state_syncs()
-    await _until(lambda: broker.state_syncs() > synced, "a progress sync published")
+    await until(lambda: broker.state_syncs() > synced, "a progress sync published")
 
     held = await database.hold_every_connection()
     try:
         # Every connection is the test's now: a read that has begun and not
         # ended has none to query with. It may have begun while the test
         # was still taking them.
-        await _until(
+        await until(
             lambda: len(begun) > len(ended) or not held.still_held(),
             "a progress sync reads while no connection is free",
         )
@@ -775,19 +507,19 @@ async def test_the_loop_runs_while_the_progress_sync_waits_for_a_connection(
         waiting = begun[-1]
         synced = broker.state_syncs()
         borg.prints_progress(files=1)
-        await _until(
+        await until(
             lambda: borg.has_read(1) or not held.still_held(),
             "the backup reads on while the sync has no connection",
         )
-        await _a_while()
+        await a_while()
         assert held.still_held(), "the sync waited for a connection on the loop"
         assert waiting not in ended
         assert broker.state_syncs() == synced
     finally:
         held.release()
 
-    await _until(lambda: waiting in ended, "the waiting sync has read")
-    await _until(lambda: broker.state_syncs() > synced, "the waiting sync published")
+    await until(lambda: waiting in ended, "the waiting sync has read")
+    await until(lambda: broker.state_syncs() > synced, "the waiting sync published")
     borg.exits(0)
     await task
     assert database.job(job_id)["status"] == "completed"
@@ -817,18 +549,18 @@ async def test_a_progress_sync_overtaken_by_a_later_state_sync_is_dropped(
     monkeypatch.setattr(mqtt, "publish_read_state", publish)
     job_id, borg, task = await backups.start()
     try:
-        await _until(has_read.is_set, "the progress sync has read")
+        await until(has_read.is_set, "the progress sync has read")
         synced = broker.state_syncs()
         with database.sessions() as session:
             assert mqtt.sync_state_with_db(session, reason="something else changed")
         sent = len(broker.sent)
     finally:
         go_on.set()
-    await _until(lambda: published, "the progress sync is back from its thread")
+    await until(lambda: published, "the progress sync is back from its thread")
 
     assert published[0] is False
     # nothing of what it had read was sent; what it read then was
-    await _until(lambda: len(published) == 2, "the progress sync read once more")
+    await until(lambda: len(published) == 2, "the progress sync read once more")
     assert published == [False, True]
     assert len(broker.sent) > sent
     assert broker.state_syncs() == synced + 2
@@ -857,8 +589,8 @@ async def test_a_failed_progress_sync_does_not_end_the_syncs(
     with capture_logs() as logs:
         job_id, borg, task = await backups.start()
         synced = broker.state_syncs()
-        await _until(lambda: not failures, "a progress sync failed")
-        await _until(
+        await until(lambda: not failures, "a progress sync failed")
+        await until(
             lambda: broker.state_syncs() > synced, "a later progress sync published"
         )
         borg.exits(0)
@@ -867,7 +599,7 @@ async def test_a_failed_progress_sync_does_not_end_the_syncs(
     assert database.job(job_id)["status"] == "completed"
     assert [
         entry["reason"]
-        for entry in _warnings(logs)
+        for entry in warnings(logs)
         if entry["event"] == "Job's periodic database turn failed"
     ] == ["RuntimeError: no state this time"]
 
@@ -892,18 +624,18 @@ async def test_more_backups_than_threads_leave_a_thread_for_other_work(
     try:
         for _, borg, _ in running:
             borg.prints_progress(files=1)
-        await _until(
+        await until(
             lambda: (
                 database.statements.under_way_in_threads() == bound
                 or not held.still_held()
             ),
             "the writes within the bound wait in their threads",
         )
-        await _until(
+        await until(
             lambda: all(borg.has_read(1) for _, borg, _ in running),
             "every backup has read its line",
         )
-        await _a_while()
+        await a_while()
 
         assert held.still_held(), "the progress writes waited on the loop"
         assert database.statements.under_way_in_threads() == bound
@@ -917,7 +649,7 @@ async def test_more_backups_than_threads_leave_a_thread_for_other_work(
         held.release()
 
     for job_id in job_ids:
-        await _until(
+        await until(
             lambda: database.job(job_id)["nfiles"] == 1,
             "every backup's progress is written",
         )
@@ -942,15 +674,15 @@ async def test_the_newest_progress_follows_the_write_under_way(
     try:
         for files in range(1, 11):
             borg.prints_progress(files=files)
-        await _until(
+        await until(
             lambda: database.statements.under_way_in_threads() or not held.still_held(),
             "the progress write waits for the lock",
         )
-        await _until(
+        await until(
             lambda: borg.has_read(10) or not held.still_held(),
             "the backup has read every line",
         )
-        await _a_while()
+        await a_while()
 
         assert held.still_held(), "the progress write waited on the loop"
         assert database.statements.under_way_in_threads() == 1
@@ -958,7 +690,7 @@ async def test_the_newest_progress_follows_the_write_under_way(
         held.release()
 
     # Borg is silent now, and still runs
-    await _until(
+    await until(
         lambda: database.job(job_id)["nfiles"] == 10,
         "the newest progress is written",
     )
@@ -1019,8 +751,8 @@ async def test_a_failed_progress_write_does_not_fail_the_backup(
         held = database.hold_writes(job_id)
         try:
             borg.prints_progress(files=1)
-            await _until(
-                lambda: _warnings(logs) or not held.still_held(),
+            await until(
+                lambda: warnings(logs) or not held.still_held(),
                 "the progress write gave up on the lock",
             )
             assert held.still_held(), "the progress write waited on the loop"
@@ -1038,7 +770,7 @@ async def test_a_failed_progress_write_does_not_fail_the_backup(
         "original_size": written * 1000,
         "progress_percent": 100.0,
     }
-    [warning] = _warnings(logs)
+    [warning] = warnings(logs)
     assert warning["event"] == "Job's periodic database turn failed"
     assert warning["job_id"] == job_id
     assert "OperationalError" in warning["reason"]
@@ -1064,16 +796,16 @@ async def test_heartbeat_reads_that_keep_failing_are_logged_once(
     with capture_logs() as logs:
         job_id, borg, task = await backups.start()
         failing.set()
-        await _until(lambda: len(failed) >= 8, "the heartbeat has failed many times")
+        await until(lambda: len(failed) >= 8, "the heartbeat has failed many times")
         database.set_status(job_id, "cancelled")
-        await _a_while()
+        await a_while()
         assert not borg.terminated
 
         failing.clear()
-        await _until(lambda: borg.terminated, "the heartbeat hears of the cancel")
+        await until(lambda: borg.terminated, "the heartbeat hears of the cancel")
         await task
 
-    [warning] = _warnings(logs)
+    [warning] = warnings(logs)
     assert warning["event"].startswith("Job's cancellation heartbeat keeps missing")
     assert (warning["job_id"], warning["misses"]) == (job_id, 3)
     assert "the database is away" in warning["reason"]
@@ -1093,21 +825,21 @@ async def test_a_cancelled_backup_ends_after_its_write_under_way(database, backu
     held = database.hold_writes(job_id)
     try:
         borg.prints_progress(files=1)
-        await _until(
+        await until(
             lambda: database.statements.under_way_in_threads() or not held.still_held(),
             "the progress write waits for the lock",
         )
         assert held.still_held(), "the progress write waited on the loop"
         # within the write interval: no write of its own is begun for it
         borg.prints_progress(files=2)
-        await _until(lambda: borg.has_read(2), "the backup reads the second line")
+        await until(lambda: borg.has_read(2), "the backup reads the second line")
 
         task.cancel()
-        await _until(
+        await until(
             lambda: borg.terminated or not held.still_held(),
             "Borg is told to stop while the write still waits",
         )
-        await _a_while()
+        await a_while()
         assert not task.done()
         assert held.still_held()
         assert database.job(job_id)["nfiles"] in (None, 0)
@@ -1120,7 +852,7 @@ async def test_a_cancelled_backup_ends_after_its_write_under_way(database, backu
     assert database.job(job_id)["nfiles"] == 2
     assert borg.terminated
 
-    await _every_thread_is_free()
+    await every_thread_is_free()
     assert database.statements.count == statements_when_it_ended
 
 
@@ -1145,11 +877,11 @@ async def test_a_cancelled_backup_stops_borg_before_its_turn_in_a_thread_ends(
     monkeypatch.setattr(backup_module, "refresh_backup_job", read_that_waits)
     job_id, borg, task = await backups.start()
     try:
-        await _until(reading.is_set, "the heartbeat reads in its thread")
+        await until(reading.is_set, "the heartbeat reads in its thread")
 
         task.cancel()
-        await _until(lambda: borg.terminated, "Borg is told to stop")
-        await _a_while()
+        await until(lambda: borg.terminated, "Borg is told to stop")
+        await a_while()
         assert not task.done()
     finally:
         go_on.set()
@@ -1158,7 +890,7 @@ async def test_a_cancelled_backup_stops_borg_before_its_turn_in_a_thread_ends(
         await task
     statements_when_it_ended = database.statements.count
 
-    await _every_thread_is_free()
+    await every_thread_is_free()
     assert database.statements.count == statements_when_it_ended
 
 
@@ -1173,13 +905,13 @@ async def test_the_final_progress_is_written_after_the_write_under_way(
     held = database.hold_writes(job_id)
     try:
         borg.prints_progress(files=1)
-        await _until(
+        await until(
             lambda: database.statements.under_way_in_threads() or not held.still_held(),
             "the progress write waits for the lock",
         )
         borg.prints_progress(files=2)
         borg.exits(0)
-        await _a_while()
+        await a_while()
 
         assert held.still_held(), "the progress write waited on the loop"
         assert not task.done()

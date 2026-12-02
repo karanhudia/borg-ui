@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from app.database.models import AgentMachine, Repository, SSHConnection
 from app.config import settings
-from app.database.database import SessionLocal
+from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
 from app.core.borg_errors import RestoreRefused, is_borg_warning_exit_code
 from app.core.borg_router import BorgRouter
 from app.services.operations.restore_facade import resolve_restore_job
@@ -35,6 +35,21 @@ from app.utils.borg_arguments import validate_operand
 from app.utils.restore_errors import restore_error_detail, zero_file_restore_detail
 
 logger = structlog.get_logger()
+
+# How often a running restore writes its progress.
+PROGRESS_WRITE_INTERVAL = 2.0
+
+# What a restore's progress sets while Borg extracts.
+_LIVE_RESTORE_PROGRESS = (
+    "restored_size",
+    "original_size",
+    "progress_percent",
+    "current_file",
+    "nfiles",
+    "restore_speed",
+    "estimated_time_remaining",
+)
+
 
 # Statuses that mean the restore job has already reached a terminal outcome.
 _RESTORE_TERMINAL_STATUSES = {
@@ -784,6 +799,15 @@ class RestoreService:
                     "Executing restore command", command=" ".join(cmd), cwd=destination
                 )
 
+                # While Borg runs, the session and the job's rows are used in
+                # threads only, one turn at a time; the loop keeps plain values.
+                # The session's read ends here, and with it its hold on a pooled
+                # connection; before Borg is started, so that a rollback that
+                # fails leaves no Borg behind.
+                turns = JobSessionTurns(db_session, job_id=job_id, job_type="restore")
+                live = JobLiveValues(job, *_LIVE_RESTORE_PROGRESS)
+                db_session.rollback()
+
                 # Execute command with progress tracking
                 # Extract directly to destination (no temp directory)
                 process = await asyncio.create_subprocess_exec(
@@ -882,12 +906,12 @@ class RestoreService:
                                             )
 
                                             # Update job with size stats
-                                            job.restored_size = restored_size
-                                            job.original_size = original_size
+                                            live.restored_size = restored_size
+                                            live.original_size = original_size
 
                                             # Calculate progress percentage
                                             if original_size > 0:
-                                                job.progress_percent = min(
+                                                live.progress_percent = min(
                                                     100.0,
                                                     (restored_size / original_size)
                                                     * 100.0,
@@ -901,8 +925,8 @@ class RestoreService:
                                                 seen_files.add(current_file)
                                                 nfiles = len(seen_files)
 
-                                            job.current_file = current_file
-                                            job.nfiles = nfiles
+                                            live.current_file = current_file
+                                            live.nfiles = nfiles
 
                                             # Calculate restore speed using moving average (30-second window)
                                             if restored_size > 0:
@@ -936,12 +960,12 @@ class RestoreService:
 
                                                     if time_diff > 0 and size_diff > 0:
                                                         # Speed in MB/s
-                                                        job.restore_speed = (
+                                                        live.restore_speed = (
                                                             size_diff / (1024 * 1024)
                                                         ) / time_diff
                                                     elif time_diff > 0:
                                                         # No size change yet
-                                                        job.restore_speed = 0.0
+                                                        live.restore_speed = 0.0
 
                                                     # Calculate estimated time remaining (in seconds)
                                                     remaining_bytes = (
@@ -949,43 +973,41 @@ class RestoreService:
                                                     )
                                                     if (
                                                         remaining_bytes > 0
-                                                        and job.restore_speed > 0
+                                                        and live.restore_speed > 0
                                                     ):
                                                         # Speed is in MB/s, convert remaining bytes to MB
                                                         remaining_mb = (
                                                             remaining_bytes
                                                             / (1024 * 1024)
                                                         )
-                                                        job.estimated_time_remaining = (
-                                                            int(
-                                                                remaining_mb
-                                                                / job.restore_speed
-                                                            )
+                                                        live.estimated_time_remaining = int(
+                                                            remaining_mb
+                                                            / live.restore_speed
                                                         )
                                                     else:
-                                                        job.estimated_time_remaining = 0
+                                                        live.estimated_time_remaining = 0
 
-                                            # Commit every 2 seconds to reduce database load
+                                            # Write every 2 seconds to reduce database
+                                            # load, in a turn of its own: the stream
+                                            # reads on meanwhile
                                             now = datetime.now(timezone.utc)
                                             if (
-                                                now - last_update_time
-                                            ).total_seconds() >= 2.0:
-                                                try:
-                                                    db_session.commit()
-                                                    last_update_time = now
-                                                    logger.info(
-                                                        "Restore progress update",
-                                                        job_id=job_id,
-                                                        percent=job.progress_percent,
-                                                        nfiles=nfiles,
-                                                        speed_mb_s=job.restore_speed,
-                                                        eta_seconds=job.estimated_time_remaining,
-                                                        file=current_file[:50]
-                                                        if current_file
-                                                        else "",
-                                                    )
-                                                except:
-                                                    db_session.rollback()
+                                                (now - last_update_time).total_seconds()
+                                                >= PROGRESS_WRITE_INTERVAL
+                                            ):
+                                                turns.start_write(job, live)
+                                                last_update_time = now
+                                                logger.info(
+                                                    "Restore progress update",
+                                                    job_id=job_id,
+                                                    percent=live.progress_percent,
+                                                    nfiles=nfiles,
+                                                    speed_mb_s=live.restore_speed,
+                                                    eta_seconds=live.estimated_time_remaining,
+                                                    file=current_file[:50]
+                                                    if current_file
+                                                    else "",
+                                                )
                                 except json.JSONDecodeError:
                                     # Not JSON, ignore (might be non-JSON log messages)
                                     pass
@@ -1001,8 +1023,14 @@ class RestoreService:
                     async for line in process.stdout:
                         stdout_lines.append(line.decode().strip())
 
-                # Wait for both streams and process completion
-                await asyncio.gather(read_stderr(), read_stdout())
+                # Wait for both streams and process completion. The progress
+                # write still under way ends first, also when a stream fails
+                # or the task is cancelled; no turn is made after that, and
+                # the rows are the loop's again.
+                try:
+                    await turns.follow(read_stderr(), read_stdout(), strict=True)
+                finally:
+                    live.apply_to(job)
                 await process.wait()
 
                 # This machine: files root owns could not be written in place,
@@ -1611,6 +1639,15 @@ class RestoreService:
                 cwd=mount_path,
             )
 
+            # While Borg runs, the session and the job's rows are used in
+            # threads only, one turn at a time; the loop keeps plain values.
+            # The session's read ends here, and with it its hold on a pooled
+            # connection; before Borg is started, so that a rollback that
+            # fails leaves no Borg behind.
+            turns = JobSessionTurns(db_session, job_id=job_id, job_type="restore")
+            live = JobLiveValues(job, *_LIVE_RESTORE_PROGRESS)
+            db_session.rollback()
+
             # Execute extraction (same logic as local restore)
             process = await asyncio.create_subprocess_exec(
                 *with_lock_wait(cmd, env),
@@ -1689,11 +1726,11 @@ class RestoreService:
                                         file_info = json_msg.get("info", [])
                                         current_file = file_info[0] if file_info else ""
 
-                                        job.restored_size = restored_size
-                                        job.original_size = original_size
+                                        live.restored_size = restored_size
+                                        live.original_size = original_size
 
                                         if original_size > 0:
-                                            job.progress_percent = min(
+                                            live.progress_percent = min(
                                                 100.0,
                                                 (restored_size / original_size) * 100.0,
                                             )
@@ -1705,8 +1742,10 @@ class RestoreService:
                                             seen_files.add(current_file)
                                             nfiles = len(seen_files)
 
-                                        job.current_file = f"Extracting: {current_file}"
-                                        job.nfiles = nfiles
+                                        live.current_file = (
+                                            f"Extracting: {current_file}"
+                                        )
+                                        live.nfiles = nfiles
 
                                         # Calculate speed
                                         if restored_size > 0:
@@ -1734,7 +1773,7 @@ class RestoreService:
                                                 )
 
                                                 if time_diff > 0 and size_diff > 0:
-                                                    job.restore_speed = (
+                                                    live.restore_speed = (
                                                         size_diff / (1024 * 1024)
                                                     ) / time_diff
 
@@ -1743,34 +1782,32 @@ class RestoreService:
                                                 )
                                                 if (
                                                     remaining_bytes > 0
-                                                    and job.restore_speed > 0
+                                                    and live.restore_speed > 0
                                                 ):
                                                     remaining_mb = remaining_bytes / (
                                                         1024 * 1024
                                                     )
-                                                    job.estimated_time_remaining = int(
-                                                        remaining_mb / job.restore_speed
+                                                    live.estimated_time_remaining = int(
+                                                        remaining_mb
+                                                        / live.restore_speed
                                                     )
                                                 else:
-                                                    job.estimated_time_remaining = 0
+                                                    live.estimated_time_remaining = 0
 
                                         now = datetime.now(timezone.utc)
                                         if (
                                             now - last_update_time
-                                        ).total_seconds() >= 2.0:
-                                            try:
-                                                db_session.commit()
-                                                last_update_time = now
-                                                logger.info(
-                                                    "Restore progress",
-                                                    job_id=job_id,
-                                                    percent=job.progress_percent,
-                                                    file=current_file[:50]
-                                                    if current_file
-                                                    else "",
-                                                )
-                                            except:
-                                                db_session.rollback()
+                                        ).total_seconds() >= PROGRESS_WRITE_INTERVAL:
+                                            turns.start_write(job, live)
+                                            last_update_time = now
+                                            logger.info(
+                                                "Restore progress",
+                                                job_id=job_id,
+                                                percent=live.progress_percent,
+                                                file=current_file[:50]
+                                                if current_file
+                                                else "",
+                                            )
                             except (json.JSONDecodeError, Exception) as e:
                                 pass
 
@@ -1778,7 +1815,13 @@ class RestoreService:
                 async for line in process.stdout:
                     pass  # Discard stdout
 
-            await asyncio.gather(read_stderr(), read_stdout())
+            # The progress write still under way ends first, also when a
+            # stream fails or the task is cancelled; no turn is made after
+            # that, and the rows are the loop's again.
+            try:
+                await turns.follow(read_stderr(), read_stdout(), strict=True)
+            finally:
+                live.apply_to(job)
             await process.wait()
 
             job.logs = "\n".join(stderr_lines[-100:])

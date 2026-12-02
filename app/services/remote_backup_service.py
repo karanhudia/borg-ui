@@ -21,7 +21,12 @@ from app.utils.ssh_host_validation import ssh_destination
 from app.database.models import Repository, SSHConnection, SSHKey
 from app.utils.borg_env import effective_repository_remote_path
 from app.utils.borg_flags import parse_borg_flags
-from app.database.database import SessionLocal
+from app.database.database import (
+    TURN_MISSED,
+    JobLiveValues,
+    JobSessionTurns,
+    SessionLocal,
+)
 from app.config import settings
 from app.core.borg_errors import is_borg_warning_exit_code
 from app.services.log_policy import get_log_save_policy, job_has_logs_by_policy
@@ -37,6 +42,17 @@ from app.utils.ssh_utils import (
 from app.utils.borg_arguments import validate_operand, validate_source
 
 logger = structlog.get_logger()
+
+# What a remote backup's progress sets while Borg runs on the remote host, in
+# the order it is put on the job: `progress` after `progress_percent`.
+_LIVE_REMOTE_PROGRESS = (
+    "original_size",
+    "compressed_size",
+    "deduplicated_size",
+    "nfiles",
+    "progress_percent",
+    "progress",
+)
 
 # BORG_PASSPHRASE=<value> as _build_remote_command emits it: shlex.quote yields
 # either a bare word or a single-quoted string with '"'"' for embedded quotes.
@@ -715,9 +731,31 @@ class RemoteBackupService:
 
                 # Track PID on remote host (if possible to extract from output)
                 job = resolve_backup_job(db, job_id)
+                live = None
+                if job:
+                    live = JobLiveValues(job, *_LIVE_REMOTE_PROGRESS)
+                    # written elsewhere: read only
+                    live.total_expected_size = job.total_expected_size
                 if job and process.pid:
                     job.remote_process_pid = process.pid
                     db.commit()
+
+                # While Borg runs, the session and the job's rows are used in
+                # threads only, one turn at a time; the loop keeps plain
+                # values. The session's read ends here, and with it its hold
+                # on a pooled connection.
+                turns = JobSessionTurns(db, job_id=job_id, job_type="remote_backup")
+                db.rollback()
+
+                def write_progress_turn(snapshot):
+                    snapshot.apply_to(job)
+                    db.commit()
+                    return job.total_expected_size
+
+                async def write_progress(snapshot):
+                    expected = await turns.attempt(write_progress_turn, snapshot)
+                    if expected is not TURN_MISSED:
+                        live.total_expected_size = expected
 
                 # Read output and parse progress
                 stdout_lines = []
@@ -739,13 +777,14 @@ class RemoteBackupService:
                         )
                         stdout_lines.append(line_str)
 
-                        # Try to parse Borg JSON progress
-                        if line_str.startswith("{"):
+                        # Try to parse Borg JSON progress. Every line begins
+                        # a write in a turn of its own; while one is under way
+                        # the newest values follow it.
+                        if live is not None and line_str.startswith("{"):
                             try:
                                 progress_data = json.loads(line_str)
-                                await self._update_progress_from_json(
-                                    job_id, progress_data, db
-                                )
+                                self._apply_progress_json(job_id, progress_data, live)
+                                turns.start(lambda: write_progress(live.copy()))
                             except json.JSONDecodeError:
                                 pass
 
@@ -770,8 +809,15 @@ class RemoteBackupService:
                             "Remote backup stderr", job_id=job_id, line=line_str
                         )
 
-                # Read both streams concurrently
-                await asyncio.gather(read_stdout(), read_stderr())
+                # Read both streams concurrently. The progress write still
+                # under way ends first, also when a stream fails or the task
+                # is cancelled; no turn is made after that, and the rows are
+                # the loop's again.
+                try:
+                    await turns.follow(read_stdout(), read_stderr(), strict=True)
+                finally:
+                    if live is not None:
+                        live.apply_to(job)
 
                 # Wait for process to complete
                 returncode = await process.wait()
@@ -828,32 +874,27 @@ class RemoteBackupService:
                 "error": str(e),
             }
 
-    async def _update_progress_from_json(self, job_id: int, data: dict, db: Session):
-        """Update job progress from Borg JSON output"""
+    @staticmethod
+    def _apply_progress_json(job_id: int, data: dict, live) -> None:
+        """Update the job's live progress values from Borg JSON output"""
         try:
-            job = resolve_backup_job(db, job_id)
-            if not job:
-                return
-
             # Extract progress information
             if "original_size" in data:
-                job.original_size = data.get("original_size", 0)
+                live.original_size = data.get("original_size", 0)
             if "compressed_size" in data:
-                job.compressed_size = data.get("compressed_size", 0)
+                live.compressed_size = data.get("compressed_size", 0)
             if "deduplicated_size" in data:
-                job.deduplicated_size = data.get("deduplicated_size", 0)
+                live.deduplicated_size = data.get("deduplicated_size", 0)
             if "nfiles" in data:
-                job.nfiles = data.get("nfiles", 0)
+                live.nfiles = data.get("nfiles", 0)
 
             # Update progress percentage (estimate based on original size)
-            if job.total_expected_size and job.total_expected_size > 0:
+            if live.total_expected_size and live.total_expected_size > 0:
                 progress = min(
-                    100.0, (job.original_size / job.total_expected_size) * 100
+                    100.0, (live.original_size / live.total_expected_size) * 100
                 )
-                job.progress_percent = progress
-                job.progress = int(progress)
-
-            db.commit()
+                live.progress_percent = progress
+                live.progress = int(progress)
 
         except Exception as e:
             logger.error(

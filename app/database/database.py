@@ -396,12 +396,22 @@ class JobSessionTurns:
         self._started = None
         self._to_follow = None
         self._heartbeat_misses = 0
+        # `follow` is at its end: nothing more is begun with `start`, and
+        # then no turn is made at all
+        self._closing = False
+        self._over = False
 
     async def _turn(self, work, args):
-        """`(result, None)`, or `(TURN_MISSED, why)`."""
+        """`(result, None)`, or `(TURN_MISSED, why)`; without a `why` for a
+        turn that comes when `follow` has ended, which is not made."""
+        if self._over:
+            return TURN_MISSED, None
         # The place is given back when the thread has ended, also for a
         # caller that is cancelled meanwhile.
         async with self._one_at_a_time, _job_turn_place():
+            if self._over:
+                # it waited for its turn while `follow` ended
+                return TURN_MISSED, None
             try:
                 return await run_transaction_off_loop(self._db, work, *args), None
             except Exception as exc:
@@ -411,7 +421,7 @@ class JobSessionTurns:
         """One turn: `work(*args)` in a thread, and what it returns, or
         `TURN_MISSED`. `work` commits what it wants kept."""
         result, why = await self._turn(work, args)
-        if result is TURN_MISSED:
+        if result is TURN_MISSED and why is not None:
             logger.warning(
                 "Job's periodic database turn failed",
                 reason=why,
@@ -425,6 +435,8 @@ class JobSessionTurns:
         the reads keep missing the job cannot hear of it, so the run of
         misses is logged as a warning, once."""
         result, why = await self._turn(work, args)
+        if result is TURN_MISSED and why is None:
+            return result
         if result is TURN_MISSED:
             self._heartbeat_misses += 1
             if self._heartbeat_misses == self.HEARTBEAT_MISSES_BEFORE_WARNING:
@@ -460,6 +472,8 @@ class JobSessionTurns:
         its time comes: the job has one such turn under way and one to
         follow at most, however often it starts one, and the last one
         started always is made."""
+        if self._closing:
+            return
         if self._started is not None and not self._started.done():
             self._to_follow = turn
             return
@@ -496,6 +510,138 @@ class JobSessionTurns:
                 except asyncio.CancelledError:
                     pass
             raise
+
+    async def write(self, job, values: "JobLiveValues"):
+        """One turn that puts `values` on `job`, a row (or a facade over
+        rows) of this session, and commits them: `attempt`."""
+        return await self.attempt(_put_and_commit, self._db, job, values)
+
+    def start_write(self, job, values: "JobLiveValues") -> None:
+        """`start` a `write` of `values` as they are now."""
+        self.start(lambda: self.write(job, values.copy()))
+
+    async def follow(self, *coroutines, stop=None, last=None, strict=False) -> list:
+        """Await the coroutines that follow the job's process while it runs
+        (its output, its heartbeat) and return what they returned, an
+        exception one of them raised in its place. With `strict` the first
+        such exception is raised instead, as from a plain `asyncio.gather`,
+        which leaves the other coroutines running: they go on reading
+        their streams.
+
+        A caller that is cancelled meanwhile awaits `stop()` at once, which
+        ends the process, and only then waits for the coroutines it cancels:
+        one may be in a turn, which ends with its thread, and the process must
+        not run on unread for as long as that waits for the database. It waits
+        for them also when it is cancelled once more, and raises the
+        cancellation. `stop()` itself is awaited as the services awaited the
+        end of their process before: a further cancellation ends that wait.
+
+        Either way the turns begun with `start` are settled before this
+        returns or raises, and `last()` is awaited after them, the job's last
+        turn (its final progress), also for a caller that is cancelled while
+        it waits for them; what a failure left running is ended then too.
+        No turn is made after that: the session is its caller's alone again,
+        and a coroutine that outlives this finds its turns missed."""
+        tasks = [asyncio.ensure_future(coroutine) for coroutine in coroutines]
+        running = asyncio.gather(*tasks, return_exceptions=not strict)
+        # What it raises is raised below, or the caller is cancelled and
+        # raises that: the loop has nothing to report as never retrieved.
+        running.add_done_callback(lambda done: done.cancelled() or done.exception())
+
+        async def end_them() -> None:
+            for task in tasks:
+                task.cancel()
+            try:
+                if stop is not None:
+                    await stop()
+            finally:
+                while not all(task.done() for task in tasks):
+                    try:
+                        await asyncio.wait(tasks)
+                    except asyncio.CancelledError:
+                        pass
+
+        try:
+            # Shielded: a cancellation is raised here at once, not when the
+            # coroutines have ended.
+            return await asyncio.shield(running)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                await end_them()
+            # else one of the coroutines was cancelled, not this caller
+            # (strict): raised as its failure would be
+            raise
+        finally:
+            # A coroutine that still runs (strict, after a failure) begins
+            # no further turn from here on: the wait below ends.
+            self._closing = True
+            try:
+                try:
+                    await self.settle()
+                finally:
+                    try:
+                        if last is not None:
+                            await last()
+                    finally:
+                        await self._end()
+            except asyncio.CancelledError:
+                # cancelled only now: what a failure left running ends too
+                if not all(task.done() for task in tasks):
+                    await end_them()
+                raise
+
+    async def _end(self) -> None:
+        """No turn is made from here on. One that is in its thread still,
+        of a coroutine that outlives `follow`, is waited for, also by a
+        caller that is cancelled meanwhile."""
+        self._over = True
+        try:
+            async with self._one_at_a_time:
+                pass
+        except asyncio.CancelledError:
+            while self._one_at_a_time.locked():
+                try:
+                    async with self._one_at_a_time:
+                        pass
+                except asyncio.CancelledError:
+                    pass
+            raise
+
+
+def _put_and_commit(db: Session, job, values: "JobLiveValues") -> None:
+    values.apply_to(job)
+    db.commit()
+
+
+class JobLiveValues:
+    """Plain copies of some of a job's values, which code on the event loop
+    reads and sets while the job's process runs: its rows belong to the
+    turns then (`JobSessionTurns`). A turn gets a `copy`, taken when it is
+    begun, and puts it on the rows with `apply_to`; so does the job after
+    its last turn. Only what was set here is put on the rows: a value the
+    loop never set stays as the rows have it."""
+
+    def __init__(self, job, *names: str):
+        object.__setattr__(self, "_names", names)
+        object.__setattr__(self, "_set", set())
+        for name in names:
+            object.__setattr__(self, name, getattr(job, name))
+
+    def __setattr__(self, name: str, value) -> None:
+        if name in self._names:
+            self._set.add(name)
+        object.__setattr__(self, name, value)
+
+    def apply_to(self, job) -> None:
+        for name in self._names:
+            if name in self._set:
+                setattr(job, name, getattr(self, name))
+
+    def copy(self) -> "JobLiveValues":
+        snapshot = object.__new__(type(self))
+        snapshot.__dict__.update(self.__dict__)
+        snapshot.__dict__["_set"] = set(self._set)
+        return snapshot
 
 
 async def connect_off_loop(engine):

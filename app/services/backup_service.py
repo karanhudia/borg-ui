@@ -11,7 +11,12 @@ import structlog
 from sqlalchemy.orm import Session
 from app.services.storage_usage import format_bytes
 from app.database.models import Repository, RepositoryScript, SystemSettings
-from app.database.database import JobSessionTurns, SessionLocal, TURN_MISSED
+from app.database.database import (
+    TURN_MISSED,
+    JobLiveValues,
+    JobSessionTurns,
+    SessionLocal,
+)
 from app.config import settings
 from app.core.borg_router import BorgRouter
 from app.core.borg_errors import (
@@ -192,7 +197,7 @@ CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 PROGRESS_SYNC_INTERVAL = 15.0
 
 
-class _LiveProgress:
+class _LiveProgress(JobLiveValues):
     """The progress of a running backup as plain values on the event loop.
     The job's rows belong to the session, which only the turns in threads
     use while Borg runs (`JobSessionTurns`)."""
@@ -209,8 +214,7 @@ class _LiveProgress:
     )
 
     def __init__(self, job):
-        for name in self.WRITTEN:
-            setattr(self, name, getattr(job, name))
+        super().__init__(job, *self.WRITTEN)
         # written by the size calculation, in its own session: read only
         self.total_expected_size = job.total_expected_size
 
@@ -222,15 +226,6 @@ class _LiveProgress:
     @progress.setter
     def progress(self, value):
         self.progress_percent = None if value is None else float(value)
-
-    def apply_to(self, job) -> None:
-        for name in self.WRITTEN:
-            setattr(job, name, getattr(self, name))
-
-    def copy(self) -> "_LiveProgress":
-        snapshot = object.__new__(_LiveProgress)
-        snapshot.__dict__.update(self.__dict__)
-        return snapshot
 
 
 class BackupService:
@@ -3047,47 +3042,25 @@ class BackupService:
                         "Error in periodic sync state task", job_id=job_id, error=str(e)
                     )
 
-            async def finish_progress():
-                """The write still under way ends first, then the last
-                state is written, also for a task that is cancelled
-                meanwhile: nothing of a turn is written after this has
-                returned or raised."""
-                try:
-                    await turns.settle()
-                finally:
-                    await write_progress(live.copy())
-                    logger.debug("Final progress write completed", job_id=job_id)
+            async def stop_borg():
+                nonlocal cancelled
+                logger.info("Backup task cancelled", job_id=job_id)
+                cancelled = True
+                await terminate_process(process, job_id, "backup")
 
-            # Run all tasks concurrently
-            running = asyncio.gather(
+            async def write_last_progress():
+                await write_progress(live.copy())
+                logger.debug("Final progress write completed", job_id=job_id)
+
+            # Run all tasks concurrently; the last state is written after the
+            # write still under way, also for a task that is cancelled.
+            await turns.follow(
                 check_cancellation(),
                 stream_logs(),
                 periodic_sync_state(),
-                return_exceptions=True,
+                stop=stop_borg,
+                last=write_last_progress,
             )
-            try:
-                # Shielded: a cancellation is raised here at once, not when
-                # the three have ended. One of them may be in a turn, which
-                # ends with its thread, and that may wait for the database.
-                await asyncio.shield(running)
-            except asyncio.CancelledError:
-                logger.info("Backup task cancelled", job_id=job_id)
-                cancelled = True
-                running.cancel()
-                try:
-                    # Borg is told to stop before any wait for the database.
-                    await terminate_process(process, job_id, "backup")
-                finally:
-                    # No turn of the three is left behind, also if this
-                    # task is cancelled once more meanwhile.
-                    while not running.done():
-                        try:
-                            await asyncio.wait({running})
-                        except asyncio.CancelledError:
-                            pass
-                raise
-            finally:
-                await finish_progress()
 
             # Wait for process to complete if not already terminated
             if not process_wait_task.done():

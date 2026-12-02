@@ -6,7 +6,7 @@ import structlog
 from sqlalchemy.orm import Session
 from app.utils.proc_stat import get_process_start_time
 from app.database.models import Repository
-from app.database.database import SessionLocal
+from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
 from app.config import settings
 from app.core.borg import borg
 from app.services.maintenance_state import apply_compact_completion
@@ -25,6 +25,11 @@ from app.services.process_cancel import (
 )
 
 logger = structlog.get_logger()
+
+# How often a running compact writes its progress, and reads its status to
+# hear of a cancel request.
+PROGRESS_WRITE_INTERVAL = 3.0
+CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 
 
 class CompactService:
@@ -127,6 +132,13 @@ class CompactService:
                 command=" ".join(cmd),
             )
 
+            # While Borg runs, the session and the job's rows are used in
+            # threads only, one turn at a time; the loop keeps plain values.
+            # The commit of the PID below ends the session's transaction and
+            # with it its hold on a pooled connection.
+            turns = JobSessionTurns(db, job_id=job_id, job_type="compact")
+            live = JobLiveValues(job, "progress", "progress_message")
+
             # Execute command
             # Note: --progress writes to stderr, not stdout, so we need to capture stderr separately
             process = await asyncio.create_subprocess_exec(
@@ -155,8 +167,8 @@ class CompactService:
             logger.info(
                 "Stored PID tracking info",
                 job_id=job_id,
-                pid=job.process_pid,
-                start_time=job.process_start_time,
+                pid=process.pid,
+                start_time=process_start_time,
             )
 
             # Track this process so it can be cancelled
@@ -167,7 +179,6 @@ class CompactService:
 
             # Performance optimization: Batch database commits
             last_commit_time = asyncio.get_event_loop().time()
-            COMMIT_INTERVAL = 3.0  # Commit every 3 seconds
 
             # Progress message throttling to prevent spam
             last_progress_update = {}  # Track last update time per message
@@ -179,13 +190,16 @@ class CompactService:
             log_buffer = []
             MAX_BUFFER_SIZE = 1000
 
+            def read_status_turn():
+                refresh_job(db, job)
+                return job.status
+
             async def check_cancellation():
                 """Periodic heartbeat to check for cancellation"""
                 nonlocal cancelled
                 while not cancelled and process.returncode is None:
-                    await asyncio.sleep(3)
-                    refresh_job(db, job)
-                    if job.status == "cancelled":
+                    await asyncio.sleep(CANCELLATION_HEARTBEAT_INTERVAL)
+                    if await turns.heartbeat(read_status_turn) == "cancelled":
                         logger.info(
                             "Compact job cancelled, terminating process", job_id=job_id
                         )
@@ -238,7 +252,7 @@ class CompactService:
                                             current_time - last_update_time
                                             >= PROGRESS_THROTTLE_INTERVAL
                                         ):
-                                            job.progress_message = progress_msg
+                                            live.progress_message = progress_msg
                                             last_progress_update[progress_msg] = (
                                                 current_time
                                             )
@@ -248,33 +262,20 @@ class CompactService:
                                         # Extract percentage from current/total
                                         if total > 0:
                                             percentage = (current / total) * 100
-                                            job.progress = int(percentage)
+                                            live.progress = int(percentage)
 
-                                        # Batched commit
+                                        # Batched write, in a turn of its
+                                        # own: the stream reads on meanwhile
                                         if (
                                             current_time - last_commit_time
-                                            >= COMMIT_INTERVAL
+                                            >= PROGRESS_WRITE_INTERVAL
                                         ):
-                                            progress = job.progress
-                                            progress_message = job.progress_message
-
-                                            def persist_progress():
-                                                job.progress = progress
-                                                job.progress_message = progress_message
-
-                                            await commit_with_retry(
-                                                db,
-                                                prepare=persist_progress,
-                                                logger=logger,
-                                                action="compact_progress",
-                                                job_id=job_id,
-                                                repository_id=repository_id,
-                                            )
+                                            turns.start_write(job, live)
                                             last_commit_time = current_time
                                             logger.info(
-                                                "Compact progress committed to DB",
+                                                "Compact progress write begun",
                                                 job_id=job_id,
-                                                progress=job.progress,
+                                                progress=live.progress,
                                                 message=message,
                                             )
                         except (json.JSONDecodeError, KeyError, ValueError) as e:
@@ -284,34 +285,29 @@ class CompactService:
                 except asyncio.CancelledError:
                     logger.info("Log streaming cancelled", job_id=job_id)
                     raise
-                finally:
-                    # Final commit
-                    final_progress = job.progress
-                    final_progress_message = job.progress_message
 
-                    def persist_stream_state():
-                        job.progress = final_progress
-                        job.progress_message = final_progress_message
+            async def write_last_progress():
+                # The stream's last write stores the progress also when Borg
+                # reported none, as before: the 0 that an empty one reads as.
+                live.progress = live.progress
+                await turns.write(job, live.copy())
 
-                    await commit_with_retry(
-                        db,
-                        prepare=persist_stream_state,
-                        logger=logger,
-                        action="compact_stream_finalize",
-                        job_id=job_id,
-                        repository_id=repository_id,
-                    )
-
-            # Run both tasks concurrently
-            try:
-                await asyncio.gather(
-                    check_cancellation(), stream_logs(), return_exceptions=True
-                )
-            except asyncio.CancelledError:
+            async def stop_compact():
+                nonlocal cancelled
                 logger.info("Compact task cancelled", job_id=job_id)
                 cancelled = True
                 await terminate_process(process, job_id, "compact")
-                raise
+
+            # Run both tasks concurrently; the last progress is written after
+            # the write still under way, also for a task that is cancelled.
+            await turns.follow(
+                check_cancellation(),
+                stream_logs(),
+                stop=stop_compact,
+                last=write_last_progress,
+            )
+            # No turn runs any more: the rows are the loop's again.
+            live.apply_to(job)
 
             # Wait for process to complete
             if process.returncode is None:
