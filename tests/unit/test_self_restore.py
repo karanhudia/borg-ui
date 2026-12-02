@@ -746,3 +746,19 @@ async def test_a_chosen_snapshot_past_the_list_cap_still_restores(
     assert [a.archive for a in listed] == ["newer-2", "newer-1"]
     await sr.stage_restore(_kit("/repo"), 0, "oldest", data_dir=tmp_path, runner=borg)
     assert (sr.pending_dir(tmp_path) / "READY").exists()
+
+
+@pytest.mark.asyncio
+async def test_ready_records_the_resolved_location_of_a_typed_path(
+    known, tmp_path, monkeypatch
+):
+    """A path typed by hand (relative, or with ~) is recorded as Borg used
+    it, so start-up can match it to the restored repository."""
+    monkeypatch.chdir(tmp_path)
+    borg = FakeBorg(
+        {str(tmp_path / "repo"): [("a", "2026-12-01T10:00:00", _comment())]}
+    )
+    repo = rk.KitRepository(name="typed", path="repo", passphrase="pw")
+    await sr.stage_restore([repo], 0, "a", data_dir=tmp_path / "d", runner=borg)
+    ready = json.loads((sr.pending_dir(tmp_path / "d") / "READY").read_text())
+    assert ready["repository_path"] == str(tmp_path / "repo")
