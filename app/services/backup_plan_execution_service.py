@@ -845,6 +845,7 @@ class BackupPlanExecutionService:
                     plan_id,
                     now,
                     decision.reason,
+                    probed,
                 )
                 return False
         notices: list[tuple] = []
@@ -956,10 +957,26 @@ class BackupPlanExecutionService:
         )
 
     def _record_source_unavailable(
-        self, db: Session, plan_id: int, now: datetime, reason: Optional[str]
+        self,
+        db: Session,
+        plan_id: int,
+        now: datetime,
+        reason: Optional[str],
+        probed: tuple,
     ) -> None:
+        """Record the skip and move the next probe one check interval ahead.
+        Unless the plan's sources were changed while they were probed
+        (`probed`, the targets of the probe): the skip would be about sources
+        it no longer has, so it stays due, and the next pass probes the new
+        ones."""
         plan = self._locked_due_plan(db, plan_id, now)
         if plan is None or plan.schedule_mode != "availability":
+            return
+        if probed != self._probe_targets(db, plan):
+            logger.info(
+                "Availability plan sources changed during the probe",
+                backup_plan_id=plan_id,
+            )
             return
         plan.next_run = now + timedelta(
             minutes=plan.availability_check_interval_minutes

@@ -467,7 +467,12 @@ def _report_to_send(
     is recorded here, under the settings row's lock and before the report is
     sent: a second scheduler (a process being replaced runs one until it is
     stopped) then finds it not due, and sends no second report. A report
-    sent by hand (`force`) is recorded after it was sent."""
+    sent by hand (`force`) is recorded after it was sent.
+
+    The record is the time of the pass, or the window's start where that is
+    later: a pass within the second before a tick finds the window that
+    starts at the tick due, and a record before that start would leave the
+    window due for the pass after the tick."""
     settings = _get_or_create_settings(db)
     if force:
         return build_backup_report(db, settings, now)
@@ -478,26 +483,28 @@ def _report_to_send(
         return None
     report = build_backup_report(db, settings, now)
     sent_before = settings.backup_reports_last_sent_at
-    settings.backup_reports_last_sent_at = now
+    claim = max(now, _report_window_start(settings, now) or now)
+    settings.backup_reports_last_sent_at = claim
     db.commit()
     # handed out at once: a caller cancelled while this thread finishes
     # still learns that the window was recorded
-    claimed.append(sent_before)
+    claimed.append((claim, sent_before))
     return report
 
 
 def _reopen_report_window(
-    db: Session, now: datetime, sent_before: Optional[datetime]
+    db: Session, claim: datetime, sent_before: Optional[datetime]
 ) -> None:
     """The report was not sent: its window counts as not sent, and the next
-    pass tries again. Unless a later report has been recorded meanwhile. The
-    failed send may have left its transaction aborted: rolled back first."""
+    pass tries again. Unless a later report has been recorded meanwhile:
+    the record is then no longer this pass's `claim`. The failed send may
+    have left its transaction aborted: rolled back first."""
     db.rollback()
     settings = db.query(SystemSettings).first()
     if settings is None:
         return
     lock_settings_row(db, settings)
-    if settings.backup_reports_last_sent_at == now:
+    if settings.backup_reports_last_sent_at == claim:
         settings.backup_reports_last_sent_at = sent_before
         db.commit()
 
@@ -545,7 +552,7 @@ async def send_backup_report_now(
         if claimed and not sent:
             try:
                 await run_transaction_off_loop(
-                    db, _reopen_report_window, db, now_naive, claimed[0]
+                    db, _reopen_report_window, db, *claimed[0]
                 )
             except Exception as reopen_error:
                 logger.warning(

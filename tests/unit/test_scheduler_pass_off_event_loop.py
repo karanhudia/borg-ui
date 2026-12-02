@@ -22,6 +22,7 @@ import json
 import os
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
@@ -38,6 +39,7 @@ import app.services.restore_check_scheduler as restore_check_scheduler
 import app.services.schedule_availability as schedule_availability
 from app.database.database import Base, register_utc_session_timezone
 from app.database.models import (
+    AgentMachine,
     BackupPlan,
     BackupPlanRepository,
     BackupPlanRun,
@@ -2452,3 +2454,842 @@ async def test_a_report_sent_by_hand_serves_a_window_whose_scheduled_send_fails(
 
     assert result == {"sent": False, "reason": "not_due", "repository_count": 0}
     assert sent == ["by hand"]
+
+
+# --- the report window around a tick ----------------------------------------
+
+REPORT_TICK = datetime(2026, 11, 22, 8, 0, 0)
+JUST_BEFORE_THE_TICK = REPORT_TICK - timedelta(milliseconds=500)
+
+
+def _daily_report_at_eight(db: Database, **columns) -> None:
+    _settings(
+        db,
+        backup_reports_enabled=True,
+        backup_reports_frequency="daily",
+        backup_reports_cron_expression="0 8 * * *",
+        backup_reports_timezone="UTC",
+        **columns,
+    )
+
+
+def _report_last_sent_at(db: Database) -> datetime:
+    with db() as session:
+        return session.query(SystemSettings).one().backup_reports_last_sent_at
+
+
+@pytest.mark.unit
+async def test_a_report_claimed_just_before_its_tick_is_not_sent_again_after_it(
+    database, monkeypatch
+):
+    """A pass within the second before a tick finds the window that starts
+    at the tick due, and sends its report. The pass after the tick finds
+    that window sent."""
+    from app.services import backup_monitoring_service as monitoring
+
+    _daily_report_at_eight(
+        database, backup_reports_last_sent_at=REPORT_TICK - timedelta(days=1)
+    )
+    sent: list[str] = []
+
+    async def send(db, *args, **kwargs) -> None:
+        sent.append("report")
+
+    monkeypatch.setattr(NotificationService, "send_backup_report", send)
+    results = []
+    for now in (
+        JUST_BEFORE_THE_TICK,
+        REPORT_TICK,
+        JUST_BEFORE_THE_TICK + timedelta(minutes=1),
+    ):
+        with database() as db:
+            results.append(
+                await monitoring.send_backup_report_now(db, now, force=False)
+            )
+
+    assert results[0]["sent"] is True
+    assert (
+        results[1:] == [{"sent": False, "reason": "not_due", "repository_count": 0}] * 2
+    )
+    assert sent == ["report"]
+
+
+@pytest.mark.unit
+async def test_a_report_claimed_just_before_its_tick_and_not_sent_is_tried_again(
+    database, monkeypatch
+):
+    """The window claimed within the second before its tick counts as not
+    sent when the send fails: the pass after the tick sends its report."""
+    from app.services import backup_monitoring_service as monitoring
+
+    sent_before = REPORT_TICK - timedelta(days=1)
+    _daily_report_at_eight(database, backup_reports_last_sent_at=sent_before)
+    sent: list[str] = []
+
+    async def fails(db, *args, **kwargs) -> None:
+        raise RuntimeError("the endpoint is down")
+
+    monkeypatch.setattr(NotificationService, "send_backup_report", fails)
+    with database() as db:
+        with pytest.raises(RuntimeError):
+            await monitoring.send_backup_report_now(
+                db, JUST_BEFORE_THE_TICK, force=False
+            )
+    assert _report_last_sent_at(database) == sent_before
+
+    async def send(db, *args, **kwargs) -> None:
+        sent.append("report")
+
+    monkeypatch.setattr(NotificationService, "send_backup_report", send)
+    with database() as db:
+        result = await monitoring.send_backup_report_now(db, REPORT_TICK, force=False)
+
+    assert result["sent"] is True
+    assert sent == ["report"]
+
+
+@pytest.mark.unit
+async def test_a_report_sent_late_in_its_window_records_when_it_was_sent(
+    database, monkeypatch
+):
+    """A report that goes out hours into its window (reports were switched
+    on meanwhile) is recorded with the time of its pass, not with the
+    window's start: the settings show that time as the last report."""
+    from app.services import backup_monitoring_service as monitoring
+
+    _daily_report_at_eight(database)
+    late = REPORT_TICK + timedelta(hours=7)
+
+    async def send(db, *args, **kwargs) -> None:
+        pass
+
+    monkeypatch.setattr(NotificationService, "send_backup_report", send)
+    with database() as db:
+        result = await monitoring.send_backup_report_now(db, late, force=False)
+
+    assert result["sent"] is True
+    assert _report_last_sent_at(database) == late
+
+
+@pytest.mark.unit
+async def test_a_report_sent_by_hand_serves_a_window_claimed_just_before_its_tick(
+    database, monkeypatch
+):
+    """A report sent by hand finishes while a scheduler sends the report of
+    the window it claimed within the second before its tick; then the
+    scheduler's send fails. The window was served by the report sent by
+    hand: the pass after the tick does not send it again."""
+    from app.services import backup_monitoring_service as monitoring
+
+    _daily_report_at_eight(
+        database, backup_reports_last_sent_at=REPORT_TICK - timedelta(days=1)
+    )
+    sent: list[str] = []
+
+    async def by_hand(db, *args, **kwargs) -> None:
+        sent.append("by hand")
+
+    async def scheduled_fails(db, *args, **kwargs) -> None:
+        monkeypatch.setattr(NotificationService, "send_backup_report", by_hand)
+        with database() as other:
+            await monitoring.send_backup_report_now(
+                other, JUST_BEFORE_THE_TICK - timedelta(minutes=1), force=True
+            )
+        raise RuntimeError("the endpoint is down")
+
+    monkeypatch.setattr(NotificationService, "send_backup_report", scheduled_fails)
+    with database() as db:
+        with pytest.raises(RuntimeError):
+            await monitoring.send_backup_report_now(
+                db, JUST_BEFORE_THE_TICK, force=False
+            )
+
+    async def again(db, *args, **kwargs) -> None:
+        sent.append("again")
+
+    monkeypatch.setattr(NotificationService, "send_backup_report", again)
+    with database() as db:
+        result = await monitoring.send_backup_report_now(db, REPORT_TICK, force=False)
+
+    assert result == {"sent": False, "reason": "not_due", "repository_count": 0}
+    assert sent == ["by hand"]
+
+
+# --- a source changed while its probe finds it down -------------------------
+
+
+def _next_run(db: Database, model, row_id: int) -> datetime:
+    with db() as session:
+        return session.get(model, row_id).next_run
+
+
+@pytest.mark.unit
+async def test_a_schedule_whose_source_changes_while_found_down_stays_due(
+    database, monkeypatch, launches
+):
+    """The schedule's source is probed and down. Meanwhile its repository is
+    moved to a source that is up: the skip is about a source the schedule no
+    longer has, so it stays due, and the next pass probes the new source."""
+    _settings(database)
+    up, down = _ssh_connections(database)
+    [repository_id] = _seed(
+        database, _repository("moved", source_ssh_connection_id=down)
+    )
+    job_id = _availability_job(database, repository_id)
+    due_at = _next_run(database, ScheduledJob, job_id)
+    moved: list[bool] = []
+
+    def probe(address) -> bool:
+        if not moved:
+            with database.side.connect() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE repositories SET source_ssh_connection_id = :up "
+                        "WHERE id = :repository"
+                    ),
+                    {"up": up, "repository": repository_id},
+                )
+                connection.commit()
+            moved.append(True)
+        return address.host == "up.invalid"
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with database() as db:
+        await schedule_api.dispatch_due_scheduled_backups(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert moved == [True]
+    assert launches == []
+    assert _skip_reasons(database) == []
+    assert _next_run(database, ScheduledJob, job_id) == due_at
+
+    with database() as db:
+        await schedule_api.dispatch_due_scheduled_backups(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert launches == [("multi-repo", job_id)]
+
+
+@pytest.mark.unit
+async def test_a_schedule_given_a_repository_while_it_has_none_stays_due(
+    database, monkeypatch, launches
+):
+    """The schedule has no repository when it is screened, which skips it.
+    A repository is linked to it before the skip is recorded: it stays due,
+    and the next pass starts its backup."""
+    _settings(database)
+    [repository_id] = _seed(database, _repository("linked-later"))
+    [job_id] = _seed(
+        database,
+        ScheduledJob(
+            name="availability schedule",
+            schedule_mode="availability",
+            enabled=True,
+            next_run=datetime.utcnow() - PAST,
+        ),
+    )
+    due_at = _next_run(database, ScheduledJob, job_id)
+    real = schedule_api._record_source_unavailable
+
+    def linked_first(db, job_id, *args):
+        _seed(
+            database,
+            ScheduledJobRepository(
+                scheduled_job_id=job_id, repository_id=repository_id, execution_order=0
+            ),
+        )
+        return real(db, job_id, *args)
+
+    monkeypatch.setattr(schedule_api, "_record_source_unavailable", linked_first)
+    with database() as db:
+        await schedule_api.dispatch_due_scheduled_backups(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert launches == []
+    assert _skip_reasons(database) == []
+    assert _next_run(database, ScheduledJob, job_id) == due_at
+
+    monkeypatch.setattr(schedule_api, "_record_source_unavailable", real)
+    with database() as db:
+        await schedule_api.dispatch_due_scheduled_backups(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert launches == [("multi-repo", job_id)]
+
+
+@pytest.mark.unit
+async def test_a_plan_whose_source_changes_while_found_down_stays_due(
+    database, monkeypatch, launches
+):
+    """The plan's source is probed and down. Meanwhile the plan is moved to
+    a source that is up: it stays due, and the next pass probes the new
+    source and starts the run."""
+    _settings(database)
+    up, down = _ssh_connections(database)
+    [repository_id] = _seed(database, _repository("planned"))
+    plan_id = _plan(
+        database,
+        repository_id,
+        name="availability plan",
+        cron_expression=None,
+        schedule_mode="availability",
+        source_type="remote",
+        source_ssh_connection_id=down,
+    )
+    due_at = _next_run(database, BackupPlan, plan_id)
+    moved: list[bool] = []
+
+    def probe(address) -> bool:
+        if not moved:
+            with database.side.connect() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE backup_plans SET source_ssh_connection_id = :up "
+                        "WHERE id = :plan"
+                    ),
+                    {"up": up, "plan": plan_id},
+                )
+                connection.commit()
+            moved.append(True)
+        return address.host == "up.invalid"
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with database() as db:
+        await backup_plan_execution_service.dispatch_due_runs(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert moved == [True]
+    assert [launch for launch in launches if launch[0] == "plan"] == []
+    assert _skip_reasons(database) == []
+    assert _next_run(database, BackupPlan, plan_id) == due_at
+
+    with database() as db:
+        await backup_plan_execution_service.dispatch_due_runs(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert [launch[0] for launch in launches] == ["plan"]
+
+
+# --- a repository's grouped source locations --------------------------------
+
+
+def _locations(*sources) -> str:
+    """Grouped source locations: an SSH connection's id for a remote one,
+    None for a local one."""
+    return json.dumps(
+        [
+            {
+                "source_type": "local" if connection_id is None else "remote",
+                "source_ssh_connection_id": connection_id,
+                "paths": [f"/srv/source-{index}"],
+            }
+            for index, connection_id in enumerate(sources)
+        ]
+    )
+
+
+@pytest.mark.unit
+async def test_a_schedule_probes_each_source_location_of_its_repository(
+    database, monkeypatch, launches
+):
+    """The repository's sources are grouped locations on two hosts, so it
+    names no single source connection. One of the hosts is down: the
+    schedule is skipped, and nothing starts."""
+    _settings(database)
+    up, down = _ssh_connections(database)
+    [repository_id] = _seed(
+        database, _repository("grouped", source_locations=_locations(up, down))
+    )
+    _availability_job(database, repository_id)
+    probed: list[str] = []
+
+    def probe(address) -> bool:
+        probed.append(address.host)
+        return address.host == "up.invalid"
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with database() as db:
+        await schedule_api.dispatch_due_scheduled_backups(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert sorted(probed) == ["down.invalid", "up.invalid"]
+    assert launches == []
+    assert _skip_reasons(database) == ["source_unavailable"]
+
+
+@pytest.mark.unit
+async def test_a_schedule_whose_source_locations_change_while_probed_starts_nothing_unprobed(
+    database, monkeypatch, launches
+):
+    """The repository's grouped source locations are probed and reachable.
+    Meanwhile one is moved to a host that is down: nothing starts on the old
+    probe."""
+    _settings(database)
+    up, down = _ssh_connections(database)
+    [repository_id] = _seed(
+        database, _repository("grouped", source_locations=_locations(up, None))
+    )
+    _availability_job(database, repository_id)
+    moved: list[bool] = []
+
+    def probe(address) -> bool:
+        if not moved:
+            with database.side.connect() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE repositories SET source_locations = :locations "
+                        "WHERE id = :repository"
+                    ),
+                    {
+                        "locations": _locations(down, None),
+                        "repository": repository_id,
+                    },
+                )
+                connection.commit()
+            moved.append(True)
+        return address.host == "up.invalid"
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with database() as db:
+        await schedule_api.dispatch_due_scheduled_backups(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert moved == [True]
+    assert launches == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "stored",
+    ["one-location", "same-host-twice", "unreadable", "no-paths", "agent"],
+)
+def test_the_sources_a_repository_is_probed_for(sqlite_database, stored):
+    """One probe per source host. A single location is also the repository's
+    one source connection; locations that cannot be read, or that name no
+    path, leave that connection; and a repository of an agent is probed for
+    its agent alone."""
+    up, down = _ssh_connections(sqlite_database)
+    [agent_id] = _seed(
+        sqlite_database,
+        AgentMachine(
+            name="agent", agent_id="agent-1", token_hash="-", token_prefix="-"
+        ),
+    )
+    columns = {
+        "one-location": {
+            "source_locations": _locations(up),
+            "source_ssh_connection_id": up,
+        },
+        "same-host-twice": {"source_locations": _locations(up, None, up)},
+        "unreadable": {
+            "source_locations": json.dumps(["/srv/project"]),
+            "source_ssh_connection_id": up,
+        },
+        "no-paths": {
+            "source_locations": json.dumps([{"source_ssh_connection_id": down}]),
+            "source_ssh_connection_id": up,
+        },
+        "agent": {"source_locations": _locations(down), "agent_machine_id": agent_id},
+    }[stored]
+    [repository_id] = _seed(sqlite_database, _repository("probed", **columns))
+
+    with sqlite_database() as db:
+        targets = schedule_availability.repository_probe_targets(db, [repository_id])
+
+    if stored == "agent":
+        assert targets == (("agent", agent_id),)
+    else:
+        assert targets == (("ssh", schedule_availability.SSHAddress("up.invalid", 22)),)
+
+
+# --- the probes of one decision ---------------------------------------------
+
+
+@pytest.fixture
+def probes_at_once(monkeypatch):
+    """Set how many SSH probes run at once."""
+    pools = []
+
+    def at_once(count: int) -> ThreadPoolExecutor:
+        pools.append(ThreadPoolExecutor(max_workers=count))
+        monkeypatch.setattr(schedule_availability, "_SSH_PROBE_THREADS", pools[-1])
+        return pools[-1]
+
+    yield at_once
+    for pool in pools:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+@pytest.mark.unit
+async def test_the_sources_of_a_decision_are_probed_at_the_same_time(
+    sqlite_database, monkeypatch
+):
+    """The pass waits for the decision. Each probe here waits for the other
+    to be under way, so they pass only when they run together."""
+    up, down = _ssh_connections(sqlite_database)
+    [repository_id] = _seed(
+        sqlite_database, _repository("grouped", source_locations=_locations(up, down))
+    )
+    together = threading.Barrier(2, timeout=5)
+
+    def probe(address) -> bool:
+        together.wait()
+        return address.host == "up.invalid"
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with sqlite_database() as db:
+        decision = await schedule_availability.repositories_available(
+            db, [repository_id]
+        )
+
+    assert decision.available is False
+    assert decision.reason == "SSH source unavailable for grouped"
+
+
+@pytest.mark.unit
+async def test_no_more_sources_are_probed_at_once_than_the_bound(
+    sqlite_database, monkeypatch, probes_at_once
+):
+    """The probes are held until two are under way and a third has had time
+    to begin: with a bound of two it does not."""
+    hosts = [f"host-{index}.invalid" for index in range(5)]
+    connections = _seed(
+        sqlite_database,
+        *(SSHConnection(host=host, username="u", port=22) for host in hosts),
+    )
+    [repository_id] = _seed(
+        sqlite_database,
+        _repository("grouped", source_locations=_locations(*connections)),
+    )
+    counting = threading.Lock()
+    under_way: list[int] = [0]
+    seen: list[int] = []
+    release = threading.Event()
+
+    def probe(address) -> bool:
+        with counting:
+            under_way[0] += 1
+            seen.append(under_way[0])
+        release.wait(5)
+        with counting:
+            under_way[0] -= 1
+        return True
+
+    probes_at_once(2)
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with sqlite_database() as db:
+        deciding = asyncio.create_task(
+            schedule_availability.repositories_available(db, [repository_id])
+        )
+        try:
+            async with asyncio.timeout(5):
+                while len(seen) < 2:
+                    await asyncio.sleep(0.01)
+            await asyncio.sleep(0.1)
+            held = list(seen)
+        finally:
+            release.set()
+        decision = await deciding
+
+    assert held == [1, 2]
+    assert decision.available is True
+    assert len(seen) == 5
+    assert max(seen) == 2
+
+
+@pytest.mark.unit
+async def test_a_decision_does_not_wait_for_the_sources_after_the_one_that_decides(
+    sqlite_database, monkeypatch
+):
+    """The first source is down and says so at once; the second does not
+    answer. The schedule is skipped without waiting for the second."""
+    up, down = _ssh_connections(sqlite_database)
+    [repository_id] = _seed(
+        sqlite_database, _repository("grouped", source_locations=_locations(down, up))
+    )
+    release = threading.Event()
+    answered: list[str] = []
+
+    def probe(address) -> bool:
+        if address.host == "up.invalid":
+            release.wait(5)
+        answered.append(address.host)
+        return address.host == "up.invalid"
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    try:
+        with sqlite_database() as db:
+            decision = await schedule_availability.repositories_available(
+                db, [repository_id]
+            )
+        answered_by_then = list(answered)
+    finally:
+        release.set()
+
+    assert decision.available is False
+    assert decision.reason == "SSH source unavailable for grouped"
+    assert answered_by_then == ["down.invalid"]
+
+
+@pytest.mark.unit
+async def test_a_probe_not_begun_when_the_decision_is_made_is_not_made(
+    sqlite_database, monkeypatch, probes_at_once
+):
+    """One probe at a time. The first source is down, the second does not
+    answer, and the third still waits for its turn when the first decides:
+    it is left out."""
+    up, down = _ssh_connections(sqlite_database)
+    [later] = _seed(
+        sqlite_database, SSHConnection(host="later.invalid", username="u", port=22)
+    )
+    [repository_id] = _seed(
+        sqlite_database,
+        _repository("grouped", source_locations=_locations(down, up, later)),
+    )
+    release = threading.Event()
+    probed: list[str] = []
+
+    def probe(address) -> bool:
+        probed.append(address.host)
+        if address.host == "down.invalid":
+            return False
+        release.wait(5)
+        return True
+
+    threads = probes_at_once(1)
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    try:
+        with sqlite_database() as db:
+            decision = await schedule_availability.repositories_available(
+                db, [repository_id]
+            )
+        # Queued behind whatever the decision left: done once that has run.
+        drained = threads.submit(lambda: None)
+    finally:
+        release.set()
+    await asyncio.wrap_future(drained)
+
+    assert decision.available is False
+    assert probed[0] == "down.invalid"
+    assert "later.invalid" not in probed
+
+
+@pytest.mark.unit
+async def test_a_probe_no_longer_waited_for_keeps_its_thread_until_it_ends(
+    sqlite_database, monkeypatch, probes_at_once
+):
+    """Two probes at a time. A decision is made while a later source of it
+    does not answer. Of the next decision's two sources one is probed, and
+    the other waits for a thread until that earlier probe ends."""
+    up, down = _ssh_connections(sqlite_database)
+    one, other = _seed(
+        sqlite_database,
+        SSHConnection(host="one.invalid", username="u", port=22),
+        SSHConnection(host="other.invalid", username="u", port=22),
+    )
+    first, second = _seed(
+        sqlite_database,
+        _repository("first", source_locations=_locations(down, up)),
+        _repository("second", source_locations=_locations(one, other)),
+    )
+    begun = {"up.invalid": threading.Event(), "one.invalid": threading.Event()}
+    release = threading.Event()
+    probed: list[str] = []
+
+    def probe(address) -> bool:
+        probed.append(address.host)
+        if address.host == "down.invalid":
+            begun["up.invalid"].wait(5)  # decides once the other is under way
+            return False
+        if address.host in begun:
+            begun[address.host].set()
+        release.wait(5)
+        return True
+
+    probes_at_once(2)
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    try:
+        with sqlite_database() as db:
+            decision = await schedule_availability.repositories_available(db, [first])
+            deciding = asyncio.create_task(
+                schedule_availability.repositories_available(db, [second])
+            )
+            one_begun = await asyncio.to_thread(begun["one.invalid"].wait, 5)
+            probed_meanwhile = list(probed)
+            release.set()
+            next_decision = await deciding
+    finally:
+        release.set()
+
+    assert decision.available is False
+    assert one_begun
+    assert sorted(probed_meanwhile) == ["down.invalid", "one.invalid", "up.invalid"]
+    assert next_decision.available is True
+    assert probed[-1] == "other.invalid"
+
+
+@pytest.mark.unit
+async def test_an_address_shared_by_several_sources_is_probed_once(
+    sqlite_database, monkeypatch
+):
+    """Two repositories on one host, one of them through a second connection
+    that does not name the default port."""
+    up, _down = _ssh_connections(sqlite_database)
+    [unnamed] = _seed(sqlite_database, SSHConnection(host="up.invalid", username="u"))
+    with sqlite_database.side.connect() as connection:
+        connection.execute(
+            text("UPDATE ssh_connections SET port = NULL WHERE id = :id"),
+            {"id": unnamed},
+        )
+        connection.commit()
+    repository_ids = _seed(
+        sqlite_database,
+        _repository("first", source_ssh_connection_id=up),
+        _repository("second", source_locations=_locations(up, None, unnamed)),
+    )
+    probed: list[tuple] = []
+
+    def probe(address) -> bool:
+        probed.append((address.host, address.port))
+        return True
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with sqlite_database() as db:
+        decision = await schedule_availability.repositories_available(
+            db, repository_ids
+        )
+
+    assert decision.available is True
+    assert probed == [("up.invalid", 22)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("order", ["agent-first", "ssh-first", "agent-between"])
+async def test_the_first_unavailable_source_in_order_gives_the_reason(
+    sqlite_database, monkeypatch, order
+):
+    """An agent that is not connected needs no connection attempt. It
+    decides unless an SSH source ahead of it is down, and no SSH source
+    behind it is probed."""
+    up, down = _ssh_connections(sqlite_database)
+    [agent_id] = _seed(
+        sqlite_database,
+        AgentMachine(
+            name="agent", agent_id="agent-1", token_hash="-", token_prefix="-"
+        ),
+    )
+    of_agent, of_host, of_up = _seed(
+        sqlite_database,
+        _repository("of-agent", agent_machine_id=agent_id),
+        _repository("of-host", source_ssh_connection_id=down),
+        _repository("of-up", source_ssh_connection_id=up),
+    )
+    probed: list[str] = []
+
+    def probe(address) -> bool:
+        probed.append(address.host)
+        return address.host == "up.invalid"
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    repository_ids, reason, hosts = {
+        "agent-first": (
+            [of_agent, of_host],
+            "managed agent unavailable for of-agent",
+            [],
+        ),
+        "ssh-first": (
+            [of_host, of_agent],
+            "SSH source unavailable for of-host",
+            ["down.invalid"],
+        ),
+        "agent-between": (
+            [of_up, of_agent, of_host],
+            "managed agent unavailable for of-agent",
+            ["up.invalid"],
+        ),
+    }[order]
+    with sqlite_database() as db:
+        decision = await schedule_availability.repositories_available(
+            db, repository_ids
+        )
+
+    assert decision.available is False
+    assert decision.reason == reason
+    assert probed == hosts
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("meanwhile", ["connects", "disconnects"])
+async def test_an_agent_counts_as_it_is_when_its_turn_comes(
+    sqlite_database, monkeypatch, meanwhile
+):
+    """The agent's state changes while the SSH source ahead of it is probed.
+    One that has connected by its turn does not decide, and the source behind
+    it is probed; one that has disconnected does."""
+    up, _down = _ssh_connections(sqlite_database)
+    [behind] = _seed(
+        sqlite_database, SSHConnection(host="behind.invalid", username="u", port=22)
+    )
+    [agent_id] = _seed(
+        sqlite_database,
+        AgentMachine(
+            name="agent", agent_id="agent-1", token_hash="-", token_prefix="-"
+        ),
+    )
+    repository_ids = _seed(
+        sqlite_database,
+        _repository("ahead", source_ssh_connection_id=up),
+        _repository("of-agent", agent_machine_id=agent_id),
+        _repository("behind", source_ssh_connection_id=behind),
+    )
+    connected = [meanwhile == "disconnects"]
+    probed: list[str] = []
+
+    def probe(address) -> bool:
+        probed.append(address.host)
+        if address.host == "up.invalid":
+            connected[0] = not connected[0]
+        return True
+
+    monkeypatch.setattr(
+        schedule_availability.agent_connection_manager,
+        "is_connected",
+        lambda agent: connected[0],
+    )
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with sqlite_database() as db:
+        decision = await schedule_availability.repositories_available(
+            db, repository_ids
+        )
+
+    if meanwhile == "connects":
+        # In this order: the source behind the agent is probed after its turn.
+        assert decision.available is True
+        assert probed == ["up.invalid", "behind.invalid"]
+    else:
+        assert decision.available is False
+        assert decision.reason == "managed agent unavailable for of-agent"
+        assert "up.invalid" in probed
+
+
+@pytest.mark.unit
+def test_a_schedule_names_its_repositories_in_their_order(sqlite_database):
+    """The probed targets are compared in the order given, so the order is
+    the schedule's own, not the one the rows happen to come in."""
+    last, first = _seed(sqlite_database, _repository("last"), _repository("first"))
+    job_id = _availability_job(sqlite_database, last)
+    with sqlite_database.side.connect() as connection:
+        connection.execute(
+            text("UPDATE scheduled_job_repositories SET execution_order = 1")
+        )
+        connection.commit()
+    _seed(
+        sqlite_database,
+        ScheduledJobRepository(
+            scheduled_job_id=job_id, repository_id=first, execution_order=0
+        ),
+    )
+
+    with sqlite_database() as db:
+        job = db.get(ScheduledJob, job_id)
+        assert schedule_api._availability_repository_ids(db, job) == [first, last]
