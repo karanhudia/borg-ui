@@ -462,7 +462,7 @@ async def _stream_server_archive_tar(
                 ) from None
             first_chunk = None
         except asyncio.CancelledError:
-            # The stream does not stop Borg when its read is cancelled.
+            # The stream has stopped Borg by now; closing it again is safe.
             await stream.close()
             raise
     except BaseException:

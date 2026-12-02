@@ -44,6 +44,11 @@ class CommandLineStream:
         self.stderr: str = ""
         self._process: Optional[asyncio.subprocess.Process] = None
         self._stderr_task: Optional[asyncio.Task] = None
+        # Set once the process is killed: nobody takes its output any more.
+        self._stopped = False
+        # Set while a read of the output is under way. The reader serves one
+        # read at a time; a second one would take the first one's wake-up.
+        self._reading = False
 
     async def _start(self) -> None:
         self._process = await asyncio.create_subprocess_exec(
@@ -65,34 +70,69 @@ class CommandLineStream:
         # repository metadata lock indefinitely.
         deadline = asyncio.get_running_loop().time() + self.max_duration
         try:
-            while True:
+            while not self._stopped:
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:
                     raise asyncio.TimeoutError()
-                line = await asyncio.wait_for(
-                    self._process.stdout.readline(),
-                    timeout=min(self.timeout, remaining),
+                line = await self._read(
+                    self._process.stdout.readline(), min(self.timeout, remaining)
                 )
                 if not line:
                     break
                 yield line.decode("utf-8", errors="replace").rstrip("\r\n")
-        except asyncio.TimeoutError:
-            # The process is still running and would keep the pipe open, so
-            # _finish would wait its full grace period for nothing.
-            if self._process is not None and self._process.returncode is None:
-                self._process.kill()
+        except BaseException:
+            # Nobody reads on (a timeout, a cancelled read, a consumer that
+            # stopped): the process is still running and would keep the pipe
+            # open, so _finish would wait its full grace period for nothing.
+            self._stop()
             raise
         finally:
             await self._finish()
 
+    async def _read(self, read, timeout: float) -> bytes:
+        """One read of the output. Empty at its end, and once the stream is
+        stopped: what a read still got then is dropped like the rest."""
+        self._reading = True
+        try:
+            data = await asyncio.wait_for(read, timeout=timeout)
+        finally:
+            self._reading = False
+        return b"" if self._stopped else data
+
+    def _stop(self) -> None:
+        """Kill the process. What it wrote and nobody read is dropped."""
+        if self._process is None:
+            return
+        self._stopped = True
+        if self._process.returncode is None:
+            self._process.kill()
+
+    async def _exit(self) -> None:
+        """Wait for the process to end. asyncio reports that only at the end
+        of its output, and stops reading output its reader has no room for:
+        what a stopped process left unread is read away first."""
+        if self._stopped and not self._reading:
+            # A read that is under way keeps the pipe read and meets its end.
+            self._reading = True
+            try:
+                while await self._process.stdout.read(LINE_LIMIT):
+                    pass
+            finally:
+                self._reading = False
+        await self._process.wait()
+
     async def _finish(self) -> None:
         if self._process is None:
             return
-        if self._process.returncode is None:
+        # A stopped process that had already ended still has to lose the
+        # output nobody read, or its pipe stays open.
+        unread = self._stopped and not self._process.stdout.at_eof()
+        if self._process.returncode is None or unread:
             try:
-                await asyncio.wait_for(self._process.wait(), timeout=30)
+                await asyncio.wait_for(self._exit(), timeout=30)
             except asyncio.TimeoutError:
-                self._process.kill()
+                if self._process.returncode is None:
+                    self._process.kill()
                 await self._process.wait()
         self.return_code = self._process.returncode
         if self._stderr_task is not None:
@@ -100,8 +140,7 @@ class CommandLineStream:
 
     async def close(self) -> None:
         """Terminate early. Safe to call more than once."""
-        if self._process is not None and self._process.returncode is None:
-            self._process.kill()
+        self._stop()
         await self._finish()
 
 
@@ -116,20 +155,19 @@ class CommandByteStream(CommandLineStream):
         await self._start()
         deadline = asyncio.get_running_loop().time() + self.max_duration
         try:
-            while True:
+            while not self._stopped:
                 remaining = deadline - asyncio.get_running_loop().time()
                 if remaining <= 0:
                     raise asyncio.TimeoutError()
-                chunk = await asyncio.wait_for(
+                chunk = await self._read(
                     self._process.stdout.read(64 * 1024),
-                    timeout=min(self.timeout, remaining),
+                    min(self.timeout, remaining),
                 )
                 if not chunk:
                     break
                 yield chunk
-        except asyncio.TimeoutError:
-            if self._process is not None and self._process.returncode is None:
-                self._process.kill()
+        except BaseException:
+            self._stop()
             raise
         finally:
             await self._finish()
