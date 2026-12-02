@@ -20,17 +20,21 @@ the facts.
 
 from __future__ import annotations
 
+import codecs
+import io
 import os
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from agent.borg_ui_agent.backup import _terminate_process
 from agent.borg_ui_agent.children import track_child
-from agent.borg_ui_agent.cancel import cancel_requested
+from agent.borg_ui_agent.cancel import CANCEL_POLL_SECONDS, cancel_requested
 from agent.borg_ui_agent.paths import default_config_dir, is_darwin
+from agent.borg_ui_agent.pipes import CountedPipe
 
 DEFAULT_SCRIPTS_DIR = "/etc/borg-ui-agent/scripts.d"
 
@@ -55,6 +59,12 @@ _MAX_LOG_MESSAGE_BYTES = 64 * 1024
 # Bound the cancel-path pump-thread joins: if a descendant keeps the pipe FDs
 # open the daemon pump threads could otherwise hang cancellation forever.
 _CANCEL_JOIN_TIMEOUT = 5.0
+
+# How long a script's output pipe may stay open once the script itself has
+# exited and all it wrote is read. A process the script started can hold
+# the pipe for as long as it lives; the run is reported without it after
+# this.
+_OUTPUT_WAIT_AFTER_EXIT = 10.0
 
 
 def _truncate_utf8(text: str, max_bytes: int) -> str:
@@ -230,6 +240,224 @@ def _bounded_append(buffer: list[str], size: list[int], line: str) -> None:
     buffer.append(line)
 
 
+def _bounded_extend(buffer: list[str], size: list[int], text: str) -> None:
+    """`_bounded_append` for more of the buffer's last line."""
+    remaining = _MAX_CAPTURED_BYTES - size[0]
+    if remaining <= 0:
+        return
+    encoded = text.encode("utf-8", "replace")
+    if len(encoded) > remaining:
+        text = _truncate_utf8(text, remaining)
+        encoded = text.encode("utf-8", "replace")
+    size[0] += len(encoded)
+    buffer[-1] += text
+
+
+# The readers of pipes that outlived their run's report (`_OutputReader`),
+# for `wait_for_left_output`.
+_left_readers: list[threading.Thread] = []
+_left_readers_lock = threading.Lock()
+
+
+def wait_for_left_output() -> None:
+    """Wait until every pipe a reported run left open has ended. For an
+    agent process about to exit: its exit would close those pipes, and a
+    background process a script started would die at its next write."""
+    with _left_readers_lock:
+        threads = list(_left_readers)
+    for thread in threads:
+        thread.join()
+
+
+def _pieces(line: str) -> list[str]:
+    """`line` in pieces of at most the frame budget in UTF-8, cut between
+    characters; itself when it fits."""
+    encoded = line.encode("utf-8", "replace")
+    if len(encoded) <= _MAX_LOG_MESSAGE_BYTES:
+        return [line]
+    pieces: list[str] = []
+    start = 0
+    while start < len(encoded):
+        end = min(start + _MAX_LOG_MESSAGE_BYTES, len(encoded))
+        # Not inside a character: its continuation bytes are 0b10xxxxxx.
+        while end < len(encoded) and encoded[end] & 0xC0 == 0x80:
+            end -= 1
+        pieces.append(encoded[start:end].decode("utf-8", "replace"))
+        start = end
+    return pieces
+
+
+class _OutputReader:
+    """One of a script's output pipes, read on a thread into job log lines
+    and a bounded capture.
+
+    Read in chunks, not lines: a last line without its newline is then in
+    hand when the run is reported while the pipe is still open. And
+    counted (`CountedPipe`): once the script has exited, `has_the_scripts`
+    says whether all it wrote is captured and logged, however slowly the
+    log lines go out, so a process the script left holding the pipe is
+    told from a reader that is merely behind.
+
+    `changed` guards the state and is notified when it moves. A reader that
+    was `leave`-d drops what it reads from then on and closes the pipe at
+    its end. One that was `stop`-ped ends without reading on."""
+
+    def __init__(
+        self,
+        name: str,
+        pipe: Any,
+        log: Callable[[str, str], None],
+        changed: threading.Condition,
+    ):
+        self.name = name
+        self._pipe = pipe
+        self._log = log
+        self._changed = changed
+        self._counted = CountedPipe.of(pipe) if pipe is not None else None
+        self._captured: list[str] = []
+        self._captured_size = [0]
+        self._partial = ""
+        # As the pipe's own text layer would: tolerant of bytes that are not
+        # UTF-8 (they must not end the reader, which would leave the pipe
+        # to fill up), and any line ending is a newline.
+        self._decoder = io.IncrementalNewlineDecoder(
+            codecs.getincrementaldecoder("utf-8")("replace"), translate=True
+        )
+        self._handled = 0  # bytes read whose lines are captured and logged
+        self._left = False
+        self._stopped = False
+        self._sending = False  # captured lines are on their way to the log
+        self._line_open = False  # the last captured line has not ended yet
+        self.ended = pipe is None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        if pipe is not None:
+            self.thread.start()
+
+    def _read(self) -> Optional[bytes]:
+        """The next chunk, empty at the pipe's end; None once stopped."""
+        try:
+            if self._counted is not None:
+                # A reader that may still be stopped looks up once a period;
+                # one that was left reads until the pipe ends.
+                while not self._counted.wait_readable(
+                    None if self._left else CANCEL_POLL_SECONDS
+                ):
+                    if self._stopped:
+                        return None
+                if self._stopped:
+                    return None
+                return self._counted.read_ready(_MAX_LOG_MESSAGE_BYTES)
+            return self._pipe.buffer.read1(_MAX_LOG_MESSAGE_BYTES)
+        except (OSError, ValueError):
+            return b""
+
+    def _run(self) -> None:
+        while True:
+            data = self._read()
+            if data is None:
+                with self._changed:
+                    self.ended = True
+                    self._changed.notify_all()
+                return
+            messages: list[str] = []
+            with self._changed:
+                if not self._left:
+                    text = self._decoder.decode(data, final=not data)
+                    *lines, self._partial = (self._partial + text).split("\n")
+                    for line in lines:
+                        messages.extend(self._take(line, ends_line=True))
+                    # A stream without newlines is taken in chunks instead of
+                    # growing without a bound.
+                    while len(self._partial) >= _MAX_LOG_MESSAGE_BYTES:
+                        chunk = self._partial[:_MAX_LOG_MESSAGE_BYTES]
+                        self._partial = self._partial[_MAX_LOG_MESSAGE_BYTES:]
+                        messages.extend(self._take(chunk, ends_line=False))
+                    if not data and self._partial:
+                        messages.extend(self._take(self._partial, ends_line=True))
+                        self._partial = ""
+                    self._sending = bool(messages)
+            for message in messages:
+                try:
+                    self._log(self.name, message)
+                except Exception:
+                    # A log-delivery failure must not stop draining — a full
+                    # pipe would otherwise block the child process forever.
+                    pass
+            with self._changed:
+                self._sending = False
+                if self._counted is not None:
+                    self._handled = self._counted.bytes_read
+                if not data:
+                    self.ended = True
+                    left = self._left
+                self._changed.notify_all()
+            if not data:
+                break
+        if left:
+            self.close()
+
+    def _take(self, text: str, *, ends_line: bool) -> list[str]:
+        """Capture `text`, a line or the next part of one, and return its
+        log messages. The capture keeps the script's lines as they are; a
+        log message has a budget, so a longer line goes out in pieces."""
+        continues = self._line_open
+        if continues and self._captured:
+            _bounded_extend(self._captured, self._captured_size, text)
+        else:
+            _bounded_append(self._captured, self._captured_size, text)
+        self._line_open = not ends_line
+        if continues and not text:
+            return []  # only the newline of a line already sent
+        return _pieces(text)
+
+    def join(self, timeout: float) -> None:
+        if self.thread.ident is not None:
+            self.thread.join(timeout)
+
+    def stop(self) -> None:
+        """End the reader within a poll period, wherever the pipe is."""
+        self._stopped = True
+
+    def note_exit(self) -> None:
+        """The script has exited: what the pipe has seen so far is its."""
+        if self._counted is not None:
+            self._counted.note_written()
+
+    def has_the_scripts(self) -> bool:
+        """Whether all the script wrote is captured and logged, and nothing
+        captured since is still on its way to the log: the run's report
+        comes after every log line of what it holds. Never where the pipe
+        cannot be counted: the reader's end is the only sign."""
+        if self._counted is None or self._counted.written_at_exit is None:
+            return False
+        return not self._sending and self._handled >= self._counted.written_at_exit
+
+    def leave(self) -> Optional[str]:
+        """Stop capturing. Returns the last line if it had no newline yet,
+        captured but not logged."""
+        self._left = True
+        # What the decoder still holds is the script's too: the start of a
+        # character whose rest never came.
+        tail = self._partial + self._decoder.decode(b"", final=True)
+        self._partial = ""
+        if not tail:
+            return None
+        self._take(tail, ends_line=True)
+        return tail
+
+    def text(self) -> str:
+        return "\n".join(self._captured)
+
+    def close(self) -> None:
+        if self._counted is not None:
+            self._counted.close()
+        if self._pipe is not None:
+            try:
+                self._pipe.close()
+            except OSError:
+                pass
+
+
 def execute_script_run_job(
     job: dict[str, Any],
     client,
@@ -302,53 +530,29 @@ def execute_script_run_job(
         client.fail_job(job_id, error_message=error_message)
         return ScriptRunResult(job_id=job_id, status="failed", message=error_message)
 
-    stdout_buf: list[str] = []
-    stdout_size = [0]
-    stderr_buf: list[str] = []
-    stderr_size = [0]
+    changed = threading.Condition()
+    readers = [
+        _OutputReader("stdout", process.stdout, log, changed),
+        _OutputReader("stderr", process.stderr, log, changed),
+    ]
 
-    def pump(stream_name: str, pipe, buffer: list[str], size: list[int]) -> None:
-        if pipe is None:
-            return
-        # Bounded reads: readline(limit) caps each read at the frame budget, so a
-        # newline-free stream is drained in chunks instead of buffered whole.
-        while True:
-            try:
-                line = pipe.readline(_MAX_LOG_MESSAGE_BYTES)
-            except (OSError, ValueError):
-                break
-            if not line:
-                break
-            message = line.rstrip("\n")
-            _bounded_append(buffer, size, message)
-            try:
-                # Bound the streamed frame too, not just the persisted aggregate.
-                log(stream_name, _truncate_utf8(message, _MAX_LOG_MESSAGE_BYTES))
-            except Exception:
-                # A log-delivery failure must not stop draining — a full pipe
-                # would otherwise block the child process forever.
-                pass
-
-    out_thread = threading.Thread(
-        target=pump,
-        args=("stdout", process.stdout, stdout_buf, stdout_size),
-        daemon=True,
-    )
-    err_thread = threading.Thread(
-        target=pump,
-        args=("stderr", process.stderr, stderr_buf, stderr_size),
-        daemon=True,
-    )
-    out_thread.start()
-    err_thread.start()
-
-    def _close_pipes() -> None:
-        for pipe in (process.stdout, process.stderr):
-            if pipe is not None:
-                try:
-                    pipe.close()
-                except OSError:
-                    pass
+    def _release_pipes() -> list[tuple[str, Optional[str]]]:
+        """Close the pipes that are read to their end and leave the others
+        to their readers, which drain them from now on and close them at
+        their end: a process the script started that still holds one then
+        neither blocks on a full pipe nor dies of a closed one. Returns each
+        left reader's name and unfinished last line. (`changed` can be taken
+        again by the thread that holds it.)"""
+        with changed:
+            ended = [reader for reader in readers if reader.ended]
+            left = [reader for reader in readers if not reader.ended]
+            tails = [(reader.name, reader.leave()) for reader in left]
+        for reader in ended:
+            reader.close()
+        with _left_readers_lock:
+            _left_readers[:] = [t for t in _left_readers if t.is_alive()]
+            _left_readers.extend(reader.thread for reader in left)
+        return tails
 
     while True:
         try:
@@ -360,10 +564,15 @@ def execute_script_run_job(
                 log("stderr", cancel_message)
                 return_code = _terminate_process(process)
                 # Bounded joins so a descendant holding the pipe open can't hang
-                # cancellation; _close_pipes() then unblocks any lingering read.
-                out_thread.join(_CANCEL_JOIN_TIMEOUT)
-                err_thread.join(_CANCEL_JOIN_TIMEOUT)
-                _close_pipes()
+                # cancellation. The pipes are closed then: what survived the
+                # SIGTERM and still writes is not read any further.
+                for reader in readers:
+                    reader.join(_CANCEL_JOIN_TIMEOUT)
+                for reader in readers:
+                    reader.stop()
+                for reader in readers:
+                    reader.join(_CANCEL_JOIN_TIMEOUT)
+                    reader.close()
                 client.cancel_job(job_id)
                 return ScriptRunResult(
                     job_id=job_id,
@@ -372,9 +581,54 @@ def execute_script_run_job(
                     message="script.run canceled",
                 )
 
-    out_thread.join()
-    err_thread.join()
-    _close_pipes()
+    # The script has exited. Its output ends with it, unless a process it
+    # started still holds a pipe: such a process is left running (a script
+    # may start one on purpose), and the run is reported once all the
+    # script wrote is in and the pipe has had its time to close.
+    with changed:
+        for reader in readers:
+            reader.note_exit()
+        wait_until: Optional[float] = None
+        while True:
+            still_open = [reader for reader in readers if not reader.ended]
+            if not still_open:
+                break
+            if not all(reader.has_the_scripts() for reader in still_open):
+                changed.wait()
+                continue
+            # A reader that was only behind finds the pipe's end at its
+            # next read; the wait is for a pipe that something holds.
+            if wait_until is None:
+                wait_until = time.monotonic() + _OUTPUT_WAIT_AFTER_EXIT
+            remaining = wait_until - time.monotonic()
+            if remaining <= 0:
+                break
+            changed.wait(remaining)
+        # Under the same hold of `changed` as the last look: a reader must
+        # not capture another batch between the two and still be logging it
+        # when the run is reported.
+        tails = _release_pipes()
+    last_lines = [
+        (stream_name, piece)
+        for stream_name, tail in tails
+        for piece in _pieces(tail or "")
+        if piece
+    ]
+    if tails:
+        last_lines.append(
+            (
+                "stderr",
+                "A process the script started still holds its output "
+                f"{_OUTPUT_WAIT_AFTER_EXIT:g}s after the script exited; it is "
+                "left running, and what it writes from now on is not recorded",
+            )
+        )
+    for stream_name, message in last_lines:
+        try:
+            log(stream_name, message)
+        except Exception:
+            # As in the readers: the run's report must not wait on a log line.
+            pass
 
     # Report the facts; the server classifies 0 / 1 / >1. Even a non-zero exit is
     # a *completed* run of the agent job — the hook's pass/warn/fail verdict is
@@ -383,8 +637,8 @@ def execute_script_run_job(
         job_id,
         result={
             "return_code": return_code,
-            "stdout": "\n".join(stdout_buf),
-            "stderr": "\n".join(stderr_buf),
+            "stdout": readers[0].text(),
+            "stderr": readers[1].text(),
         },
     )
     return ScriptRunResult(

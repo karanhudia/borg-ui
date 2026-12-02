@@ -131,7 +131,11 @@ def start_keepalive(
     threading.Thread(target=_loop, daemon=True).start()
 
 
-def kill_group_after_grace(process: subprocess.Popen, done: threading.Event) -> None:
+def kill_group_after_grace(
+    process: subprocess.Popen,
+    done: threading.Event,
+    killed: Optional[threading.Event] = None,
+) -> None:
     """For a process the caller has just terminated: SIGKILL what is left
     of its group when `done` is not set `KILL_GROUP_AFTER_SECONDS` later. A
     child that ignored SIGTERM may keep the pipes, and the worker reading
@@ -147,15 +151,84 @@ def kill_group_after_grace(process: subprocess.Popen, done: threading.Event) -> 
     The group is watched from the start and given up once it is empty: its
     id is free for a new process from then on, so a group found under it
     later is not this one. A process that left nothing behind, and whose
-    worker is merely slow to finish, gets no signal at all."""
+    worker is merely slow to finish, gets no signal at all.
+
+    `killed` is set when the kill is sent, and before it, so a worker
+    that the kill releases finds it set."""
     deadline = time.monotonic() + KILL_GROUP_AFTER_SECONDS
     while not done.is_set() and _process_group_alive(process):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            kill_process_group(process)
+            kill_process_group(process, killed)
             return
         if done.wait(min(CANCEL_POLL_SECONDS, remaining)):
             return
+
+
+def start_leftover_watch(
+    process: subprocess.Popen, done: threading.Event
+) -> threading.Event:
+    """For a worker that reads the process's pipes to their end: a process
+    it left behind in its group may hold one of them open long after the
+    process itself exited, and with it the worker and the job's report.
+
+    Watch on a thread until `done` is set. Once the process has exited and
+    the worker is still not done, give what is left of the group
+    `KILL_GROUP_AFTER_SECONDS` to let go (`kill_group_after_grace`, which
+    leaves an empty group alone). Returns the event set when the group was
+    killed. After an end the agent caused this runs beside the
+    terminator's own kill, to the same effect.
+
+    The process's verdict is not touched: everything it wrote was in its
+    pipes when it exited, and the worker reads on through the grace. What
+    the leftover process would have written later is not the process's
+    output; a caller whose output must be the process's alone counts it
+    (`pipes.CountedPipe`).
+
+    A process whose worker is done within a poll period of its exit, the
+    usual case, is not looked at again, and its group is never probed.
+    Otherwise the group is first probed up to a poll period after the
+    exit and then once a period, as in `kill_group_after_grace`: a group
+    id that became free and was taken again within one period is not told
+    from the old one, which no signal sent to a group id can.
+
+    Only a process in the group is reached: one that left it (its own
+    session) and holds a pipe keeps the worker as before."""
+    killed = threading.Event()
+
+    def _watch() -> None:
+        while not done.wait(CANCEL_POLL_SECONDS):
+            if process.poll() is not None:
+                break
+        else:
+            return
+        kill_group_after_grace(process, done, killed)
+
+    threading.Thread(target=_watch, daemon=True).start()
+    return killed
+
+
+def leftover_killed_line(job_kind: str) -> str:
+    """The log line of a job whose worker `start_leftover_watch` released."""
+    return (
+        f"{job_kind}: a process the command left running still held its "
+        f"output {KILL_GROUP_AFTER_SECONDS:g}s after the command exited "
+        "and was ended"
+    )
+
+
+def log_leftover_killed(client: Any, job_id: int, sequence: int, job_kind: str) -> None:
+    """Send `leftover_killed_line` as a job log line. Best effort: the line
+    comes before the job's verdict, which a failed send must not cost."""
+    try:
+        client.send_log(
+            job_id,
+            sequence=sequence,
+            stream="stderr",
+            message=leftover_killed_line(job_kind),
+        )
+    except Exception:  # noqa: BLE001 - a diagnostic, never the verdict
+        pass
 
 
 def _process_group_alive(process: subprocess.Popen) -> bool:
@@ -168,13 +241,19 @@ def _process_group_alive(process: subprocess.Popen) -> bool:
     return True
 
 
-def kill_process_group(process: subprocess.Popen) -> None:
+def kill_process_group(
+    process: subprocess.Popen, sent: Optional[threading.Event] = None
+) -> None:
     """SIGKILL what is left of the process's group. The callers start their
     command in a session of its own, so the group id is the leader's pid.
     While a member lives the kernel does not hand that pid out again, so the
     group is signalled only if it still exists; an empty group has nothing
     left to kill, and its pid may already belong to a new process. (The two
-    calls leave a window of one system call.)"""
+    calls leave a window of one system call.)
+
+    `sent` is set if the group was signalled: before the signal, so that
+    whoever it releases finds the event set, and taken back if the signal
+    found no group."""
     if os.name != "posix":
         try:
             process.kill()
@@ -185,7 +264,10 @@ def kill_process_group(process: subprocess.Popen) -> None:
         os.killpg(process.pid, 0)
     except OSError:
         return  # no member left
+    if sent is not None:
+        sent.set()
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except OSError:
-        pass
+        if sent is not None:
+            sent.clear()
