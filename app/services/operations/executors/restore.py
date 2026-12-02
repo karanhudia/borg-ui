@@ -74,6 +74,8 @@ async def run_restore(ctx) -> Outcome:
         operation.status = "failed"
         operation.error_message = pre.error("preRestoreHooksFailed")
         operation.completed_at = datetime.now(timezone.utc)
+        # kept even if a post-restore hook raises and rolls the session back
+        ctx.db.commit()
 
     status = "cancelled" if ctx.cancelled() else operation.status
     post = await run_restore_hooks(

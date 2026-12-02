@@ -205,3 +205,34 @@ async def test_a_cancel_during_pre_restore_hooks_skips_the_restore(
     assert outcome.status == "failed"
     assert db.get(Operation, op.id).status == "cancelled"
     assert _lines(out) == ["post-restore|nas-2026-09-08|/restore/target|failure|"]
+
+
+@pytest.mark.asyncio
+async def test_a_raising_post_restore_hook_keeps_the_pre_restore_verdict(
+    db, repository, monkeypatch
+):
+    load_default_executors()
+    repository.pre_restore_script = "exit 3"
+    db.commit()
+    op = _operation(db, repository)
+    monkeypatch.setattr(SERVICE, _fake_service(db))
+    real = __import__(
+        "app.services.backup_service", fromlist=["backup_service"]
+    ).backup_service._execute_hooks
+
+    async def _hooks(*args, **kw):
+        if kw["hook_type"] == "post-restore":
+            raise RuntimeError("boom")
+        return await real(*args, **kw)
+
+    monkeypatch.setattr(
+        "app.services.backup_service.backup_service._execute_hooks", _hooks
+    )
+
+    outcome = await get_executor("restore")(FakeContext(db, op))
+
+    row = db.get(Operation, op.id)
+    assert outcome.status == "failed"
+    assert "preRestoreHooksFailed" in row.error_message
+    assert "postRestoreHooksAlsoFailed" in row.error_message
+    assert row.completed_at is not None
