@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import shlex
+import sys
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
@@ -132,8 +133,8 @@ def _once(args: argparse.Namespace) -> int:
     else:
         print(f"Job {result.job_id}: {result.status}", flush=True)
     # A script's background process may still write to a pipe this process
-    # holds; exiting now would close it.
-    wait_for_left_output()
+    # holds; exiting now would close it. The wait is bounded and says so.
+    wait_for_left_output(lambda message: print(message, file=sys.stderr, flush=True))
     return 0
 
 

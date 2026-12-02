@@ -256,20 +256,47 @@ def _bounded_extend(buffer: list[str], size: list[int], text: str) -> None:
     buffer[-1] += text
 
 
+# How long an agent process about to exit waits for the pipes its runs left
+# open. A run of `borg-ui-agent once` that never ended would hold up the next.
+LEFT_OUTPUT_WAIT_SECONDS = 60.0
+
 # The readers of pipes that outlived their run's report (`_OutputReader`),
-# for `wait_for_left_output`.
-_left_readers: list[threading.Thread] = []
+# each with its job, for `wait_for_left_output`.
+_left_readers: list[tuple[int, threading.Thread]] = []
 _left_readers_lock = threading.Lock()
 
 
-def wait_for_left_output() -> None:
-    """Wait until every pipe a reported run left open has ended. For an
-    agent process about to exit: its exit would close those pipes, and a
-    background process a script started would die at its next write."""
+def wait_for_left_output(say: Callable[[str], None]) -> None:
+    """Wait for the pipes that reported runs left open to end, for at most
+    LEFT_OUTPUT_WAIT_SECONDS. For an agent process about to exit: its exit
+    closes those pipes, and a background process a script started then fails
+    at its next write to one. `say` is told what is waited for and what the
+    wait ended on, so that neither goes unseen."""
     with _left_readers_lock:
-        threads = list(_left_readers)
-    for thread in threads:
-        thread.join()
+        left = [
+            (job_id, thread) for job_id, thread in _left_readers if thread.is_alive()
+        ]
+    if not left:
+        return
+
+    def _jobs(readers: list[tuple[int, threading.Thread]]) -> str:
+        ids = sorted({job_id for job_id, _ in readers})
+        return ("job " if len(ids) == 1 else "jobs ") + ", ".join(map(str, ids))
+
+    say(
+        f"Waiting up to {LEFT_OUTPUT_WAIT_SECONDS:g}s for a process that the "
+        f"script of {_jobs(left)} left running: it still holds the script's output"
+    )
+    deadline = time.monotonic() + LEFT_OUTPUT_WAIT_SECONDS
+    for _, thread in left:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    held = [(job_id, thread) for job_id, thread in left if thread.is_alive()]
+    if held:
+        say(
+            f"Not waiting any longer for the process that the script of "
+            f"{_jobs(held)} left running: it stays, and its next write to the "
+            "script's output fails"
+        )
 
 
 def _pieces(line: str) -> list[str]:
@@ -557,8 +584,10 @@ def execute_script_run_job(
         for reader in ended:
             reader.close()
         with _left_readers_lock:
-            _left_readers[:] = [t for t in _left_readers if t.is_alive()]
-            _left_readers.extend(reader.thread for reader in left)
+            _left_readers[:] = [
+                (job, thread) for job, thread in _left_readers if thread.is_alive()
+            ]
+            _left_readers.extend((job_id, reader.thread) for reader in left)
         return tails
 
     while True:

@@ -2,7 +2,9 @@
 of its pipes: the worker must still report the job, with Borg's verdict,
 instead of reading that pipe for as long as the process lives."""
 
+import argparse
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -10,7 +12,7 @@ import time
 
 import pytest
 
-from agent.borg_ui_agent import backup, cancel, scripts
+from agent.borg_ui_agent import backup, cancel, cli, scripts
 from agent.borg_ui_agent.backup import execute_backup_create_job
 from agent.borg_ui_agent.cancel import leftover_killed_line, start_leftover_watch
 from agent.borg_ui_agent.pipes import CountedPipe
@@ -92,6 +94,8 @@ def _borg_leaving_a_process(keeps, leftover=_SILENT, rc=0):
 def short_grace(monkeypatch):
     monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", GRACE)
     monkeypatch.setattr(scripts, "_OUTPUT_WAIT_AFTER_EXIT", GRACE)
+    # A pipe an earlier case left open is not this case's to wait for.
+    monkeypatch.setattr(scripts, "_left_readers", [])
 
 
 @pytest.fixture
@@ -532,11 +536,16 @@ def test_a_script_is_reported_and_what_it_started_runs_on(tmp_path, monkeypatch,
         for _, stream, message in client.calls[:-1]
     )
 
-    # An agent that runs one job and exits waits for the pipe first.
-    waiting = threading.Thread(target=scripts.wait_for_left_output, daemon=True)
+    # An agent that runs one job and exits waits for the pipe first, and
+    # says for which job.
+    said: list[str] = []
+    waiting = threading.Thread(
+        target=scripts.wait_for_left_output, args=(said.append,), daemon=True
+    )
     waiting.start()
     waiting.join(GRACE)
     assert waiting.is_alive()
+    assert len(said) == 1 and "Waiting up to" in said[0] and "job 38" in said[0]
 
     # Its write must still succeed: a closed pipe would end it instead.
     go.touch()
@@ -547,6 +556,94 @@ def test_a_script_is_reported_and_what_it_started_runs_on(tmp_path, monkeypatch,
     assert client.calls[-1] == ("complete", report)
     waiting.join(REPORT_WITHIN)
     assert not waiting.is_alive()
+    # The pipe ended within the wait: there is nothing more to say.
+    assert len(said) == 1
+
+
+def test_an_agent_about_to_exit_waits_for_a_left_pipe_only_so_long(
+    tmp_path, monkeypatch
+):
+    """`borg-ui-agent once` must end though the process a script left holds
+    its output for longer: the wait has a bound, names the job at its start
+    and says at its end that the process loses the pipe. The process itself
+    is not touched."""
+    monkeypatch.setenv("BORG_UI_AGENT_SCRIPTS_DIR", str(tmp_path))
+    monkeypatch.setattr(scripts, "LEFT_OUTPUT_WAIT_SECONDS", GRACE)
+    pid_file = tmp_path / "pid"
+    script = tmp_path / "leaves-a-holder.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"sleep {LEFTOVER_SECONDS} 2>/dev/null &\n"
+        f'echo $! > "{pid_file}"\n'
+        "echo ready\n"
+    )
+    script.chmod(0o755)
+    execute_script_run_job(
+        {"id": 43, "payload": {"script": {"name": "leaves-a-holder.sh"}}},
+        RecordingClient(),
+        should_cancel=lambda: False,
+    )
+    holder = int(pid_file.read_text())
+    said: list[str] = []
+    started = time.monotonic()
+
+    try:
+        scripts.wait_for_left_output(said.append)
+
+        assert GRACE <= time.monotonic() - started < REPORT_WITHIN
+        assert len(said) == 2
+        assert "Waiting up to 0.5s" in said[0] and "job 43" in said[0]
+        assert "Not waiting any longer" in said[1] and "job 43" in said[1]
+        os.kill(holder, 0)  # still there
+    finally:
+        os.kill(holder, signal.SIGKILL)
+
+
+def test_an_agent_about_to_exit_with_no_left_pipe_says_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("BORG_UI_AGENT_SCRIPTS_DIR", str(tmp_path))
+    script = tmp_path / "leaves-nothing.sh"
+    script.write_text("#!/bin/sh\necho ready\n")
+    script.chmod(0o755)
+    execute_script_run_job(
+        {"id": 44, "payload": {"script": {"name": "leaves-nothing.sh"}}},
+        RecordingClient(),
+        should_cancel=lambda: False,
+    )
+    said: list[str] = []
+    started = time.monotonic()
+
+    scripts.wait_for_left_output(said.append)
+
+    assert said == []
+    assert time.monotonic() - started < GRACE
+
+
+def test_once_prints_its_result_before_the_wait_and_the_wait_to_stderr(
+    monkeypatch, capsys
+):
+    """The result is on stdout as before; what the wait says goes to stderr
+    and so does not change what a caller reads from `once`."""
+
+    class _Runtime:
+        def __init__(self, config):
+            pass
+
+        def run_once(self):
+            return scripts.ScriptRunResult(job_id=45, status="completed")
+
+    def _wait(say):
+        assert capsys.readouterr().out == "Job 45: completed\n"
+        say("waiting for job 45")
+
+    monkeypatch.setattr(cli, "load_config", lambda path: object())
+    monkeypatch.setattr(cli, "AgentRuntime", _Runtime)
+    monkeypatch.setattr(cli, "wait_for_left_output", _wait)
+
+    assert cli._once(argparse.Namespace(config=None)) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "waiting for job 45\n"
 
 
 def test_a_scripts_last_line_without_a_newline_is_reported(tmp_path, monkeypatch):
