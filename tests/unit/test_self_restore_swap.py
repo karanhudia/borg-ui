@@ -678,3 +678,22 @@ def test_a_cross_filesystem_put_back_cut_off_keeps_a_complete_copy(
     monkeypatch.undo()
     assert sr_swap._undo(rollback) is None
     assert (data / "ssh_keys/id").read_text() == "OLD-KEY"
+
+
+def test_the_applied_report_says_where_the_archive_came_from(tmp_path):
+    data = _instance(tmp_path)
+    _stage(data)
+    ready = sr.pending_dir(data) / "READY"
+    ready.write_text(
+        json.dumps(
+            {
+                "archive": "a",
+                "repository_path": "/local/var/backups/borg-ui",
+                "archive_created_at": "2026-12-02T06:37:36",
+            }
+        )
+    )
+    assert _apply(data).status == "applied"
+    report = json.loads((data / "restore-applied.json").read_text())
+    assert report["repository_path"] == "/local/var/backups/borg-ui"
+    assert report["archive_created_at"] == "2026-12-02T06:37:36"

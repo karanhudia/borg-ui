@@ -695,6 +695,14 @@ def _recover_interrupted_work() -> None:
     # Here, under the lease: a run's staging is written only once its backup
     # holds a slot, so a process being replaced keeps its own.
     clear_staging_at_startup()
+    # Before the clean-up below fails it: the run a restored database still
+    # holds as in progress made the archive Borg UI came back from.
+    try:
+        from app.services.self_restore import settle_restored_run_at_startup
+
+        settle_restored_run_at_startup()
+    except Exception as e:
+        logger.error("Failed to settle the restored This machine run", error=str(e))
     from app.database.database import SessionLocal
     from app.services.backup_plan_execution_service import (
         backup_plan_execution_service,

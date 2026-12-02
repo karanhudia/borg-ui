@@ -374,6 +374,9 @@ async def stage_restore(
                 {
                     "archive": archive,
                     "repository_path": repo.path,
+                    # When the archive was made: the restored database still
+                    # has the run that made it in progress (settle_restored_run).
+                    "archive_created_at": chosen.created_at,
                     "manifest": chosen.manifest,
                     "requested_at": datetime.now(timezone.utc).isoformat(),
                     # Put back if the swap does not take (self_restore_swap).
@@ -429,3 +432,99 @@ def schedule_restart() -> None:
     asyncio.get_running_loop().call_later(
         RESTART_DELAY_SECONDS, os._exit, RESTART_EXIT_CODE
     )
+
+
+def settle_restored_run(db, data_dir: Path) -> int:
+    """The restored database was copied while the This machine run that made
+    the archive was still going, so it holds that run as in progress, and the
+    start-up clean-up would mark it failed ("restarted during backup"). The
+    archive exists (Borg UI just came back from it), so that backup finished.
+    Marks the backup operation that made it, and its plan run when nothing
+    else of the run is left, completed. Once per restore. Returns how many
+    backups it settled."""
+    from app.database.models import (
+        BackupPlanRun,
+        BackupPlanRunRepository,
+        Operation,
+        Repository,
+    )
+    from app.services.operations.vocab import TERMINAL_STATUSES
+
+    path = Path(data_dir) / "restore-applied.json"
+    try:
+        report = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return 0
+    if report.get("settled"):
+        return 0
+    archive = report.get("archive")
+    repository_path = report.get("repository_path")
+    try:
+        finished = datetime.fromisoformat(report["archive_created_at"]).replace(
+            tzinfo=None
+        )
+    except (KeyError, TypeError, ValueError):
+        finished = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    settled = 0
+
+    def same_place(location) -> bool:
+        if not location or not repository_path:
+            return False
+        if "://" in location or "://" in repository_path:
+            return location == repository_path
+        return os.path.normpath(location) == os.path.normpath(repository_path)
+
+    backups = (
+        db.query(Operation, Repository.path)
+        .join(Repository, Repository.id == Operation.repository_id)
+        .filter(
+            Operation.kind == "backup",
+            Operation.status.notin_(TERMINAL_STATUSES),
+        )
+        .all()
+    )
+    for operation, location in backups:
+        if (operation.params or {}).get("archive_name") != archive or not same_place(
+            location
+        ):
+            continue
+        operation.status = "completed"
+        operation.completed_at = finished
+        repository = db.get(Repository, operation.repository_id)
+        if repository.last_backup is None or repository.last_backup < finished:
+            repository.last_backup = finished
+        for row in db.query(BackupPlanRunRepository).filter(
+            BackupPlanRunRepository.backup_operation_id == operation.id
+        ):
+            row.status = "completed"
+            row.completed_at = finished
+        run = operation.backup_plan_run_id and db.get(
+            BackupPlanRun, operation.backup_plan_run_id
+        )
+        if run is not None:
+            db.flush()
+            others = db.query(BackupPlanRunRepository).filter(
+                BackupPlanRunRepository.backup_plan_run_id == run.id,
+                BackupPlanRunRepository.status != "completed",
+            )
+            # Other copies of the run are not known to have finished; the
+            # usual recovery settles the run from them.
+            if others.first() is None:
+                run.status = "completed"
+                run.completed_at = finished
+        settled += 1
+    db.commit()
+    report["settled"] = True
+    path.write_text(json.dumps(report))
+    return settled
+
+
+def settle_restored_run_at_startup() -> None:
+    from app.database.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        settle_restored_run(db, Path(settings.data_dir))
+    finally:
+        db.close()

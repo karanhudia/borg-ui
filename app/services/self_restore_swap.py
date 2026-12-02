@@ -375,6 +375,21 @@ def _apply_pending_restore(
         _fsync_dir(rollback.parent)
         # Nothing has moved yet: without a journal there is nothing to undo.
         _write_journal(rollback, archive, entries)
+        try:
+            ready_body = json.loads(ready.read_text())
+        except ValueError:
+            ready_body = {}
+        with open(rollback / SOURCE, "w") as handle:
+            json.dump(
+                {
+                    key: ready_body.get(key)
+                    for key in ("repository_path", "archive_created_at")
+                },
+                handle,
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
+        _fsync_dir(rollback)
     except OSError as exc:
         shutil.rmtree(rollback, ignore_errors=True)
         return _failed(
@@ -452,6 +467,9 @@ def _apply_pending_restore(
     return _commit(data_dir, rollback, archive, now)
 
 
+SOURCE = "SOURCE.json"
+
+
 def _commit(data_dir: Path, rollback: Path, archive, at: datetime) -> SwapResult:
     """Finish an applied restore. Safe to run again after a crash."""
     shutil.rmtree(pending_dir(data_dir), ignore_errors=True)
@@ -460,7 +478,13 @@ def _commit(data_dir: Path, rollback: Path, archive, at: datetime) -> SwapResult
     for older in (data_dir / ROLLBACK).iterdir():
         if older != rollback and not (older / JOURNAL).exists():
             shutil.rmtree(older, ignore_errors=True)
-    _report(data_dir, APPLIED_REPORT, {"archive": archive, "at": at.isoformat()})
+    body = {"archive": archive, "at": at.isoformat()}
+    try:
+        # Where the archive came from and when it was made (settle_restored_run).
+        body.update(json.loads((rollback / SOURCE).read_text()))
+    except (OSError, ValueError):
+        pass
+    _report(data_dir, APPLIED_REPORT, body)
     (rollback / JOURNAL).unlink(missing_ok=True)
     return SwapResult("applied")
 
