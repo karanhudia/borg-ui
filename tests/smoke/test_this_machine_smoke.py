@@ -58,6 +58,12 @@ def main() -> int:
     try:
         client.authenticate()
 
+        if client.request_ok("GET", "/api/this-machine").json()["configured"]:
+            # Setup would hand back the existing plan and repository, and the
+            # clean-up below would delete them. Leave a real setup alone.
+            client.log("This machine is already set up here; skipping")
+            return 0
+
         estimate = client.request_ok("GET", "/api/this-machine/estimate").json()
         _expect("bytes" in estimate, f"estimate has no size: {estimate}")
 
@@ -157,14 +163,31 @@ def main() -> int:
         client.log("This machine smoke passed")
         return 0
     finally:
-        # The system plan and repository need the explicit confirmation.
+        # Only what this run created (it refuses to run on an existing
+        # setup); the system plan and repository need the confirmation. Both
+        # are tried, and a failed delete fails the run.
+        failures = []
         if plan_id is not None:
-            client.request("DELETE", f"/api/backup-plans/{plan_id}?confirm_system=true")
-        if repository_id is not None:
-            client.request(
-                "DELETE", f"/api/repositories/{repository_id}?confirm_system=true"
+            response = client.request(
+                "DELETE", f"/api/backup-plans/{plan_id}?confirm_system=true"
             )
+            if response.status_code not in (200, 204):
+                failures.append(f"plan: {response.status_code} {response.text}")
+        if repository_id is not None:
+            # With its files: a repository left on disk makes the next
+            # setup on this server find one it cannot open.
+            body = client.request("GET", f"/api/repositories/{repository_id}").json()
+            name = (body.get("repository") or body).get("name", "")
+            response = client.request(
+                "POST",
+                f"/api/repositories/{repository_id}/permanent-delete?confirm_system=true",
+                json={"confirmation_phrase": name, "understood": True},
+            )
+            if response.status_code not in (200, 202, 204):
+                failures.append(f"repository: {response.status_code} {response.text}")
         client.cleanup()
+        if failures:
+            raise SmokeFailure(f"This machine clean-up failed: {failures}")
 
 
 if __name__ == "__main__":

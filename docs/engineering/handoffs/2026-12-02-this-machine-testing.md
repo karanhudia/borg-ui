@@ -13,8 +13,10 @@ visible. Do not fix anything. Record, then list the gaps (see "What to note").
 
 - Use a throwaway instance only. Never point it at real data or a real Borg UI.
 - No outbound side effects: no notification services, no MQTT, no real cloud
-  accounts. Set `ENVIRONMENT=development` and `CI=1` on the container: that
-  switches off error reporting, analytics and license sync.
+  accounts. Set `ENVIRONMENT=development` and `CI=1` on the container (they
+  switch off error reporting and analytics) and `ENABLE_STARTUP_LICENSE_SYNC=false`
+  (the image turns license sync on otherwise). The `docker run` in 2.3 sets
+  all three.
 - Keep every test folder under one scratch root, for example
   `~/borg-ui-tm-test/`, and delete it at the end.
 - Record at a normal desktop width, then repeat the key screens at phone width
@@ -91,6 +93,11 @@ stopping when its worker exits with code 3.
 
 ### 2.5 Reset between scenarios
 
+Scenarios A, B.1, B.4, C and D build on one instance, and E restores what D
+left, so do **not** reset anywhere between A and E. F and G can follow E on
+the restored instance. B.2, B.3 and H's SECRET_KEY case each need a different
+`docker run`: do them last, resetting before each.
+
 ```bash
 docker rm -f tm-1 tm-2; docker volume rm tm-data-1 tm-data-2
 rm -rf $T/host/var/backups/borg-ui* $T/disk2/*
@@ -134,8 +141,12 @@ Variants worth a short clip:
    DAC_READ_SEARCH` (reset first). The card shows **Needs attention** and a
    "Grant full read access" link.
 3. **Skipped folders:** on a Linux host, make a root-only folder in the fake
-   host (`sudo mkdir -m 700 $T/host/root`) and run without the capability:
-   the card lists skipped folders.
+   host (`sudo mkdir -m 700 $T/host/root`) and start the container as in 2.3
+   but without `--cap-add DAC_READ_SEARCH`, without `--privileged` (the
+   repository's `docker-compose.yml` sets `privileged: true`; use `docker run`
+   instead) and with `PUID` left at its non-root default. The card lists the
+   skipped folders. As root, or privileged, Borg UI can read the folder and
+   nothing is skipped.
 4. **System chips:** Plans and Repositories show a **System** chip on This
    machine. Try deleting either: an extra confirmation names what is lost.
 
