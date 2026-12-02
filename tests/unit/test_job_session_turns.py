@@ -3,7 +3,9 @@
 `JobSessionTurns` runs each periodic use of a job's session (progress write,
 cancellation heartbeat, state sync) in a thread of `run_off_loop`, one at a
 time per job, best effort, and the jobs together never in every one of those
-threads at once.
+threads at once. `follow` awaits what follows the job's process and keeps the
+order of its end: the process is stopped first, the turns are settled, the
+last one is made.
 
 The waits are laid out with work that stays in its thread until the test lets
 it go. No test depends on how long anything takes: a deadline only ends a
@@ -11,6 +13,7 @@ test that would otherwise hang.
 """
 
 import asyncio
+import gc
 import threading
 
 import pytest
@@ -20,7 +23,12 @@ from sqlalchemy.pool import QueuePool, StaticPool
 from structlog.testing import capture_logs
 
 import app.database.database as database
-from app.database.database import TURN_MISSED, JobSessionTurns, run_off_loop
+from app.database.database import (
+    TURN_MISSED,
+    JobLiveValues,
+    JobSessionTurns,
+    run_off_loop,
+)
 
 # Ends a test that hangs; nothing waits this long when the code is right.
 DEADLINE_SECONDS = 10
@@ -449,3 +457,460 @@ async def test_a_pool_that_cannot_wait_takes_the_turn_where_it_is(tmp_path):
             assert not db.in_transaction()
     finally:
         engine.dispose()
+
+
+# --- following the job's process ---------------------------------------------
+
+
+class Row:
+    """In place of a job's row: what was put on it, and in which thread."""
+
+    def __init__(self) -> None:
+        self.progress = 0
+        self.message = None
+        self.set_in = []
+
+    def __setattr__(self, name, value):
+        if name in ("progress", "message") and "set_in" in self.__dict__:
+            self.set_in.append(threading.get_ident())
+        object.__setattr__(self, name, value)
+
+
+async def test_live_values_are_copied_from_the_job_and_put_back():
+    row = Row()
+    row.progress, row.message = 10, "ten"
+
+    live = JobLiveValues(row, "progress", "message")
+    snapshot = live.copy()
+    live.progress, live.message = 20, "twenty"
+
+    assert (row.progress, row.message) == (10, "ten")
+    assert (snapshot.progress, snapshot.message) == (10, "ten")
+    live.apply_to(row)
+    assert (row.progress, row.message) == (20, "twenty")
+
+
+async def test_live_values_put_back_only_what_was_set():
+    """A value the loop never set stays as the row has it: what another
+    session wrote meanwhile is not overwritten with what was read at the
+    start, and a facade that reads an empty value as 0 does not store 0."""
+    row = Row()
+    row.progress, row.message = 10, "ten"
+    live = JobLiveValues(row, "progress", "message")
+    untouched = live.copy()
+    live.progress = 20
+    with_progress = live.copy()
+    live.message = "later"
+
+    row.progress, row.message = 11, "set elsewhere"
+    untouched.apply_to(row)
+    assert (row.progress, row.message) == (11, "set elsewhere")
+    with_progress.apply_to(row)
+    assert (row.progress, row.message) == (20, "set elsewhere")
+    live.apply_to(row)
+    assert (row.progress, row.message) == (20, "later")
+
+
+async def test_a_write_puts_the_values_on_the_job_in_a_thread(sessions):
+    loop_thread = threading.get_ident()
+    row = Row()
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        live = JobLiveValues(row, "progress", "message")
+        live.progress = 30
+
+        assert await turns.write(row, live.copy()) is not TURN_MISSED
+
+        assert row.progress == 30
+        assert row.set_in and loop_thread not in row.set_in
+        assert not db.in_transaction()
+
+
+async def test_a_started_write_carries_what_was_current_when_it_was_started(
+    sessions, gate
+):
+    row = Row()
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        live = JobLiveValues(row, "progress", "message")
+        under_way = asyncio.ensure_future(turns.attempt(gate.work))
+        await _until(lambda: gate.entered == 1, "a turn is in its thread")
+
+        live.progress = 40
+        turns.start_write(row, live)
+        live.progress = 50
+        gate.open()
+        await under_way
+        await turns.settle()
+
+        assert row.progress == 40
+
+
+async def test_follow_returns_what_the_coroutines_return_or_raise(sessions):
+    async def returns():
+        return "read"
+
+    async def raises():
+        raise RuntimeError("the stream broke")
+
+    with sessions() as db:
+        results = await JobSessionTurns(db).follow(returns(), raises())
+
+    assert results[0] == "read"
+    assert isinstance(results[1], RuntimeError)
+
+
+async def test_follow_makes_the_last_turn_after_the_started_ones(sessions, gate):
+    order = []
+
+    async def stream(turns):
+        turns.start(lambda: turns.attempt(lambda: order.append(gate.work("started"))))
+
+    async def last():
+        order.append("last")
+
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        following = asyncio.ensure_future(turns.follow(stream(turns), last=last))
+        await _until(lambda: gate.entered == 1, "the started turn is in its thread")
+        await _a_while()
+        assert not following.done()
+        assert order == []
+
+        gate.open()
+        await following
+
+    assert order == ["started", "last"]
+
+
+async def test_a_cancelled_follow_stops_the_process_before_it_waits_for_a_turn(
+    sessions, gate
+):
+    """One of the coroutines is in a turn, which ends with its thread. The
+    process is stopped at once; the caller is cancelled only when the turn
+    has ended, the started ones are settled and the last one is made."""
+    order = []
+
+    async def heartbeat(turns):
+        await turns.attempt(gate.work)
+        order.append("turn ended")
+
+    async def stop():
+        order.append("stopped")
+
+    async def last():
+        order.append("last")
+
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        following = asyncio.ensure_future(
+            turns.follow(heartbeat(turns), stop=stop, last=last)
+        )
+        await _until(lambda: gate.entered == 1, "the heartbeat is in its thread")
+
+        following.cancel()
+        await _until(lambda: order == ["stopped"], "the process is stopped")
+        await _a_while()
+        assert not following.done()
+
+        # cancelled once more while it waits: it still waits
+        following.cancel()
+        await _a_while()
+        assert not following.done()
+
+        gate.open()
+        with pytest.raises(asyncio.CancelledError):
+            await following
+
+    # the heartbeat was cancelled in its turn: it did not go on after it
+    assert order == ["stopped", "last"]
+    await _every_thread_is_free()
+
+
+async def test_a_cancelled_follow_waits_for_the_turn_when_stopping_fails(
+    sessions, gate
+):
+    async def heartbeat(turns):
+        await turns.attempt(gate.work)
+
+    async def stop():
+        raise RuntimeError("the process is gone")
+
+    made = []
+
+    async def last():
+        made.append("last")
+
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        following = asyncio.ensure_future(
+            turns.follow(heartbeat(turns), stop=stop, last=last)
+        )
+        await _until(lambda: gate.entered == 1, "the heartbeat is in its thread")
+
+        following.cancel()
+        await _a_while()
+        assert not following.done()
+
+        gate.open()
+        with pytest.raises(RuntimeError, match="the process is gone"):
+            await following
+
+    assert made == ["last"]
+    await _every_thread_is_free()
+
+
+async def test_a_strict_follow_raises_the_first_failure_and_ends_the_turns(
+    sessions, gate
+):
+    """One of the coroutines fails while another reads on, in a turn of its
+    own just then. The failure is raised without waiting for the other
+    coroutine, as from a plain `gather`, but not before that turn has left
+    its thread: the caller handles the failure with the session to itself.
+    The other coroutine runs on and finds its further turns missed."""
+    order = []
+    in_turn = asyncio.Event()
+    read_on = asyncio.Event()
+
+    def in_its_thread():
+        gate.work()
+        order.append("the turn left its thread")
+
+    async def fails():
+        await in_turn.wait()
+        raise ValueError("the stream broke")
+
+    async def reads_on(turns):
+        in_turn.set()
+        await turns.attempt(in_its_thread)
+        await read_on.wait()
+        missed = await turns.attempt(lambda: order.append("a turn after the end"))
+        turns.start(lambda: turns.attempt(lambda: order.append("started")))
+        await turns.settle()
+        return missed
+
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        other = asyncio.ensure_future(reads_on(turns))
+        with capture_logs() as logs:
+            following = asyncio.ensure_future(
+                turns.follow(
+                    fails(),
+                    other,
+                    last=lambda: turns.attempt(lambda: order.append("last")),
+                    strict=True,
+                )
+            )
+            await _until(lambda: gate.entered == 1, "the other one is in its turn")
+            await _a_while()
+            assert not following.done()
+
+            gate.open()
+            with pytest.raises(ValueError, match="the stream broke"):
+                await following
+            assert order == ["the turn left its thread", "last"]
+            assert not other.done()
+
+            read_on.set()
+            assert await other is TURN_MISSED
+
+    assert order == ["the turn left its thread", "last"]
+    assert logs == []
+    await _every_thread_is_free()
+
+
+async def test_no_turn_is_made_after_follow(sessions):
+    made = []
+
+    async def stream(turns):
+        made.append(await turns.attempt(lambda: "while followed"))
+
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        await turns.follow(stream(turns))
+
+        with capture_logs() as logs:
+            made.append(await turns.attempt(lambda: "after"))
+            made.append(await turns.heartbeat(lambda: "after"))
+            turns.start(lambda: turns.attempt(lambda: made.append("started")))
+            await turns.settle()
+
+    assert made == ["while followed", TURN_MISSED, TURN_MISSED]
+    assert logs == []
+
+
+@pytest.mark.parametrize("turns_of_the_loop", range(6))
+async def test_a_cancelled_follow_leaves_no_coroutine_running(
+    sessions, turns_of_the_loop
+):
+    """A coroutine has failed and the caller is cancelled around the moment
+    it would see that, before or after: when the cancellation is what it
+    raises, it has ended the other coroutines too, also the ones the
+    failure alone would have left running."""
+    ended = []
+
+    async def fails():
+        raise ValueError("the stream broke")
+
+    async def reads_on():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ended.append("the other one")
+
+    with sessions() as db:
+        failing = asyncio.ensure_future(fails())
+        other = asyncio.ensure_future(reads_on())
+        following = asyncio.ensure_future(
+            JobSessionTurns(db).follow(failing, other, strict=True)
+        )
+        while not failing.done():
+            await asyncio.sleep(0)
+        for _ in range(turns_of_the_loop):
+            await asyncio.sleep(0)
+        following.cancel()
+        await asyncio.wait({following}, timeout=DEADLINE_SECONDS)
+
+        assert following.done()
+        if following.cancelled():
+            assert ended == ["the other one"]
+        else:
+            # it had raised the failure already: as from a plain gather
+            assert isinstance(following.exception(), ValueError)
+            assert not other.done()
+            other.cancel()
+            await asyncio.wait({other})
+
+
+async def test_a_failure_is_raised_though_the_other_coroutine_keeps_starting_turns(
+    sessions, gate
+):
+    """A coroutine fails while the other one goes on starting writes, faster
+    than they are made. The one under way and the one that follows it are
+    made, and no more: the failure does not wait for the stream to go
+    quiet."""
+    made = []
+    failing = asyncio.Event()
+
+    async def fails():
+        await failing.wait()
+        raise ValueError("the stream broke")
+
+    async def keeps_starting(turns):
+        turns.start(lambda: turns.attempt(lambda: made.append(gate.work("first"))))
+        while True:
+            turns.start(lambda: turns.attempt(lambda: made.append("later")))
+            await asyncio.sleep(0)
+
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        other = asyncio.ensure_future(keeps_starting(turns))
+        following = asyncio.ensure_future(turns.follow(fails(), other, strict=True))
+        await _until(lambda: gate.entered == 1, "the first write is in its thread")
+        failing.set()
+        await _a_while()
+        assert not following.done()
+
+        gate.open()
+        done, _ = await asyncio.wait({following}, timeout=DEADLINE_SECONDS)
+        assert done, "the failure waits for a stream that keeps writing"
+        assert isinstance(following.exception(), ValueError)
+        assert made == ["first", "later"]
+
+        await _a_while()
+        assert made == ["first", "later"]
+        other.cancel()
+        await asyncio.wait({other})
+    await _every_thread_is_free()
+
+
+async def test_a_follow_cancelled_at_its_end_ends_what_a_failure_left_running(
+    sessions, gate
+):
+    """A coroutine has failed while a started write is in its thread, and
+    the caller is cancelled while it waits for that write: the other
+    coroutine, which the failure alone leaves running, is ended too, and
+    the caller is cancelled only when the write has left its thread."""
+    order = []
+    in_turn = asyncio.Event()
+
+    def in_its_thread():
+        gate.work()
+        order.append("the write left its thread")
+
+    async def fails():
+        await in_turn.wait()
+        raise ValueError("the stream broke")
+
+    async def reads_on(turns):
+        turns.start(lambda: turns.attempt(in_its_thread))
+        in_turn.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            order.append("the other one ended")
+
+    with sessions() as db:
+        turns = JobSessionTurns(db)
+        other = asyncio.ensure_future(reads_on(turns))
+        following = asyncio.ensure_future(turns.follow(fails(), other, strict=True))
+        await _until(lambda: gate.entered == 1, "the write is in its thread")
+        await _until(lambda: turns._closing, "it has seen the failure")
+        assert not following.done()
+
+        following.cancel()
+        await _a_while()
+        assert not following.done()
+        assert order == []
+
+        gate.open()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(following, DEADLINE_SECONDS)
+
+    assert order == ["the write left its thread", "the other one ended"]
+    await _every_thread_is_free()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+async def test_a_cancelled_follow_leaves_the_loop_nothing_to_report(sessions, strict):
+    """The coroutines it cancels end cancelled; that is not left behind as
+    an exception nobody retrieved."""
+    reported = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda loop, context: reported.append(context["message"])
+    )
+
+    async def reads():
+        await asyncio.Event().wait()
+
+    with sessions() as db:
+        following = asyncio.ensure_future(
+            JobSessionTurns(db).follow(reads(), reads(), strict=strict)
+        )
+        await _a_while()
+        following.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await following
+    del following
+    for _ in range(3):
+        gc.collect()
+        await asyncio.sleep(0)
+
+    assert reported == []
+
+
+async def test_a_follow_that_is_not_strict_waits_for_every_coroutine(sessions):
+    ended = []
+
+    async def fails():
+        raise ValueError("the heartbeat broke")
+
+    async def reads_on():
+        await asyncio.sleep(0.05)
+        ended.append("read to the end")
+
+    with sessions() as db:
+        results = await JobSessionTurns(db).follow(fails(), reads_on())
+
+    assert isinstance(results[0], ValueError)
+    assert ended == ["read to the end"]

@@ -20,7 +20,7 @@ import structlog
 
 from app.utils.proc_stat import get_process_start_time as _get_process_start_time
 from app.database.models import Repository
-from app.database.database import SessionLocal
+from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
 from app.core.borg2 import _get_borg2_binary, ensure_borg2_repository_url
 from app.config import settings
 from app.services.borg2_compact_stats import is_stats_line, parse_compact_stats
@@ -44,6 +44,11 @@ from app.utils.ssh_utils import (
 )  # Backward-compatible patch target for tests
 
 logger = structlog.get_logger()
+
+# How often a running compact writes its progress, and reads its status to
+# hear of a cancel request.
+PROGRESS_WRITE_INTERVAL = 1.0
+CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 
 
 class _LogWindow:
@@ -193,6 +198,13 @@ class CompactV2Service:
                 command=" ".join(cmd),
             )
 
+            # While Borg runs, the session and the job's rows are used in
+            # threads only, one turn at a time; the loop keeps plain values.
+            # The commit of the PID below ends the session's transaction and
+            # with it its hold on a pooled connection.
+            turns = JobSessionTurns(db, job_id=job_id, job_type="compact")
+            live = JobLiveValues(job, "progress", "progress_message")
+
             process = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdout=asyncio.subprocess.PIPE,
@@ -218,18 +230,20 @@ class CompactV2Service:
             self.running_processes[job_id] = process
             cancelled = False
             last_commit_time = asyncio.get_event_loop().time()
-            COMMIT_INTERVAL = 1.0
             first_progress_committed = False
             last_progress_update: dict = {}
             PROGRESS_THROTTLE = 2.0
             log_buffer = _LogWindow()
 
+            def read_status_turn():
+                refresh_job(db, job)
+                return job.status
+
             async def check_cancellation():
                 nonlocal cancelled
                 while not cancelled and process.returncode is None:
-                    await asyncio.sleep(3)
-                    refresh_job(db, job)
-                    if job.status == "cancelled":
+                    await asyncio.sleep(CANCELLATION_HEARTBEAT_INTERVAL)
+                    if await turns.heartbeat(read_status_turn) == "cancelled":
                         logger.info(
                             "Borg2 compact cancelled, terminating", job_id=job_id
                         )
@@ -300,7 +314,7 @@ class CompactV2Service:
                                             - last_progress_update.get(progress_msg, 0)
                                             >= PROGRESS_THROTTLE
                                         ):
-                                            job.progress_message = progress_msg
+                                            live.progress_message = progress_msg
                                             last_progress_update[progress_msg] = now
 
                                     if not finished and total > 0:
@@ -309,61 +323,45 @@ class CompactV2Service:
                                         # operation=1 (compact.analyze_archives) → 0-50%
                                         # operation=2 (compact.compact_packs) → 50-100%
                                         if operation == 1:
-                                            job.progress = int(pct / 2)
+                                            live.progress = int(pct / 2)
                                         else:
-                                            job.progress = int(50 + pct / 2)
+                                            live.progress = int(50 + pct / 2)
 
                                         should_commit = (
                                             not first_progress_committed
-                                            or now - last_commit_time >= COMMIT_INTERVAL
+                                            or now - last_commit_time
+                                            >= PROGRESS_WRITE_INTERVAL
                                         )
                                         if should_commit:
-                                            progress = job.progress
-                                            progress_message = job.progress_message
-
-                                            def persist_progress():
-                                                job.progress = progress
-                                                job.progress_message = progress_message
-
-                                            await commit_with_retry(
-                                                db,
-                                                prepare=persist_progress,
-                                                logger=logger,
-                                                action="borg2_compact_progress",
-                                                job_id=job_id,
-                                                repository_id=repository_id,
-                                            )
+                                            turns.start_write(job, live)
                                             last_commit_time = now
                                             first_progress_committed = True
                         except (json.JSONDecodeError, KeyError, ValueError):
                             pass
                 except asyncio.CancelledError:
                     raise
-                finally:
-                    final_progress = job.progress
-                    final_progress_message = job.progress_message
 
-                    def persist_stream_state():
-                        job.progress = final_progress
-                        job.progress_message = final_progress_message
+            async def write_last_progress():
+                # The stream's last write stores the progress also when Borg
+                # reported none, as before: the 0 that an empty one reads as.
+                live.progress = live.progress
+                await turns.write(job, live.copy())
 
-                    await commit_with_retry(
-                        db,
-                        prepare=persist_stream_state,
-                        logger=logger,
-                        action="borg2_compact_stream_finalize",
-                        job_id=job_id,
-                        repository_id=repository_id,
-                    )
-
-            try:
-                await asyncio.gather(
-                    check_cancellation(), stream_logs(), return_exceptions=True
-                )
-            except asyncio.CancelledError:
+            async def stop_compact():
+                nonlocal cancelled
                 cancelled = True
                 await terminate_process(process, job_id, "borg2 compact")
-                raise
+
+            # The last progress is written after the write still under way,
+            # also for a task that is cancelled.
+            await turns.follow(
+                check_cancellation(),
+                stream_logs(),
+                stop=stop_compact,
+                last=write_last_progress,
+            )
+            # No turn runs any more: the rows are the loop's again.
+            live.apply_to(job)
 
             if process.returncode is None:
                 await process.wait()

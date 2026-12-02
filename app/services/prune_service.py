@@ -9,7 +9,7 @@ from app.services.job_history_retention import (
     archive_names_from_prune_output,
     mark_jobs_of_pruned_archives,
 )
-from app.database.database import SessionLocal
+from app.database.database import JobSessionTurns, SessionLocal
 from app.config import settings
 from app.core.borg import borg
 from app.core.borg_errors import is_borg_warning_exit_code
@@ -28,6 +28,9 @@ from app.services.process_cancel import (
 )
 
 logger = structlog.get_logger()
+
+# How often a running prune reads its status to hear of a cancel request.
+CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 
 
 def _log_message(line: str) -> str:
@@ -186,6 +189,13 @@ class PruneService:
                 command=" ".join(cmd),
             )
 
+            # While Borg runs, the session and the job's rows are used in
+            # threads only, one turn at a time. The session's read ends here,
+            # and with it its hold on a pooled connection; before Borg is
+            # started, so that a rollback that fails leaves no Borg behind.
+            turns = JobSessionTurns(db, job_id=job_id, job_type="prune")
+            db.rollback()
+
             # Execute command
             process = await asyncio.create_subprocess_exec(
                 *with_lock_wait(cmd, env),
@@ -208,13 +218,16 @@ class PruneService:
             # it before they are parsed.
             pruned_archive_names: set[str] = set()
 
+            def read_status_turn():
+                refresh_job(db, job)
+                return job.status
+
             async def check_cancellation():
                 """Periodic heartbeat to check for cancellation"""
                 nonlocal cancelled
                 while not cancelled and process.returncode is None:
-                    await asyncio.sleep(3)
-                    refresh_job(db, job)
-                    if job.status == "cancelled":
+                    await asyncio.sleep(CANCELLATION_HEARTBEAT_INTERVAL)
+                    if await turns.heartbeat(read_status_turn) == "cancelled":
                         logger.info(
                             "Prune job cancelled, terminating process", job_id=job_id
                         )
@@ -264,16 +277,14 @@ class PruneService:
                     logger.info("Log streaming cancelled", job_id=job_id)
                     raise
 
-            # Run both tasks concurrently
-            try:
-                await asyncio.gather(
-                    check_cancellation(), stream_logs(), return_exceptions=True
-                )
-            except asyncio.CancelledError:
+            async def stop_prune():
+                nonlocal cancelled
                 logger.info("Prune task cancelled", job_id=job_id)
                 cancelled = True
                 await terminate_process(process, job_id, "prune")
-                raise
+
+            # Run both tasks concurrently
+            await turns.follow(check_cancellation(), stream_logs(), stop=stop_prune)
 
             # Wait for process to complete
             if process.returncode is None:

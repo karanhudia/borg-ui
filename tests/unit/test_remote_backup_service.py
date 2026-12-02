@@ -6,6 +6,7 @@ import pytest
 import json
 import shlex
 
+from app.database.database import JobLiveValues
 from app.database.models import Operation, Repository, SSHConnection, SSHKey
 from app.services.operations.backup_facade import resolve_backup_job
 from app.services.operations.details import backup_details
@@ -13,6 +14,7 @@ from app.services.restore_check_canary import remote_restore_canary_staging
 from tests.utils.operations import seed_job_operation
 from app.services.remote_backup_service import (
     RemoteBackupService,
+    _LIVE_REMOTE_PROGRESS,
     _collapse_carriage_returns,
     _parse_created_archive_name,
     _redact_command,
@@ -249,16 +251,13 @@ async def test_execute_remote_backup_supports_legacy_repository_urls_without_bac
     async def fake_execute_ssh_command(ssh_connection, command, job_id, db):
         commands.append(command)
         assert ssh_connection.id == connection_id
-        await service._update_progress_from_json(
-            job_id,
-            {
-                "original_size": 500,
-                "compressed_size": 250,
-                "deduplicated_size": 125,
-                "nfiles": 7,
-            },
-            db,
-        )
+        # what the progress writes of the stream leave on the job
+        running = resolve_backup_job(db, job_id)
+        running.original_size = 500
+        running.compressed_size = 250
+        running.deduplicated_size = 125
+        running.nfiles = 7
+        db.commit()
         return {
             "success": True,
             "returncode": 0,
@@ -576,8 +575,7 @@ async def test_execute_remote_backup_keeps_failed_status_when_failure_notificati
 
 
 @pytest.mark.asyncio
-async def test_update_progress_from_json_only_sets_percent_with_known_total(test_db):
-    service = RemoteBackupService()
+async def test_progress_from_json_only_sets_percent_with_known_total(test_db):
     job_without_total = seed_job_operation(
         test_db, "backup", repository="/repo", status="running"
     )
@@ -591,26 +589,22 @@ async def test_update_progress_from_json_only_sets_percent_with_known_total(test
     test_db.add_all([job_without_total, job_with_total])
     test_db.commit()
 
-    await service._update_progress_from_json(
-        job_without_total.id,
-        {
-            "original_size": 500,
-            "compressed_size": 250,
-            "deduplicated_size": 125,
-            "nfiles": 7,
-        },
-        test_db,
-    )
-    await service._update_progress_from_json(
-        job_with_total.id,
-        {
-            "original_size": 500,
-            "compressed_size": 250,
-            "deduplicated_size": 125,
-            "nfiles": 7,
-        },
-        test_db,
-    )
+    for job_id in (job_without_total.id, job_with_total.id):
+        job = resolve_backup_job(test_db, job_id)
+        live = JobLiveValues(job, *_LIVE_REMOTE_PROGRESS)
+        live.total_expected_size = job.total_expected_size
+        RemoteBackupService._apply_progress_json(
+            job_id,
+            {
+                "original_size": 500,
+                "compressed_size": 250,
+                "deduplicated_size": 125,
+                "nfiles": 7,
+            },
+            live,
+        )
+        live.apply_to(job)
+    test_db.commit()
 
     test_db.refresh(job_without_total)
     test_db.refresh(job_with_total)
