@@ -247,8 +247,11 @@ def _bounded_extend(buffer: list[str], size: list[int], text: str) -> None:
         return
     encoded = text.encode("utf-8", "replace")
     if len(encoded) > remaining:
-        text = _truncate_utf8(text, remaining)
-        encoded = text.encode("utf-8", "replace")
+        # The capture ends here: a byte the cut left over must not take a
+        # later piece and skip this one.
+        buffer[-1] += _truncate_utf8(text, remaining)
+        size[0] = _MAX_CAPTURED_BYTES
+        return
     size[0] += len(encoded)
     buffer[-1] += text
 
@@ -432,18 +435,22 @@ class _OutputReader:
             return False
         return not self._sending and self._handled >= self._counted.written_at_exit
 
-    def leave(self) -> Optional[str]:
-        """Stop capturing. Returns the last line if it had no newline yet,
-        captured but not logged."""
+    def leave(self) -> list[str]:
+        """Stop capturing. Returns the log messages of what is captured
+        here and not logged yet: the last line if it had no newline."""
         self._left = True
-        # What the decoder still holds is the script's too: the start of a
-        # character whose rest never came.
+        # What the decoder still holds is the script's too, as at the
+        # pipe's end: the start of a character whose rest never came, or a
+        # carriage return that ends a line.
         tail = self._partial + self._decoder.decode(b"", final=True)
         self._partial = ""
-        if not tail:
-            return None
-        self._take(tail, ends_line=True)
-        return tail
+        *lines, last = tail.split("\n")
+        if last:
+            lines.append(last)
+        messages: list[str] = []
+        for line in lines:
+            messages.extend(self._take(line, ends_line=True))
+        return messages
 
     def text(self) -> str:
         return "\n".join(self._captured)
@@ -536,12 +543,12 @@ def execute_script_run_job(
         _OutputReader("stderr", process.stderr, log, changed),
     ]
 
-    def _release_pipes() -> list[tuple[str, Optional[str]]]:
+    def _release_pipes() -> list[tuple[str, list[str]]]:
         """Close the pipes that are read to their end and leave the others
         to their readers, which drain them from now on and close them at
         their end: a process the script started that still holds one then
         neither blocks on a full pipe nor dies of a closed one. Returns each
-        left reader's name and unfinished last line. (`changed` can be taken
+        left reader's name and last log messages. (`changed` can be taken
         again by the thread that holds it.)"""
         with changed:
             ended = [reader for reader in readers if reader.ended]
@@ -609,10 +616,9 @@ def execute_script_run_job(
         # when the run is reported.
         tails = _release_pipes()
     last_lines = [
-        (stream_name, piece)
-        for stream_name, tail in tails
-        for piece in _pieces(tail or "")
-        if piece
+        (stream_name, message)
+        for stream_name, messages in tails
+        for message in messages
     ]
     if tails:
         last_lines.append(

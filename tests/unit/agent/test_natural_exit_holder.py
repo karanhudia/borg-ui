@@ -187,6 +187,17 @@ _KEY_EXPORT = ("repository.key_export", {})
 _LISTING = ("repository.list_archive_contents", {"archive": "daily-1"})
 
 
+def _records(uploaded: bytes, job_kind: str) -> list[bytes]:
+    """The lines of an uploaded artifact. A change listing may carry blank
+    lines, the padding of a silent stretch; any other artifact is taken
+    byte for byte."""
+    assert uploaded.endswith(b"\n")
+    lines = uploaded[:-1].split(b"\n")
+    if job_kind == "repository.diff":
+        return [line for line in lines if line]
+    return lines
+
+
 # --- artifact streams ------------------------------------------------------
 
 
@@ -206,8 +217,28 @@ def test_an_artifact_stream_keeps_borgs_success(
 
     assert result.status == "completed"
     assert client.kinds()[-1] == "complete"
-    assert client.uploaded.replace(b"\n", b"") == b"ready"
+    assert _records(client.uploaded, job_kind) == [b"ready"]
     assert client.was_told_of_the_kill(job_kind)
+
+
+def test_a_failed_upload_still_names_the_kill(monkeypatch):
+    """The upload read Borg's output to its end, which the kill gave it,
+    and failed on the server's answer."""
+
+    class Client(ArtifactClient):
+        def upload_artifact(self, job_id, data):
+            super().upload_artifact(job_id, data)
+            raise ConnectionError("no answer")
+
+    client = Client()
+
+    result = _run_repository_job(
+        monkeypatch, client, *_KEY_EXPORT, _borg_leaving_a_process("stdout")
+    )
+
+    assert result.status == "failed"
+    assert "artifact upload failed" in result.message
+    assert client.was_told_of_the_kill("repository.key_export")
 
 
 def test_an_artifact_stream_keeps_borgs_failure(monkeypatch):
@@ -264,7 +295,7 @@ def test_an_artifact_keeps_borgs_success_when_only_stderr_grew(
 
     # A diff completes on Borg's warning code and logs what was on stderr.
     assert result.status == "completed_with_warnings"
-    assert client.uploaded.replace(b"\n", b"") == b"ready"
+    assert _records(client.uploaded, "repository.diff") == [b"ready"]
     assert any(
         call[:2] == ("log", "stderr") and call[2].startswith("borg said so\nlate")
         for call in client.calls
@@ -602,6 +633,27 @@ def test_a_script_line_over_the_budget_in_bytes_is_logged_whole(tmp_path, monkey
     assert all(len(message.encode()) <= budget for message in logged)
     assert "".join(logged) == "\u00e9" * count
     assert client.calls[-1][1]["stdout"] == "\u00e9" * count
+
+
+def test_a_scripts_last_carriage_return_ends_its_line(tmp_path, monkeypatch):
+    """As at a pipe's end: the carriage return is the line's end, not a
+    part of it."""
+    monkeypatch.setenv("BORG_UI_AGENT_SCRIPTS_DIR", str(tmp_path))
+    script = tmp_path / "carriage-return.sh"
+    script.write_text(
+        f"#!/bin/sh\nsleep {LEFTOVER_SECONDS} 2>/dev/null &\nprintf 'ready\\r'\n"
+    )
+    script.chmod(0o755)
+    client = RecordingClient()
+
+    execute_script_run_job(
+        {"id": 47, "payload": {"script": {"name": "carriage-return.sh"}}},
+        client,
+        should_cancel=lambda: False,
+    )
+
+    assert client.calls[-1][1]["stdout"] == "ready"
+    assert ("log", "stdout", "ready") in client.calls
 
 
 def test_a_scripts_cut_off_character_is_reported(tmp_path, monkeypatch):

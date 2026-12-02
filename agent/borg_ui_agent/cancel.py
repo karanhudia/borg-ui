@@ -211,9 +211,8 @@ def start_leftover_watch(
 def leftover_killed_line(job_kind: str) -> str:
     """The log line of a job whose worker `start_leftover_watch` released."""
     return (
-        f"{job_kind}: a process the command left running still held its "
-        f"output {KILL_GROUP_AFTER_SECONDS:g}s after the command exited "
-        "and was ended"
+        f"{job_kind}: a process the command left running was ended "
+        f"{KILL_GROUP_AFTER_SECONDS:g}s after the command exited"
     )
 
 

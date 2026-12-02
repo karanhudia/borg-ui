@@ -1687,6 +1687,10 @@ def _execute_streaming_artifact_operation(
             message=error_message,
         )
 
+    # Whatever the verdict from here on: the kill belongs to the job's log.
+    if leftover_killed.is_set():
+        log_leftover_killed(client, job_id, 2, payload.job_kind)
+
     if upload_error is not None:
         error_message = f"{payload.job_kind} artifact upload failed: {upload_error}"
         client.fail_job(
@@ -1730,9 +1734,6 @@ def _execute_streaming_artifact_operation(
             return_code=return_code,
             message=error_message,
         )
-
-    if leftover_killed.is_set():
-        log_leftover_killed(client, job_id, 2, payload.job_kind)
 
     if return_code == 0 or (warnings_ok and is_warning_return_code(return_code)):
         if return_code != 0 and stderr:
