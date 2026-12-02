@@ -14,6 +14,7 @@ Tests cover:
 from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock, patch
 import json
+import threading
 
 import pytest
 import paho.mqtt.client as mqtt
@@ -1644,6 +1645,287 @@ class TestMQTTServiceStateSync:
             db_session, PENDING_DELETED_REPOSITORY_SYNC_STATE_KEY
         )
         assert pending == {1, 2, 3}
+
+
+# =============================================================================
+# State Sync With Its Reads In A Thread
+# =============================================================================
+
+
+def _create_mqtt_service_with_broker() -> MQTTService:
+    """A connected service whose client keeps what it is sent."""
+    service = MQTTService()
+    service.config.update(
+        {
+            "enabled": True,
+            "broker_url": "mqtt://test-broker",
+            "base_topic": "test-borg-ui",
+        }
+    )
+    service.connected = True
+    service.client = Mock()
+    service.client.publish.return_value = Mock(rc=mqtt.MQTT_ERR_SUCCESS)
+    return service
+
+
+def _sent_topics(service: MQTTService) -> list:
+    return [sent.args[0] for sent in service.client.publish.call_args_list]
+
+
+class _WaitingSession:
+    """A session whose first query waits until the test lets it fail."""
+
+    def __init__(self) -> None:
+        self.queried = threading.Event()
+        self.go_on = threading.Event()
+
+    def query(self, *entities):
+        self.queried.set()
+        assert self.go_on.wait(20)
+        raise RuntimeError("no rows")
+
+
+@pytest.mark.unit
+class TestMQTTStateSyncReadInAThread:
+    """`begin_state_sync`, `read_state`, `publish_read_state`: the reads of
+    a state sync apart from its publishes, which keep the order of the
+    other state syncs."""
+
+    def _repositories(self, db_session) -> None:
+        db_session.add_all(
+            [
+                Repository(name="Repo1", path="/repo1"),
+                Repository(name="Repo2", path="/repo2"),
+            ]
+        )
+        db_session.commit()
+
+    def test_nothing_to_begin_when_disabled_or_not_connected(self):
+        service = _create_mqtt_service_with_broker()
+        service.connected = False
+        assert service.begin_state_sync(reason="test") is None
+
+        service.connected = True
+        service.config["enabled"] = False
+        assert service.begin_state_sync(reason="test") is None
+
+    def test_the_read_sends_nothing_and_the_publish_what_a_sync_sends(self, db_session):
+        self._repositories(db_session)
+        service = _create_mqtt_service_with_broker()
+
+        pending = service.begin_state_sync(reason="test")
+        service.read_state(pending, db_session)
+
+        service.client.publish.assert_not_called()
+        assert pending.repositories == 2
+        assert pending.complete
+
+        assert service.publish_read_state(pending) is True
+        assert not pending.overtaken
+
+        in_one_piece = _create_mqtt_service_with_broker()
+        assert in_one_piece.sync_state_with_db(db_session, reason="test") is True
+        assert _sent_topics(service) == _sent_topics(in_one_piece)
+        assert all(
+            sent.kwargs == {"qos": 1, "retain": True}
+            for sent in service.client.publish.call_args_list
+        )
+
+    def test_a_read_overtaken_by_another_state_sync_is_dropped(self, db_session):
+        self._repositories(db_session)
+        service = _create_mqtt_service_with_broker()
+        pending = service.begin_state_sync(reason="test")
+        service.read_state(pending, db_session)
+
+        assert service.sync_state_with_db(db_session, reason="later") is True
+        service.client.publish.reset_mock()
+
+        assert service.publish_read_state(pending) is False
+        assert pending.overtaken
+        service.client.publish.assert_not_called()
+
+    def test_of_two_reads_the_first_to_publish_stands(self, db_session):
+        service = _create_mqtt_service_with_broker()
+        first = service.begin_state_sync(reason="first")
+        second = service.begin_state_sync(reason="second")
+        service.read_state(first, db_session)
+        service.read_state(second, db_session)
+
+        assert service.publish_read_state(second) is True
+        service.client.publish.reset_mock()
+
+        assert service.publish_read_state(first) is False
+        service.client.publish.assert_not_called()
+
+    def test_a_read_begun_after_another_state_sync_is_published(self, db_session):
+        service = _create_mqtt_service_with_broker()
+        assert service.sync_state_with_db(db_session, reason="earlier") is True
+        earlier = service.begin_state_sync(reason="read")
+        service.read_state(earlier, db_session)
+        assert service.publish_read_state(earlier) is True
+
+        after_that = service.begin_state_sync(reason="read")
+        service.read_state(after_that, db_session)
+        assert service.publish_read_state(after_that) is True
+
+    def test_a_read_is_dropped_while_another_state_sync_is_under_way(self, db_session):
+        """One from another thread, as the sync of a reconnect."""
+        service = _create_mqtt_service_with_broker()
+        waiting = _WaitingSession()
+        under_way = threading.Thread(
+            target=service.sync_state_with_db, args=(waiting, "reconnect")
+        )
+        under_way.start()
+        try:
+            assert waiting.queried.wait(20)
+            pending = service.begin_state_sync(reason="test")
+            service.read_state(pending, db_session)
+
+            assert service.publish_read_state(pending) is False
+            service.client.publish.assert_not_called()
+        finally:
+            waiting.go_on.set()
+            under_way.join(20)
+
+        # and one begun while it was under way is dropped when it has ended
+        assert service.publish_read_state(pending) is False
+
+    def test_the_read_leaves_the_sync_markers_and_stale_repositories_alone(
+        self, db_session
+    ):
+        self._repositories(db_session)
+        MQTTSyncStateStore.save_id_set(db_session, REPOSITORY_SYNC_STATE_KEY, {99})
+        service = _create_mqtt_service_with_broker()
+        service._remove_repository_from_home_assistant = Mock(return_value=True)
+        service._save_sync_id_set = Mock()
+
+        pending = service.begin_state_sync(reason="test")
+        service.read_state(pending, db_session)
+        assert service.publish_read_state(pending) is True
+
+        service._remove_repository_from_home_assistant.assert_not_called()
+        service._save_sync_id_set.assert_not_called()
+        assert not db_session.new and not db_session.dirty
+        db_session.rollback()
+        assert MQTTSyncStateStore.load_id_set(
+            db_session, REPOSITORY_SYNC_STATE_KEY
+        ) == {99}
+
+    def test_a_read_that_fails_has_nothing_to_publish(self):
+        service = _create_mqtt_service_with_broker()
+        pending = service.begin_state_sync(reason="test")
+        failing = Mock()
+        failing.query.side_effect = RuntimeError("no rows")
+
+        with pytest.raises(RuntimeError, match="no rows"):
+            service.read_state(pending, failing)
+
+        assert pending.publishes == []
+        # and this thread publishes to the broker again
+        assert service.publish("status", {"status": "online"}) is True
+        assert _sent_topics(service) == ["test-borg-ui/status"]
+
+    def test_a_topic_that_could_not_be_built_is_reported(self, db_session):
+        self._repositories(db_session)
+        service = _create_mqtt_service_with_broker()
+        service.publish_repository_data = Mock(return_value=False)
+        pending = service.begin_state_sync(reason="test")
+        service.read_state(pending, db_session)
+
+        assert not pending.complete
+        assert service.publish_read_state(pending) is False
+        # the rest was sent
+        assert service.client.publish.call_count == len(pending.publishes) > 0
+
+    def test_a_state_sync_of_another_thread_waits_while_a_read_is_sent(
+        self, db_session
+    ):
+        """As the sync of a reconnect: it begins when everything is sent,
+        and so reads and publishes after it."""
+        service = _create_mqtt_service_with_broker()
+        pending = service.begin_state_sync(reason="test")
+        service.read_state(pending, db_session)
+        other = _WaitingSession()
+        reconnect = threading.Thread(
+            target=service.sync_state_with_db, args=(other, "reconnect")
+        )
+        began_while_sending = []
+
+        def publish(*args, **kwargs):
+            if not reconnect.is_alive() and not other.queried.is_set():
+                reconnect.start()
+            began_while_sending.append(other.queried.wait(0.02))
+            return Mock(rc=mqtt.MQTT_ERR_SUCCESS)
+
+        service.client.publish.side_effect = publish
+        try:
+            assert service.publish_read_state(pending) is True
+            assert began_while_sending and not any(began_while_sending)
+            assert other.queried.wait(20)
+        finally:
+            other.go_on.set()
+            reconnect.join(20)
+
+    def test_what_was_read_for_another_client_is_dropped(self, db_session):
+        """The service was configured anew between the read and the
+        publish: the topics belong to the client before."""
+        service = _create_mqtt_service_with_broker()
+        pending = service.begin_state_sync(reason="test")
+        service.read_state(pending, db_session)
+        before, service.client = service.client, Mock()
+
+        assert service.publish_read_state(pending) is False
+        assert pending.overtaken
+        before.publish.assert_not_called()
+        service.client.publish.assert_not_called()
+
+    def test_what_was_read_is_sent_to_the_client_of_its_time(self, db_session):
+        service = _create_mqtt_service_with_broker()
+        pending = service.begin_state_sync(reason="test")
+        service.read_state(pending, db_session)
+        client, configured_anew = service.client, Mock()
+
+        def publish(*args, **kwargs):
+            service.client = configured_anew
+            return Mock(rc=mqtt.MQTT_ERR_SUCCESS)
+
+        client.publish.side_effect = publish
+
+        assert service.publish_read_state(pending) is True
+        assert client.publish.call_count == len(pending.publishes)
+        configured_anew.publish.assert_not_called()
+
+    def test_a_publish_the_broker_refuses_is_reported(self, db_session):
+        service = _create_mqtt_service_with_broker()
+        pending = service.begin_state_sync(reason="test")
+        service.read_state(pending, db_session)
+        service.client.publish.return_value = Mock(rc=mqtt.MQTT_ERR_NO_CONN)
+
+        assert service.publish_read_state(pending) is False
+        assert service.client.publish.call_count == len(pending.publishes)
+
+    def test_a_read_in_one_thread_leaves_the_others_publishing(self):
+        service = _create_mqtt_service_with_broker()
+        pending = service.begin_state_sync(reason="test")
+        waiting = _WaitingSession()
+        failed = []
+
+        def read() -> None:
+            try:
+                service.read_state(pending, waiting)
+            except RuntimeError as error:
+                failed.append(str(error))
+
+        reading = threading.Thread(target=read)
+        reading.start()
+        try:
+            assert waiting.queried.wait(20)
+            assert service.publish("status", {"status": "online"}) is True
+            assert _sent_topics(service) == ["test-borg-ui/status"]
+        finally:
+            waiting.go_on.set()
+            reading.join(20)
+        assert failed == ["no rows"]
 
 
 # =============================================================================

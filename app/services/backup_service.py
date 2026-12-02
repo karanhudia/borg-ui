@@ -11,7 +11,7 @@ import structlog
 from sqlalchemy.orm import Session
 from app.services.storage_usage import format_bytes
 from app.database.models import Repository, RepositoryScript, SystemSettings
-from app.database.database import SessionLocal
+from app.database.database import JobSessionTurns, SessionLocal, TURN_MISSED
 from app.config import settings
 from app.core.borg_router import BorgRouter
 from app.core.borg_errors import (
@@ -179,6 +179,54 @@ def _remote_path_of_mount(mount_point: str, temp_root: str) -> str:
         if relative != ".." and not relative.startswith("../"):
             return "/" + relative
     return mount_point
+
+
+# How often a running backup writes its progress, reads its status to hear of
+# a cancel request, and syncs the MQTT state.
+PROGRESS_WRITE_INTERVAL = 3.0
+CANCELLATION_HEARTBEAT_INTERVAL = 3.0
+PROGRESS_SYNC_INTERVAL = 15.0
+
+
+class _LiveProgress:
+    """The progress of a running backup as plain values on the event loop.
+    The job's rows belong to the session, which only the turns in threads
+    use while Borg runs (`JobSessionTurns`)."""
+
+    WRITTEN = (
+        "original_size",
+        "compressed_size",
+        "deduplicated_size",
+        "nfiles",
+        "backup_speed",
+        "estimated_time_remaining",
+        "current_file",
+        "progress_percent",
+    )
+
+    def __init__(self, job):
+        for name in self.WRITTEN:
+            setattr(self, name, getattr(job, name))
+        # written by the size calculation, in its own session: read only
+        self.total_expected_size = job.total_expected_size
+
+    @property
+    def progress(self):
+        percent = self.progress_percent
+        return None if percent is None else int(percent)
+
+    @progress.setter
+    def progress(self, value):
+        self.progress_percent = None if value is None else float(value)
+
+    def apply_to(self, job) -> None:
+        for name in self.WRITTEN:
+            setattr(job, name, getattr(self, name))
+
+    def copy(self) -> "_LiveProgress":
+        snapshot = object.__new__(_LiveProgress)
+        snapshot.__dict__.update(self.__dict__)
+        return snapshot
 
 
 class BackupService:
@@ -2504,6 +2552,17 @@ class BackupService:
                         db.commit()
                     return
 
+            # While Borg runs, the session and the job's rows are used in
+            # threads only, one turn at a time; the loop keeps plain values.
+            turns = JobSessionTurns(db, job_id=job_id, job_type="backup")
+            live = _LiveProgress(job)
+            # The session's read ends here, and with it its hold on a pooled
+            # connection: what waits for one in a thread meanwhile must not
+            # wait for the connection of a job whose own turn waits behind
+            # it. Before Borg is started: a rollback that fails must not
+            # leave a Borg behind that nothing follows.
+            db.rollback()
+
             # Execute command - NO LOG FILE FOR MAXIMUM PERFORMANCE
             process = await asyncio.create_subprocess_exec(
                 *with_lock_wait(cmd, create_env),
@@ -2526,7 +2585,6 @@ class BackupService:
 
             # Performance optimization: Batch database commits
             last_commit_time = asyncio.get_event_loop().time()
-            COMMIT_INTERVAL = 3.0  # Commit every 3 seconds for performance
             live_progress_exposed = False
 
             # In-memory circular log buffer (for UI streaming)
@@ -2575,19 +2633,63 @@ class BackupService:
             speed_tracking = []  # List of (timestamp, original_size) tuples
             SPEED_WINDOW_SECONDS = 30  # Calculate speed over last 30 seconds
 
+            def write_progress_turn(snapshot):
+                snapshot.apply_to(job)
+                db.commit()
+                return job.total_expected_size
+
+            async def write_progress(snapshot):
+                expected = await turns.attempt(write_progress_turn, snapshot)
+                if expected is not TURN_MISSED:
+                    live.total_expected_size = expected
+
+            def start_progress_write() -> None:
+                """Begin a progress write with what is current now, not
+                with what is when it gets its turn. While the previous one
+                is still under way this one follows it instead, with what
+                is current then."""
+                turns.start(lambda: write_progress(live.copy()))
+
+            def read_job_state_turn():
+                refresh_backup_job(db, job)
+                return job.status, job.total_expected_size
+
+            async def sync_progress_state():
+                """The MQTT state sync reads in a turn and publishes here,
+                on the loop, where every other state sync publishes. What it
+                read is dropped when another state sync has overtaken it
+                meanwhile (`MQTTService.begin_state_sync`); it may have been
+                the newer state, so it reads once more then."""
+                for _ in range(2):
+                    pending = mqtt_service.begin_state_sync(
+                        reason="backup progress update"
+                    )
+                    if pending is None:
+                        return
+                    read = await turns.attempt(mqtt_service.read_state, pending, db)
+                    if read is TURN_MISSED:
+                        return
+                    mqtt_service.publish_read_state(pending)
+                    if not pending.overtaken:
+                        return
+
             async def check_cancellation():
                 """Periodic heartbeat to check for cancellation independent of log output"""
                 nonlocal cancelled
                 while not cancelled and not process_wait_task.done():
                     try:
                         await asyncio.wait_for(
-                            asyncio.shield(process_wait_task), timeout=3.0
+                            asyncio.shield(process_wait_task),
+                            timeout=CANCELLATION_HEARTBEAT_INTERVAL,
                         )
                         break
                     except asyncio.TimeoutError:
                         pass
-                    refresh_backup_job(db, job)
-                    if job.status == "cancelled":
+                    state = await turns.heartbeat(read_job_state_turn)
+                    if state is TURN_MISSED:
+                        continue
+                    status, live.total_expected_size = state
+                    if status == "cancelled":
                         logger.info(
                             "Backup job cancelled (heartbeat), terminating process",
                             job_id=job_id,
@@ -2642,22 +2744,24 @@ class BackupService:
                                 # Parse archive_progress messages for real-time stats
                                 if msg_type == "archive_progress":
                                     # Update size/file stats (in memory, no DB write yet)
-                                    job.original_size = json_msg.get("original_size", 0)
-                                    job.compressed_size = json_msg.get(
+                                    live.original_size = json_msg.get(
+                                        "original_size", 0
+                                    )
+                                    live.compressed_size = json_msg.get(
                                         "compressed_size", 0
                                     )
-                                    job.deduplicated_size = json_msg.get(
+                                    live.deduplicated_size = json_msg.get(
                                         "deduplicated_size", 0
                                     )
-                                    job.nfiles = json_msg.get("nfiles", 0)
+                                    live.nfiles = json_msg.get("nfiles", 0)
 
                                     # Calculate backup speed using moving average (30-second window)
-                                    if job.original_size > 0:
+                                    if live.original_size > 0:
                                         current_time = asyncio.get_event_loop().time()
 
                                         # Add current data point
                                         speed_tracking.append(
-                                            (current_time, job.original_size)
+                                            (current_time, live.original_size)
                                         )
 
                                         # Remove data points older than window
@@ -2680,45 +2784,45 @@ class BackupService:
 
                                             if time_diff > 0 and size_diff > 0:
                                                 # Speed in MB/s
-                                                job.backup_speed = (
+                                                live.backup_speed = (
                                                     size_diff / (1024 * 1024)
                                                 ) / time_diff
                                             elif time_diff > 0:
                                                 # No size change yet (early in backup or deduplication)
-                                                job.backup_speed = 0.0
+                                                live.backup_speed = 0.0
 
                                         # Calculate progress percentage if we have expected size
                                         if (
-                                            job.total_expected_size
-                                            and job.total_expected_size > 0
+                                            live.total_expected_size
+                                            and live.total_expected_size > 0
                                         ):
-                                            job.progress_percent = min(
+                                            live.progress_percent = min(
                                                 100.0,
                                                 (
-                                                    job.original_size
-                                                    / job.total_expected_size
+                                                    live.original_size
+                                                    / live.total_expected_size
                                                 )
                                                 * 100.0,
                                             )
 
                                             # Calculate estimated time remaining (in seconds)
                                             remaining_bytes = (
-                                                job.total_expected_size
-                                                - job.original_size
+                                                live.total_expected_size
+                                                - live.original_size
                                             )
                                             if (
                                                 remaining_bytes > 0
-                                                and job.backup_speed > 0
+                                                and live.backup_speed > 0
                                             ):
                                                 # Speed is in MB/s, convert remaining bytes to MB
                                                 remaining_mb = remaining_bytes / (
                                                     1024 * 1024
                                                 )
-                                                job.estimated_time_remaining = int(
-                                                    remaining_mb / job.backup_speed
+                                                live.estimated_time_remaining = int(
+                                                    remaining_mb / live.backup_speed
                                                 )
                                             else:
-                                                job.estimated_time_remaining = 0
+                                                live.estimated_time_remaining = 0
 
                                     # SMART CURRENT_FILE TRACKING: Only show files taking >3 seconds
                                     current_path = json_msg.get("path", "")
@@ -2739,11 +2843,11 @@ class BackupService:
 
                                         if file_duration > 3.0:
                                             # Large/slow file - worth showing to user
-                                            if current_path != job.current_file:
-                                                job.current_file = current_path
+                                            if current_path != live.current_file:
+                                                live.current_file = current_path
                                                 last_shown_file = current_path
-                                                # Commit immediately so frontend sees it on next poll
-                                                db.commit()
+                                                # Write at once so frontend sees it on next poll
+                                                start_progress_write()
                                                 last_commit_time = (
                                                     asyncio.get_event_loop().time()
                                                 )
@@ -2755,7 +2859,7 @@ class BackupService:
                                                 not in file_start_times
                                             ):
                                                 # Last shown file is done, clear the display
-                                                job.current_file = None
+                                                live.current_file = None
                                                 last_shown_file = None
 
                                         # Clean up old file tracking (keep memory usage low)
@@ -2774,30 +2878,30 @@ class BackupService:
                                     finished = json_msg.get("finished", False)
                                     if finished:
                                         # Archive is complete
-                                        job.progress = 100
-                                        job.progress_percent = 100.0
+                                        live.progress = 100
+                                        live.progress_percent = 100.0
                                         logger.info(
                                             "Archive creation finished", job_id=job_id
                                         )
                                     else:
                                         # Show indeterminate progress (1%) while backup is running
-                                        if not job.progress and job.original_size > 0:
-                                            job.progress = 1
-                                            job.progress_percent = 1.0
+                                        if not live.progress and live.original_size > 0:
+                                            live.progress = 1
+                                            live.progress_percent = 1.0
 
                                     # Persist the first live progress snapshot immediately so
                                     # polling clients can observe a running job before short
                                     # backups complete and roll straight into the terminal state.
                                     has_live_progress = any(
                                         [
-                                            (job.original_size or 0) > 0,
-                                            (job.nfiles or 0) > 0,
-                                            bool(job.current_file),
-                                            (job.backup_speed or 0) > 0,
+                                            (live.original_size or 0) > 0,
+                                            (live.nfiles or 0) > 0,
+                                            bool(live.current_file),
+                                            (live.backup_speed or 0) > 0,
                                         ]
                                     )
                                     if has_live_progress and not live_progress_exposed:
-                                        db.commit()
+                                        start_progress_write()
                                         live_progress_exposed = True
                                         last_commit_time = (
                                             asyncio.get_event_loop().time()
@@ -2807,23 +2911,23 @@ class BackupService:
                                     current_time = asyncio.get_event_loop().time()
                                     if (
                                         current_time - last_commit_time
-                                        >= COMMIT_INTERVAL
+                                        >= PROGRESS_WRITE_INTERVAL
                                     ):
-                                        db.commit()
+                                        start_progress_write()
                                         last_commit_time = current_time
                                         logger.debug(
                                             "Batched commit: progress update",
                                             job_id=job_id,
-                                            nfiles=job.nfiles,
-                                            original_size=job.original_size,
+                                            nfiles=live.nfiles,
+                                            original_size=live.original_size,
                                         )
 
                                 # Parse progress_percent messages for percentage
                                 elif msg_type == "progress_percent":
                                     finished = json_msg.get("finished", False)
                                     if finished:
-                                        job.progress_percent = 100
-                                        job.progress = 100
+                                        live.progress_percent = 100
+                                        live.progress = 100
                                     else:
                                         current = json_msg.get("current", 0)
                                         total = json_msg.get("total", 1)
@@ -2831,16 +2935,16 @@ class BackupService:
                                             progress_value = int(
                                                 (current / total) * 100
                                             )
-                                            job.progress_percent = progress_value
-                                            job.progress = progress_value
+                                            live.progress_percent = progress_value
+                                            live.progress = progress_value
 
                                     # Batched commit (no immediate commit)
                                     current_time = asyncio.get_event_loop().time()
                                     if (
                                         current_time - last_commit_time
-                                        >= COMMIT_INTERVAL
+                                        >= PROGRESS_WRITE_INTERVAL
                                     ):
-                                        db.commit()
+                                        start_progress_write()
                                         last_commit_time = current_time
 
                                 # Parse file_status messages for current file
@@ -2856,7 +2960,7 @@ class BackupService:
                                             )
                                         )
                                         if file_duration > 3.0:
-                                            job.current_file = f"[{status}] {path}"
+                                            live.current_file = f"[{status}] {path}"
                                             last_shown_file = path
 
                                 # Parse log_message for errors with msgid
@@ -2911,12 +3015,6 @@ class BackupService:
                 except asyncio.CancelledError:
                     logger.info("Log streaming cancelled", job_id=job_id)
                     raise
-                finally:
-                    # Final commit to save last state
-                    db.commit()
-                    logger.debug(
-                        "Final commit after stream_logs completed", job_id=job_id
-                    )
 
             # Define a task to periodically sync state with DB for MQTT
             async def periodic_sync_state():
@@ -2925,12 +3023,19 @@ class BackupService:
                 try:
                     while not cancelled and not process_wait_task.done():
                         # Sync state with DB every 15 seconds to publish progress updates
-                        mqtt_service.sync_state_with_db(
-                            db, reason="backup progress update"
-                        )
+                        try:
+                            await sync_progress_state()
+                        except Exception as e:
+                            # best effort, as the turns: the next one syncs
+                            logger.warning(
+                                "MQTT progress sync failed",
+                                job_id=job_id,
+                                error=str(e),
+                            )
                         try:
                             await asyncio.wait_for(
-                                asyncio.shield(process_wait_task), timeout=15.0
+                                asyncio.shield(process_wait_task),
+                                timeout=PROGRESS_SYNC_INTERVAL,
                             )
                             break
                         except asyncio.TimeoutError:
@@ -2943,23 +3048,55 @@ class BackupService:
                         "Error in periodic sync state task", job_id=job_id, error=str(e)
                     )
 
+            async def finish_progress():
+                """The write still under way ends first, then the last
+                state is written, also for a task that is cancelled
+                meanwhile: nothing of a turn is written after this has
+                returned or raised."""
+                try:
+                    await turns.settle()
+                finally:
+                    await write_progress(live.copy())
+                    logger.debug("Final progress write completed", job_id=job_id)
+
             # Run all tasks concurrently
+            running = asyncio.gather(
+                check_cancellation(),
+                stream_logs(),
+                periodic_sync_state(),
+                return_exceptions=True,
+            )
             try:
-                await asyncio.gather(
-                    check_cancellation(),
-                    stream_logs(),
-                    periodic_sync_state(),
-                    return_exceptions=True,
-                )
+                # Shielded: a cancellation is raised here at once, not when
+                # the three have ended. One of them may be in a turn, which
+                # ends with its thread, and that may wait for the database.
+                await asyncio.shield(running)
             except asyncio.CancelledError:
                 logger.info("Backup task cancelled", job_id=job_id)
                 cancelled = True
-                await terminate_process(process, job_id, "backup")
+                running.cancel()
+                try:
+                    # Borg is told to stop before any wait for the database.
+                    await terminate_process(process, job_id, "backup")
+                finally:
+                    # No turn of the three is left behind, also if this
+                    # task is cancelled once more meanwhile.
+                    while not running.done():
+                        try:
+                            await asyncio.wait({running})
+                        except asyncio.CancelledError:
+                            pass
                 raise
+            finally:
+                await finish_progress()
 
             # Wait for process to complete if not already terminated
             if not process_wait_task.done():
                 await process_wait_task
+
+            # No turn runs any more: the rows are the loop's again, with the
+            # last progress on them whether or not its turn got through.
+            live.apply_to(job)
 
             # The archive Borg made, by id, when the create command printed
             # its --json result (Borg 2): the post-backup restore check

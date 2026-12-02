@@ -2508,6 +2508,9 @@ class TestBackupService:
 
         class RecordingStream(AsyncLineStream):
             async def __anext__(self):
+                # A pipe makes the reader wait for the next line, and the
+                # progress write under way takes its turn meanwhile.
+                await asyncio.sleep(0)
                 seen.append(test_db.get(Operation, operation_id).progress_percent)
                 return await super().__anext__()
 

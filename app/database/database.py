@@ -2,6 +2,7 @@ import asyncio
 import concurrent.futures
 import functools
 import inspect
+import weakref
 
 from sqlalchemy import create_engine, event, inspect as sa_inspect, MetaData
 from sqlalchemy.ext.declarative import declarative_base
@@ -10,6 +11,10 @@ from sqlalchemy.pool import QueuePool
 from app.config import settings
 import os
 from pathlib import Path
+
+import structlog
+
+logger = structlog.get_logger()
 
 # Ensure database directory exists before creating engine
 if settings.database_url.startswith("sqlite:///"):
@@ -263,8 +268,9 @@ def checkout_can_wait(bind) -> bool:
 
 
 # Threads of their own for `run_off_loop`; its callers wait for one at a time.
+_OFF_LOOP_WORKERS = 4
 _OFF_LOOP_THREADS = concurrent.futures.ThreadPoolExecutor(
-    max_workers=4, thread_name_prefix="db-off-loop"
+    max_workers=_OFF_LOOP_WORKERS, thread_name_prefix="db-off-loop"
 )
 
 
@@ -318,6 +324,178 @@ async def run_transaction_off_loop(db: Session, work, *args, keep=()):
     if checkout_can_wait(db.get_bind()):
         return await run_off_loop(ended)
     return ended()
+
+
+# What running jobs report while their processes run must not take every
+# thread of `run_off_loop` from the rest (the runner's tick, requests), each
+# turn waiting for a lock of the database. So many job turns are in threads
+# at a time; a further one waits for its place on the loop, where a wait
+# takes no thread.
+_JOB_TURN_WORKERS = _OFF_LOOP_WORKERS - 1
+_job_turn_places = weakref.WeakKeyDictionary()
+
+
+def _job_turn_place() -> asyncio.Semaphore:
+    # One per event loop: an asyncio primitive belongs to the loop it waits
+    # on. It lives while a turn holds or waits for a place. With none a new
+    # one is as good, and one that stayed would keep its loop when that is
+    # closed.
+    loop = asyncio.get_running_loop()
+    known = _job_turn_places.get(loop)
+    places = known() if known is not None else None
+    if places is None:
+        places = asyncio.Semaphore(_JOB_TURN_WORKERS)
+        _job_turn_places[loop] = weakref.ref(places)
+    return places
+
+
+class _TurnMissed:
+    def __repr__(self) -> str:
+        return "TURN_MISSED"
+
+    def __bool__(self) -> bool:
+        return False
+
+
+# What a turn of `JobSessionTurns` returns when it failed.
+TURN_MISSED = _TurnMissed()
+
+
+class JobSessionTurns:
+    """A job's periodic use of its own session while its process runs: the
+    progress write, the cancellation heartbeat's read, the reads of its MQTT
+    state sync. Each turn runs in a thread of `run_off_loop` and ends the
+    session's transaction there, so the event loop waits neither for a
+    pooled connection nor for a lock of the database, and the session holds
+    no connection between two turns.
+
+    The turns of one job run one at a time: its coroutines share the
+    session, which must not be used from two threads at once. For the same
+    reason nothing on the loop touches the session or its rows while turns
+    may run: a turn is handed plain values and returns plain values.
+
+    Every turn is best effort. One that fails has rolled back in its thread
+    and leaves the session usable: it is logged, `TURN_MISSED` is returned,
+    and the job goes on. What a turn could not write the next one writes,
+    and the terminal state is written by the job itself, after the last
+    turn.
+
+    A turn has ended before whoever awaits it goes on, also when that
+    caller is cancelled meanwhile (`run_off_loop` waits for its thread).
+    `settle` gives a turn begun with `start` the same order: awaited before
+    the job's next own write, nothing of a turn lands after that write.
+
+    `log_context` names the job in what is logged."""
+
+    HEARTBEAT_MISSES_BEFORE_WARNING = 3
+
+    def __init__(self, db: Session, **log_context):
+        self._db = db
+        self._log_context = log_context
+        self._one_at_a_time = asyncio.Lock()
+        self._started = None
+        self._to_follow = None
+        self._heartbeat_misses = 0
+
+    async def _turn(self, work, args):
+        """`(result, None)`, or `(TURN_MISSED, why)`."""
+        # The place is given back when the thread has ended, also for a
+        # caller that is cancelled meanwhile.
+        async with self._one_at_a_time, _job_turn_place():
+            try:
+                return await run_transaction_off_loop(self._db, work, *args), None
+            except Exception as exc:
+                return TURN_MISSED, f"{type(exc).__name__}: {exc}"
+
+    async def attempt(self, work, *args):
+        """One turn: `work(*args)` in a thread, and what it returns, or
+        `TURN_MISSED`. `work` commits what it wants kept."""
+        result, why = await self._turn(work, args)
+        if result is TURN_MISSED:
+            logger.warning(
+                "Job's periodic database turn failed",
+                reason=why,
+                **self._log_context,
+            )
+        return result
+
+    async def heartbeat(self, work, *args):
+        """`attempt` for the read that lets the job hear of a cancel
+        request. A single miss costs nothing, the next read sees it. While
+        the reads keep missing the job cannot hear of it, so the run of
+        misses is logged as a warning, once."""
+        result, why = await self._turn(work, args)
+        if result is TURN_MISSED:
+            self._heartbeat_misses += 1
+            if self._heartbeat_misses == self.HEARTBEAT_MISSES_BEFORE_WARNING:
+                logger.warning(
+                    "Job's cancellation heartbeat keeps missing; a cancel "
+                    "request it reads from the database is not seen until "
+                    "it reads again",
+                    misses=self._heartbeat_misses,
+                    reason=why,
+                    **self._log_context,
+                )
+            else:
+                logger.debug(
+                    "Job's cancellation heartbeat missed",
+                    reason=why,
+                    **self._log_context,
+                )
+            return result
+        if self._heartbeat_misses >= self.HEARTBEAT_MISSES_BEFORE_WARNING:
+            logger.info(
+                "Job's cancellation heartbeat reads again",
+                misses=self._heartbeat_misses,
+                **self._log_context,
+            )
+        self._heartbeat_misses = 0
+        return result
+
+    def start(self, turn) -> None:
+        """Begin `turn()`, a coroutine that makes a turn, without waiting
+        for it. `turn` is called here, so what it takes along is what is
+        current now. While one begun before has not ended, `turn` follows
+        it instead, in place of one that was to follow, and is called when
+        its time comes: the job has one such turn under way and one to
+        follow at most, however often it starts one, and the last one
+        started always is made."""
+        if self._started is not None and not self._started.done():
+            self._to_follow = turn
+            return
+        self._to_follow = None
+        self._started = asyncio.ensure_future(self._make_started(turn()))
+
+    async def _make_started(self, begun) -> None:
+        while begun is not None:
+            try:
+                await begun
+            except Exception as exc:
+                logger.warning(
+                    "Job's periodic database turn failed outside its thread",
+                    reason=f"{type(exc).__name__}: {exc}",
+                    **self._log_context,
+                )
+            turn, self._to_follow = self._to_follow, None
+            begun = turn() if turn is not None else None
+
+    async def settle(self) -> None:
+        """Wait until the turns begun with `start` have ended, the one to
+        follow included. A caller that is cancelled meanwhile still waits
+        for them before it goes on."""
+        task = self._started
+        if task is None:
+            return
+        try:
+            # `wait` does not cancel the turn with its caller
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            while not task.done():
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError:
+                    pass
+            raise
 
 
 async def connect_off_loop(engine):
