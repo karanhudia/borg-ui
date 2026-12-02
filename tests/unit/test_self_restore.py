@@ -725,3 +725,24 @@ def test_comment_only_when_borg_ui_state_was_staged(test_db, tmp_path, monkeypat
     (staging / sb.SNAPSHOT_NAME).write_bytes(b"DB")
     (staging / sb.SECRET_KEY_NAME).write_text("K")
     assert "--comment" in sb.with_self_backup_comment(["--x"], test_db)
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_snapshot_past_the_list_cap_still_restores(
+    known, tmp_path, monkeypatch
+):
+    """New backups after inspection can push the chosen one past the cap."""
+    monkeypatch.setattr(sr, "MAX_ARCHIVES", 2)
+    borg = FakeBorg(
+        {
+            "/repo": [
+                ("oldest", "2026-11-01T10:00:00", _comment()),
+                ("newer-1", "2026-12-01T10:00:00", _comment()),
+                ("newer-2", "2026-12-02T10:00:00", _comment()),
+            ]
+        }
+    )
+    listed = await sr.list_restorable(_kit("/repo"), runner=borg)
+    assert [a.archive for a in listed] == ["newer-2", "newer-1"]
+    await sr.stage_restore(_kit("/repo"), 0, "oldest", data_dir=tmp_path, runner=borg)
+    assert (sr.pending_dir(tmp_path) / "READY").exists()

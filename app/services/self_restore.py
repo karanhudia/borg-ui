@@ -199,7 +199,9 @@ async def _run(runner: Runner, repo: KitRepository, cmd, env, cwd=None) -> dict:
         raise RestoreUnreachable([f"{repo.name}: {exc}"]) from exc
 
 
-async def _list(index: int, repo: KitRepository, runner: Runner) -> list:
+async def _list(
+    index: int, repo: KitRepository, runner: Runner, cap: bool = True
+) -> list:
     with _repository_env(repo) as env:
         result = await _run(
             runner,
@@ -222,7 +224,9 @@ async def _list(index: int, repo: KitRepository, runner: Runner) -> list:
         a for a in (_archive(index, e, repo.path) for e in entries) if a is not None
     ]
     # Capped after filtering: ordinary archives must not crowd them out.
-    return sorted(found, key=lambda a: a.created_at, reverse=True)[:MAX_ARCHIVES]
+    found.sort(key=lambda a: a.created_at, reverse=True)
+    # The cap is for the list shown; a chosen snapshot is looked up in all.
+    return found[:MAX_ARCHIVES] if cap else found
 
 
 async def list_restorable(
@@ -299,7 +303,7 @@ async def stage_restore(
     """Extract Borg UI's database, secret key and keys into restore-pending/,
     READY last. Nothing is left behind when it fails."""
     repo = repositories[repository_index]
-    listed = await _list(repository_index, repo, runner)
+    listed = await _list(repository_index, repo, runner, cap=False)
     chosen = next((a for a in listed if a.archive == archive), None)
     if chosen is None:
         raise RestoreIncomplete(archive)
