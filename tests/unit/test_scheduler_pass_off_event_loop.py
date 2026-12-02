@@ -2671,6 +2671,60 @@ async def test_a_schedule_whose_source_changes_while_found_down_stays_due(
 
 
 @pytest.mark.unit
+async def test_a_schedule_whose_repository_is_replaced_while_found_down_stays_due(
+    database, monkeypatch, launches
+):
+    """The schedule's source is probed and down. Meanwhile its repository is
+    replaced by another one on the same host: the reason would name a
+    repository the schedule no longer has, so it stays due, and the next
+    pass records the skip for the one it has."""
+    from app.database.models import AvailabilityScheduleSkip
+
+    _settings(database)
+    _up, down = _ssh_connections(database)
+    replaced, current = _seed(
+        database,
+        _repository("replaced", source_ssh_connection_id=down),
+        _repository("current", source_ssh_connection_id=down),
+    )
+    job_id = _availability_job(database, replaced)
+    due_at = _next_run(database, ScheduledJob, job_id)
+    swapped: list[bool] = []
+
+    def probe(address) -> bool:
+        if not swapped:
+            with database.side.connect() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE scheduled_job_repositories "
+                        "SET repository_id = :current WHERE scheduled_job_id = :job"
+                    ),
+                    {"current": current, "job": job_id},
+                )
+                connection.commit()
+            swapped.append(True)
+        return False
+
+    monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
+    with database() as db:
+        await schedule_api.dispatch_due_scheduled_backups(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert swapped == [True]
+    assert _skip_reasons(database) == []
+    assert _next_run(database, ScheduledJob, job_id) == due_at
+
+    with database() as db:
+        await schedule_api.dispatch_due_scheduled_backups(db, datetime.utcnow())
+    await asyncio.sleep(0)
+
+    assert launches == []
+    with database() as db:
+        details = [row.detail for row in db.query(AvailabilityScheduleSkip)]
+    assert details == ["SSH source unavailable for current"]
+
+
+@pytest.mark.unit
 async def test_a_schedule_given_a_repository_while_it_has_none_stays_due(
     database, monkeypatch, launches
 ):
@@ -3012,16 +3066,17 @@ async def test_a_decision_does_not_wait_for_the_sources_after_the_one_that_decid
 
     def probe(address) -> bool:
         if address.host == "up.invalid":
-            release.wait(5)
+            release.wait()
         answered.append(address.host)
         return address.host == "up.invalid"
 
     monkeypatch.setattr(schedule_availability, "_ssh_reachable", probe)
     try:
         with sqlite_database() as db:
-            decision = await schedule_availability.repositories_available(
-                db, [repository_id]
-            )
+            async with asyncio.timeout(5):
+                decision = await schedule_availability.repositories_available(
+                    db, [repository_id]
+                )
         answered_by_then = list(answered)
     finally:
         release.set()
