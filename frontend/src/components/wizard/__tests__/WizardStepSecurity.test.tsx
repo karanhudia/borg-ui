@@ -94,7 +94,9 @@ describe('WizardStepSecurity', () => {
     it('shows helper text about keeping existing passphrase', () => {
       render(<WizardStepSecurity mode="edit" data={defaultData} onChange={vi.fn()} />)
 
-      expect(screen.getByText(/leave blank to keep last saved passphrase/i)).toBeInTheDocument()
+      const helper = screen.getByText(/leave blank to keep the saved passphrase/i)
+      // It sets what Borg UI uses; it does not rotate the repository's own.
+      expect(helper).toHaveTextContent(/doesn't change the repository's own passphrase/i)
     })
   })
 
