@@ -314,6 +314,9 @@ class TestStreamedAgentFileDownload:
 
             async def end_of_stream():
                 await agent_artifact_relay.close(agent_job.id)
+                # the agent reports the completion after the end of the stream
+                agent_job.status = "completed"
+                db.commit()
 
             asyncio.get_running_loop().create_task(end_of_stream())
 
@@ -333,8 +336,8 @@ class TestStreamedAgentFileDownload:
 
         assert chunks == [b"whole file"]
         (job,) = _agent_jobs(test_db, "repository.extract_archive_file")
-        # the agent reports the completion after the end of the stream
-        assert job.status == "running"
+        # the body ended on the completion, which no cancel overwrote
+        assert job.status == "completed"
         send_cancel.assert_not_awaited()
 
     async def test_the_cancel_reaches_the_agent_from_a_cancelled_download(
