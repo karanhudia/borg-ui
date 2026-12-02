@@ -816,6 +816,29 @@ def upgrade_from_settings() -> UpgradeReport:
     return alembic_init(Path(settings.data_dir) / "borg.db", settings.database_url)
 
 
+def run_startup_upgrade():
+    """A staged Borg UI restore first, then the normal upgrade. Returns the
+    upgrade report, or None when the restore already upgraded the database.
+    Exits when a failed restore could not put every original back: running
+    on would pair the database with the wrong key."""
+    import sys
+
+    swap = apply_pending_restore_from_settings()
+    if swap.status == "incomplete":
+        log.error(
+            "Restoring Borg UI failed (%s) and some files could not be put back "
+            "(%s). The originals are in %s. Copy them back, then start again.",
+            swap.error,
+            swap.recovery_error,
+            swap.rollback_dir,
+        )
+        sys.exit(2)
+    if swap.status == "rolled_back":
+        log.error("Restoring Borg UI failed, kept the current state: %s", swap.error)
+    # A restore that applied already upgraded the restored database.
+    return None if swap.status == "applied" else upgrade_from_settings()
+
+
 def apply_pending_restore_from_settings():
     """Swap a staged Borg UI restore in, upgrading the restored database.
 
@@ -896,13 +919,7 @@ if __name__ == "__main__":
         stream=sys.stdout,
     )
     try:
-        swap = apply_pending_restore_from_settings()
-        if swap.status == "rolled_back":
-            log.error(
-                "Restoring Borg UI failed, kept the current state: %s", swap.error
-            )
-        # A restore that applied already upgraded the restored database.
-        report = None if swap.status == "applied" else upgrade_from_settings()
+        report = run_startup_upgrade()
     except SchemaFromNewerRelease as exc:
         log.error("%s", exc)
         sys.exit(1)

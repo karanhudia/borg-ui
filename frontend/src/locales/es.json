@@ -6544,7 +6544,9 @@
         "restoreIncomplete": "Esta instantánea no contiene los ajustes de Borg UI. Elige otra.",
         "restoreInProgress": "Ya hay una restauración en curso. Borg UI se reiniciará cuando esté lista.",
         "restoreUnsupported": "Borg UI solo restaura sus propios ajustes en instalaciones con SQLite. Restaura una base de datos Postgres con herramientas de Postgres.",
-        "secretKeyOverride": "SECRET_KEY está definido en el entorno de esta instalación y no coincide con la clave de la copia, así que las contraseñas y claves restauradas no se podrían leer. Quita SECRET_KEY o ponle el valor antiguo, reinicia y vuelve a intentarlo."
+        "secretKeyOverride": "SECRET_KEY está definido en el entorno de esta instalación y no coincide con la clave de la copia, así que las contraseñas y claves restauradas no se podrían leer. Quita SECRET_KEY o ponle el valor antiguo, reinicia y vuelve a intentarlo.",
+        "restoreUnfinished": "Una restauración anterior dejó archivos pendientes de devolver a su sitio. Reinicia Borg UI para terminar eso primero, o cópialos a mano, y vuelve a intentarlo.",
+        "restoreSourceChanged": "Los repositorios de Este equipo cambiaron desde que se listaron las instantáneas. Vuelve atrás y elige la instantánea de nuevo."
       }
     },
     "success": {

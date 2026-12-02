@@ -1,5 +1,7 @@
 export interface RestorableArchive {
   repository_index: number
+  /** The repository it was listed from; the restore checks it is the same. */
+  repository_path?: string
   archive: string
   created_at: string
   borg_ui_version: string

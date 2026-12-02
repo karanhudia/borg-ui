@@ -95,6 +95,8 @@ class KitRepository(BaseModel):
     keyfile_b64: Optional[str] = None
     ssh: Optional[KitSsh] = None
     rclone: Optional[KitRclone] = None
+    # Path of borg on the remote host, when it is not on its PATH.
+    remote_path: Optional[str] = None
 
 
 class KitPayload(BaseModel):
@@ -432,6 +434,7 @@ def build_kit_payload(db: Session, strict: bool = False) -> KitPayload:
                 keyfile_b64=keyfile,
                 ssh=_ssh(repo),
                 rclone=_rclone(repo, strict),
+                remote_path=repo.remote_path or None,
             )
         )
     return KitPayload(

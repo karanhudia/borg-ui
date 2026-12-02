@@ -201,6 +201,7 @@ export default function SelfRestoreWizard({
         sourceForm(listedFrom, {
           archive: chosen.archive,
           repository_index: String(chosen.repository_index),
+          ...(chosen.repository_path ? { repository_path: chosen.repository_path } : {}),
         })
       )
       setRestarting(true)

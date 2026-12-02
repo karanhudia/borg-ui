@@ -269,6 +269,8 @@ async def restore(
     current_user: User = Depends(get_current_admin_user),
     archive: str = Form(...),
     repository_index: int = Form(0),
+    # The repository the snapshot was listed from (inspect returns it).
+    repository_path: Optional[str] = Form(None),
     repositories: list = Depends(_restore_source),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -276,6 +278,13 @@ async def restore(
     before the database opens on the next start."""
     if not 0 <= repository_index < len(repositories):
         raise _restore_error(422, "restoreSourceMissing")
+    if repository_path and repositories[repository_index].path != repository_path:
+        # This machine's repositories changed since the list was made.
+        raise _restore_error(409, "restoreSourceChanged")
+    if self_restore.unfinished_rollback(Path(self_restore.settings.data_dir)):
+        # A previous restore's originals are still waiting to be put back;
+        # the next start would deal with those first and drop this one.
+        raise _restore_error(409, "restoreUnfinished")
     # The swap at start-up replaces a SQLite file; Postgres installs restore
     # their database with Postgres tools.
     if not self_restore.settings.database_url.startswith("sqlite"):
@@ -288,6 +297,10 @@ async def restore(
         # end with the restart. Resumed if staging fails.
         settings_row = tms._settings_row(db)
         paused_before = list(settings_row.paused_stages or [])
+        data_dir = Path(self_restore.settings.data_dir)
+        # On disk first: a crash while extracting leaves no READY, and the
+        # next start gives the user's own setting back from this record.
+        self_restore.record_pause(data_dir, paused_before)
         settings_row.paused_stages = list(STAGES)
         db.commit()
         try:
@@ -297,6 +310,7 @@ async def restore(
         except BaseException:
             settings_row.paused_stages = paused_before
             db.commit()
+            self_restore.clear_pause_record(data_dir)
             raise
 
 

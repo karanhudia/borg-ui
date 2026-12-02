@@ -60,6 +60,13 @@ def self_backup_comment(db: Session) -> str:
 def with_self_backup_comment(flags: list[str], db: Session) -> list[str]:
     """This machine archives say they carry Borg UI's own state. Last, so it
     wins over a --comment in the user's custom flags."""
+    staging = staging_dir(Path(settings.data_dir))
+    if not (
+        (staging / SNAPSHOT_NAME).is_file() and (staging / SECRET_KEY_NAME).is_file()
+    ):
+        # Staging failed: the files are still backed up (with the warning),
+        # but the archive is not offered for a Borg UI restore.
+        return list(flags or [])
     # Borg expands {placeholders} in --comment; doubled braces are literal.
     escaped = self_backup_comment(db).replace("{", "{{").replace("}", "}}")
     return [*(flags or []), "--comment", escaped]

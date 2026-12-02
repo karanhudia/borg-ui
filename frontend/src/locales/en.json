@@ -6544,7 +6544,9 @@
         "restoreIncomplete": "This snapshot doesn't hold Borg UI's settings. Pick another one.",
         "restoreInProgress": "A restore is already under way. Borg UI restarts when it's ready.",
         "restoreUnsupported": "Borg UI restores its own settings on SQLite installs only. Restore a Postgres database with Postgres tools.",
-        "secretKeyOverride": "SECRET_KEY is set in this install's environment and differs from the key in the backup, so the restored passwords and keys couldn't be read. Remove SECRET_KEY or set it to the old value, restart, and try again."
+        "secretKeyOverride": "SECRET_KEY is set in this install's environment and differs from the key in the backup, so the restored passwords and keys couldn't be read. Remove SECRET_KEY or set it to the old value, restart, and try again.",
+        "restoreUnfinished": "A previous restore left files waiting to be put back. Restart Borg UI to finish that first, or copy them back by hand, then try again.",
+        "restoreSourceChanged": "This machine's repositories changed since the snapshots were listed. Go back and pick the snapshot again."
       }
     },
     "success": {

@@ -26,8 +26,11 @@ from app.services.self_backup import COMMENT_KEY, SECRET_KEY_NAME, SNAPSHOT_NAME
 from app.services.self_restore_swap import (  # noqa: F401  (re-exported)
     SwapResult,
     apply_pending_restore,
+    clear_pause_record,
+    record_pause,
     last_restore,
     pending_dir,
+    unfinished_rollback,
 )
 
 MAX_ARCHIVES = 50
@@ -65,6 +68,8 @@ class RestoreSecretKeyOverride(Exception):
 
 class RestorableArchive(BaseModel):
     repository_index: int
+    # Which repository it was listed from; a restore checks it is the same.
+    repository_path: str = ""
     archive: str
     created_at: str
     borg_ui_version: str
@@ -117,6 +122,10 @@ def _repository_env(repo: KitRepository) -> Iterator[dict]:
 
     # Borg prints archive times in local time without an offset.
     env = {"BORG_PASSPHRASE": repo.passphrase or "", "TZ": "UTC"}
+    if repo.remote_path:
+        # Borg is not always on the remote user's PATH (the repository's
+        # own remote_path setting, as backups use it).
+        env["BORG_REMOTE_PATH"] = repo.remote_path
 
     def decode(value: str) -> bytes:
         try:
@@ -157,7 +166,7 @@ def _location(repo: KitRepository) -> str:
     return os.path.abspath(os.path.expanduser(path))
 
 
-def _archive(index: int, entry: dict) -> Optional[RestorableArchive]:
+def _archive(index: int, entry: dict, path: str = "") -> Optional[RestorableArchive]:
     try:
         manifest = json.loads(entry.get("comment") or "")
     except ValueError:
@@ -169,6 +178,7 @@ def _archive(index: int, entry: dict) -> Optional[RestorableArchive]:
     compatible = known_revision(revision)
     return RestorableArchive(
         repository_index=index,
+        repository_path=path,
         archive=entry["archive"],
         created_at=entry.get("start") or entry.get("time") or "",
         borg_ui_version=version,
@@ -198,8 +208,6 @@ async def _list(index: int, repo: KitRepository, runner: Runner) -> list:
                 "borg",
                 "list",
                 "--json",
-                "--last",
-                str(MAX_ARCHIVES),
                 "--format",
                 "{comment}",
                 _location(repo),
@@ -210,8 +218,11 @@ async def _list(index: int, repo: KitRepository, runner: Runner) -> list:
     if result["return_code"] != 0:
         raise RestoreUnreachable([f"{repo.name}: {result['stderr'].strip()}"])
     entries = json.loads(result["stdout"] or "{}").get("archives", [])
-    found = [a for a in (_archive(index, e) for e in entries) if a is not None]
-    return sorted(found, key=lambda a: a.created_at, reverse=True)
+    found = [
+        a for a in (_archive(index, e, repo.path) for e in entries) if a is not None
+    ]
+    # Capped after filtering: ordinary archives must not crowd them out.
+    return sorted(found, key=lambda a: a.created_at, reverse=True)[:MAX_ARCHIVES]
 
 
 async def list_restorable(
@@ -333,8 +344,12 @@ async def stage_restore(
             and secret.is_file()
         ):
             raise RestoreIncomplete(result.get("stderr", "").strip() or archive)
+        # The key Borg UI will run with after the restart, by the start-up
+        # rules (app/config.py): SECRET_KEY verbatim, else the file stripped.
+        restored = secret.read_text()
         override = os.environ.get("SECRET_KEY")
-        if override and override.strip() != secret.read_text().strip():
+        after_restart = override if override else restored.strip()
+        if after_restart != restored.rstrip("\n"):
             raise RestoreSecretKeyOverride()
         out = work / "pending"
         out.mkdir()

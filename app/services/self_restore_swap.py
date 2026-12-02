@@ -19,12 +19,22 @@ PENDING = "restore-pending"
 ROLLBACK = "restore-rollback"
 APPLIED_REPORT = "restore-applied.json"
 FAILED_REPORT = "restore-failed.json"
+# Set while a restore has paused background work and has not staged yet.
+PAUSE_RECORD = "restore-pause.json"
+# Rollback payloads sit apart from the journal, whatever the files are named.
+PAYLOAD = "payload"
+# Filesystems that cannot sync a directory say so with these.
+UNSUPPORTED = {errno.EINVAL, errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP)}
 
 
 @dataclass
 class SwapResult:
-    status: Literal["none", "applied", "rolled_back"]
+    # incomplete: the restore failed and not every original could be put
+    # back; they wait in rollback_dir, and start-up must stop.
+    status: Literal["none", "applied", "rolled_back", "incomplete"]
     error: Optional[str] = None
+    recovery_error: Optional[str] = None
+    rollback_dir: Optional[str] = None
 
 
 def pending_dir(data_dir: Path) -> Path:
@@ -61,16 +71,62 @@ JOURNAL = "JOURNAL.json"
 
 
 def _fsync_dir(path: Path) -> None:
+    """Make a rename or creation in the folder durable. Only a filesystem
+    that cannot sync directories is let off; any other failure is real."""
     try:
         fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return
+    except OSError as exc:
+        if exc.errno in UNSUPPORTED:
+            return
+        raise
     try:
         os.fsync(fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        if exc.errno not in UNSUPPORTED:
+            raise
     finally:
         os.close(fd)
+
+
+def _fsync_tree(path: Path) -> None:
+    """A placed file's data, or every file in a placed folder, on disk."""
+    if path.is_symlink():
+        return
+    files = (
+        [path]
+        if path.is_file()
+        else [p for p in path.rglob("*") if p.is_file() and not p.is_symlink()]
+    )
+    for file in files:
+        with open(file, "rb") as handle:
+            os.fsync(handle.fileno())
+    if path.is_dir():
+        _fsync_dir(path)
+
+
+def _same_device(a: Path, b: Path) -> bool:
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
+
+
+def _put_back(kept: Path, live: Path) -> None:
+    """Return an original. Across filesystems it is copied in under a
+    temporary name and renamed into place; the rollback copy stays until the
+    caller has recorded the put-back."""
+    if _same_device(kept, live.parent):
+        _move(kept, live)
+        return
+    temporary = live.with_name(f".{live.name}.restoring")
+    _remove(temporary)
+    if kept.is_dir() and not kept.is_symlink():
+        shutil.copytree(kept, temporary, symlinks=True)
+    else:
+        shutil.copy2(kept, temporary, follow_symlinks=False)
+    _fsync_tree(temporary)
+    os.rename(temporary, live)
+    _fsync_dir(live.parent)
 
 
 def _write_journal(
@@ -104,7 +160,10 @@ def _move_aside(live: Path, dest: Path) -> None:
         shutil.copytree(live, partial, symlinks=True)
     else:
         shutil.copy2(live, partial, follow_symlinks=False)
+    # The copy is the only original once the live one goes: durable first.
+    _fsync_tree(partial)
     os.rename(partial, dest)
+    _fsync_dir(dest.parent)
 
 
 def _undo(rollback: Path) -> Optional[str]:
@@ -148,7 +207,7 @@ def _undo(rollback: Path) -> Optional[str]:
                 # The original never left (the move aside had not happened,
                 # or a cross-filesystem copy was still running): the copy,
                 # finished or not, is the spare.
-                _remove(kept.with_name(f"{aside}.partial"))
+                _remove(kept.with_name(f"{kept.name}.partial"))
                 _remove(kept)
             elif kept.exists() or kept.is_symlink():
                 # Moved, or its removal had begun: the copy is the original.
@@ -157,12 +216,14 @@ def _undo(rollback: Path) -> Optional[str]:
                 entry["returning"] = True
                 save()
                 _remove(live)
-                _move(kept, live)
+                _put_back(kept, live)
         except OSError as exc:
             problems.append(f"{live}: {exc}")
             continue
         entry["restored"] = True
         save()
+        # Only now may a rollback copy left by a cross-filesystem put-back go.
+        _remove(kept)
     if problems:
         return "; ".join(problems)
     shutil.rmtree(rollback, ignore_errors=True)
@@ -177,6 +238,8 @@ def _failed(
     if recovery_error:
         body.update(recovery_error=recovery_error, rollback_dir=str(rollback))
     _report(data_dir, FAILED_REPORT, body)
+    if recovery_error:
+        return SwapResult("incomplete", error, recovery_error, str(rollback))
     return SwapResult("rolled_back", error)
 
 
@@ -239,17 +302,40 @@ def apply_pending_restore(
     upgrade: Callable[[], object],
 ) -> SwapResult:
     """See _apply_pending_restore. Afterwards, a restore that did not take
-    gives back the pause state it found."""
-    try:
-        staged = json.loads((pending_dir(data_dir) / "READY").read_text())
-    except (OSError, ValueError):
-        staged = {}
+    gives back the pause state it found, as does one that never got as far
+    as staging (the process died while extracting)."""
+    data_dir = Path(data_dir)
+    record = data_dir / PAUSE_RECORD
+    paused_before = None
+    for source in (pending_dir(data_dir) / "READY", record):
+        try:
+            paused_before = json.loads(source.read_text()).get("paused_before")
+            break
+        except (OSError, ValueError):
+            continue
     result = _apply_pending_restore(
-        Path(data_dir), Path(db_path), secret_key_file, ssh_keys_dir, upgrade
+        data_dir, Path(db_path), secret_key_file, ssh_keys_dir, upgrade
     )
-    if result.status == "rolled_back":
-        _restore_pause(Path(db_path), staged.get("paused_before"))
+    if result.status in ("rolled_back", "none"):
+        _restore_pause(Path(db_path), paused_before)
+    if result.status != "incomplete":
+        record.unlink(missing_ok=True)
     return result
+
+
+def record_pause(data_dir: Path, paused_before: list) -> None:
+    """Written before a restore pauses background work, so a start-up after a
+    crash during staging can give the user's setting back."""
+    path = Path(data_dir) / PAUSE_RECORD
+    with open(path, "w") as handle:
+        json.dump({"paused_before": paused_before}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    _fsync_dir(Path(data_dir))
+
+
+def clear_pause_record(data_dir: Path) -> None:
+    (Path(data_dir) / PAUSE_RECORD).unlink(missing_ok=True)
 
 
 def _apply_pending_restore(
@@ -284,6 +370,8 @@ def _apply_pending_restore(
     entries: list[dict] = []
     try:
         rollback.mkdir(parents=True)
+        (rollback / PAYLOAD).mkdir()
+        _fsync_dir(data_dir)
         _fsync_dir(rollback.parent)
         # Nothing has moved yet: without a journal there is nothing to undo.
         _write_journal(rollback, archive, entries)
@@ -294,10 +382,16 @@ def _apply_pending_restore(
         )
     db_path = Path(db_path)
     # (live location, name in the rollback folder, staged item)
-    aside = [(f, f.name) for f in _sqlite_files(db_path)] + [
-        (Path(secret_key_file), ".secret_key"),
-        (Path(ssh_keys_dir), "ssh_keys"),
-        (data_dir / "borg_keys", "borg_keys"),
+    # Fixed slots under payload/: a live file named like the journal must
+    # not land on it.
+    aside = [
+        *(
+            (f, f"{PAYLOAD}/db{suffix}")
+            for f, suffix in zip(_sqlite_files(db_path), ("", "-wal", "-shm"))
+        ),
+        (Path(secret_key_file), f"{PAYLOAD}/secret_key"),
+        (Path(ssh_keys_dir), f"{PAYLOAD}/ssh_keys"),
+        (data_dir / "borg_keys", f"{PAYLOAD}/borg_keys"),
     ]
     staged = [
         (db_path, pending / "borg.db"),
@@ -331,6 +425,11 @@ def _apply_pending_restore(
                 _write_journal(rollback, archive, entries)
                 _move(item, live)
         upgrade()
+        # What is now in place is on disk before the journal says committed.
+        for live, _ in staged:
+            if live.exists():
+                _fsync_tree(live)
+                _fsync_dir(live.parent)
     except BaseException as exc:
         try:
             recovery_error = _undo(rollback)
@@ -364,6 +463,13 @@ def _commit(data_dir: Path, rollback: Path, archive, at: datetime) -> SwapResult
     _report(data_dir, APPLIED_REPORT, {"archive": archive, "at": at.isoformat()})
     (rollback / JOURNAL).unlink(missing_ok=True)
     return SwapResult("applied")
+
+
+def unfinished_rollback(data_dir: Path) -> bool:
+    """A swap whose journal is still there: not finished, or its originals
+    could not all be put back yet."""
+    root = Path(data_dir) / ROLLBACK
+    return root.is_dir() and any((d / JOURNAL).is_file() for d in root.iterdir())
 
 
 def last_restore(data_dir: Path) -> Optional[dict]:

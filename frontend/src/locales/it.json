@@ -6544,7 +6544,9 @@
         "restoreIncomplete": "Questo snapshot non contiene le impostazioni di Borg UI. Scegline un altro.",
         "restoreInProgress": "Un ripristino è già in corso. Borg UI si riavvia quando è pronto.",
         "restoreUnsupported": "Borg UI ripristina le proprie impostazioni solo nelle installazioni SQLite. Ripristina un database Postgres con gli strumenti di Postgres.",
-        "secretKeyOverride": "SECRET_KEY è impostato nell'ambiente di questa installazione ed è diverso dalla chiave nel backup, quindi password e chiavi ripristinate non sarebbero leggibili. Rimuovi SECRET_KEY o impostalo al vecchio valore, riavvia e riprova."
+        "secretKeyOverride": "SECRET_KEY è impostato nell'ambiente di questa installazione ed è diverso dalla chiave nel backup, quindi password e chiavi ripristinate non sarebbero leggibili. Rimuovi SECRET_KEY o impostalo al vecchio valore, riavvia e riprova.",
+        "restoreUnfinished": "Un ripristino precedente ha lasciato file da rimettere al loro posto. Riavvia Borg UI per completarlo prima, oppure ricopiali a mano, poi riprova.",
+        "restoreSourceChanged": "I repository di Questa macchina sono cambiati da quando sono stati elencati gli snapshot. Torna indietro e scegli di nuovo lo snapshot."
       }
     },
     "success": {

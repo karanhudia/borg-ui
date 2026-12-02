@@ -767,6 +767,8 @@ export const dashboardAPI = {
 const systemParams = (confirmSystem?: boolean) =>
   confirmSystem ? { params: { confirm_system: true } } : undefined
 
+const multipart = { headers: { 'Content-Type': 'multipart/form-data' } }
+
 export const thisMachineAPI = {
   status: () => api.get('/this-machine'),
   estimate: () => api.get('/this-machine/estimate'),
@@ -780,8 +782,11 @@ export const thisMachineAPI = {
     api.post('/this-machine/recovery-kit/saved', { fingerprint }),
   // Restore Borg UI itself: a kit file and code, a repository typed in, or
   // (from the dashboard) this machine's own repositories.
-  inspectRestore: (source: FormData) => api.post('/this-machine/restore/inspect', source),
-  restore: (source: FormData) => api.post('/this-machine/restore', source),
+  // Multipart, not the client's JSON default: axios would turn the FormData
+  // into JSON and the backend reads Form/File fields.
+  inspectRestore: (source: FormData) =>
+    api.post('/this-machine/restore/inspect', source, multipart),
+  restore: (source: FormData) => api.post('/this-machine/restore', source, multipart),
 }
 
 export const licensingAPI = {

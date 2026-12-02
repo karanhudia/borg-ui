@@ -204,8 +204,13 @@ def test_known_revision_reads_this_apps_migrations():
     assert not sr.known_revision("")
 
 
-def test_comment_says_where_borg_ui_state_sits(test_db, monkeypatch):
-    monkeypatch.setattr(sb.settings, "data_dir", "/srv/borg-ui")
+def test_comment_says_where_borg_ui_state_sits(test_db, monkeypatch, tmp_path):
+    data = tmp_path / "srv"
+    monkeypatch.setattr(sb.settings, "data_dir", str(data))
+    staging = sb.staging_dir(data)
+    staging.mkdir(parents=True)
+    (staging / sb.SNAPSHOT_NAME).write_bytes(b"DB")
+    (staging / sb.SECRET_KEY_NAME).write_text("K")
     flags = sb.with_self_backup_comment(["--comment", "mine"], test_db)
     assert flags[:2] == ["--comment", "mine"]
     assert flags[2] == "--comment"
@@ -213,7 +218,7 @@ def test_comment_says_where_borg_ui_state_sits(test_db, monkeypatch):
     assert flags[3].startswith("{{")
     comment = json.loads(flags[3].replace("{{", "{").replace("}}", "}"))
     assert comment[sb.COMMENT_KEY] == 1
-    assert comment["data_dir"] == "/srv/borg-ui"
+    assert comment["data_dir"] == str(data)
     assert "alembic_revision" in comment and "borg_ui_version" in comment
 
 
@@ -585,3 +590,138 @@ async def test_symlinks_in_the_extract_are_refused(known, tmp_path):
         )
     assert (outside / "secret").read_text() == "host file"
     assert not sr.pending_dir(tmp_path / "d").exists()
+
+
+# --- PR #1630 review ---
+
+
+@pytest.mark.asyncio
+async def test_the_snapshot_cap_applies_after_filtering(known):
+    """Fifty newer ordinary archives must not hide the settings snapshot."""
+    archives = [("marked", "2026-11-01T10:00:00", _comment())] + [
+        (f"plain-{i}", f"2026-12-01T{i % 24:02d}:{i % 60:02d}:00", "")
+        for i in range(60)
+    ]
+    borg = FakeBorg({"/repo": archives})
+    found = await sr.list_restorable(_kit("/repo"), runner=borg)
+    assert [a.archive for a in found] == ["marked"]
+    assert "--last" not in borg.calls[0][0]
+
+
+@pytest.mark.asyncio
+async def test_ssh_restores_keep_the_remote_borg_path(known):
+    repo = rk.KitRepository(
+        name="nas",
+        path="ssh://u@h/b",
+        passphrase="pw",
+        remote_path="/opt/borg/bin/borg",
+    )
+    seen = {}
+
+    async def borg(cmd, env, cwd=None):
+        seen.update(env)
+        return {"return_code": 0, "stdout": "{}", "stderr": ""}
+
+    await sr.list_restorable([repo], runner=borg)
+    assert seen["BORG_REMOTE_PATH"] == "/opt/borg/bin/borg"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "override,restored,refused",
+    [
+        (None, "SECRET", False),
+        ("SECRET", "SECRET", False),
+        ("SECRET ", "SECRET", True),  # startup uses the override verbatim
+        (None, "SECRET\n", False),  # startup strips the file; same key
+        (None, " SECRET", True),  # stripping would change the key
+    ],
+)
+async def test_the_key_after_restart_must_be_the_restored_key(
+    known, tmp_path, monkeypatch, override, restored, refused
+):
+    if override is None:
+        monkeypatch.delenv("SECRET_KEY", raising=False)
+    else:
+        monkeypatch.setenv("SECRET_KEY", override)
+
+    async def borg(cmd, env, cwd=None):
+        if cmd[1] == "list":
+            out = {
+                "archives": [
+                    {
+                        "archive": "a",
+                        "start": "2026-12-01T10:00:00",
+                        "comment": _comment(),
+                    }
+                ]
+            }
+            return {"return_code": 0, "stdout": json.dumps(out), "stderr": ""}
+        staging = Path(cwd) / "data/self-backup/staging"
+        staging.mkdir(parents=True)
+        (staging / "borg-ui-db.sqlite").write_bytes(b"DB")
+        (staging / "secret-key").write_text(restored)
+        return {"return_code": 0, "stdout": "", "stderr": ""}
+
+    if refused:
+        with pytest.raises(sr.RestoreSecretKeyOverride):
+            await sr.stage_restore(
+                _kit("/repo"), 0, "a", data_dir=tmp_path, runner=borg
+            )
+    else:
+        await sr.stage_restore(_kit("/repo"), 0, "a", data_dir=tmp_path, runner=borg)
+
+
+@pytest.mark.unit
+def test_restore_refused_while_a_previous_rollback_is_unfinished(
+    test_client, admin_headers, routes, tmp_path
+):
+    journal = tmp_path / "restore-rollback/20261201T000000000000Z/JOURNAL.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text(json.dumps({"entries": []}))
+    response = test_client.post(
+        RESTORE,
+        data={"path": "/repo", "passphrase": "pw", "archive": "a"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 409
+    assert (
+        response.json()["detail"]["key"]
+        == "backend.errors.thisMachine.restoreUnfinished"
+    )
+    assert routes == []
+
+
+@pytest.mark.unit
+def test_restore_refused_when_the_repository_list_shifted(
+    test_client, admin_headers, routes
+):
+    """The dashboard sends which repository it inspected; the plan may have
+    changed since, and index alone would pick another one."""
+    response = test_client.post(
+        RESTORE,
+        data={
+            "path": "/repo",
+            "passphrase": "pw",
+            "archive": "a",
+            "repository_index": "0",
+            "repository_path": "/somewhere-else",
+        },
+        headers=admin_headers,
+    )
+    assert response.status_code == 409
+    assert (
+        response.json()["detail"]["key"]
+        == "backend.errors.thisMachine.restoreSourceChanged"
+    )
+    assert routes == []
+
+
+def test_comment_only_when_borg_ui_state_was_staged(test_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(sb.settings, "data_dir", str(tmp_path))
+    assert sb.with_self_backup_comment(["--x"], test_db) == ["--x"]
+    staging = sb.staging_dir(tmp_path)
+    staging.mkdir(parents=True)
+    (staging / sb.SNAPSHOT_NAME).write_bytes(b"DB")
+    (staging / sb.SECRET_KEY_NAME).write_text("K")
+    assert "--comment" in sb.with_self_backup_comment(["--x"], test_db)

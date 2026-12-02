@@ -71,8 +71,8 @@ def test_applied(tmp_path):
     assert not sr.pending_dir(data).exists()
     rollbacks = list((data / "restore-rollback").iterdir())
     assert len(rollbacks) == 1
-    assert (rollbacks[0] / "borg.db").read_bytes() == b"OLD-DB"
-    assert (rollbacks[0] / "borg.db-wal").read_bytes() == b"OLD-WAL"
+    assert (rollbacks[0] / "payload/db").read_bytes() == b"OLD-DB"
+    assert (rollbacks[0] / "payload/db-wal").read_bytes() == b"OLD-WAL"
     applied = json.loads((data / "restore-applied.json").read_text())
     assert applied["archive"] == "a"
 
@@ -235,12 +235,13 @@ def test_a_failed_put_back_is_reported_with_where_the_originals_are(
     result = _apply(
         data, upgrade=lambda: (_ for _ in ()).throw(RuntimeError("migration"))
     )
-    assert result.status == "rolled_back"
+    # Not everything went back: start-up must stop.
+    assert result.status == "incomplete"
     report = json.loads((data / "restore-failed.json").read_text())
     assert "migration" in report["error"]
     assert "disk full" in report["recovery_error"]
     kept = Path(report["rollback_dir"])
-    assert (kept / ".secret_key").read_text() == "OLD-SECRET"
+    assert (kept / "payload/secret_key").read_text() == "OLD-SECRET"
 
 
 def test_cross_filesystem_moves_copy_then_remove(tmp_path, monkeypatch):
@@ -264,8 +265,8 @@ def test_cross_filesystem_moves_copy_then_remove(tmp_path, monkeypatch):
     assert _apply(data).status == "applied"
     assert refused, "the cross-device path ran"
     rollback = next((data / "restore-rollback").iterdir())
-    assert (rollback / "ssh_keys/id").read_text() == "OLD-KEY"
-    assert not (rollback / "ssh_keys.partial").exists()
+    assert (rollback / "payload/ssh_keys/id").read_text() == "OLD-KEY"
+    assert not (rollback / "payload/ssh_keys.partial").exists()
     assert (data / "ssh_keys/id").read_text() == "NEW-KEY"
 
 
@@ -324,7 +325,7 @@ def test_rename_done_but_not_yet_journaled_is_put_back(tmp_path, monkeypatch):
         # Nothing was placed yet; the key's rename happened, its "done" didn't.
         entries[:] = [e for e in entries if not e.get("placed")]
         for entry in entries:
-            if entry["aside"] == ".secret_key":
+            if entry["aside"] == "payload/secret_key":
                 entry["done"] = False
         for live in (
             data / "borg.db",
@@ -352,7 +353,7 @@ def test_removal_started_restores_from_the_complete_copy(tmp_path, monkeypatch):
     def crash_mid_removal(entries, rollback):
         entries[:] = [e for e in entries if not e.get("placed")]
         for entry in entries:
-            if entry["aside"] == "ssh_keys":
+            if entry["aside"] == "payload/ssh_keys":
                 entry["removing"] = True
         # Half of the original is gone; nothing staged was placed yet.
         import shutil
@@ -386,10 +387,11 @@ def test_a_restored_file_that_will_not_go_keeps_its_original_copy(
     result = _apply(
         data, upgrade=lambda: (_ for _ in ()).throw(RuntimeError("migration"))
     )
-    assert result.status == "rolled_back"
+    # Not everything went back: start-up must stop.
+    assert result.status == "incomplete"
     report = json.loads((data / "restore-failed.json").read_text())
     kept = Path(report["rollback_dir"])
-    assert (kept / ".secret_key").read_text() == "OLD-SECRET"
+    assert (kept / "payload/secret_key").read_text() == "OLD-SECRET"
     assert sr.last_restore(data)["recovery_error"]
     assert sr.last_restore(data)["rollback_dir"] == str(kept)
 
@@ -507,7 +509,8 @@ def test_an_undo_that_raises_keeps_the_original_error(tmp_path, monkeypatch):
     result = _apply(
         data, upgrade=lambda: (_ for _ in ()).throw(RuntimeError("migration"))
     )
-    assert result.status == "rolled_back"
+    # Not everything went back: start-up must stop.
+    assert result.status == "incomplete"
     report = json.loads((data / "restore-failed.json").read_text())
     assert "migration" in report["error"]
     assert "journal unwritable" in report["recovery_error"]
@@ -552,3 +555,126 @@ def test_every_unfinished_swap_is_recovered(tmp_path, monkeypatch):
         )
     _apply(data)
     assert not any((d / "JOURNAL.json").exists() for d in root.iterdir() if d.is_dir())
+
+
+# --- PR #1630 review ---
+
+
+def test_a_database_named_like_the_journal_is_kept_apart(tmp_path):
+    data = tmp_path / "data"
+    (data / "ssh_keys").mkdir(parents=True)
+    db = data / "JOURNAL.json"
+    db.write_bytes(b"OLD-DB")
+    (data / ".secret_key").write_text("OLD-SECRET")
+    _stage(data)
+    result = sr.apply_pending_restore(
+        data,
+        db_path=db,
+        secret_key_file=data / ".secret_key",
+        ssh_keys_dir=data / "ssh_keys",
+        upgrade=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    assert result.status == "rolled_back"
+    assert db.read_bytes() == b"OLD-DB"
+
+
+def test_an_incomplete_put_back_is_its_own_outcome(tmp_path, monkeypatch):
+    data = _instance(tmp_path)
+    _stage(data)
+    real_move = sr_swap._move
+
+    def broken(src, dest):
+        if "restore-rollback" in str(src) and Path(dest).name == ".secret_key":
+            raise OSError("disk full")
+        real_move(src, dest)
+
+    monkeypatch.setattr(sr_swap, "_move", broken)
+    result = _apply(data, upgrade=lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert result.status == "incomplete"
+    assert result.rollback_dir and "disk full" in result.recovery_error
+
+
+def test_db_upgrade_stops_on_an_incomplete_put_back(tmp_path, monkeypatch):
+    from app.database import db_upgrade
+
+    monkeypatch.setattr(
+        db_upgrade,
+        "apply_pending_restore_from_settings",
+        lambda: sr_swap.SwapResult(
+            "incomplete", "boom", "disk full", "/data/restore-rollback/x"
+        ),
+    )
+    called = []
+    monkeypatch.setattr(db_upgrade, "upgrade_from_settings", lambda: called.append(1))
+    with pytest.raises(SystemExit) as stop:
+        db_upgrade.run_startup_upgrade()
+    assert stop.value.code != 0
+    assert called == []
+
+
+def test_a_failing_directory_sync_is_not_ignored(tmp_path, monkeypatch):
+    import errno as errno_module
+
+    def broken(fd):
+        raise OSError(errno_module.EIO, "I/O error")
+
+    monkeypatch.setattr(sr_swap.os, "fsync", broken)
+    with pytest.raises(OSError):
+        sr_swap._fsync_dir(tmp_path)
+
+    def unsupported(fd):
+        raise OSError(errno_module.EINVAL, "not for directories")
+
+    monkeypatch.setattr(sr_swap.os, "fsync", unsupported)
+    sr_swap._fsync_dir(tmp_path)  # best effort where directories can't sync
+
+
+def test_a_pause_left_by_a_staging_crash_is_undone_at_start(tmp_path):
+    data = _sqlite_instance(tmp_path, ["archives", "retention", "history", "stats"])
+    sr_swap.record_pause(data, ["retention"])
+    result = sr.apply_pending_restore(
+        data,
+        db_path=data / "borg.db",
+        secret_key_file=data / ".secret_key",
+        ssh_keys_dir=data / "ssh_keys",
+        upgrade=lambda: None,
+    )
+    assert result.status == "none"
+    assert _paused(data) == ["retention"]
+    assert not (data / sr_swap.PAUSE_RECORD).exists()
+
+
+def test_a_cross_filesystem_put_back_cut_off_keeps_a_complete_copy(
+    tmp_path, monkeypatch
+):
+    """The put-back copies into place before the rollback copy goes."""
+    import errno as errno_module
+    import os
+
+    data = _instance(tmp_path)
+    _stage(data)
+    monkeypatch.setattr(sr_swap, "_undo", lambda rollback: None)
+    with pytest.raises(SystemExit):
+        _apply(data, upgrade=lambda: (_ for _ in ()).throw(SystemExit("crash")))
+    monkeypatch.undo()
+    rollback = next((data / "restore-rollback").iterdir())
+    real_rename = os.rename
+    real_rmtree = sr_swap.shutil.rmtree
+
+    def no_cross_device(src, dest):
+        if "restore-rollback" in str(src) and str(dest) == str(data / "ssh_keys"):
+            raise OSError(errno_module.EXDEV, "cross-device")
+        real_rename(src, dest)
+
+    def dies_removing_the_copy(path, *a, **k):
+        if "restore-rollback" in str(path) and str(path).endswith("ssh_keys"):
+            raise SystemExit("crash while removing the copy")
+        real_rmtree(path, *a, **k)
+
+    monkeypatch.setattr(sr_swap.os, "rename", no_cross_device)
+    monkeypatch.setattr(sr_swap.shutil, "rmtree", dies_removing_the_copy)
+    with pytest.raises(SystemExit):
+        sr_swap._undo(rollback)
+    monkeypatch.undo()
+    assert sr_swap._undo(rollback) is None
+    assert (data / "ssh_keys/id").read_text() == "OLD-KEY"
