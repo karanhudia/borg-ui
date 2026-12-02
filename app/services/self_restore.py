@@ -373,7 +373,9 @@ async def stage_restore(
             json.dumps(
                 {
                     "archive": archive,
-                    "repository_path": repo.path,
+                    # As Borg used it: a typed ~ or relative path resolved,
+                    # so start-up matches it to the restored repository.
+                    "repository_path": _location(repo),
                     # When the archive was made: the restored database still
                     # has the run that made it in progress (settle_restored_run).
                     "archive_created_at": chosen.created_at,
@@ -459,12 +461,12 @@ def settle_restored_run(db, data_dir: Path) -> int:
         return 0
     archive = report.get("archive")
     repository_path = report.get("repository_path")
-    try:
-        finished = datetime.fromisoformat(report["archive_created_at"]).replace(
-            tzinfo=None
-        )
-    except (KeyError, TypeError, ValueError):
-        finished = datetime.now(timezone.utc).replace(tzinfo=None)
+    from app.utils.datetime_utils import parse_borg_archive_time
+
+    # Borg rendered it; the listing ran with TZ=UTC (_repository_env).
+    finished = parse_borg_archive_time(
+        report.get("archive_created_at"), timezone_name="UTC"
+    ) or datetime.now(timezone.utc).replace(tzinfo=None)
 
     settled = 0
 
