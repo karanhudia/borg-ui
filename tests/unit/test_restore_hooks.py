@@ -183,3 +183,25 @@ async def test_agent_repository_runs_its_restore_hooks_on_the_agent(
     }
     assert outcome.status == "completed"
     assert seen == [("pre-restore", None, env), ("post-restore", "success", env)]
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_pre_restore_hooks_skips_the_restore(
+    db, repository, monkeypatch, tmp_path
+):
+    load_default_executors()
+    out = tmp_path / "hooks.txt"
+    repository.post_restore_script = HOOK_ENV.replace("{out}", str(out))
+    db.commit()
+    op = _operation(db, repository)
+    calls = []
+    monkeypatch.setattr(SERVICE, _fake_service(db, calls=calls))
+    ctx = FakeContext(db, op)
+    ctx._cancelled = True
+
+    outcome = await get_executor("restore")(ctx)
+
+    assert calls == []
+    assert outcome.status == "failed"
+    assert db.get(Operation, op.id).status == "cancelled"
+    assert _lines(out) == ["post-restore|nas-2026-09-08|/restore/target|failure|"]

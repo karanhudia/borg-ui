@@ -56,7 +56,11 @@ async def run_restore(ctx) -> Outcome:
     pre = await run_restore_hooks(
         ctx.db, repository, "pre-restore", is_cancelled=ctx.cancelled, **hook_context
     )
-    if pre.success or repository.continue_on_restore_hook_failure:
+    # a cancel that arrived while the pre-restore hooks ran stops the restore
+    # before it writes anything; the post-restore hooks still run below
+    if (
+        pre.success or repository.continue_on_restore_hook_failure
+    ) and not ctx.cancelled():
         await _execute_restore(ctx, repository, job, params)
 
     # The service ran in its own session and committed there. Expire this one
