@@ -162,4 +162,27 @@ describe('useQuickStartAutoOpen', () => {
     await settleEffects()
     expect(onOpen).not.toHaveBeenCalled()
   })
+
+  it('reports first start as pending on an empty install even before it may open', async () => {
+    mockCounts(0, 0)
+    const onOpen = vi.fn()
+    const { result } = renderHook(
+      () => useQuickStartAutoOpen({ enabled: false, eligible: true, onOpen }),
+      { wrapper: wrapperAt('/dashboard') }
+    )
+    expect(result.current.pending).toBe(true)
+    await settleEffects()
+    await waitFor(() => expect(repositoriesAPI.getRepositories).toHaveBeenCalled())
+    expect(result.current.pending).toBe(true)
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('is not pending once the install has something', async () => {
+    mockCounts(1, 0)
+    const { result } = renderHook(
+      () => useQuickStartAutoOpen({ enabled: false, eligible: true, onOpen: vi.fn() }),
+      { wrapper: wrapperAt('/dashboard') }
+    )
+    await waitFor(() => expect(result.current.pending).toBe(false))
+  })
 })

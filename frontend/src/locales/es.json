@@ -1014,7 +1014,11 @@
       "selfBackupUnsupported": "Los ajustes de Borg UI no se copian en instalaciones con PostgreSQL. Para ellas, sigue la guía de recuperación ante desastres.",
       "selfBackupMissed": "La última instantánea no incluyó los ajustes de Borg UI.",
       "attachFailed": "Este equipo no puede hacer copias ahí. El repositorio se creó; añádelo a Este equipo desde Planes de copia.",
-      "restoreSettings": "Restaurar ajustes de Borg UI"
+      "restoreSettings": "Restaurar ajustes de Borg UI",
+      "noReadAll": "Borg UI no puede leer todos los archivos de este equipo, así que pueden quedar fuera carpetas que solo root puede abrir.",
+      "timelineCount_one": "{{count}} instantánea",
+      "timelineCount_other": "{{count}} instantáneas",
+      "timelineHint": "Elige una barra para explorarla"
     }
   },
   "backup": {
@@ -5209,7 +5213,7 @@
       "passphraseRequired": "Frase de contraseña",
       "passphrasePlaceholderEdit": "Dejar en blanco para mantener la última frase guardada",
       "passphrasePlaceholderCreate": "Introduce la frase de contraseña",
-      "passphraseHelperEdit": "Opcional - dejar en blanco para mantener la última frase guardada",
+      "passphraseHelperEdit": "Déjalo en blanco para mantener la contraseña guardada. Esto define la contraseña con la que Borg UI abre el repositorio; no cambia la contraseña del propio repositorio.",
       "passphraseHelperCreate": "¡Guárdala de forma segura - no podrás acceder a las copias de seguridad sin ella!",
       "options": {
         "repokey": {

@@ -15,6 +15,7 @@ vi.mock('../../hooks/useAuth', () => ({
 vi.mock('../quick-start/useQuickStartAutoOpen', () => ({
   useQuickStartAutoOpen: ({ enabled, onOpen }: { enabled: boolean; onOpen: () => void }) => {
     if (enabled) queueMicrotask(onOpen)
+    return { pending: false }
   },
 }))
 vi.mock('../quick-start/QuickStartDialog', () => ({

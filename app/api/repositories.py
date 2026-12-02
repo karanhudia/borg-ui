@@ -5254,6 +5254,26 @@ async def update_repository(
         kit_guarded = bool(repository.system_role) and not guided
         old_connection_id = repository.connection_id
         if kit_guarded and passphrase_changed:
+            # The field sets the passphrase Borg UI opens the repository with;
+            # it does not change the repository's own. One the repository
+            # does not open with is refused here, before the kit warning.
+            submitted = (repo_data.path or "").strip()
+            same_connection = (
+                "connection_id" not in update_data
+                or repo_data.connection_id == repository.connection_id
+            )
+            # The form sends an SSH repository's path without the ssh:// part.
+            same_path = (
+                not submitted
+                or submitted == repository.path
+                or (
+                    same_connection
+                    and repository.path.startswith("ssh://")
+                    and repository.path.rstrip("/").endswith(submitted.rstrip("/"))
+                )
+            )
+            if same_path and repository_executor_type(repository) != "agent":
+                await _verify_updated_passphrase(repository, db, repo_data.passphrase)
             raise HTTPException(
                 status_code=409,
                 detail={"key": "backend.errors.thisMachine.useGuidedChange"},

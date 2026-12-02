@@ -175,6 +175,8 @@ export default function Repositories() {
   >(undefined)
   const [wizardRepository, setWizardRepository] = useState<Repository | null>(null)
   const [kitOpen, setKitOpen] = useState(false)
+  // A failed save stays in the wizard; a toast alone disappears.
+  const [wizardError, setWizardError] = useState<string | null>(null)
   // Set when the This machine nudge opened the wizard: the new repository
   // joins the system plan instead of getting a plan of its own.
   const [attachToThisMachine, setAttachToThisMachine] = useState(false)
@@ -972,10 +974,12 @@ export default function Repositories() {
   const openWizard = (mode: 'create' | 'edit' | 'import', repository?: Repository) => {
     setWizardMode(mode)
     setWizardRepository(repository || null)
+    setWizardError(null)
     setShowWizard(true)
   }
 
   const closeWizard = () => {
+    setWizardError(null)
     setShowWizard(false)
     setWizardRepository(null)
     setWizardInitialValues(undefined)
@@ -996,6 +1000,7 @@ export default function Repositories() {
   }, [importPrefill])
 
   const handleWizardSubmit = async (data: RepositoryData, keyfile?: File | null) => {
+    setWizardError(null)
     try {
       if (wizardMode === 'edit' && wizardRepository) {
         // This machine's location and passphrase are in the recovery kit.
@@ -1075,10 +1080,11 @@ export default function Repositories() {
       closeWizard()
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
-      toast.error(
+      const message =
         translateBackendKey(error.response?.data?.detail) ||
-          t('repositories.toasts.wizardFailed', { mode: wizardMode })
-      )
+        t('repositories.toasts.wizardFailed', { mode: wizardMode })
+      toast.error(message)
+      setWizardError(message)
     }
   }
 
@@ -1370,6 +1376,7 @@ export default function Repositories() {
         initialValues={wizardInitialValues}
         canUseRclone={canUseRclone}
         onSubmit={handleWizardSubmit}
+        submitError={wizardError}
       />
       <RecoveryKitDialog open={kitOpen} onClose={() => setKitOpen(false)} />
     </Box>

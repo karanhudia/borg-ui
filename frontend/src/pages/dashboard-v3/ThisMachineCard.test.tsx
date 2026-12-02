@@ -161,4 +161,23 @@ describe('ThisMachineCard', () => {
       screen.queryByRole('button', { name: 'Restore Borg UI settings' })
     ).not.toBeInTheDocument()
   })
+
+  it('says why it needs attention when read-all access is missing', () => {
+    renderCard({ state: 'warning', read_all_access: false, skipped_paths: [] })
+    expect(screen.getByText(/can't read every file on this machine/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Grant full read access' })).toBeInTheDocument()
+  })
+
+  it('names skipped folders instead when there are some', () => {
+    renderCard({ state: 'warning', read_all_access: false, skipped_paths: ['/root'] })
+    expect(screen.getByText(/1 folder was skipped/)).toBeInTheDocument()
+    expect(screen.queryByText(/can't read every file on this machine/)).not.toBeInTheDocument()
+  })
+
+  it('counts the snapshots and says the bars open them', () => {
+    renderCard({ timeline: protectedStatus.timeline.slice(0, 1) })
+    expect(screen.getByText('1 snapshot')).toBeInTheDocument()
+    expect(screen.getByText('Select a bar to browse it')).toBeInTheDocument()
+    expect(screen.queryByText('Last 48 snapshots')).not.toBeInTheDocument()
+  })
 })

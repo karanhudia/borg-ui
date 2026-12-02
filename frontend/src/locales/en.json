@@ -1014,7 +1014,11 @@
       "selfBackupUnsupported": "Borg UI settings are not backed up on PostgreSQL installs. Follow the disaster recovery guide for those.",
       "selfBackupMissed": "The last snapshot did not include Borg UI's settings.",
       "attachFailed": "This machine could not back up there. The repository was created; add it to This machine from Backup plans.",
-      "restoreSettings": "Restore Borg UI settings"
+      "restoreSettings": "Restore Borg UI settings",
+      "noReadAll": "Borg UI can't read every file on this machine, so folders only root can open may be left out.",
+      "timelineCount_one": "{{count}} snapshot",
+      "timelineCount_other": "{{count}} snapshots",
+      "timelineHint": "Select a bar to browse it"
     }
   },
   "backup": {
@@ -5209,7 +5213,7 @@
       "passphraseRequired": "Passphrase",
       "passphrasePlaceholderEdit": "Leave blank to keep last saved passphrase",
       "passphrasePlaceholderCreate": "Enter passphrase",
-      "passphraseHelperEdit": "Optional - leave blank to keep last saved passphrase",
+      "passphraseHelperEdit": "Leave blank to keep the saved passphrase. This sets the passphrase Borg UI uses to open the repository; it doesn't change the repository's own passphrase.",
       "passphraseHelperCreate": "Keep this safe - you cannot access backups without it!",
       "options": {
         "repokey": {

@@ -314,9 +314,11 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
               )}
             </Notice>
           )}
-          {status.skipped_paths.length > 0 && (
+          {(status.skipped_paths.length > 0 || !status.read_all_access) && (
             <Notice icon={AlertTriangle} color={T.amber}>
-              {t('dashboard.thisMachine.skipped', { count: status.skipped_paths.length })}{' '}
+              {status.skipped_paths.length > 0
+                ? t('dashboard.thisMachine.skipped', { count: status.skipped_paths.length })
+                : t('dashboard.thisMachine.noReadAll')}{' '}
               <Link href={READ_ALL_DOCS_URL} target="_blank" rel="noopener noreferrer">
                 {t('dashboard.thisMachine.grantReadAll')}
               </Link>

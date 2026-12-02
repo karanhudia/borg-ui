@@ -25,23 +25,30 @@ function markDismissed() {
 /**
  * Opens Quick Start once per browser on the dashboard of an empty install
  * (no repositories and no backup plans).
+ *
+ * `eligible`: it could open here, whatever else is on screen; `enabled`: it
+ * may open now. `pending` is true while an eligible first start has not been
+ * decided, so other prompts can wait for it.
  */
 export function useQuickStartAutoOpen({
   enabled,
+  eligible = enabled,
   onOpen,
 }: {
   enabled: boolean
+  eligible?: boolean
   onOpen: () => void
-}) {
+}): { pending: boolean } {
   const { pathname } = useLocation()
   // Also kept in state: when storage writes fail, closing must still not reopen it.
   const [dismissed, setDismissed] = useState(isDismissed)
-  const active = enabled && pathname === '/dashboard' && !dismissed
+  const possible = (eligible || enabled) && pathname === '/dashboard' && !dismissed
+  const active = enabled && possible
 
   // Same query keys as the Repositories page and the sidebar. A cached empty
   // list may be stale (default staleTime) or kept after a failed refetch, so the
   // decision needs a fetch that succeeded after this hook mounted.
-  const freshOnly = { enabled: active, staleTime: 0, refetchOnMount: 'always' as const }
+  const freshOnly = { enabled: possible, staleTime: 0, refetchOnMount: 'always' as const }
   const repositories = useQuery({
     queryKey: ['repositories'],
     queryFn: repositoriesAPI.getRepositories,
@@ -70,4 +77,7 @@ export function useQuickStartAutoOpen({
     setDismissed(true)
     onOpen()
   }, [active, settled, repositoryCount, planCount, onOpen])
+
+  const empty = repositoryCount === 0 && planCount === 0
+  return { pending: possible && (!settled || empty) }
 }
