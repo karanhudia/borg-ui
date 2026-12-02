@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Iterable
 from sqlalchemy.orm import Session
@@ -15,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.database.database import run_transaction_off_loop
 from app.database.models import Repository, SSHConnection
 from app.services.agent_connection_manager import agent_connection_manager
+from app.utils.source_locations import decode_source_locations
 
 DEFAULT_AVAILABILITY_CHECK_INTERVAL_MINUTES = 30
 MIN_AVAILABILITY_CHECK_INTERVAL_MINUTES = 1
@@ -87,7 +89,33 @@ def _ssh_address(db: Session, connection_id) -> SSHAddress | None:
     )
     if connection is None:
         return None
-    return SSHAddress(connection.host, connection.port)
+    # Connections that differ only in naming the default port are one address.
+    return SSHAddress(connection.host, connection.port or 22)
+
+
+def _source_connection_ids(repository: Repository) -> list:
+    """The SSH connections of the repository's sources, each once: those of
+    its grouped source locations when it has any, else its one source
+    connection. A repository with several locations names no single source
+    connection. Locations that cannot be read leave the one connection: the
+    backup reports them."""
+    try:
+        locations = (
+            decode_source_locations(repository.source_locations)
+            if repository.source_locations
+            else []
+        )
+    except (AttributeError, TypeError, ValueError):
+        locations = []
+    if locations:
+        connection_ids = [
+            location.get("source_ssh_connection_id")
+            for location in locations
+            if location.get("source_type") == "remote"
+        ]
+    else:
+        connection_ids = [repository.source_ssh_connection_id]
+    return list(dict.fromkeys(i for i in connection_ids if i is not None))
 
 
 def _repository_probes(db: Session, repository_ids: list[int]) -> list[tuple]:
@@ -104,11 +132,12 @@ def _repository_probes(db: Session, repository_ids: list[int]) -> list[tuple]:
                     f"managed agent unavailable for {repository.name}",
                 )
             )
-        elif repository.source_ssh_connection_id is not None:
+            continue
+        for connection_id in _source_connection_ids(repository):
             probes.append(
                 (
                     "ssh",
-                    _ssh_address(db, repository.source_ssh_connection_id),
+                    _ssh_address(db, connection_id),
                     f"SSH source unavailable for {repository.name}",
                 )
             )
@@ -177,16 +206,57 @@ def location_probe_targets(
     )
 
 
+# The scheduler pass waits for a decision. One probe after the other, a
+# schedule with several SSH sources would hold it for a connect timeout each.
+# The probes have threads of their own: one that a decision no longer waits
+# for keeps its thread until its connection attempt ends.
+_SSH_PROBE_THREADS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ssh-probe")
+
+
+def _known_unavailable(kind: str, target) -> bool:
+    """Unavailable without a connection attempt."""
+    return target is None or (
+        kind == "agent" and not agent_connection_manager.is_connected(int(target))
+    )
+
+
 async def _probes_available(probes: list[tuple]) -> AvailabilityDecision:
-    """The first unavailable source decides, in the order given."""
+    """The first unavailable source decides, in the order given and as it is
+    when its turn comes, and the decision does not wait for the sources
+    after it. The SSH sources are probed several at a time, an address once.
+    None is probed behind a source that is unavailable without a connection
+    attempt, unless that one has become available by its turn."""
     targets = _targets(probes)
-    for kind, target, reason in probes:
-        if kind == "agent":
-            if target is None or not agent_connection_manager.is_connected(int(target)):
-                return AvailabilityDecision(False, reason, targets)
-        elif target is None or not await asyncio.to_thread(_ssh_reachable, target):
-            return AvailabilityDecision(False, reason, targets)
-    return AvailabilityDecision(True, targets=targets)
+    under_way: dict = {}
+    try:
+        start = 0
+        while start < len(probes):
+            stop = next(
+                (
+                    index
+                    for index in range(start, len(probes))
+                    if _known_unavailable(*probes[index][:2])
+                ),
+                len(probes),
+            )
+            if stop == start:
+                return AvailabilityDecision(False, probes[start][2], targets)
+            for kind, target, _reason in probes[start:stop]:
+                if kind == "ssh" and target not in under_way:
+                    under_way[target] = _SSH_PROBE_THREADS.submit(
+                        _ssh_reachable, target
+                    )
+            for kind, target, reason in probes[start:stop]:
+                if _known_unavailable(kind, target) or (
+                    kind == "ssh" and not await asyncio.wrap_future(under_way[target])
+                ):
+                    return AvailabilityDecision(False, reason, targets)
+            start = stop
+        return AvailabilityDecision(True, targets=targets)
+    finally:
+        # A probe not begun is not made; one under way ends with its thread.
+        for probe in under_way.values():
+            probe.cancel()
 
 
 async def repositories_available(

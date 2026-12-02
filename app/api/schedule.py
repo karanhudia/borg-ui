@@ -3123,6 +3123,8 @@ def _availability_repository_ids(db: Session, job: ScheduledJob) -> list[int]:
             ScheduledJobRepository.repository_id == Repository.id,
         )
         .filter(ScheduledJobRepository.scheduled_job_id == job.id)
+        # A stable order: the probed targets are compared in the order given.
+        .order_by(ScheduledJobRepository.execution_order, ScheduledJobRepository.id)
         .all()
     )
     if not linked_repositories and job.repository_id:
@@ -3176,10 +3178,28 @@ def _screen_due_job(
 
 
 def _record_source_unavailable(
-    db: Session, job_id: int, now: datetime, reason: str
+    db: Session,
+    job_id: int,
+    now: datetime,
+    reason: str,
+    screened: list[int],
+    probed: Optional[tuple],
 ) -> None:
+    """Record the skip and move the next probe one check interval ahead.
+    Unless the schedule's repositories or their sources were changed while
+    they were probed (`screened`, the repositories the reason is about, and
+    `probed`, the targets of the probe): the skip would be about sources it
+    no longer has, so it stays due, and the next pass probes the new ones."""
     job = _claim_due_job(db, job_id, now)
     if job is None or job.schedule_mode != "availability":
+        return
+    repository_ids = _availability_repository_ids(db, job)
+    if repository_ids != screened or (
+        probed is not None and probed != repository_probe_targets(db, repository_ids)
+    ):
+        logger.info(
+            "Availability schedule sources changed during the probe", job_id=job_id
+        )
         return
     job.next_run = now + timedelta(minutes=job.availability_check_interval_minutes)
     _record_availability_skip(
@@ -3296,6 +3316,8 @@ async def dispatch_due_scheduled_backups(
                         job_id,
                         now,
                         decision_reason,
+                        repository_ids,
+                        probed,
                     )
                     skipped += 1
                     continue
