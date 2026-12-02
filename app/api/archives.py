@@ -233,16 +233,26 @@ async def agent_file_download(
     )
 
 
-class _AgentDownloadResponse(StreamingResponse):
-    """A streamed agent download that closes its body when the response
-    ends: Starlette leaves a body it stopped reading (a client that went
-    away) suspended, and the body's cleanup takes the agent job back."""
+class _ClosingStreamingResponse(StreamingResponse):
+    """A streamed download that closes its body when the response ends:
+    Starlette leaves a body it stopped reading (a client that went away)
+    suspended, and the body's cleanup ends what feeds the download.
+    `on_end` runs after that, also for a body that never started: closing
+    one skips its cleanup."""
+
+    def __init__(self, content, *, on_end=None, **kwargs) -> None:
+        super().__init__(content, **kwargs)
+        self._on_end = on_end
 
     async def __call__(self, scope, receive, send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            await self.body_iterator.aclose()
+            try:
+                await self.body_iterator.aclose()
+            finally:
+                if self._on_end is not None:
+                    await self._on_end()
 
 
 async def _take_back_streamed_agent_job(db: Session, agent_job_id: int) -> None:
@@ -344,7 +354,7 @@ async def _stream_agent_archive_file(
         ) from exc
 
     filename = os.path.basename(file_path) or "download"
-    return _AgentDownloadResponse(
+    return _ClosingStreamingResponse(
         _agent_download_body(first_chunk, stream, db, agent_job.id),
         media_type="application/octet-stream",
         headers={"Content-Disposition": _content_disposition_attachment(filename)},
@@ -415,7 +425,7 @@ async def _stream_agent_archive_tar(
         ) from exc
 
     filename = f"{os.path.basename(directory_path.rstrip('/')) or 'archive'}.tar"
-    return _AgentDownloadResponse(
+    return _ClosingStreamingResponse(
         _agent_download_body(first_chunk, stream, db, agent_job.id),
         media_type="application/x-tar",
         headers={"Content-Disposition": _content_disposition_attachment(filename)},
@@ -451,23 +461,33 @@ async def _stream_server_archive_tar(
                     detail=f"Failed to download folder: {stream.stderr or 'Borg export failed'}",
                 ) from None
             first_chunk = None
-    except Exception:
+        except asyncio.CancelledError:
+            # The stream does not stop Borg when its read is cancelled.
+            await stream.close()
+            raise
+    except BaseException:
+        # Also when the wait was cancelled, or is cancelled again in the close.
         cleanup_temp_key_file(temp_key_file)
         raise
 
     async def body():
+        if first_chunk is not None:
+            yield first_chunk
+        async for chunk in iterator:
+            yield chunk
+
+    async def end_export():
+        # A download cancelled by its client's disconnect is cancelled again
+        # in the wait for Borg's end: the key file goes either way.
         try:
-            if first_chunk is not None:
-                yield first_chunk
-            async for chunk in iterator:
-                yield chunk
-        finally:
             await stream.close()
+        finally:
             cleanup_temp_key_file(temp_key_file)
 
     filename = f"{os.path.basename(directory_path.rstrip('/')) or 'archive'}.tar"
-    return StreamingResponse(
+    return _ClosingStreamingResponse(
         body(),
+        on_end=end_export,
         media_type="application/x-tar",
         headers={"Content-Disposition": _content_disposition_attachment(filename)},
     )
