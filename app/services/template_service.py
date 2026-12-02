@@ -8,6 +8,13 @@ Scripts use ${PARAM} syntax which bash interprets natively from environment vari
 from typing import Dict, Optional
 
 
+def status_env_key(hook_type: Optional[str]) -> str:
+    """Restore hooks hear the outcome as BORG_UI_RESTORE_STATUS."""
+    if hook_type in ("pre-restore", "post-restore"):
+        return "BORG_UI_RESTORE_STATUS"
+    return "BORG_UI_BACKUP_STATUS"
+
+
 def get_system_variables(
     repository_id: Optional[int] = None,
     repository_name: Optional[str] = None,
@@ -28,8 +35,10 @@ def get_system_variables(
         repository_id: Repository ID
         repository_name: Repository name
         repository_path: Repository path
-        backup_status: Backup job status (for post-backup hooks)
-        hook_type: Hook type ('pre-backup' or 'post-backup')
+        backup_status: Job status for post hooks; exported as
+            BORG_UI_RESTORE_STATUS for restore hooks
+        hook_type: Hook type ('pre-backup', 'post-backup', 'pre-restore',
+            'post-restore')
         job_id: Backup job ID
         source_host: Hostname/IP of the SSH source connection (remote host being backed up)
         source_port: SSH port of the source connection
@@ -50,7 +59,7 @@ def get_system_variables(
         system_vars["BORG_UI_REPOSITORY_PATH"] = repository_path
 
     if backup_status:
-        system_vars["BORG_UI_BACKUP_STATUS"] = backup_status
+        system_vars[status_env_key(hook_type)] = backup_status
 
     if hook_type:
         system_vars["BORG_UI_HOOK_TYPE"] = hook_type

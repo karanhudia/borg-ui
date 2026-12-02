@@ -13,6 +13,7 @@ from sqlalchemy import (
     Index,
     Table,
     UniqueConstraint,
+    false,
     JSON,
     func,
     false as sa_false,
@@ -396,6 +397,17 @@ class Repository(Base):
     skip_on_hook_failure = Column(
         Boolean, default=False
     )  # Whether to skip backup gracefully if pre-hook fails (not a failure)
+
+    # Restore hooks (#1518)
+    pre_restore_script = Column(Text, nullable=True)
+    post_restore_script = Column(Text, nullable=True)
+    # server defaults only, so rows written at an older schema revision
+    # (migration tests) do not name these columns
+    pre_restore_hook_timeout = Column(Integer, server_default="300")
+    post_restore_hook_timeout = Column(Integer, server_default="300")
+    continue_on_restore_hook_failure = Column(
+        Boolean, server_default=false()
+    )  # Whether to restore anyway if a pre-restore hook fails
 
     # Repository mode (for observability-only repos)
     mode = Column(

@@ -159,6 +159,25 @@ Then back up `/local/db-dumps`.
 - Keep scripts idempotent.
 - Make post-backup cleanup run on failure.
 
+## Restore Hooks
+
+A repository can also run scripts before and after a restore: add them under
+**Pre-Restore Scripts** and **Post-Restore Scripts** in the repository's
+scripts settings. Use them to stop a container before its files are
+overwritten and start it again afterwards.
+
+- They run for every restore of the repository, from the UI or the API. On an
+  agent repository they are agent scripts and run on the agent's machine.
+- A failing pre-restore script cancels the restore, unless that script is
+  set to continue on failure.
+- The repository's `continue_on_restore_hook_failure` setting (API only)
+  overrides this for every pre-restore hook: library, agent or inline. With
+  it on, the restore runs even when a pre-restore hook fails.
+- Post-restore scripts always run, whatever the restore outcome, and see it
+  in `BORG_UI_RESTORE_STATUS` (`success`, `failure` or `warning`).
+- `BORG_UI_ARCHIVE_NAME` and `BORG_UI_RESTORE_DESTINATION` name the archive
+  and the destination.
+
 ## Troubleshooting
 
 ### docker: command not found

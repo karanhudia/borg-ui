@@ -377,6 +377,9 @@
       "failedPreviewRestoreWithReason": "Failed to preview restore: {{reason}}",
       "failedStartRestore": "Failed to start restore",
       "operatorAccessRequired": "Operator or admin access required to restore to an SSH connection",
+      "postRestoreHooksAlsoFailed": "Post-restore hooks also failed: {{failed}}/{{total}} scripts failed",
+      "postRestoreHooksFailed": "Restore succeeded but post-restore hooks failed: {{failed}}/{{total}} scripts failed",
+      "preRestoreHooksFailed": "Pre-restore hooks failed: {{failed}}/{{total}} scripts failed",
       "repositoryNotFound": "Repository not found",
       "restoreJobNotFound": "Restore job not found",
       "sshToSshNotSupported": "Restoring from SSH repository to SSH destination is not supported"
@@ -412,7 +415,7 @@
       "cannotDeleteTemplateScript": "Cannot delete template scripts",
       "cannotEditTemplateScript": "Cannot edit template scripts. Create a copy instead.",
       "hookScriptRequired": "A hook must reference either a library script or an agent script, but not both",
-      "hookTypeMustBe": "hook_type must be 'pre-backup' or 'post-backup'",
+      "hookTypeMustBe": "hook_type must be 'pre-backup', 'post-backup', 'pre-restore' or 'post-restore'",
       "invalidAgentScriptName": "Invalid agent script name (no path separators or '..', max 255 characters)",
       "invalidExecutionTarget": "Run on must be server or source",
       "scriptAlreadyAssigned": "Script '{{name}}' is already assigned to this repository as {{hookType}}",

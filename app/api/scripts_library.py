@@ -40,6 +40,7 @@ from app.core.security import (
 from app.config import settings
 from app.services.repository_executor import is_agent_executor
 from app.services.script_executor import execute_script
+from app.services.script_library_executor import HOOK_TYPES, hook_timeout
 from app.utils.script_params import (
     parse_script_parameters,
     mask_password_values,
@@ -103,7 +104,7 @@ class RepositoryScriptAssignment(BaseModel):
     # (agent repositories). Exactly one must be set.
     script_id: Optional[int] = None
     agent_script_name: Optional[str] = None
-    hook_type: str  # 'pre-backup' or 'post-backup'
+    hook_type: str  # 'pre-backup', 'post-backup', 'pre-restore' or 'post-restore'
     execution_order: int = 1
     enabled: bool = True
     custom_timeout: Optional[int] = None
@@ -1032,25 +1033,9 @@ def get_repository_scripts(
         )
     check_repo_access(db, current_user, repository, "viewer")
 
-    # Get pre-backup scripts
-    pre_scripts = (
+    assignments = (
         db.query(RepositoryScript)
-        .filter(
-            RepositoryScript.repository_id == repository_id,
-            RepositoryScript.hook_type == "pre-backup",
-        )
-        .options(joinedload(RepositoryScript.script))
-        .order_by(RepositoryScript.execution_order)
-        .all()
-    )
-
-    # Get post-backup scripts
-    post_scripts = (
-        db.query(RepositoryScript)
-        .filter(
-            RepositoryScript.repository_id == repository_id,
-            RepositoryScript.hook_type == "post-backup",
-        )
+        .filter(RepositoryScript.repository_id == repository_id)
         .options(joinedload(RepositoryScript.script))
         .order_by(RepositoryScript.execution_order)
         .all()
@@ -1072,11 +1057,7 @@ def get_repository_scripts(
                 "custom_run_on": rs.custom_run_on,
                 "continue_on_error": rs.continue_on_error,
                 "skip_on_failure": rs.skip_on_failure,
-                "default_timeout": (
-                    repository.pre_hook_timeout
-                    if rs.hook_type == "pre-backup"
-                    else repository.post_hook_timeout
-                ),
+                "default_timeout": hook_timeout(repository, rs.hook_type),
                 "default_run_on": "always",
                 "parameters": [],
                 "parameter_values": None,
@@ -1110,9 +1091,12 @@ def get_repository_scripts(
             "parameter_values": masked_values,
         }
 
+    # {"pre_backup": [...], "post_backup": [...], "pre_restore": [...], ...}
     return {
-        "pre_backup": [format_script(rs) for rs in pre_scripts],
-        "post_backup": [format_script(rs) for rs in post_scripts],
+        hook_type.replace("-", "_"): [
+            format_script(rs) for rs in assignments if rs.hook_type == hook_type
+        ]
+        for hook_type in HOOK_TYPES
     }
 
 
@@ -1194,7 +1178,7 @@ async def assign_script_to_repository(
         )
 
     # Validate hook_type
-    if assignment.hook_type not in ["pre-backup", "post-backup"]:
+    if assignment.hook_type not in HOOK_TYPES:
         raise HTTPException(
             status_code=400, detail={"key": "backend.errors.scripts.hookTypeMustBe"}
         )
@@ -1318,7 +1302,7 @@ def _assign_agent_script(
     assignment: RepositoryScriptAssignment,
     agent_script_name: str,
 ) -> dict:
-    if assignment.hook_type not in ["pre-backup", "post-backup"]:
+    if assignment.hook_type not in HOOK_TYPES:
         raise HTTPException(
             status_code=400, detail={"key": "backend.errors.scripts.hookTypeMustBe"}
         )

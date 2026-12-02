@@ -1468,6 +1468,11 @@ class RepositoryCreate(BaseModel):
     skip_on_hook_failure: Optional[bool] = (
         False  # Skip backup gracefully if pre-hook fails
     )
+    pre_restore_script: Optional[str] = None  # Script to run before restore
+    post_restore_script: Optional[str] = None  # Script to run after restore
+    pre_restore_hook_timeout: Optional[int] = 300
+    post_restore_hook_timeout: Optional[int] = 300
+    continue_on_restore_hook_failure: Optional[bool] = False
     mode: str = "full"  # full: backups + observability, observe: observability-only
     bypass_lock: bool = (
         False  # Use --bypass-lock for read-only storage access (observe-only repos)
@@ -1530,6 +1535,11 @@ class RepositoryImport(BaseModel):
     skip_on_hook_failure: Optional[bool] = (
         False  # Skip backup gracefully if pre-hook fails
     )
+    pre_restore_script: Optional[str] = None  # Script to run before restore
+    post_restore_script: Optional[str] = None  # Script to run after restore
+    pre_restore_hook_timeout: Optional[int] = 300
+    post_restore_hook_timeout: Optional[int] = 300
+    continue_on_restore_hook_failure: Optional[bool] = False
     mode: str = "full"  # full: backups + observability, observe: observability-only
     bypass_lock: bool = (
         False  # Use --bypass-lock for read-only storage access (observe-only repos)
@@ -1593,6 +1603,11 @@ class RepositoryUpdate(BaseModel):
     skip_on_hook_failure: Optional[bool] = (
         None  # Skip backup gracefully if pre-hook fails
     )
+    pre_restore_script: Optional[str] = None
+    post_restore_script: Optional[str] = None
+    pre_restore_hook_timeout: Optional[int] = None
+    post_restore_hook_timeout: Optional[int] = None
+    continue_on_restore_hook_failure: Optional[bool] = None
     mode: Optional[str] = (
         None  # full: backups + observability, observe: observability-only
     )
@@ -2716,6 +2731,15 @@ def _reject_agent_borg2_payload(
         )
 
 
+# The inline shell scripts an agent repository can never run.
+INLINE_SCRIPT_FIELDS = (
+    "pre_backup_script",
+    "post_backup_script",
+    "pre_restore_script",
+    "post_restore_script",
+)
+
+
 def _agent_repository_scripts_refused() -> HTTPException:
     # The server cannot run a shell script for an agent repository: it would
     # act on the wrong machine. Its hooks are scripts its agent publishes.
@@ -2736,7 +2760,7 @@ def _reject_scripts_the_executor_cannot_run(
     repository, an agent script on a server repository. A stored inline
     script sent back unchanged is not a new one."""
     was_agent = repository_executor_type(repository) == "agent"
-    fields = ("pre_backup_script", "post_backup_script")
+    fields = INLINE_SCRIPT_FIELDS
     if target_executor_type == "agent":
         sent = {f: getattr(repo_data, f) for f in fields}
         if any(
@@ -2785,9 +2809,7 @@ async def _create_agent_repository_record(
     *,
     imported: bool,
 ):
-    if (repo_data.pre_backup_script or "").strip() or (
-        repo_data.post_backup_script or ""
-    ).strip():
+    if any((getattr(repo_data, f) or "").strip() for f in INLINE_SCRIPT_FIELDS):
         raise _agent_repository_scripts_refused()
     # Borg 2 by version or by a Borg-2-only encryption, as the server path
     # decides; the row and the agent's jobs carry this major.
@@ -2863,6 +2885,11 @@ async def _create_agent_repository_record(
         pre_hook_timeout=repo_data.pre_hook_timeout,
         post_hook_timeout=repo_data.post_hook_timeout,
         continue_on_hook_failure=repo_data.continue_on_hook_failure,
+        pre_restore_script=repo_data.pre_restore_script,
+        post_restore_script=repo_data.post_restore_script,
+        pre_restore_hook_timeout=repo_data.pre_restore_hook_timeout,
+        post_restore_hook_timeout=repo_data.post_restore_hook_timeout,
+        continue_on_restore_hook_failure=repo_data.continue_on_restore_hook_failure,
         skip_on_hook_failure=repo_data.skip_on_hook_failure,
         mode=repo_data.mode,
         bypass_lock=repo_data.bypass_lock,
@@ -3011,6 +3038,11 @@ def _repository_common_values(
         "pre_hook_timeout": repo_data.pre_hook_timeout,
         "post_hook_timeout": repo_data.post_hook_timeout,
         "continue_on_hook_failure": repo_data.continue_on_hook_failure,
+        "pre_restore_script": repo_data.pre_restore_script,
+        "post_restore_script": repo_data.post_restore_script,
+        "pre_restore_hook_timeout": repo_data.pre_restore_hook_timeout,
+        "post_restore_hook_timeout": repo_data.post_restore_hook_timeout,
+        "continue_on_restore_hook_failure": repo_data.continue_on_restore_hook_failure,
         "skip_on_hook_failure": repo_data.skip_on_hook_failure,
         "mode": repo_data.mode,
         "bypass_lock": repo_data.bypass_lock,
@@ -3693,6 +3725,11 @@ def get_repositories(
                 "pre_hook_timeout": repo.pre_hook_timeout,
                 "post_hook_timeout": repo.post_hook_timeout,
                 "continue_on_hook_failure": repo.continue_on_hook_failure,
+                "pre_restore_script": repo.pre_restore_script,
+                "post_restore_script": repo.post_restore_script,
+                "pre_restore_hook_timeout": repo.pre_restore_hook_timeout,
+                "post_restore_hook_timeout": repo.post_restore_hook_timeout,
+                "continue_on_restore_hook_failure": repo.continue_on_restore_hook_failure,
                 "skip_on_hook_failure": repo.skip_on_hook_failure,
                 "mode": repo.mode
                 or "full",  # Default to "full" for backward compatibility
@@ -4095,6 +4132,11 @@ async def create_repository(
             pre_hook_timeout=repo_data.pre_hook_timeout,
             post_hook_timeout=repo_data.post_hook_timeout,
             continue_on_hook_failure=repo_data.continue_on_hook_failure,
+            pre_restore_script=repo_data.pre_restore_script,
+            post_restore_script=repo_data.post_restore_script,
+            pre_restore_hook_timeout=repo_data.pre_restore_hook_timeout,
+            post_restore_hook_timeout=repo_data.post_restore_hook_timeout,
+            continue_on_restore_hook_failure=repo_data.continue_on_restore_hook_failure,
             skip_on_hook_failure=repo_data.skip_on_hook_failure,
             mode=repo_data.mode,
             bypass_lock=repo_data.bypass_lock,
@@ -4481,6 +4523,11 @@ async def import_repository(
             pre_hook_timeout=repo_data.pre_hook_timeout,
             post_hook_timeout=repo_data.post_hook_timeout,
             continue_on_hook_failure=repo_data.continue_on_hook_failure,
+            pre_restore_script=repo_data.pre_restore_script,
+            post_restore_script=repo_data.post_restore_script,
+            pre_restore_hook_timeout=repo_data.pre_restore_hook_timeout,
+            post_restore_hook_timeout=repo_data.post_restore_hook_timeout,
+            continue_on_restore_hook_failure=repo_data.continue_on_restore_hook_failure,
             skip_on_hook_failure=repo_data.skip_on_hook_failure,
             mode=repo_data.mode,
             bypass_lock=repo_data.bypass_lock,
@@ -6011,6 +6058,16 @@ async def update_repository(
 
         if repo_data.skip_on_hook_failure is not None:
             repository.skip_on_hook_failure = repo_data.skip_on_hook_failure
+
+        for field in (
+            "pre_restore_script",
+            "post_restore_script",
+            "pre_restore_hook_timeout",
+            "post_restore_hook_timeout",
+            "continue_on_restore_hook_failure",
+        ):
+            if getattr(repo_data, field) is not None:
+                setattr(repository, field, getattr(repo_data, field))
 
         if repo_data.mode is not None:
             repository.mode = repo_data.mode

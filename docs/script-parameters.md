@@ -67,8 +67,11 @@ Injected variables include:
 
 | Variable | Meaning |
 | --- | --- |
-| `BORG_UI_HOOK_TYPE` | `pre-backup` or `post-backup` |
+| `BORG_UI_HOOK_TYPE` | `pre-backup`, `post-backup`, `pre-restore` or `post-restore` |
 | `BORG_UI_BACKUP_STATUS` | post-backup result |
+| `BORG_UI_RESTORE_STATUS` | post-restore result: `success`, `failure` or `warning` |
+| `BORG_UI_ARCHIVE_NAME` | archive being restored (restore hooks) |
+| `BORG_UI_RESTORE_DESTINATION` | restore destination path (restore hooks) |
 | `BORG_UI_REPOSITORY_ID` | repository ID |
 | `BORG_UI_REPOSITORY_NAME` | repository name |
 | `BORG_UI_REPOSITORY_PATH` | repository path |

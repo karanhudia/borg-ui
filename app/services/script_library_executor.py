@@ -59,14 +59,33 @@ from app.services.operations.backup_facade import (
     resolve_backup_job,
 )
 from app.services.script_executor import execute_script
-from app.services.template_service import get_system_variables
+from app.services.template_service import get_system_variables, status_env_key
 from app.utils.script_params import SYSTEM_VARIABLE_PREFIX
 from app.config import settings
 
 logger = structlog.get_logger()
 
-HookType = Literal["pre-backup", "post-backup"]
+HookType = Literal["pre-backup", "post-backup", "pre-restore", "post-restore"]
 BackupResult = Literal["success", "failure", "warning"]
+HOOK_TYPES = ("pre-backup", "post-backup", "pre-restore", "post-restore")
+RESTORE_HOOK_TYPES = ("pre-restore", "post-restore")
+
+# hook type -> (inline script column, timeout column) on Repository
+_INLINE_HOOK_COLUMNS = {
+    "pre-backup": ("pre_backup_script", "pre_hook_timeout"),
+    "post-backup": ("post_backup_script", "post_hook_timeout"),
+    "pre-restore": ("pre_restore_script", "pre_restore_hook_timeout"),
+    "post-restore": ("post_restore_script", "post_restore_hook_timeout"),
+}
+
+
+def inline_hook_script(repository: Repository, hook_type: str) -> Optional[str]:
+    return getattr(repository, _INLINE_HOOK_COLUMNS[hook_type][0], None)
+
+
+def hook_timeout(repository: Repository, hook_type: str) -> int:
+    """The repository's default timeout for `hook_type` hooks, in seconds."""
+    return getattr(repository, _INLINE_HOOK_COLUMNS[hook_type][1], None) or 300
 
 
 def _validate_script_env(env: Dict[str, str]) -> Dict[str, str]:
@@ -116,7 +135,7 @@ def build_script_env(
         env["BORG_UI_HOOK_TYPE"] = hook_type
 
     if backup_result:
-        env["BORG_UI_BACKUP_STATUS"] = backup_result
+        env[status_env_key(hook_type)] = backup_result
 
     if repository:
         env["BORG_UI_REPOSITORY_ID"] = str(repository.id)
@@ -146,6 +165,7 @@ class ScriptLibraryExecutor:
         hook_type: HookType,
         backup_result: Optional[BackupResult] = None,
         backup_job_id: Optional[int] = None,
+        extra_env: Optional[Dict[str, str]] = None,
     ) -> Dict:
         """
         Execute all scripts for a repository hook
@@ -213,7 +233,7 @@ class ScriptLibraryExecutor:
 
         # Filter scripts based on run_on condition (post-backup only)
         scripts_to_run = []
-        if hook_type == "post-backup" and backup_result:
+        if hook_type.startswith("post-") and backup_result:
             for rs in repo_scripts:
                 # Use custom_run_on if set, otherwise use script's default
                 run_on = rs.custom_run_on or rs.script.run_on
@@ -261,6 +281,7 @@ class ScriptLibraryExecutor:
                 backup_job_id=backup_job_id,
                 hook_type=hook_type,
                 backup_result=backup_result,
+                extra_env=extra_env,
             )
 
             executions.append(result)
@@ -350,6 +371,7 @@ class ScriptLibraryExecutor:
         backup_job_id: Optional[int],
         hook_type: HookType,
         backup_result: Optional[BackupResult] = None,
+        extra_env: Optional[Dict[str, str]] = None,
     ) -> Dict:
         """Execute a single script and record execution in database"""
         script = repo_script.script
@@ -363,7 +385,7 @@ class ScriptLibraryExecutor:
             hook_type=hook_type,
             status="running",
             started_at=datetime.utcnow(),
-            triggered_by="backup",
+            triggered_by="restore" if hook_type in RESTORE_HOOK_TYPES else "backup",
         )
         self.db.add(execution)
         self.db.commit()
@@ -405,6 +427,7 @@ class ScriptLibraryExecutor:
                 system_vars=system_vars,
             )
             script_env.update(system_vars)
+            script_env.update(extra_env or {})
 
             # Add script parameters as environment variables
             if script.parameters:
@@ -600,6 +623,7 @@ class ScriptLibraryExecutor:
         repository: Repository,
         backup_job_id: Optional[int] = None,
         backup_result: Optional[BackupResult] = None,
+        extra_env: Optional[Dict[str, str]] = None,
     ) -> Dict:
         """
         Execute an inline script (backward compatibility)
@@ -630,12 +654,13 @@ class ScriptLibraryExecutor:
             source_connection=source_connection,
         )
 
+        script_env.update(extra_env or {})
+
         # Inject per-repository inline script parameters as env vars
-        script_parameters = (
-            repository.pre_backup_script_parameters
-            if script_type == "pre-backup"
-            else repository.post_backup_script_parameters
-        )
+        script_parameters = {
+            "pre-backup": repository.pre_backup_script_parameters,
+            "post-backup": repository.post_backup_script_parameters,
+        }.get(script_type)
         if script_parameters and isinstance(script_parameters, dict):
             for key, value in script_parameters.items():
                 if value is not None:

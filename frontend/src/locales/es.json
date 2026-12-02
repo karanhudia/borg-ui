@@ -5592,7 +5592,9 @@
     "createFirstAgent": "Crea el repositorio primero para agregar scripts del agente",
     "addAgentScript": "Agregar un script que publica el agente",
     "inlineNotRun": "Este script en línea nunca se ejecuta: un repositorio de agente solo ejecuta los scripts que publica su agente.",
-    "removeInline": "Eliminar"
+    "removeInline": "Eliminar",
+    "preRestore": "Scripts pre-restauración",
+    "postRestore": "Scripts post-restauración"
   },
   "scriptEditor": {
     "testRun": "Ejecución de prueba",
@@ -6241,7 +6243,10 @@
         "destinationNotAllowed": "El destino de restauración está fuera de los puntos de montaje locales permitidos: {{path}}",
         "operatorAccessRequired": "Se requiere acceso de operador o administrador para restaurar en una conexión SSH",
         "borg2DestinationNotEmpty": "Borg 2 no restaura en un directorio que ya contiene archivos, y {{path}} no está vacío. Elija un directorio vacío como destino, o elija «Restaurar sobre archivos existentes» en el diálogo de restauración.",
-        "agentCannotRestoreIntoExisting": "El agente de este repositorio es demasiado antiguo para restaurar sobre archivos existentes. Actualice el agente a 0.1.17 o posterior, o restaure en un directorio vacío."
+        "agentCannotRestoreIntoExisting": "El agente de este repositorio es demasiado antiguo para restaurar sobre archivos existentes. Actualice el agente a 0.1.17 o posterior, o restaure en un directorio vacío.",
+        "preRestoreHooksFailed": "Los hooks pre-restauración fallaron: {{failed}}/{{total}} scripts fallaron",
+        "postRestoreHooksFailed": "La restauración se completó pero los hooks post-restauración fallaron: {{failed}}/{{total}} scripts fallaron",
+        "postRestoreHooksAlsoFailed": "Los hooks post-restauración también fallaron: {{failed}}/{{total}} scripts fallaron"
       },
       "schedule": {
         "adminAccessRequired": "Se requiere acceso de administrador",
@@ -6443,7 +6448,7 @@
         "cannotEditTemplateScript": "No se pueden editar los scripts de plantilla. Crea una copia en su lugar.",
         "cannotDeleteTemplateScript": "No se pueden eliminar los scripts de plantilla",
         "scriptInUse": "No se puede eliminar el script: se usa en {{count}} {{places}}: {{repos}}",
-        "hookTypeMustBe": "hook_type debe ser 'pre-backup' o 'post-backup'",
+        "hookTypeMustBe": "hook_type debe ser 'pre-backup', 'post-backup', 'pre-restore' o 'post-restore'",
         "hookScriptRequired": "Un hook debe referenciar un script de biblioteca o un script del agente, pero no ambos",
         "invalidExecutionTarget": "El lugar de ejecución debe ser server o source",
         "sourceTargetNeedsSingleHost": "Este plan no tiene un host de origen donde ejecutar el script: sus fuentes remotas están en más de un host SSH",

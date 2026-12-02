@@ -70,7 +70,13 @@ def _fake_scripts(fail=()):
     ran: list[str] = []
 
     async def execute(
-        self, repo_script, repository, backup_job_id, hook_type, backup_result=None
+        self,
+        repo_script,
+        repository,
+        backup_job_id,
+        hook_type,
+        backup_result=None,
+        extra_env=None,
     ):
         name = repo_script.script.name
         ran.append(name)

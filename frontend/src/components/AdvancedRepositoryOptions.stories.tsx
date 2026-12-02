@@ -135,14 +135,32 @@ const leftoverLibraryHook = {
   custom_timeout: null,
 }
 
+// restore hooks (#1518): stop the app before files are overwritten, start it after
+const stopAppHook = {
+  ...agentHook,
+  id: 13,
+  agent_script_name: 'stop-app',
+  script_name: 'stop-app',
+  custom_timeout: null,
+}
+const startAppHook = {
+  ...stopAppHook,
+  id: 14,
+  agent_script_name: 'start-app',
+  script_name: 'start-app',
+  continue_on_error: true,
+}
+
 const AgentRepositoryPreview = ({
   repositoryId = AGENT_REPOSITORY_ID,
   preBackupScript = '',
   agentOnline = true,
+  restoreHooks = false,
 }: {
   repositoryId?: number | null
   preBackupScript?: string
   agentOnline?: boolean
+  restoreHooks?: boolean
 }) => {
   const [pre, setPre] = useState(preBackupScript)
   // Installed before the scripts tab mounts, restored on unmount; anything
@@ -152,7 +170,9 @@ const AgentRepositoryPreview = ({
     const mock = new MockAdapter(api, { onNoMatch: 'passthrough' })
     mock.onGet(`/repositories/${AGENT_REPOSITORY_ID}/scripts`).reply(200, {
       pre_backup: [agentHook],
-      post_backup: [leftoverLibraryHook],
+      post_backup: restoreHooks ? [] : [leftoverLibraryHook],
+      pre_restore: restoreHooks ? [stopAppHook] : [],
+      post_restore: restoreHooks ? [startAppHook] : [],
     })
     mock.onGet(`/repositories/${AGENT_REPOSITORY_ID}/agent-scripts`).reply(200, {
       scripts: agentOnline
@@ -168,7 +188,7 @@ const AgentRepositoryPreview = ({
       setReady(false)
       mock.restore()
     }
-  }, [agentOnline])
+  }, [agentOnline, restoreHooks])
   if (!ready) return null
   return (
     <Box sx={{ width: 560, maxWidth: 'calc(100vw - 32px)' }}>
@@ -207,6 +227,11 @@ export const AgentRepositoryNew: Story = {
  * library script from before that never run: both say so. */
 export const AgentRepositoryWithHooks: Story = {
   render: () => <AgentRepositoryPreview preBackupScript="systemctl stop postgresql" />,
+}
+
+/** Pre-restore and post-restore hooks run on the agent around every restore. */
+export const AgentRepositoryWithRestoreHooks: Story = {
+  render: () => <AgentRepositoryPreview restoreHooks />,
 }
 
 // Opens the pre-backup hook's assign dialog the way a user does, once the

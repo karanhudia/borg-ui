@@ -74,9 +74,11 @@ interface RepositoryScript {
   parameter_values?: Record<string, string> | null
 }
 
+export type HookType = 'pre-backup' | 'post-backup' | 'pre-restore' | 'post-restore'
+
 interface RepositoryScriptsTabProps {
   repositoryId: number
-  hookType: 'pre-backup' | 'post-backup'
+  hookType: HookType
   onUpdate?: () => void
   onScriptsChange?: (hasScripts: boolean) => void
   hasInlineScript?: boolean
@@ -128,8 +130,8 @@ export default function RepositoryScriptsTab({
   const fetchAssignedScripts = React.useCallback(async () => {
     try {
       const response = await api.get(`/repositories/${repositoryId}/scripts`)
-      const scriptsData =
-        hookType === 'pre-backup' ? response.data.pre_backup : response.data.post_backup
+      // keyed pre_backup, post_backup, pre_restore, post_restore
+      const scriptsData = response.data[hookType.replace('-', '_')]
       console.log(
         'Fetched scripts:',
         scriptsData?.map((s: RepositoryScript) => ({
@@ -391,7 +393,7 @@ export default function RepositoryScriptsTab({
             !effectiveSkipOnFailure &&
             (script.continue_on_error !== null ? script.continue_on_error : true)
 
-          const isPreBackup = hookType === 'pre-backup'
+          const isPre = hookType.startsWith('pre-')
 
           return (
             <Box
@@ -475,7 +477,7 @@ export default function RepositoryScriptsTab({
                   />
                 </Tooltip>
               )}
-              {!isPreBackup && (
+              {!isPre && (
                 <Chip
                   label={effectiveRunOn}
                   size="small"
@@ -486,7 +488,7 @@ export default function RepositoryScriptsTab({
                   sx={{ height: 20, fontSize: '0.7rem' }}
                 />
               )}
-              {isPreBackup && effectiveSkipOnFailure && (
+              {isPre && effectiveSkipOnFailure && (
                 <Chip
                   label={t('repositoryScripts.chips.skipsGracefully')}
                   size="small"
@@ -495,7 +497,7 @@ export default function RepositoryScriptsTab({
                   sx={{ height: 20, fontSize: '0.7rem' }}
                 />
               )}
-              {isPreBackup && effectiveContinueOnError && (
+              {isPre && effectiveContinueOnError && (
                 <Chip
                   label={t('repositoryScripts.chips.continuesOnError')}
                   size="small"
@@ -619,7 +621,8 @@ export default function RepositoryScriptsTab({
           open={editParametersDialog.open}
           onClose={() => setEditParametersDialog({ open: false, script: null })}
           script={editParametersDialog.script}
-          isPreBackup={hookType === 'pre-backup'}
+          isPre={hookType.startsWith('pre-')}
+          canSkip={hookType === 'pre-backup'}
           onSubmit={(paramValues, mode) =>
             handleUpdateParameters(editParametersDialog.script!.id, paramValues, mode)
           }
@@ -652,7 +655,7 @@ interface RepositoryScriptDialogProps {
   selectedScriptId: number | ''
   onScriptSelect: (id: number) => void
   onSubmit: (assignData: AssignmentData) => void
-  hookType: 'pre-backup' | 'post-backup'
+  hookType: HookType
   scriptsCount: number
   hasInlineScript?: boolean
   // set for an agent repository: offer the scripts its agent publishes
@@ -680,7 +683,8 @@ function RepositoryScriptDialog({
   const [onFailureMode, setOnFailureMode] = useState<OnFailureMode>('fail')
   const [parameterValues, setParameterValues] = useState<Record<string, string>>({})
   const [agentTimeout, setAgentTimeout] = useState('')
-  const isPreBackup = hookType === 'pre-backup'
+  const isPre = hookType.startsWith('pre-')
+  const canSkip = hookType === 'pre-backup'
 
   // Get selected script details
   const selectedScript = availableScripts.find((s) => s.id === selectedScriptId)
@@ -722,7 +726,7 @@ function RepositoryScriptDialog({
       <DialogTitle>{t('repositoryScripts.dialog.assignTitle')}</DialogTitle>
       <DialogContent>
         <Box sx={{ pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {!agentScripts && isPreBackup && hasInlineScript && scriptsCount === 0 && (
+          {!agentScripts && isPre && hasInlineScript && scriptsCount === 0 && (
             <Alert severity="warning">
               {t('repositoryScripts.dialog.inlineScriptReplacementWarning')}
             </Alert>
@@ -837,7 +841,7 @@ function RepositoryScriptDialog({
             </Box>
           )}
 
-          {isPreBackup && (
+          {isPre && (
             <FormControl sx={{ ml: 1 }}>
               <FormLabel sx={{ fontSize: '0.875rem' }}>
                 {t('repositoryScripts.dialog.onFailureLabel')}
@@ -856,11 +860,13 @@ function RepositoryScriptDialog({
                   control={<Radio size="small" />}
                   label={t('scriptEditor.onFailureContinue')}
                 />
-                <FormControlLabel
-                  value="skip"
-                  control={<Radio size="small" />}
-                  label={t('scriptEditor.onFailureSkip')}
-                />
+                {canSkip && (
+                  <FormControlLabel
+                    value="skip"
+                    control={<Radio size="small" />}
+                    label={t('scriptEditor.onFailureSkip')}
+                  />
+                )}
               </RadioGroup>
             </FormControl>
           )}
@@ -884,7 +890,9 @@ interface EditParametersDialogProps {
   open: boolean
   onClose: () => void
   script: RepositoryScript
-  isPreBackup: boolean
+  isPre: boolean
+  // skipping gracefully is a backup notion; a restore has no skip
+  canSkip: boolean
   onSubmit: (paramValues: Record<string, string>, onFailureMode: OnFailureMode) => void
 }
 
@@ -892,7 +900,8 @@ function EditParametersDialog({
   open,
   onClose,
   script,
-  isPreBackup,
+  isPre,
+  canSkip,
   onSubmit,
 }: EditParametersDialogProps) {
   const { t } = useTranslation()
@@ -929,7 +938,7 @@ function EditParametersDialog({
           ) : (
             <Alert severity="info">{t('repositoryScripts.parametersDialog.noParameters')}</Alert>
           )}
-          {isPreBackup && (
+          {isPre && (
             <FormControl>
               <FormLabel sx={{ fontSize: '0.875rem' }}>
                 {t('repositoryScripts.dialog.onFailureLabel')}
@@ -948,11 +957,13 @@ function EditParametersDialog({
                   control={<Radio size="small" />}
                   label={t('scriptEditor.onFailureContinue')}
                 />
-                <FormControlLabel
-                  value="skip"
-                  control={<Radio size="small" />}
-                  label={t('scriptEditor.onFailureSkip')}
-                />
+                {canSkip && (
+                  <FormControlLabel
+                    value="skip"
+                    control={<Radio size="small" />}
+                    label={t('scriptEditor.onFailureSkip')}
+                  />
+                )}
               </RadioGroup>
             </FormControl>
           )}

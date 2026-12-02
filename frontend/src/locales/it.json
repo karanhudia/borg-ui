@@ -5592,7 +5592,9 @@
     "createFirstAgent": "Crea prima il repository per aggiungere script dell'agente",
     "addAgentScript": "Aggiungi uno script pubblicato dall'agente",
     "inlineNotRun": "Questo script inline non viene mai eseguito: un repository agente esegue solo gli script pubblicati dal suo agente.",
-    "removeInline": "Rimuovi"
+    "removeInline": "Rimuovi",
+    "preRestore": "Script pre-ripristino",
+    "postRestore": "Script post-ripristino"
   },
   "scriptEditor": {
     "testRun": "Esecuzione Test",
@@ -6241,7 +6243,10 @@
         "destinationNotAllowed": "La destinazione del ripristino è al di fuori dei punti di montaggio locali consentiti: {{path}}",
         "operatorAccessRequired": "È richiesto l'accesso come operatore o amministratore per ripristinare su una connessione SSH",
         "borg2DestinationNotEmpty": "Borg 2 non ripristina in una directory che contiene già dei file, e {{path}} non è vuota. Scelga una directory vuota come destinazione, oppure scelga «Ripristina sui file esistenti» nella finestra di ripristino.",
-        "agentCannotRestoreIntoExisting": "L'agente di questo repository è troppo vecchio per ripristinare sui file esistenti. Aggiorni l'agente alla versione 0.1.17 o successiva, oppure ripristini in una directory vuota."
+        "agentCannotRestoreIntoExisting": "L'agente di questo repository è troppo vecchio per ripristinare sui file esistenti. Aggiorni l'agente alla versione 0.1.17 o successiva, oppure ripristini in una directory vuota.",
+        "preRestoreHooksFailed": "Hook pre-ripristino falliti: {{failed}}/{{total}} script falliti",
+        "postRestoreHooksFailed": "Ripristino riuscito ma gli hook post-ripristino sono falliti: {{failed}}/{{total}} script falliti",
+        "postRestoreHooksAlsoFailed": "Anche gli hook post-ripristino sono falliti: {{failed}}/{{total}} script falliti"
       },
       "schedule": {
         "adminAccessRequired": "Accesso amministratore richiesto",
@@ -6443,7 +6448,7 @@
         "cannotEditTemplateScript": "Impossibile modificare gli script template. Crea invece una copia.",
         "cannotDeleteTemplateScript": "Impossibile eliminare gli script template",
         "scriptInUse": "Impossibile eliminare lo script: è usato in {{count}} {{places}}: {{repos}}",
-        "hookTypeMustBe": "hook_type deve essere 'pre-backup' o 'post-backup'",
+        "hookTypeMustBe": "hook_type deve essere 'pre-backup', 'post-backup', 'pre-restore' o 'post-restore'",
         "hookScriptRequired": "Un hook deve fare riferimento a uno script di libreria o a uno script dell'agente, ma non a entrambi",
         "invalidExecutionTarget": "Il luogo di esecuzione deve essere server o source",
         "sourceTargetNeedsSingleHost": "Questo piano non ha un host di origine su cui eseguire lo script: le sue sorgenti remote si trovano su più di un host SSH",

@@ -65,6 +65,57 @@ export default function RepositoryScriptsSection({
     </Alert>
   )
 
+  // Restore hooks (#1518) are library or agent scripts only: no inline editor.
+  const restoreHook = (hookType: 'pre-restore' | 'post-restore', label: string) => (
+    <Box sx={{ mt: 1.5 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: { xs: 'column', sm: 'row' },
+          justifyContent: 'space-between',
+          alignItems: { xs: 'stretch', sm: 'center' },
+          gap: 1,
+          mb: 0.75,
+        }}
+      >
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+          {label}
+        </Typography>
+        <Tooltip title={addTooltip} arrow>
+          <span>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<FileCode size={14} />}
+              onClick={() => {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const openFn = (window as any)[`openScriptDialog_${repositoryId}_${hookType}`]
+                if (openFn) openFn()
+              }}
+              disabled={!repositoryId}
+              sx={{
+                py: 0.25,
+                px: 1,
+                minHeight: 'auto',
+                fontSize: '0.8rem',
+                width: { xs: '100%', sm: 'auto' },
+              }}
+            >
+              {t('repositoryScriptsSection.add')}
+            </Button>
+          </span>
+        </Tooltip>
+      </Box>
+      {repositoryId && (
+        <RepositoryScriptsTab
+          repositoryId={repositoryId}
+          hookType={hookType}
+          agentRepository={agentRepository}
+        />
+      )}
+    </Box>
+  )
+
   return (
     <>
       {/* Pre-Backup Scripts */}
@@ -242,6 +293,9 @@ export default function RepositoryScriptsSection({
           />
         )}
       </Box>
+
+      {restoreHook('pre-restore', t('repositoryScriptsSection.preRestore'))}
+      {restoreHook('post-restore', t('repositoryScriptsSection.postRestore'))}
     </>
   )
 }
