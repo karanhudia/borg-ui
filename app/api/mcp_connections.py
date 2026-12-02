@@ -25,6 +25,7 @@ from app.core.security import (
 from app.database.database import get_db
 from app.database.models import ApiToken, McpActivity, SystemSettings, User
 from app.mcp.levels import LEVEL_NAMES, Level, effective_level
+from app.mcp import usage
 from app.mcp.registry import top_level
 from app.utils.datetime_utils import serialize_datetime
 
@@ -256,6 +257,11 @@ def create_connection(
         connection_id=token.id,
         access_level=token.access_level,
     )
+    usage.connection_event(
+        "ConnectionCreated",
+        level=token.access_level,
+        skip_routine_confirmations=bool(token.skip_routine_confirmations),
+    )
     return {**_row(token, cap, current_user.username), "token": raw_token}
 
 
@@ -282,6 +288,10 @@ def update_connection(
         )
     if payload.access_level is not None or payload.skip_routine_confirmations:
         _check_rules(level, skip, cap, setting_level=payload.access_level is not None)
+    changed = (level, skip) != (
+        token.access_level,
+        bool(token.skip_routine_confirmations),
+    )
     token.access_level = level
     token.skip_routine_confirmations = skip
     calls = _calls_today(db, [token.id]).get(token.id, 0)
@@ -293,6 +303,10 @@ def update_connection(
         connection_id=token.id,
         access_level=token.access_level,
     )
+    if changed:
+        usage.connection_event(
+            "LevelChanged", level=level, skip_routine_confirmations=skip
+        )
     owner = db.query(User.username).filter(User.id == token.user_id).scalar()
     return _row(token, cap, owner, calls)
 
@@ -304,8 +318,12 @@ def delete_connection(
     db: Session = Depends(get_db),
 ):
     token = _owned(db, connection_id, current_user)
+    level, skip = token.access_level, bool(token.skip_routine_confirmations)
     db.delete(token)
     db.commit()
+    usage.connection_event(
+        "ConnectionRevoked", level=level, skip_routine_confirmations=skip
+    )
     logger.info(
         "MCP connection revoked",
         user=current_user.username,

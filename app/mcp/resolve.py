@@ -36,7 +36,8 @@ def _plural(kind: str) -> str:
 
 
 def _article(kind: str) -> str:
-    return "an" if kind[:1].lower() in "aeiou" else "a"
+    # By sound: "an SSH key" (ess), "a user" (you).
+    return "an" if kind[:1] in "aeioAEIO" or kind.startswith("SSH") else "a"
 
 
 def _names(names: list[str]) -> str:

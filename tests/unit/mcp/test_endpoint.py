@@ -231,3 +231,170 @@ def test_answers_are_event_streams(admin_mcp):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert admin_mcp.result(response)["tools"]
+
+
+# -- usage events (spec 5.13, phase 6 Task 2) ----------------------------------
+
+
+def _tool_calls(events):
+    return [props for name, props in events if name == "MCP - ToolCall"]
+
+
+@pytest.mark.unit
+def test_tool_call_event_for_ok_call(mcp, setup, events):
+    _, token = setup()
+    assert not mcp(token).call("zz_read_echo", word="hi")["is_error"]
+    assert _tool_calls(events) == [
+        {
+            "tool": "zz_read_echo",
+            "level": "read",
+            "outcome": "ok",
+            "error_class": None,
+            "duration_bucket": "lt_1s",
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_tool_call_event_for_hidden_tool(mcp, setup, events):
+    _, token = setup()
+    assert mcp(token).call("zz_full_echo", word="hi")["is_error"]
+    [call] = _tool_calls(events)
+    assert call["tool"] == "zz_full_echo"
+    assert call["outcome"] == "denied_level"
+    assert call["error_class"] == "permission"
+
+
+@pytest.mark.unit
+def test_tool_call_event_for_bad_arguments(mcp, setup, events):
+    _, token = setup()
+    assert mcp(token).call("zz_read_echo", word=["x"])["is_error"]
+    [call] = _tool_calls(events)
+    assert (call["outcome"], call["error_class"]) == ("error", "validation")
+
+
+@pytest.mark.unit
+def test_tool_call_event_when_rate_limited(mcp, setup, events, monkeypatch):
+    monkeypatch.setattr("app.mcp.activity.allow", lambda app, conn: False)
+    _, token = setup()
+    assert mcp(token).call("zz_read_echo", word="hi")["is_error"]
+    [call] = _tool_calls(events)
+    assert (call["outcome"], call["error_class"]) == ("error", "rate_limited")
+
+
+@pytest.mark.unit
+def test_tool_call_events_are_capped(mcp, setup, monkeypatch):
+    from app.config import settings
+    from app.services import analytics_sender
+
+    analytics_sender._reset_for_tests()
+    monkeypatch.setattr(settings, "error_reporting_enabled", True)
+    monkeypatch.setattr("app.mcp.usage.TOOL_CALL_HOURLY_CAP", 2)
+    queued = []
+    monkeypatch.setattr(analytics_sender, "_enqueue", queued.append)
+    _, token = setup()
+    session = mcp(token)
+    for _ in range(3):
+        session.call("zz_read_echo", word="hi")
+    assert [e["name"] for e in queued].count("MCP - ToolCall") == 2
+    analytics_sender._reset_for_tests()
+
+
+@pytest.mark.unit
+def test_gated_install_sends_feature_blocked(mcp, setup, test_db, events):
+    from app.database.models import LicensingState
+
+    _, token = setup()
+    test_db.query(LicensingState).update({"plan": "community"})
+    test_db.commit()
+    mcp(token).call("zz_read_echo", word="hi")
+    assert ("Plan - FeatureBlocked", {"feature": "mcp", "surface": "mcp"}) in events
+    assert _tool_calls(events) == []
+
+
+@pytest.mark.unit
+def test_disabled_install_sends_nothing(mcp, setup, test_db, events):
+    _, token = setup()
+    _settings(test_db).mcp_enabled = False
+    test_db.commit()
+    events.clear()
+    mcp(token).call("zz_read_echo", word="hi")
+    assert events == []
+
+
+@pytest.mark.unit
+def test_opt_out_sends_no_mcp_events(mcp, setup, test_db, admin_user, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    from app.config import settings
+    from app.services import analytics_sender
+
+    analytics_sender._reset_for_tests()
+    monkeypatch.setattr(settings, "error_reporting_enabled", True)
+    monkeypatch.setattr(
+        analytics_sender, "SessionLocal", sessionmaker(bind=test_db.get_bind())
+    )
+    posted = []
+    monkeypatch.setattr("requests.post", lambda *a, **k: posted.append(k.get("data")))
+    test_db.query(User).filter(User.id == admin_user.id).update(
+        {"analytics_enabled": False}
+    )
+    test_db.commit()
+
+    _, token = setup()
+    session = mcp(token)
+    session.initialize("claude-code")
+    session.call("zz_read_echo", word="hi")
+    session.get_prompt("health-check")
+    analytics_sender.flush()
+
+    assert posted == []
+    analytics_sender._reset_for_tests()
+
+
+@pytest.mark.unit
+def test_client_connected_once_per_day(mcp, setup, events, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.mcp import usage
+
+    _, token = setup()
+    session = mcp(token)
+    for _ in range(10):
+        session.initialize("claude-code")
+    session.initialize("cursor")
+
+    class Tomorrow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2099, 1, 2, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(usage, "datetime", Tomorrow)
+    session.initialize("claude-code")
+
+    connected = [props for name, props in events if name == "MCP - ClientConnected"]
+    assert connected == [
+        {"client": "claude-code", "level": "read"},
+        {"client": "cursor", "level": "read"},
+        {"client": "claude-code", "level": "read"},
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("gate", ["community", "beta_off", "admin_off"])
+def test_gated_handshake_sends_no_client_connected(mcp, setup, test_db, events, gate):
+    from app.database.models import LicensingState
+
+    _, token = setup()
+    if gate == "community":
+        test_db.query(LicensingState).update({"plan": "community"})
+    elif gate == "beta_off":
+        _settings(test_db).mcp_beta_enabled = False
+    else:
+        _settings(test_db).mcp_enabled = False
+    test_db.commit()
+    events.clear()
+
+    mcp(token).initialize("claude-code")
+
+    assert events == []

@@ -891,7 +891,8 @@ if __name__ == "__main__":
             )
         # a reporter failure must never mask the migration's own exception
         try:
-            from app.services.error_reporter import flush, report_exception
+            from app.services.analytics_sender import flush
+            from app.services.error_reporter import report_exception
 
             report_exception(exc, kind="migration", component="db_upgrade")
             flush()

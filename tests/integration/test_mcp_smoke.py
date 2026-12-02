@@ -164,3 +164,34 @@ def test_full_connection_previews_then_confirms(running_app):
     assert "Nothing was changed yet." in preview.content[0].text
     assert ran.is_error is False, ran.content[0].text
     assert ran.content[0].text.startswith("✓ Cleaned up old job logs.")
+
+
+async def _prompts(url, token, name=None):
+    from mcp import ClientSession
+    from mcp.client.streamable_http import (
+        create_mcp_http_client,
+        streamable_http_client,
+    )
+
+    http = create_mcp_http_client(headers={"Authorization": f"Bearer {token}"})
+    async with http, streamable_http_client(url, http_client=http) as streams:
+        async with ClientSession(streams[0], streams[1]) as session:
+            await session.initialize()
+            listed = await session.list_prompts()
+            got = await session.get_prompt(name) if name else None
+            return listed, got
+
+
+@pytest.mark.integration
+def test_prompts_over_the_official_client(running_app):
+    """Phase 6: prompts are listed by level and one renders."""
+    url, tokens = running_app
+    listed, got = asyncio.run(_prompts(url, tokens["read"], "health-check"))
+    assert sorted(p.name for p in listed.prompts) == [
+        "health-check",
+        "weekly-report",
+        "why-did-it-fail",
+    ]
+    assert "get_overview" in got.messages[0].content.text
+    listed, _ = asyncio.run(_prompts(url, tokens["full"]))
+    assert len(listed.prompts) == 6

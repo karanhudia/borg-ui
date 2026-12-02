@@ -419,7 +419,7 @@ class UserTarget(Confirmable):
 
 @tool(
     name="delete_user",
-    title="Delete a user (admins)",
+    title="Delete a user",
     description=(
         "Deletes a Borg UI user account. Admins only; never your own account. "
         "Always asks first."

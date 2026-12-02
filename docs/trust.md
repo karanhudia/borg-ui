@@ -150,9 +150,21 @@ so a purchase can be matched to the features that led to it. No licence key,
 customer, or other billing detail is sent. See `frontend/src/utils/analytics.ts`
 and [Analytics](analytics).
 
+If you use AI assistants over MCP, the Borg UI server also counts that use:
+creating, revoking or changing a connection's access level; which kind of
+client connected (Claude Code, Claude Desktop, Cursor, VS Code, Windsurf or
+other), once a day; each tool call with the tool's name, the access level, the
+outcome, a coarse failure class and a duration range; each preview and
+confirmation of a destructive action; and which guided prompt was used. These
+events carry the install hash and your plan name, never the arguments the AI
+sent, never the names of repositories or anything else you created, and never
+a path, host or username. They follow the same analytics setting: if any user
+on the install turns analytics off, the server sends none.
+
 When an action fails or the UI crashes, an error report is sent so it can be
 fixed before anyone files an issue. It carries the error message, the stack trace
-or backend traceback, the route or job, your app version and your browser. These
+or backend traceback, the route or job, your app version, your plan name and your
+browser. These
 can contain paths, hostnames and repository names. Failed API requests also carry
 the HTTP method and status, an allowlisted endpoint template (with identifiers
 replaced), a machine-readable backend error key when supplied, a failure class,
