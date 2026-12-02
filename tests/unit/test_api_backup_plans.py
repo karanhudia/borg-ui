@@ -3486,6 +3486,9 @@ class TestBackupPlanRoutes:
                 started_at=now - timedelta(hours=1, minutes=5),
                 completed_at=now - timedelta(hours=1),
                 created_at=now - timedelta(hours=1, minutes=5),
+                repositories=[
+                    BackupPlanRunRepository(repository_id=repo.id, status="completed")
+                ],
             )
         )
         test_db.commit()
@@ -3529,6 +3532,11 @@ class TestBackupPlanRoutes:
                     started_at=now - timedelta(minutes=5),
                     completed_at=now,
                     created_at=now - timedelta(minutes=5),
+                    repositories=[
+                        BackupPlanRunRepository(
+                            repository_id=repo.id, status="completed"
+                        )
+                    ],
                 )
             )
             test_db.commit()
@@ -3599,6 +3607,9 @@ class TestBackupPlanRoutes:
                 started_at=now - timedelta(hours=hours_ago, minutes=5),
                 completed_at=now - timedelta(hours=hours_ago),
                 created_at=now - timedelta(hours=hours_ago, minutes=5),
+                repositories=[
+                    BackupPlanRunRepository(repository_id=repo.id, status=status)
+                ],
             )
         )
         test_db.commit()
@@ -3618,6 +3629,148 @@ class TestBackupPlanRoutes:
             )
 
         assert dispatched == 1
+
+    @pytest.mark.asyncio
+    async def test_a_run_that_skipped_every_repository_does_not_hold_the_availability_plan_back(
+        self, test_db
+    ):
+        """A failing pre-backup script marked to skip the backup ends the run
+        `completed_with_warnings` with every repository skipped. Nothing was
+        backed up, so the minimum interval does not count the run, and the
+        next availability check starts one."""
+        _set_plan(test_db, "pro")
+        repo_a = _create_repo(test_db, "Primary", "/repos/primary")
+        repo_b = _create_repo(test_db, "Secondary", "/repos/secondary")
+        skip_script = _create_script(test_db, "Optional Prepare")
+        # the run ends at the real time, so the next check is after that
+        now = datetime.utcnow() + timedelta(minutes=1)
+        plan, run = _create_execution_plan(
+            test_db,
+            [repo_a, repo_b],
+            schedule_enabled=True,
+            next_run=now - timedelta(minutes=1),
+        )
+        plan.schedule_mode = "availability"
+        plan.availability_check_interval_minutes = 30
+        plan.min_success_interval_minutes = 20 * 60
+        test_db.add(
+            BackupPlanScript(
+                backup_plan_id=plan.id,
+                script_id=skip_script.id,
+                hook_type="pre-backup",
+                execution_order=1,
+                enabled=True,
+                skip_on_failure=True,
+            )
+        )
+        test_db.commit()
+
+        async def failing_plan_script(run_id, context, *, hook_type, **kwargs):
+            return False, "optional prepare skipped backup"
+
+        with patch.object(
+            backup_plan_execution_service,
+            "_execute_plan_script",
+            side_effect=failing_plan_script,
+        ):
+            await backup_plan_execution_service.execute_run(run.id)
+
+        test_db.expire_all()
+        run = test_db.query(BackupPlanRun).filter_by(id=run.id).one()
+        assert run.status == "completed_with_warnings"
+        assert [child.status for child in run.repositories] == ["skipped", "skipped"]
+
+        with (
+            patch(
+                "app.services.backup_plan_execution_service.source_locations_available",
+                new=AsyncMock(return_value=AvailabilityDecision(True)),
+            ),
+            patch(
+                "app.services.backup_plan_execution_service.asyncio.create_task",
+                side_effect=lambda coro: coro.close(),
+            ),
+        ):
+            dispatched = await backup_plan_execution_service.dispatch_due_runs(
+                test_db, now
+            )
+
+        assert dispatched == 1
+        assert (
+            test_db.query(BackupPlanRun)
+            .filter_by(
+                backup_plan_id=plan.id, skip_reason="minimum_interval_not_elapsed"
+            )
+            .count()
+            == 0
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "run_status, repository_statuses, held_back",
+        [
+            ("completed_with_warnings", ["skipped", "skipped"], False),
+            ("completed_with_warnings", ["completed", "skipped"], True),
+            ("completed_with_warnings", ["skipped", "completed_with_warnings"], True),
+            ("completed", ["completed", "completed"], True),
+            # no run ends this way; it pins that a repository has to have
+            # succeeded, not merely to have run
+            ("completed_with_warnings", ["failed", "cancelled"], False),
+        ],
+    )
+    async def test_minimum_interval_counts_a_run_only_with_a_repository_that_succeeded(
+        self, test_db, run_status, repository_statuses, held_back
+    ):
+        _set_plan(test_db, "pro")
+        repos = [
+            _create_repo(test_db, "Primary", "/repos/primary"),
+            _create_repo(test_db, "Secondary", "/repos/secondary"),
+        ]
+        now = datetime(2026, 1, 2, 12, 0)
+        plan = _create_scheduled_plan(
+            test_db, repos, next_run=now - timedelta(minutes=1)
+        )
+        plan.schedule_mode = "availability"
+        plan.availability_check_interval_minutes = 30
+        plan.min_success_interval_minutes = 20 * 60
+        test_db.add(
+            BackupPlanRun(
+                backup_plan_id=plan.id,
+                trigger="schedule",
+                status=run_status,
+                started_at=now - timedelta(hours=1, minutes=5),
+                completed_at=now - timedelta(hours=1),
+                created_at=now - timedelta(hours=1, minutes=5),
+                repositories=[
+                    BackupPlanRunRepository(repository_id=repo.id, status=status)
+                    for repo, status in zip(repos, repository_statuses)
+                ],
+            )
+        )
+        test_db.commit()
+
+        with (
+            patch(
+                "app.services.backup_plan_execution_service.source_locations_available",
+                new=AsyncMock(return_value=AvailabilityDecision(True)),
+            ),
+            patch(
+                "app.services.backup_plan_execution_service.asyncio.create_task",
+                side_effect=lambda coro: coro.close(),
+            ),
+        ):
+            dispatched = await backup_plan_execution_service.dispatch_due_runs(
+                test_db, now
+            )
+
+        assert dispatched == (0 if held_back else 1)
+        skips = (
+            test_db.query(BackupPlanRun)
+            .filter_by(
+                backup_plan_id=plan.id, skip_reason="minimum_interval_not_elapsed"
+            )
+            .count()
+        )
+        assert skips == (1 if held_back else 0)
 
     @pytest.mark.asyncio
     async def test_dispatch_due_runs_skips_and_advances_paid_only_plan_after_downgrade(

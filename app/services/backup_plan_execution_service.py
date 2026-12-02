@@ -1126,7 +1126,9 @@ class BackupPlanExecutionService:
     @staticmethod
     def _minimum_interval_ends_at(db: Session, plan: BackupPlan) -> Optional[datetime]:
         """When the availability plan's minimum interval after its last
-        successful run ends, or None without one."""
+        successful run ends, or None without one. A run counts only with a
+        repository that succeeded: one that skipped them all (a pre-backup
+        script that skips the backup when it fails) backed nothing up."""
         if not plan.min_success_interval_minutes:
             return None
         last_success = (
@@ -1135,6 +1137,9 @@ class BackupPlanExecutionService:
                 BackupPlanRun.backup_plan_id == plan.id,
                 BackupPlanRun.status.in_(SUCCESS_BACKUP_STATUSES),
                 BackupPlanRun.completed_at.isnot(None),
+                BackupPlanRun.repositories.any(
+                    BackupPlanRunRepository.status.in_(SUCCESS_BACKUP_STATUSES)
+                ),
             )
             .order_by(BackupPlanRun.completed_at.desc())
             .first()

@@ -41,6 +41,7 @@ from app.database.models import (
     BackupPlan,
     BackupPlanRepository,
     BackupPlanRun,
+    BackupPlanRunRepository,
     LicensingState,
     Operation,
     RcloneRemote,
@@ -738,6 +739,9 @@ def _recent_success(db: Database, repository_id: int, **owner) -> None:
             status="completed",
             created_at=now,
             completed_at=now,
+            repositories=[
+                BackupPlanRunRepository(repository_id=repository_id, status="completed")
+            ],
         ),
     )
 
