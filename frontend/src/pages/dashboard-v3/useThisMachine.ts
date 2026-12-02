@@ -30,6 +30,14 @@ export interface ThisMachineStatus {
   kit_current: boolean
   kit_prompt: boolean
   kit_downloaded_at: string | null
+  last_restore: {
+    status: 'applied' | 'rolled_back'
+    error: string | null
+    at: string | null
+    /** Set when not everything could be put back; originals in rollback_dir. */
+    recovery_error?: string | null
+    rollback_dir?: string | null
+  } | null
   new_databases: string[]
   timeline: ThisMachineSnapshot[]
 }

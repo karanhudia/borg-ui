@@ -33,6 +33,7 @@ export const protectedStatus: ThisMachineStatus = {
   nudge_dismissed_until: null,
   kit_current: true,
   kit_prompt: false,
+  last_restore: null,
   kit_downloaded_at: new Date(BASE - 3 * 24 * HOUR).toISOString(),
   new_databases: [],
   timeline: fixtureTimeline,

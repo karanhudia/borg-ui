@@ -68,6 +68,9 @@ def test_direct_borg_v1_command_construction_is_confined_to_known_boundaries():
         "app/services/compact_service.py",
         "app/services/delete_archive_service.py",
         "app/services/prune_service.py",
+        # Restores Borg UI on a fresh install: the repository has no record to
+        # route by yet. Borg 1 only; Borg 2 copies are skipped explicitly.
+        "app/services/self_restore.py",
     }
 
     offenders = []

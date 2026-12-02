@@ -4,6 +4,7 @@ import { useAuth } from '../../hooks/useAuth'
 import QuickStartDialog, { type QuickStartTrigger } from './QuickStartDialog'
 import { QuickStartContext } from './quickStartContext'
 import { useQuickStartAutoOpen } from './useQuickStartAutoOpen'
+import { WelcomeFlow } from '../welcome/WelcomeFlow'
 
 interface QuickStartProviderProps {
   children: ReactNode
@@ -18,10 +19,17 @@ export function QuickStartProvider({ children, allowAutoOpen }: QuickStartProvid
   // How it was opened, for analytics; null while closed.
   const [openedBy, setOpenedBy] = useState<QuickStartTrigger | null>(null)
   const openQuickStart = useCallback(() => setOpenedBy('manual'), [])
-  const autoOpen = useCallback(() => setOpenedBy('auto'), [])
+  // An empty install first asks: protect this machine, or restore a Borg UI?
+  // Setting up This machine is an admin's call; others go to Quick Start.
+  const canWelcome = hasGlobalPermission('settings.system.manage')
+  const [welcomeOpen, setWelcomeOpen] = useState(false)
+  const autoOpen = useCallback(
+    () => (canWelcome ? setWelcomeOpen(true) : setOpenedBy('auto')),
+    [canWelcome]
+  )
 
   useQuickStartAutoOpen({
-    enabled: canQuickStart && allowAutoOpen && openedBy === null,
+    enabled: canQuickStart && allowAutoOpen && openedBy === null && !welcomeOpen,
     onOpen: autoOpen,
   })
 
@@ -33,6 +41,13 @@ export function QuickStartProvider({ children, allowAutoOpen }: QuickStartProvid
   return (
     <QuickStartContext.Provider value={value}>
       {children}
+      {canQuickStart && canWelcome && (
+        <WelcomeFlow
+          open={welcomeOpen}
+          onClose={() => setWelcomeOpen(false)}
+          onQuickStart={() => setOpenedBy('auto')}
+        />
+      )}
       {canQuickStart && (
         <QuickStartDialog
           open={openedBy !== null}

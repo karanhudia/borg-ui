@@ -1013,7 +1013,8 @@
       "repoint": "Punta questa macchina a questo host",
       "selfBackupUnsupported": "Le impostazioni di Borg UI non vengono salvate nelle installazioni con PostgreSQL. Per queste segui la guida al ripristino di emergenza.",
       "selfBackupMissed": "L'ultimo snapshot non includeva le impostazioni di Borg UI.",
-      "attachFailed": "Questa macchina non può eseguire il backup lì. Il repository è stato creato; aggiungilo a Questa macchina da Piani di backup."
+      "attachFailed": "Questa macchina non può eseguire il backup lì. Il repository è stato creato; aggiungilo a Questa macchina da Piani di backup.",
+      "restoreSettings": "Ripristina le impostazioni di Borg UI"
     }
   },
   "backup": {
@@ -6539,7 +6540,18 @@
         "notSetUp": "Questa macchina non è ancora configurata.",
         "useGuidedChange": "Posizione, passphrase e connessione SSH di Questa macchina sono nel tuo kit di ripristino. Cambiale dal modulo di modifica del repository, che termina con il salvataggio di un nuovo kit.",
         "kitKeyfileMissing": "Borg UI non ha trovato il file di chiave di {{name}} su questo server, quindi un kit creato ora non potrebbe aprirlo. Copia il file di chiave nella cartella borg_keys della directory dei dati di Borg UI, poi riprova.",
-        "kitRemoteMissing": "Borg UI non riesce a leggere le impostazioni complete del remote rclone {{name}}, quindi un kit creato ora non potrebbe raggiungere quella copia. Controlla il remote in Archiviazione cloud, poi riprova."
+        "kitRemoteMissing": "Borg UI non riesce a leggere le impostazioni complete del remote rclone {{name}}, quindi un kit creato ora non potrebbe raggiungere quella copia. Controlla il remote in Archiviazione cloud, poi riprova.",
+        "kitCodeMismatch": "Questo codice non apre il kit di ripristino. Controllalo e riprova.",
+        "kitInvalid": "Questo file non è un kit di ripristino di Borg UI.",
+        "restoreSourceMissing": "Scegli un kit di ripristino oppure inserisci un repository e la sua passphrase.",
+        "restoreUnreachable": "Impossibile aprire il repository: {{error}}",
+        "newerBackup": "Creato con Borg UI {{version}}. Aggiorna questo Borg UI per ripristinarlo.",
+        "restoreIncomplete": "Questo snapshot non contiene le impostazioni di Borg UI. Scegline un altro.",
+        "restoreInProgress": "Un ripristino è già in corso. Borg UI si riavvia quando è pronto.",
+        "restoreUnsupported": "Borg UI ripristina le proprie impostazioni solo nelle installazioni SQLite. Ripristina un database Postgres con gli strumenti di Postgres.",
+        "secretKeyOverride": "SECRET_KEY è impostato nell'ambiente di questa installazione ed è diverso dalla chiave nel backup, quindi password e chiavi ripristinate non sarebbero leggibili. Rimuovi SECRET_KEY o impostalo al vecchio valore, riavvia e riprova.",
+        "restoreUnfinished": "Un ripristino precedente ha lasciato file da rimettere al loro posto. Riavvia Borg UI per completarlo prima, oppure ricopiali a mano, poi riprova.",
+        "restoreSourceChanged": "I repository di Questa macchina sono cambiati da quando sono stati elencati gli snapshot. Torna indietro e scegli di nuovo lo snapshot."
       }
     },
     "success": {
@@ -7269,5 +7281,65 @@
     "guidedConfirm": "Così cambi dove Questa macchina tiene i suoi snapshot o come vengono sbloccati. I kit di ripristino salvati prima non li apriranno più, quindi dopo salverai un nuovo kit. Continuare?",
     "saveFailed": "Il kit è stato scaricato, ma Borg UI non è riuscito a registrare che l'hai salvato. La scheda continuerà a chiederlo finché non ci riesce.",
     "downloadFailed": "Impossibile salvare il file del kit. Riprova."
+  },
+  "selfRestore": {
+    "title": "Ripristina Borg UI",
+    "subtitle": "Recupera repository, piani, pianificazioni, utenti e chiavi SSH da un backup di Questa macchina.",
+    "steps": {
+      "kit": "Kit di ripristino",
+      "snapshot": "Snapshot",
+      "confirm": "Conferma"
+    },
+    "kit": {
+      "body": "Scegli il file del kit che hai salvato e inserisci il codice di ripristino.",
+      "choose": "Scegli il file del kit",
+      "noFile": "Nessun file scelto",
+      "code": "Codice di ripristino",
+      "useRepository": "Non ho un kit, inserisci un repository"
+    },
+    "manual": {
+      "body": "Inserisci il percorso di un repository di Questa macchina raggiungibile da questo server, e la sua passphrase.",
+      "path": "Percorso del repository",
+      "passphrase": "Passphrase",
+      "useKit": "Usa un kit di ripristino"
+    },
+    "snapshot": {
+      "none": "Nessuno snapshot di questo repository contiene ancora le impostazioni di Borg UI.",
+      "body": "Scegli lo snapshot da recuperare. Il più recente è selezionato.",
+      "madeBy": "Creato con Borg UI {{version}}"
+    },
+    "confirm": {
+      "summary": "Borg UI ripristinerà le sue impostazioni da {{archive}} e si riavvierà.",
+      "replaces": "Questo sostituisce tutto in questo Borg UI, compresi utenti e password. Dopo il riavvio, accedi con l'account ripristinato.",
+      "oldInstance": "Spegni prima il vecchio Borg UI, così i due non scrivono negli stessi repository.",
+      "restore": "Ripristina e riavvia"
+    },
+    "opening": "Apertura...",
+    "restarting": "Riavvio di Borg UI",
+    "restartingBody": "Questa pagina si ricarica da sola quando Borg UI torna disponibile.",
+    "restartSlow": "Ci vuole più del solito. Se la pagina non si ricarica entro qualche minuto, controlla che il container o il servizio di Borg UI sia ripartito.",
+    "applied": "Borg UI è stato ripristinato da un backup.",
+    "rolledBack": "Il ripristino di Borg UI non è riuscito, non è stato cambiato nulla: {{error}}",
+    "rolledBackPartial": "Il ripristino di Borg UI non è riuscito ({{error}}) e alcuni file non sono stati rimessi al loro posto. Quelli precedenti sono in {{dir}}; ricopiali a mano prima di usare Borg UI."
+  },
+  "welcome": {
+    "title": "Benvenuto in Borg UI",
+    "subtitle": "Come vuoi iniziare?",
+    "skip": "Non ora",
+    "fresh": {
+      "title": "Inizia da zero",
+      "body": "Borg UI inizia subito a proteggere questa macchina: configurazione, cartelle home, dati delle app e database, ogni ora.",
+      "size": "Circa {{size}} per iniziare.",
+      "sizePartial": "Almeno {{size}} per iniziare.",
+      "more": "Potrai aggiungere altri posti in seguito.",
+      "dataVolume": "Gli snapshot resteranno nella cartella dati di Borg UI finché non aggiungi un secondo disco o un server.",
+      "start": "Proteggi questa macchina",
+      "starting": "Avvio..."
+    },
+    "restore": {
+      "title": "Ripristina da un backup di Borg UI",
+      "body": "Passi a una nuova macchina o reinstalli? Recupera repository, piani, pianificazioni, chiavi SSH e cronologia.",
+      "start": "Continua"
+    }
   }
 }

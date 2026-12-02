@@ -1013,7 +1013,8 @@
       "repoint": "Auf diesen Host umstellen",
       "selfBackupUnsupported": "Bei PostgreSQL-Installationen werden die Einstellungen von Borg UI nicht gesichert. Folge dafür der Anleitung zur Notfallwiederherstellung.",
       "selfBackupMissed": "Der letzte Snapshot enthielt die Einstellungen von Borg UI nicht.",
-      "attachFailed": "Dieser Rechner kann dort nicht sichern. Das Repository wurde angelegt; füge es unter Backup-Pläne zu Dieser Rechner hinzu."
+      "attachFailed": "Dieser Rechner kann dort nicht sichern. Das Repository wurde angelegt; füge es unter Backup-Pläne zu Dieser Rechner hinzu.",
+      "restoreSettings": "Borg UI Einstellungen wiederherstellen"
     }
   },
   "backup": {
@@ -6539,7 +6540,18 @@
         "notSetUp": "Dieser Rechner ist noch nicht eingerichtet.",
         "useGuidedChange": "Ort, Passphrase und SSH-Verbindung von „Dieser Rechner“ stehen in deinem Wiederherstellungs-Kit. Ändere sie im Bearbeitungsformular des Repositorys, das mit dem Speichern eines neuen Kits endet.",
         "kitKeyfileMissing": "Borg UI hat die Schlüsseldatei von {{name}} auf diesem Server nicht gefunden, ein jetzt erstelltes Kit könnte es also nicht öffnen. Kopiere die Schlüsseldatei in den Ordner borg_keys im Datenverzeichnis von Borg UI und versuch es dann noch einmal.",
-        "kitRemoteMissing": "Borg UI kann die vollständigen Einstellungen des rclone-Remotes {{name}} nicht lesen, ein jetzt erstelltes Kit käme also nicht an diese Kopie heran. Prüfe das Remote unter Cloud-Speicher und versuch es dann noch einmal."
+        "kitRemoteMissing": "Borg UI kann die vollständigen Einstellungen des rclone-Remotes {{name}} nicht lesen, ein jetzt erstelltes Kit käme also nicht an diese Kopie heran. Prüfe das Remote unter Cloud-Speicher und versuch es dann noch einmal.",
+        "kitCodeMismatch": "Dieser Code öffnet das Wiederherstellungs-Kit nicht. Prüfe ihn und versuch es noch einmal.",
+        "kitInvalid": "Diese Datei ist kein Borg UI Wiederherstellungs-Kit.",
+        "restoreSourceMissing": "Wähle ein Wiederherstellungs-Kit oder gib ein Repository und seine Passphrase ein.",
+        "restoreUnreachable": "Das Repository ließ sich nicht öffnen: {{error}}",
+        "newerBackup": "Erstellt mit Borg UI {{version}}. Aktualisiere dieses Borg UI, um es wiederherzustellen.",
+        "restoreIncomplete": "Dieser Snapshot enthält keine Borg UI Einstellungen. Wähle einen anderen.",
+        "restoreInProgress": "Eine Wiederherstellung läuft bereits. Borg UI startet neu, sobald sie fertig ist.",
+        "restoreUnsupported": "Borg UI stellt seine eigenen Einstellungen nur bei SQLite-Installationen wieder her. Eine Postgres-Datenbank stellst du mit Postgres-Werkzeugen wieder her.",
+        "secretKeyOverride": "SECRET_KEY ist in der Umgebung dieser Installation gesetzt und weicht vom Schlüssel in der Sicherung ab, die wiederhergestellten Passwörter und Schlüssel wären also nicht lesbar. Entferne SECRET_KEY oder setze den alten Wert, starte neu und versuch es noch einmal.",
+        "restoreUnfinished": "Eine frühere Wiederherstellung hat Dateien hinterlassen, die noch zurückgelegt werden müssen. Starte Borg UI neu, um das zuerst abzuschließen, oder kopiere sie von Hand zurück, und versuch es dann noch einmal.",
+        "restoreSourceChanged": "Die Repositories von „Dieser Rechner“ haben sich geändert, seit die Snapshots aufgelistet wurden. Geh zurück und wähle den Snapshot erneut."
       }
     },
     "success": {
@@ -7269,5 +7281,65 @@
     "guidedConfirm": "Damit änderst du, wo „Dieser Rechner“ seine Snapshots ablegt oder wie sie entsperrt werden. Früher gespeicherte Wiederherstellungs-Kits öffnen sie dann nicht mehr, deshalb speicherst du als Nächstes ein neues Kit. Fortfahren?",
     "saveFailed": "Das Kit wurde heruntergeladen, aber Borg UI konnte nicht vermerken, dass du es gespeichert hast. Die Karte fragt weiter, bis das klappt.",
     "downloadFailed": "Die Kit-Datei konnte nicht gespeichert werden. Versuch es noch einmal."
+  },
+  "selfRestore": {
+    "title": "Borg UI wiederherstellen",
+    "subtitle": "Hol Repositories, Pläne, Zeitpläne, Benutzer und SSH-Schlüssel aus einer Sicherung von „Dieser Rechner“ zurück.",
+    "steps": {
+      "kit": "Wiederherstellungs-Kit",
+      "snapshot": "Snapshot",
+      "confirm": "Bestätigen"
+    },
+    "kit": {
+      "body": "Wähle die gespeicherte Kit-Datei und gib den Wiederherstellungscode ein.",
+      "choose": "Kit-Datei wählen",
+      "noFile": "Keine Datei gewählt",
+      "code": "Wiederherstellungscode",
+      "useRepository": "Ich habe kein Kit, stattdessen ein Repository eingeben"
+    },
+    "manual": {
+      "body": "Gib den Pfad eines Repositorys von „Dieser Rechner“ ein, das dieser Server erreicht, und seine Passphrase.",
+      "path": "Repository-Pfad",
+      "passphrase": "Passphrase",
+      "useKit": "Stattdessen ein Wiederherstellungs-Kit verwenden"
+    },
+    "snapshot": {
+      "none": "Kein Snapshot in diesem Repository enthält bisher Borg UI Einstellungen.",
+      "body": "Wähle den Snapshot, der zurückkommen soll. Der neueste ist ausgewählt.",
+      "madeBy": "Erstellt mit Borg UI {{version}}"
+    },
+    "confirm": {
+      "summary": "Borg UI stellt seine Einstellungen aus {{archive}} wieder her und startet neu.",
+      "replaces": "Damit wird alles in diesem Borg UI ersetzt, auch Benutzer und Passwörter. Melde dich nach dem Neustart mit dem wiederhergestellten Konto an.",
+      "oldInstance": "Schalte das alte Borg UI vorher aus, damit nicht beide in dieselben Repositories schreiben.",
+      "restore": "Wiederherstellen und neu starten"
+    },
+    "opening": "Wird geöffnet...",
+    "restarting": "Borg UI startet neu",
+    "restartingBody": "Diese Seite lädt von selbst neu, sobald Borg UI wieder da ist.",
+    "restartSlow": "Das dauert länger als üblich. Wenn die Seite in ein paar Minuten nicht neu lädt, prüfe, ob der Borg UI Container oder Dienst wieder gestartet ist.",
+    "applied": "Borg UI wurde aus einer Sicherung wiederhergestellt.",
+    "rolledBack": "Die Wiederherstellung von Borg UI ist fehlgeschlagen, es wurde nichts geändert: {{error}}",
+    "rolledBackPartial": "Die Wiederherstellung von Borg UI ist fehlgeschlagen ({{error}}), und einige Dateien ließen sich nicht zurücklegen. Die vorherigen liegen in {{dir}}; kopiere sie von Hand zurück, bevor du Borg UI verwendest."
+  },
+  "welcome": {
+    "title": "Willkommen bei Borg UI",
+    "subtitle": "Wie möchtest du starten?",
+    "skip": "Nicht jetzt",
+    "fresh": {
+      "title": "Neu beginnen",
+      "body": "Borg UI schützt diesen Rechner sofort: Konfiguration, Home-Ordner, App-Daten und Datenbanken, jede Stunde.",
+      "size": "Etwa {{size}} zum Start.",
+      "sizePartial": "Mindestens {{size}} zum Start.",
+      "more": "Weitere Orte kannst du später hinzufügen.",
+      "dataVolume": "Die Snapshots liegen im eigenen Datenordner von Borg UI, bis du eine zweite Festplatte oder einen Server hinzufügst.",
+      "start": "Diesen Rechner schützen",
+      "starting": "Wird gestartet..."
+    },
+    "restore": {
+      "title": "Aus einer Borg UI Sicherung wiederherstellen",
+      "body": "Umzug auf einen neuen Rechner oder Neuinstallation? Hol deine Repositories, Pläne, Zeitpläne, SSH-Schlüssel und den Verlauf zurück.",
+      "start": "Weiter"
+    }
   }
 }

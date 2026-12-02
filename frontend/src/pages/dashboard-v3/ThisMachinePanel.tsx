@@ -4,6 +4,8 @@ import { toast } from 'react-hot-toast'
 import { useAuth } from '../../hooks/useAuth'
 import { translateBackendKey } from '../../utils/translateBackendKey'
 import RecoveryKitDialog from '../../components/recovery-kit/RecoveryKitDialog'
+import SelfRestoreWizard from '../../components/self-restore/SelfRestoreWizard'
+import { useLastRestoreNotice } from './useLastRestoreNotice'
 import { ThisMachineCard } from './ThisMachineCard'
 import { useThisMachine } from './useThisMachine'
 
@@ -23,6 +25,8 @@ export function ThisMachinePanel() {
   const canManage = hasGlobalPermission('settings.system.manage')
   const { status, estimate, setup, dismissNudge, repoint } = useThisMachine({ canManage })
   const [kitOpen, setKitOpen] = useState(false)
+  const [restoreOpen, setRestoreOpen] = useState(false)
+  useLastRestoreNotice(status.data?.last_restore)
   // Opens by itself when the first off-machine copy is added while the
   // dashboard is open; otherwise the card's prompt stays until a kit is saved.
   const kitPrompt = status.data?.kit_prompt
@@ -56,8 +60,10 @@ export function ThisMachinePanel() {
         onSetUp={() => setup.mutate(undefined, { onError: showError })}
         onRepoint={() => repoint.mutate(undefined, { onError: showError })}
         onSaveKit={() => setKitOpen(true)}
+        onRestoreSettings={() => setRestoreOpen(true)}
       />
       <RecoveryKitDialog open={kitOpen} onClose={() => setKitOpen(false)} />
+      {restoreOpen && <SelfRestoreWizard open thisMachine onClose={() => setRestoreOpen(false)} />}
     </>
   )
 }
