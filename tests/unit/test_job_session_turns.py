@@ -899,6 +899,39 @@ async def test_a_cancelled_follow_leaves_the_loop_nothing_to_report(sessions, st
     assert reported == []
 
 
+async def test_a_cancelled_coroutine_is_not_a_cancelled_caller(sessions):
+    """One of the coroutines of a strict follow is cancelled by somebody
+    else. That is raised as from a plain `gather`, like a failure of it:
+    the process is not stopped and the other coroutine runs on."""
+    stopped = []
+    waiting = asyncio.Event()
+
+    async def reads():
+        waiting.set()
+        await asyncio.Event().wait()
+
+    async def stop():
+        stopped.append("stopped")
+
+    with sessions() as db:
+        one = asyncio.ensure_future(reads())
+        other = asyncio.ensure_future(reads())
+        following = asyncio.ensure_future(
+            JobSessionTurns(db).follow(one, other, stop=stop, strict=True)
+        )
+        await waiting.wait()
+        await asyncio.sleep(0)
+
+        one.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(following, DEADLINE_SECONDS)
+
+        assert stopped == []
+        assert not other.done()
+        other.cancel()
+        await asyncio.wait({other})
+
+
 async def test_a_follow_that_is_not_strict_waits_for_every_coroutine(sessions):
     ended = []
 

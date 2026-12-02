@@ -566,7 +566,10 @@ class JobSessionTurns:
             # coroutines have ended.
             return await asyncio.shield(running)
         except asyncio.CancelledError:
-            await end_them()
+            if asyncio.current_task().cancelling():
+                await end_them()
+            # else one of the coroutines was cancelled, not this caller
+            # (strict): raised as its failure would be
             raise
         finally:
             # A coroutine that still runs (strict, after a failure) begins
