@@ -591,6 +591,16 @@ the existing cancel paths do. Dependants become `skipped`. A cancel that
 arrives while the admission is refusing the operation wins over the
 deferral (7.1 step 5): the row ends `cancelled` instead of being requeued.
 
+The row of a running operation whose cancel was accepted ends `cancelled`,
+whatever its service recorded, with one exception: work a managed agent
+ran and reported done. The request reaches the agent over its session or
+at its next heartbeat, and Borg may have ended before it arrives. The
+archive then exists (or the check, prune, compact or archive deletion ran),
+so the executor returns its outcome as `settled` and the terminal write
+keeps the agent's verdict, with the follow-ups of a finished run. A report
+of a failure or of the cancel itself ends the row as before, and so does
+every operation the server runs itself.
+
 A shutdown requests cancellation of every running operation except those a
 managed agent is running: their tasks end without a terminal write and the
 next process waits on the agent job again (7.6).

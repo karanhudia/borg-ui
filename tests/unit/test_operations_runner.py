@@ -1082,6 +1082,78 @@ async def test_a_cancel_the_task_observed_wins_over_the_service_verdict(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+@pytest.mark.parametrize("commit_fails", [False, True])
+async def test_a_settled_outcome_keeps_its_verdict_under_a_cancel(
+    db, repo, runner, registry, monkeypatch, commit_fails
+):
+    """The executor says the work had ended by itself before the accepted
+    cancel could take effect (`Outcome.settled`): the terminal write keeps
+    the verdict and its chain follows, and so does the record when the
+    terminal write failed. The request is used up either way."""
+    failing = _failing_commits(monkeypatch)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def ok(ctx):
+        return Outcome()
+
+    async def compact(ctx):
+        started.set()
+        await finish.wait()
+        failing["commits"] = int(commit_fails)
+        return Outcome(result={"logs": False}, settled=True)
+
+    registry["compact"] = compact
+    registry["stats"] = ok
+    registry["archive_sync"] = ok
+    op = enqueue(db, "compact", repository_id=repo.id)
+    assert await runner.tick() == 1
+    await started.wait()
+    assert await runner.request_cancel(op.id) is True
+    finish.set()
+    await asyncio.gather(*runner.running_tasks.values(), return_exceptions=True)
+
+    await _drain(runner)
+    db.expire_all()
+    row = db.get(Operation, op.id)
+    assert (row.status, row.result) == ("completed", {"logs": False})
+    followups = db.query(Operation).filter(Operation.depends_on_id == op.id).all()
+    assert followups and all(f.trigger == "followup" for f in followups)
+    assert op.id not in runner.cancel_requested
+    assert not runner.unrecorded_outcomes
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_settled_failure_under_a_cancel_stays_as_the_row_says(
+    db, repo, runner, registry
+):
+    """The flag keeps a verdict from being relabelled; it does not undo a
+    `cancelled` the executor wrote on the row itself."""
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def compact(ctx):
+        started.set()
+        await finish.wait()
+        ctx.operation.status = "cancelled"
+        ctx.db.commit()
+        return Outcome(status="failed", error_message="cancelled", settled=True)
+
+    registry["compact"] = compact
+    op = enqueue(db, "compact", repository_id=repo.id)
+    assert await runner.tick() == 1
+    await started.wait()
+    assert await runner.request_cancel(op.id) is True
+    finish.set()
+    await asyncio.gather(*runner.running_tasks.values(), return_exceptions=True)
+
+    db.expire_all()
+    assert db.get(Operation, op.id).status == "cancelled"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_a_cancel_written_after_the_task_ended_keeps(
     db, repo, runner, registry, monkeypatch, session_factory
 ):

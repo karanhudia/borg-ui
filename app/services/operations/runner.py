@@ -151,6 +151,10 @@ class Outcome:
     result: Optional[dict] = None
     skip_reason: Optional[str] = None
     error_message: Optional[str] = None
+    # The work had ended by itself before a cancel the runner accepted could
+    # take effect (an agent reported its job done while the request was on
+    # its way). The terminal write keeps this verdict instead of `cancelled`.
+    settled: bool = False
 
     def __post_init__(self):
         if self.status not in _OUTCOME_STATUSES:
@@ -1156,7 +1160,9 @@ class OperationRunner:
                         await broadcast_operation_updated(op, db)
                         return
             if op.status == "cancelled" or (
-                operation_id in self.cancel_requested and outcome.status != "failed"
+                operation_id in self.cancel_requested
+                and outcome.status != "failed"
+                and not outcome.settled
             ):
                 op.status = "cancelled"
             else:
