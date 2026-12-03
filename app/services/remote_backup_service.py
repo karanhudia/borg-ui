@@ -80,12 +80,120 @@ def _redact_command(text: str) -> str:
 def _collapse_carriage_returns(line: str) -> str:
     """Keep what a terminal would show of a \\r-overwritten line.
 
-    borg's --progress writes its updates to stderr terminated by \\r, so a
-    single readline() yields the whole progress history up to the next real
-    line. Only the final state is worth keeping.
+    Text progress is written to stderr terminated by \\r, so one line holds
+    the whole progress history up to the next newline. Only the final state
+    is worth keeping.
     """
     segments = [segment for segment in line.split("\r") if segment.strip()]
     return segments[-1].strip() if segments else ""
+
+
+# How much of a stream is read at once, and how long a line may get: output
+# without any newline must not grow without bound. A longer line is left out
+# as a whole and named by a note in its place; a part of it could hold a part
+# of a passphrase assignment, which the redaction would not recognise.
+_READ_SIZE = 64 * 1024
+_MAX_LINE_SIZE = 1024 * 1024
+_LINE_LEFT_OUT = b"[a line of more than 1 MiB was left out]"
+
+
+def _keep_final_state(unfinished: bytes) -> bytes:
+    """Of a line that is still overwritten with \\r, the last state that
+    shows something and what follows it: what `_collapse_carriage_returns`
+    keeps once the line has ended. A line with a passphrase assignment is
+    held as it is: the redaction needs the assignment whole, and the value
+    may itself hold a carriage return."""
+    if b"\r" not in unfinished or b"BORG_PASSPHRASE=" in unfinished:
+        return unfinished
+    *states, tail = unfinished.split(b"\r")
+    shown = next((state for state in reversed(states) if state.strip()), b"")
+    return shown + b"\r" + tail if shown else tail
+
+
+async def _lines(stream, *, overwritten: bool = False):
+    """The lines of a process's output, whatever their length.
+
+    The stream is read in chunks: `readline()` fails once 64 KiB have come
+    without a newline, which progress that ends in carriage returns reaches
+    after some hundred updates. With `overwritten`, the stream's lines are
+    collapsed by the caller, and of an unfinished one only what that keeps
+    is held.
+    """
+    unfinished = b""
+    too_long = False
+    while True:
+        chunk = await stream.read(_READ_SIZE)
+        if not chunk:
+            break
+        *lines, unfinished = (unfinished + chunk).split(b"\n")
+        for line in lines:
+            too_long = too_long or len(line) > _MAX_LINE_SIZE
+            yield _LINE_LEFT_OUT if too_long else line
+            too_long = False
+        if overwritten:
+            unfinished = _keep_final_state(unfinished)
+        if too_long or len(unfinished) > _MAX_LINE_SIZE:
+            too_long = True
+            unfinished = b""
+    if too_long:
+        yield _LINE_LEFT_OUT
+    elif unfinished:
+        yield unfinished
+
+
+# The records of `--log-json` that report progress and are not kept.
+_PROGRESS_RECORDS = frozenset(
+    {"archive_progress", "progress_message", "progress_percent"}
+)
+
+
+def _logged_text(record: dict, line: str) -> str:
+    """What a `--log-json` record adds to the backup's output, as the text
+    Borg prints without that flag: a log message, or a file's status as
+    `--list` reports it. Progress adds nothing; any other record is kept as
+    the line it came in. JSON can name a character that cannot be written
+    or stored, as Borg does for a path that is not UTF-8: such a one becomes
+    `?`."""
+    if record["type"] in _PROGRESS_RECORDS:
+        return ""
+    text = line
+    if record["type"] == "log_message":
+        message = record.get("message")
+        if isinstance(message, str):
+            text = message
+    if record["type"] == "file_status":
+        status, path = record.get("status"), record.get("path")
+        if isinstance(status, str) and isinstance(path, str):
+            text = f"{status} {path}"
+    text = text.encode("utf-8", errors="replace").decode("utf-8")
+    return text.replace("\x00", "?")
+
+
+def _borg_log_record(line: str) -> dict | None:
+    """The object of a line Borg wrote with `--log-json`, None for any other
+    line."""
+    if not line.startswith("{"):
+        return None
+    try:
+        record = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if isinstance(record, dict) and isinstance(record.get("type"), str):
+        return record
+    return None
+
+
+def _created_archive(stdout) -> dict | None:
+    """The archive in the result document of ``borg create --json``, None
+    when the output is absent or is not such a document."""
+    if not stdout or not stdout.strip():
+        return None
+    try:
+        data = json.loads(stdout)
+    except (ValueError, RecursionError):
+        return None
+    archive = data.get("archive") if isinstance(data, dict) else None
+    return archive if isinstance(archive, dict) else None
 
 
 def _parse_created_archive_name(stdout) -> str | None:
@@ -96,20 +204,48 @@ def _parse_created_archive_name(stdout) -> str | None:
     result document. Returns None when the output is absent or unparseable so
     the caller can fall back to the requested (template) name.
     """
-    if not stdout or not stdout.strip():
-        return None
-    try:
-        data = json.loads(stdout)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    archive = data.get("archive")
-    if isinstance(archive, dict):
-        name = archive.get("name")
-        if isinstance(name, str) and name.strip():
-            return name.strip()
+    archive = _created_archive(stdout)
+    name = archive.get("name") if archive else None
+    if isinstance(name, str) and name.strip():
+        return name.strip()
     return None
+
+
+# The counters Borg reports and the largest value the column of each one
+# takes.
+_COUNTERS = {
+    "original_size": 2**63 - 1,
+    "compressed_size": 2**63 - 1,
+    "deduplicated_size": 2**63 - 1,
+    "nfiles": 2**31 - 1,
+}
+
+
+def _counters(reported: dict) -> dict:
+    """The counters among what Borg reported that their columns can take.
+    Writing the backup's progress and its final record does not depend on
+    any of them: one that is no number, negative or too large is left out."""
+    return {
+        key: value
+        for key, largest in _COUNTERS.items()
+        if isinstance(value := reported.get(key), int)
+        and not isinstance(value, bool)
+        and 0 <= value <= largest
+    }
+
+
+def _apply_created_archive_stats(job, stdout) -> None:
+    """Put the final counters of the archive ``borg create --json`` reported
+    on the backup, as the local backup does: the progress ends before Borg's
+    last files. A counter the document lacks, or one its column cannot take,
+    keeps the backup's value: the backup's final record does not depend on
+    them."""
+    archive = _created_archive(stdout)
+    stats = archive.get("stats") if archive else None
+    if not isinstance(stats, dict):
+        return
+    for key, value in _counters(stats).items():
+        setattr(job, key, value)
 
 
 class RemoteBackupService:
@@ -319,6 +455,7 @@ class RemoteBackupService:
             if resolved_name:
                 archive_name = resolved_name
                 job.archive_name = resolved_name
+                _apply_created_archive_stats(job, result.get("stdout"))
             if result.get("skipped"):
                 job.status = "skipped"
                 job.error_message = result["error"]
@@ -511,7 +648,7 @@ class RemoteBackupService:
 
         Returns command like:
         BORG_PASSPHRASE='secret' borg create \
-          --progress --stats --json \
+          --progress --stats --json --log-json \
           --compression lz4 \
           ssh://user@repo-host:/path::{hostname}-{now} \
           /data /etc
@@ -603,8 +740,10 @@ class RemoteBackupService:
         # Create command
         cmd_parts.append("create")
 
-        # Flags
-        cmd_parts.extend(["--progress", "--stats", "--json"])
+        # Flags. --log-json puts the progress on stderr as one JSON object
+        # per line, as the local backup reads it; --json prints the result
+        # document on stdout once the archive is written.
+        cmd_parts.extend(["--progress", "--stats", "--json", "--log-json"])
         if upload_ratelimit_kib:
             cmd_parts.extend(["--upload-ratelimit", str(upload_ratelimit_kib)])
 
@@ -686,7 +825,7 @@ class RemoteBackupService:
     ) -> dict:
         """
         Execute command on remote host via SSH
-        Stream stdout/stderr for progress parsing
+        Stream stdout/stderr; the progress is parsed from stderr
         """
         try:
             # Load SSH key
@@ -762,46 +901,46 @@ class RemoteBackupService:
                 stderr_lines = []
 
                 async def read_stdout():
-                    while True:
-                        line = await process.stdout.readline()
-                        if not line:
-                            break
+                    async for line in _lines(process.stdout):
                         # Redact at capture, like stderr below: a remote shell
                         # error can echo the whole command line — with its
                         # BORG_PASSPHRASE assignment — on either stream, and
                         # stdout_lines is returned and stored. Redaction never
-                        # alters borg's own JSON, so progress parsing still
-                        # sees the line unchanged.
-                        line_str = _redact_command(
-                            line.decode("utf-8", errors="replace").strip()
+                        # alters borg's own JSON, so the result document is
+                        # still read unchanged.
+                        stdout_lines.append(
+                            _redact_command(
+                                line.decode("utf-8", errors="replace").strip()
+                            )
                         )
-                        stdout_lines.append(line_str)
-
-                        # Try to parse Borg JSON progress. Every line begins
-                        # a write in a turn of its own; while one is under way
-                        # the newest values follow it.
-                        if live is not None and line_str.startswith("{"):
-                            try:
-                                progress_data = json.loads(line_str)
-                                self._apply_progress_json(job_id, progress_data, live)
-                                turns.start(lambda: write_progress(live.copy()))
-                            except json.JSONDecodeError:
-                                pass
 
                 async def read_stderr():
-                    while True:
-                        line = await process.stderr.readline()
-                        if not line:
-                            break
+                    async for line in _lines(process.stderr, overwritten=True):
+                        text = line.decode("utf-8", errors="replace")
+                        line_str = _collapse_carriage_returns(text)
+                        record = _borg_log_record(line_str)
+                        if record is None:
+                            # Redact before collapsing: the redaction needs
+                            # the assignment whole, and a quoted value may
+                            # itself hold a carriage return.
+                            line_str = _collapse_carriage_returns(_redact_command(text))
+                        else:
+                            # Every progress report begins a write in a turn
+                            # of its own; while one is under way the newest
+                            # values follow it. Borg's last report carries no
+                            # counters.
+                            if record["type"] == "archive_progress":
+                                if live is not None and not record.get("finished"):
+                                    self._apply_progress_json(job_id, record, live)
+                                    turns.start(lambda: write_progress(live.copy()))
+                                continue
+                            line_str = _logged_text(record, line_str)
                         # Redact at capture: a remote shell can echo the
                         # BORG_PASSPHRASE assignment back on stderr, and every
                         # downstream path (debug log, transcript, result) reads
-                        # from stderr_lines.
-                        line_str = _redact_command(
-                            _collapse_carriage_returns(
-                                line.decode("utf-8", errors="replace")
-                            )
-                        )
+                        # from stderr_lines. A record's text is redacted here,
+                        # once it is read out of the JSON.
+                        line_str = _redact_command(line_str)
                         if not line_str:
                             continue
                         stderr_lines.append(line_str)
@@ -879,14 +1018,8 @@ class RemoteBackupService:
         """Update the job's live progress values from Borg JSON output"""
         try:
             # Extract progress information
-            if "original_size" in data:
-                live.original_size = data.get("original_size", 0)
-            if "compressed_size" in data:
-                live.compressed_size = data.get("compressed_size", 0)
-            if "deduplicated_size" in data:
-                live.deduplicated_size = data.get("deduplicated_size", 0)
-            if "nfiles" in data:
-                live.nfiles = data.get("nfiles", 0)
+            for key, value in _counters(data).items():
+                setattr(live, key, value)
 
             # Update progress percentage (estimate based on original size)
             if live.total_expected_size and live.total_expected_size > 0:

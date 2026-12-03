@@ -14,8 +14,12 @@ from app.services.restore_check_canary import remote_restore_canary_staging
 from tests.utils.operations import seed_job_operation
 from app.services.remote_backup_service import (
     RemoteBackupService,
+    _LINE_LEFT_OUT,
     _LIVE_REMOTE_PROGRESS,
+    _MAX_LINE_SIZE,
     _collapse_carriage_returns,
+    _lines,
+    _apply_created_archive_stats,
     _parse_created_archive_name,
     _redact_command,
 )
@@ -336,8 +340,8 @@ async def test_execute_ssh_command_uses_public_key_only_authentication_options(
 
     process = AsyncMock()
     process.pid = 1234
-    process.stdout.readline = AsyncMock(return_value=b"")
-    process.stderr.readline = AsyncMock(return_value=b"")
+    process.stdout.read = AsyncMock(return_value=b"")
+    process.stderr.read = AsyncMock(return_value=b"")
     process.wait = AsyncMock(return_value=0)
 
     async def fake_create_subprocess_exec(*cmd, **kwargs):
@@ -574,6 +578,34 @@ async def test_execute_remote_backup_keeps_failed_status_when_failure_notificati
     assert job.error_message == "Remote backup failed with exit code 2"
 
 
+def test_progress_counters_a_column_cannot_take_are_left_out(test_db):
+    """A progress report is taken as far as its columns can hold it: a
+    counter that is no number, negative or too large keeps its last value."""
+    job = seed_job_operation(test_db, "backup", repository="/repo", status="running")
+    test_db.commit()
+    job = resolve_backup_job(test_db, job.id)
+    live = JobLiveValues(job, *_LIVE_REMOTE_PROGRESS)
+    live.total_expected_size = 1000
+    reports = [
+        {"original_size": 100, "compressed_size": 50, "nfiles": 3},
+        {
+            "original_size": 2**63,
+            "compressed_size": "60",
+            "deduplicated_size": -1,
+            "nfiles": 2**31,
+        },
+    ]
+
+    for report in reports:
+        RemoteBackupService._apply_progress_json(job.id, report, live)
+    live.apply_to(job)
+    test_db.commit()
+
+    assert (job.original_size, job.compressed_size, job.nfiles) == (100, 50, 3)
+    assert job.deduplicated_size in (0, None)
+    assert job.progress == 10
+
+
 @pytest.mark.asyncio
 async def test_progress_from_json_only_sets_percent_with_known_total(test_db):
     job_without_total = seed_job_operation(
@@ -700,8 +732,8 @@ async def test_execute_ssh_command_reports_transport_facts_only(monkeypatch):
 
     process = AsyncMock()
     process.pid = 1234
-    process.stdout.readline = AsyncMock(return_value=b"")
-    process.stderr.readline = AsyncMock(return_value=b"")
+    process.stdout.read = AsyncMock(return_value=b"")
+    process.stderr.read = AsyncMock(return_value=b"")
 
     monkeypatch.setattr(
         "app.services.remote_backup_service.write_ssh_key_to_tempfile",
@@ -791,6 +823,24 @@ def test_parse_created_archive_name():
     assert _parse_created_archive_name("not json") is None
     assert _parse_created_archive_name(json.dumps({"archive": {}})) is None
     assert _parse_created_archive_name(json.dumps(["archive"])) is None
+    assert _parse_created_archive_name("[" * 100_000) is None
+
+
+def test_final_counters_a_column_cannot_take_are_left_out():
+    """The backup's final record does not depend on the counters: one that
+    is negative or too large for its column keeps the backup's value."""
+    job = MagicMock(original_size=1, compressed_size=2, deduplicated_size=3, nfiles=4)
+    stats = {
+        "original_size": 2**63,
+        "compressed_size": -1,
+        "deduplicated_size": 2**63 - 1,
+        "nfiles": 2**31,
+    }
+
+    _apply_created_archive_stats(job, json.dumps({"archive": {"stats": stats}}))
+
+    assert (job.original_size, job.compressed_size) == (1, 2)
+    assert (job.deduplicated_size, job.nfiles) == (2**63 - 1, 4)
 
 
 def test_redact_command_masks_every_shape_shlex_quote_produces():
@@ -854,8 +904,8 @@ async def test_execute_ssh_command_collapses_progress_and_names_the_failure_caus
 
     process = AsyncMock()
     process.pid = 1234
-    process.stdout.readline = AsyncMock(return_value=b"")
-    process.stderr.readline = AsyncMock(
+    process.stdout.read = AsyncMock(return_value=b"")
+    process.stderr.read = AsyncMock(
         side_effect=[
             b"Initializing cache\r 12% done\r 80% done\rWARNING: file changed\n",
             b"Cannot acquire a passphrase: BORG_PASSPHRASE is not set.\n",
@@ -923,8 +973,8 @@ async def test_execute_ssh_command_redacts_the_failure_cause_before_truncating(
 
     process = AsyncMock()
     process.pid = 1234
-    process.stdout.readline = AsyncMock(return_value=b"")
-    process.stderr.readline = AsyncMock(side_effect=[echoed.encode(), b""])
+    process.stdout.read = AsyncMock(return_value=b"")
+    process.stderr.read = AsyncMock(side_effect=[echoed.encode(), b""])
     process.wait = AsyncMock(return_value=127)
 
     monkeypatch.setattr(
@@ -1099,8 +1149,8 @@ async def test_execute_ssh_command_never_returns_or_logs_the_passphrase(monkeypa
 
     process = AsyncMock()
     process.pid = 1234
-    process.stdout.readline = AsyncMock(side_effect=[echoed.encode(), b""])
-    process.stderr.readline = AsyncMock(side_effect=[echoed.encode(), b""])
+    process.stdout.read = AsyncMock(side_effect=[echoed.encode(), b""])
+    process.stderr.read = AsyncMock(side_effect=[echoed.encode(), b""])
     process.wait = AsyncMock(return_value=127)
 
     log_records: list[tuple] = []
@@ -1559,3 +1609,306 @@ async def test_execute_remote_backup_includes_canary_when_canary_mode_enabled(
         f".borg-ui/restore-canaries/repository-{repository.id}/.borgui-canary"
         in commands[0].split(" -- ", 1)[1]
     )
+
+
+class _Chunks:
+    """A stream that hands out the chunks it was given, then ends."""
+
+    def __init__(self, *chunks: bytes) -> None:
+        self._chunks = list(chunks)
+
+    async def read(self, size: int = -1) -> bytes:
+        return self._chunks.pop(0) if self._chunks else b""
+
+
+async def _read_lines(*chunks: bytes, overwritten: bool = False) -> list[bytes]:
+    return [line async for line in _lines(_Chunks(*chunks), overwritten=overwritten)]
+
+
+@pytest.mark.asyncio
+async def test_lines_are_put_together_across_chunks():
+    assert await _read_lines(b"first\nsec", b"ond\n", b"\nlast") == [
+        b"first",
+        b"second",
+        b"",
+        b"last",
+    ]
+    # a character and a line end may be cut by a chunk's end
+    assert await _read_lines("ä".encode()[:1], "ä".encode()[1:] + b"\r", b"\n") == [
+        "ä".encode() + b"\r"
+    ]
+    assert await _read_lines() == []
+
+
+@pytest.mark.asyncio
+async def test_lines_keep_only_the_final_state_of_an_overwritten_line():
+    """Progress that ends in carriage returns does not pile up while its
+    line has not ended; what the line shows at its end is what
+    `_collapse_carriage_returns` keeps of it."""
+    progress = [f"{n} files".ljust(80).encode() + b"\r" for n in range(1000)]
+
+    lines = await _read_lines(
+        *progress, b" " * 80 + b"\r", b"WARNING: changed\n", overwritten=True
+    )
+
+    assert len(lines) == 1
+    assert len(lines[0]) < 200
+    assert _collapse_carriage_returns(lines[0].decode()) == "WARNING: changed"
+
+    lines = await _read_lines(*progress, b" " * 80 + b"\r\n", overwritten=True)
+    assert _collapse_carriage_returns(lines[0].decode()) == "999 files"
+
+    # a stream that is not collapsed is passed on as it came
+    assert await _read_lines(b"one\rtwo\r", b"three\n") == [b"one\rtwo\rthree"]
+
+
+@pytest.mark.asyncio
+async def test_lines_hold_a_passphrase_assignment_whole():
+    """A passphrase may hold a carriage return. An unfinished line with an
+    assignment is not shortened, so that the redaction finds all of it."""
+    chunks = (b"shown\rBORG_PASSPHRASE='one\rsecond\r", b"third' borg: failed\n")
+
+    lines = await _read_lines(*chunks, overwritten=True)
+
+    assert lines == [b"".join(chunks)[:-1]]
+    assert _redact_command(lines[0].decode()) == (
+        "shown\rBORG_PASSPHRASE=*** borg: failed"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_line_over_the_limit_is_left_out_as_a_whole():
+    """No part of it is passed on: a part could hold a part of a passphrase
+    assignment, which nothing would redact. The lines around it are kept."""
+    chunk = b"x" * (64 * 1024)
+    too_long = [chunk] * (_MAX_LINE_SIZE // len(chunk) + 2)
+
+    lines = await _read_lines(
+        b"before\n", *too_long, b"BORG_PASSPHRASE='sec", b"ret'\nafter\n"
+    )
+    assert lines == [b"before", _LINE_LEFT_OUT, b"after"]
+
+    assert await _read_lines(b"before\n", *too_long) == [b"before", _LINE_LEFT_OUT]
+    # the line's end comes with the chunk that takes it over the limit
+    assert await _read_lines(*too_long[:-2], chunk + b"\nafter\n") == [
+        _LINE_LEFT_OUT,
+        b"after",
+    ]
+
+
+def _ssh_process(monkeypatch, *, stdout=(), stderr=(), returncode=0):
+    """`_execute_ssh_command` against a process that prints these chunks."""
+    job = MagicMock()
+    db = MagicMock()
+
+    def query_side_effect(model):
+        query = MagicMock()
+        if model == SSHKey:
+            query.filter.return_value.first.return_value = MagicMock(spec=SSHKey)
+        elif model == Operation:
+            query.filter.return_value.first.return_value = job
+        return query
+
+    db.query.side_effect = query_side_effect
+    process = AsyncMock()
+    process.pid = 1234
+    process.stdout.read = AsyncMock(side_effect=[*stdout, b""])
+    process.stderr.read = AsyncMock(side_effect=[*stderr, b""])
+    process.wait = AsyncMock(return_value=returncode)
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.write_ssh_key_to_tempfile",
+        lambda key: "/tmp/source.key",
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.asyncio.create_subprocess_exec",
+        AsyncMock(return_value=process),
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.os.unlink", lambda path: None
+    )
+    connection = SSHConnection(
+        id=7, host="source.example", username="backup", port=22, ssh_key_id=42
+    )
+    return RemoteBackupService()._execute_ssh_command(
+        ssh_connection=connection,
+        command="borg create --json --log-json /repo::archive /data",
+        job_id=99,
+        db=db,
+    )
+
+
+def _log_json(**record) -> bytes:
+    return json.dumps(record).encode() + b"\n"
+
+
+@pytest.mark.asyncio
+async def test_execute_ssh_command_keeps_log_messages_as_text(monkeypatch):
+    """With --log-json stderr is one object per line. What Borg logged is
+    kept as the text it would have printed, so are the files `--list` reports,
+    and the last line names the failure; progress is not kept, a record of
+    any other kind stays as it came, and so does a line that cannot be read
+    as JSON."""
+    result = await _ssh_process(
+        monkeypatch,
+        stderr=[
+            _log_json(type="archive_progress", nfiles=3, original_size=30),
+            _log_json(
+                type="progress_message", message="Saving files cache", operation=2
+            ),
+            _log_json(
+                type="log_message",
+                levelname="WARNING",
+                name="borg.archiver",
+                message="/data/file: file changed while we backed it up",
+            ),
+            b"Warning: Permanently added 'source.example' to known hosts.\n",
+            _log_json(type="file_status", status="M", path="data/changed file"),
+            _log_json(type="archive_progress", finished=True),
+            _log_json(type="progress_percent", current=1, total=2, finished=False),
+            _log_json(type="error", message="snapshot failed"),
+            b'{"type": "error", "nested": ' + b"[" * 100_000 + b"\n",
+            _log_json(
+                type="log_message",
+                levelname="ERROR",
+                name="borg.archiver",
+                msgid="Archive.AlreadyExists",
+                message="Archive a already exists",
+            ),
+        ],
+        returncode=2,
+    )
+
+    assert result["stderr"].split("\n") == [
+        "/data/file: file changed while we backed it up",
+        "Warning: Permanently added 'source.example' to known hosts.",
+        "M data/changed file",
+        '{"type": "error", "message": "snapshot failed"}',
+        '{"type": "error", "nested": ' + "[" * 100_000,
+        "Archive a already exists",
+    ]
+    assert result["error"] == (
+        "Remote backup failed with exit code 2: Archive a already exists"
+    )
+
+
+@pytest.mark.asyncio
+async def test_execute_ssh_command_keeps_text_that_can_be_written(monkeypatch):
+    """Borg names a path that is not UTF-8 with escapes JSON reads as
+    characters no file takes, and JSON can name a NUL, which no text column
+    takes. The stored output can be written all the same."""
+    result = await _ssh_process(
+        monkeypatch,
+        stderr=[
+            b'{"type": "file_status", "status": "A", "path": "data/caf\\udce9"}\n',
+            b'{"type": "log_message", "message": "data/caf\\udce9: changed"}\n',
+            b'{"type": "log_message", "message": "data/a\\u0000b: changed"}\n',
+        ],
+    )
+
+    assert result["stderr"].split("\n") == [
+        "A data/caf?",
+        "data/caf?: changed",
+        "data/a?b: changed",
+    ]
+    result["stderr"].encode("utf-8")
+
+
+@pytest.mark.asyncio
+async def test_execute_ssh_command_redacts_a_passphrase_inside_a_log_message(
+    monkeypatch,
+):
+    """A quoted passphrase is escaped inside the JSON line; it is redacted
+    in the message, where it reads as the shell wrote it."""
+    assignment = "BORG_PASSPHRASE=" + shlex.quote("pass \"word's")
+    result = await _ssh_process(
+        monkeypatch,
+        stderr=[
+            _log_json(
+                type="log_message",
+                levelname="ERROR",
+                message=f"sh: {assignment} borg: command not found",
+            )
+        ],
+        returncode=127,
+    )
+
+    assert result["stderr"] == "sh: BORG_PASSPHRASE=*** borg: command not found"
+    assert "word" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("chunks", [1, 2])
+@pytest.mark.asyncio
+async def test_execute_ssh_command_redacts_a_line_before_collapsing_it(
+    monkeypatch, chunks
+):
+    """A quoted passphrase can hold a carriage return. The line is redacted
+    as it came and collapsed after that, also when it comes in two reads."""
+    assignment = "BORG_PASSPHRASE=" + shlex.quote("pass\rword")
+    line = f"progress\rsh: {assignment} borg: command not found\n".encode()
+    cut = line.index(b"word") - 1 if chunks == 2 else len(line)
+    result = await _ssh_process(
+        monkeypatch,
+        stderr=[part for part in (line[:cut], line[cut:]) if part],
+        returncode=127,
+    )
+
+    assert result["stderr"] == "sh: BORG_PASSPHRASE=*** borg: command not found"
+    assert "word" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("indent", [4, None])
+@pytest.mark.asyncio
+async def test_execute_remote_backup_records_the_final_counters_of_the_archive(
+    test_db, monkeypatch, tmp_path, indent
+):
+    """The result document Borg prints with --json carries what the archive
+    holds in the end; the job and its notification get it."""
+    connection, repository, job = _remote_entities(test_db)
+    service = RemoteBackupService()
+    service.log_dir = tmp_path
+    job_id = job.id
+    document = json.dumps(
+        {
+            "archive": {
+                "name": "host-2026-08-20T11:18:00",
+                "stats": {
+                    "original_size": 4000,
+                    "compressed_size": 3000,
+                    "deduplicated_size": 2000,
+                    "nfiles": 12,
+                },
+            }
+        },
+        indent=indent,
+    )
+
+    async def fake_execute_ssh_command(*args, **kwargs):
+        return {"success": True, "returncode": 0, "stdout": document, "stderr": ""}
+
+    notified = AsyncMock()
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.SessionLocal", lambda: test_db
+    )
+    monkeypatch.setattr(service, "_execute_ssh_command", fake_execute_ssh_command)
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.notification_service.send_backup_success",
+        notified,
+    )
+
+    await service.execute_remote_backup(
+        job_id=job_id,
+        source_ssh_connection_id=connection.id,
+        repository_id=repository.id,
+        source_paths=["/data"],
+    )
+
+    job = resolve_backup_job(test_db, job_id)
+    assert job.status == "completed"
+    assert (job.original_size, job.compressed_size) == (4000, 3000)
+    assert (job.deduplicated_size, job.nfiles) == (2000, 12)
+    assert notified.await_args.kwargs["stats"] == {
+        "original_size": 4000,
+        "compressed_size": 3000,
+        "deduplicated_size": 2000,
+    }
+    assert notified.await_args.kwargs["nfiles"] == 12
