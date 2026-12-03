@@ -147,6 +147,13 @@ _AGENT_OP_STALL_TIMEOUT_SECONDS = 600
 _AGENT_OP_NO_PROGRESS_MAX_SECONDS = 6 * 3600
 
 
+_MODE_LABELS = {
+    "full_archive": "Full Archive",
+    "canary": "Canary",
+    "probe_paths": "Probe Paths",
+}
+
+
 class RestoreCheckService:
     """Restore latest archive into a disposable temp directory to verify restorability."""
 
@@ -191,7 +198,10 @@ class RestoreCheckService:
         db,
         repository: Repository,
         job,
+        queued: tuple[str, list[str]] | None = None,
     ) -> None:
+        """`queued` is the mode and the restore paths of the agent job that
+        ran the check (`_queued_agent_check`)."""
         if job.status not in {
             "completed",
             "completed_with_warnings",
@@ -218,6 +228,10 @@ class RestoreCheckService:
                 if probe_paths
                 else "canary"
             )
+            if queued is not None:
+                mode, queued_paths = queued
+                full_archive = mode == "full_archive"
+                probe_paths = queued_paths if mode == "probe_paths" else []
 
             await NotificationService.send_restore_check_completion(
                 db=db,
@@ -612,20 +626,8 @@ class RestoreCheckService:
             # archive it chose. What the job extracts and verifies is what
             # it was queued with, whatever the repository's defaults are by
             # now.
-            from app.database.models import AgentJob
-
-            kept = db.get(AgentJob, kept_agent_job_id)
-            payload = kept.payload if kept is not None else None
-            queued = (payload if isinstance(payload, dict) else {}).get("operation")
-            queued = queued if isinstance(queued, dict) else {}
-            restore_paths = queued.get("paths") or []
-            verify = queued.get("verify")
-            if isinstance(verify, dict) and verify.get("kind") == "canary":
-                mode = "Canary"
-            elif restore_paths:
-                mode = "Probe Paths"
-            else:
-                mode = "Full Archive"
+            queued_mode, restore_paths = self._queued_agent_check(db, kept_agent_job_id)
+            mode = _MODE_LABELS[queued_mode]
             raw_logs.append(f"Mode: {mode}")
             raw_logs.append(f"Archive: {job.archive_name}")
             raw_logs.append(
@@ -789,7 +791,10 @@ class RestoreCheckService:
                 message=f"Restore verification failed on the agent: {detail_text(exc.detail)}",
             )
             await self._send_completion_notification(
-                db=db, repository=repository, job=job
+                db=db,
+                repository=repository,
+                job=job,
+                queued=self._queued_agent_check(db, agent_job_id),
             )
             return
 
@@ -803,7 +808,31 @@ class RestoreCheckService:
             raw_logs,
             finished_at=self._agent_job_finished_at(db, agent_job_id),
         )
-        await self._send_completion_notification(db=db, repository=repository, job=job)
+        await self._send_completion_notification(
+            db=db,
+            repository=repository,
+            job=job,
+            queued=self._queued_agent_check(db, agent_job_id),
+        )
+
+    @staticmethod
+    def _queued_agent_check(db, agent_job_id: int) -> tuple[str, list[str]]:
+        """The mode and the restore paths the agent job was queued with:
+        what it extracts and verifies, whatever the repository's defaults
+        are by the time its verdict is read."""
+        from app.database.models import AgentJob
+
+        agent_job = db.get(AgentJob, agent_job_id)
+        payload = agent_job.payload if agent_job is not None else None
+        queued = (payload if isinstance(payload, dict) else {}).get("operation")
+        queued = queued if isinstance(queued, dict) else {}
+        restore_paths = list(queued.get("paths") or [])
+        verify = queued.get("verify")
+        if isinstance(verify, dict) and verify.get("kind") == "canary":
+            return "canary", restore_paths
+        if restore_paths:
+            return "probe_paths", restore_paths
+        return "full_archive", restore_paths
 
     @staticmethod
     def _agent_job_finished_at(db, agent_job_id: int) -> datetime | None:

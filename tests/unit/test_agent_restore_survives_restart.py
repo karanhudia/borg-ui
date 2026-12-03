@@ -762,9 +762,19 @@ async def test_a_resumed_restore_check_logs_what_its_job_was_queued_with(
     monkeypatch,
     tmp_path,
 ):
-    """The repository's default probe paths were set after the check was
-    queued: the job extracts the full archive all the same."""
+    """The log and the notification name what the agent job extracts, not
+    what the check's row and the repository's defaults say by now."""
     monkeypatch.setattr(restore_check_service, "log_dir", tmp_path)
+    sent: list[dict] = []
+
+    async def notify(**fields):
+        sent.append(fields)
+
+    monkeypatch.setattr(
+        restore_check_module.NotificationService,
+        "send_restore_check_completion",
+        notify,
+    )
     agent_id, op_id = _seed(session_factory(), "restore_check", monkeypatch)
     runner = _process(monkeypatch)
     job_id = await _start(session_factory, runner)
@@ -791,3 +801,7 @@ async def test_a_resumed_restore_check_logs_what_its_job_was_queued_with(
     assert "Mode: Probe Paths" in lines
     assert "Restore paths: etc/hosts" in lines
     assert "Mode: Full Archive" not in lines
+    (notification,) = sent
+    assert notification["mode"] == "probe_paths"
+    assert notification["probe_paths"] == ["etc/hosts"]
+    assert notification["full_archive"] is False
