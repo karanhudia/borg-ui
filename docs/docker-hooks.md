@@ -161,9 +161,9 @@ Then back up `/local/db-dumps`.
 
 ## Restore Hooks
 
-A repository can also run scripts before and after a restore: add them under
-**Pre-Restore Scripts** and **Post-Restore Scripts** in the repository's
-scripts settings. Use them to stop a container before its files are
+A repository can also run scripts before and after a restore: open the Scripts
+step of the repository dialog, switch to **Restore**, and add them under
+**Pre-Restore Scripts** and **Post-Restore Scripts**. Use them to stop a container before its files are
 overwritten and start it again afterwards.
 
 - They run for every restore of the repository, from the UI or the API. On an

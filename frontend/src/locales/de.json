@@ -5385,8 +5385,6 @@
     "noJobsDesc": "Erstelle deine erste geplante Sicherungsaufgabe"
   },
   "advancedRepositoryOptions": {
-    "title": "Erweiterte Optionen",
-    "subtitle": "Remote-Borg-Pfad, benutzerdefinierte Flags und Sicherungs-Hooks für erweiterte Anwendungsfälle konfigurieren",
     "remoteBorgPath": "Remote-Borg-Pfad (Optional)",
     "remoteBorgPathHint": "Pfad zur borg-Binärdatei auf dem Remote-Server (leer lassen für Standard)",
     "customFlags": "Benutzerdefinierte Flags (Optional)",
@@ -5395,12 +5393,14 @@
     "uploadSpeedLimitHint": "MB/s. Leer bedeutet unbegrenzt. Backup-Plan-Einstellungen können diesen Standard überschreiben.",
     "uploadSpeedLimitBorg2": "Borg 2 kennt kein Upload-Limit. Diese Einstellung gilt für Borg-1-Repositories und für Borg-2-Repositories hinter rclone.",
     "uploadSpeedLimitRclone": "MB/s. Leer bedeutet unbegrenzt. Wird bei Backups als Bandbreitenlimit von rclone angewendet, da Borg 2 selbst kein Upload-Limit kennt.",
-    "scripts": "Skripte",
-    "scriptsOptional": "(Optional)",
     "scriptsHint": "Inline-Skripte konfigurieren oder wiederverwendbare Skripte aus der Skriptbibliothek zuweisen.",
     "preBackupScript": "Pre-Backup-Skript",
     "postBackupScript": "Post-Backup-Skript",
     "agentScriptsHint": "Ein Agent-Repository führt Skripte aus, die sein Agent bereitstellt, auf dem Rechner des Agents. Inline- und Bibliotheksskripte würden auf dem Server laufen und werden daher nicht angeboten."
+  },
+  "repositoryPerformance": {
+    "expertTitle": "Expertenoptionen",
+    "expertSubtitle": "Borg-Pfad auf dem Server, eigene Flags und Indexierung. Die meisten Repositories brauchen das nie."
   },
   "archiveBrowser": {
     "title": "Archiv durchsuchen",
@@ -5586,16 +5586,24 @@
     "preBackup": "Pre-Backup-Skripte",
     "postBackup": "Post-Backup-Skripte",
     "createFirst": "Erstelle das Repository zuerst, um Bibliotheksskripte hinzuzufügen",
-    "addFromLibrary": "Skript aus Bibliothek hinzufügen",
     "add": "Hinzufügen",
     "inlineScript": "Inline-Skript",
-    "configured": "Konfiguriert",
     "createFirstAgent": "Erstelle das Repository zuerst, um Agent-Skripte hinzuzufügen",
-    "addAgentScript": "Ein Skript hinzufügen, das der Agent bereitstellt",
     "inlineNotRun": "Dieses Inline-Skript läuft nie: Ein Agent-Repository führt nur Skripte aus, die sein Agent bereitstellt.",
     "removeInline": "Entfernen",
     "preRestore": "Pre-Wiederherstellungs-Skripte",
-    "postRestore": "Post-Wiederherstellungs-Skripte"
+    "postRestore": "Post-Wiederherstellungs-Skripte",
+    "empty": "Noch keine Skripte",
+    "fromLibrary": "Aus der Skriptbibliothek",
+    "fromAgent": "Vom Agent",
+    "writeInline": "Inline-Skript schreiben",
+    "editInline": "Inline-Skript bearbeiten",
+    "moreActions": "Weitere Aktionen für {{name}}",
+    "kindLabel": "Skripttyp",
+    "kind": {
+      "backup": "Backup",
+      "restore": "Wiederherstellung"
+    }
   },
   "scriptEditor": {
     "testRun": "Testausführung",
@@ -5641,7 +5649,8 @@
       "source": "Quelle",
       "cloudMirror": "Cloud-Spiegelung",
       "security": "Sicherheit",
-      "advanced": "Erweitert",
+      "performance": "Leistung",
+      "scripts": "Skripte",
       "config": "Konfiguration",
       "review": "Überprüfung"
     },
@@ -5874,7 +5883,6 @@
       "failedToUpdateParameters": "Skriptparameter konnten nicht aktualisiert werden"
     },
     "confirmRemove": "Dieses Skript aus dem Repository entfernen?",
-    "parametersConfigured": "{{count}} Parameter konfiguriert",
     "parameterCount_one": "{{count}} Parameter",
     "parameterCount_other": "{{count}} Parameter",
     "tooltips": {
@@ -5886,10 +5894,18 @@
     },
     "chips": {
       "outOfSync": "Nicht synchronisiert",
-      "continuesOnError": "Weiter bei Fehler",
-      "skipsGracefully": "Wird übersprungen",
-      "agentScript": "Agent",
       "notRunOnAgent": "Läuft nie"
+    },
+    "caption": {
+      "agent": "Agent-Skript",
+      "continuesOnError": "läuft bei Fehler weiter",
+      "skipsGracefully": "überspringt das Backup bei Fehler",
+      "runOn": {
+        "success": "nach Erfolg",
+        "failure": "nach Fehler",
+        "warning": "nach Warnungen",
+        "always": "läuft immer"
+      }
     },
     "dialog": {
       "assignTitle": "Skript dem Repository zuweisen",

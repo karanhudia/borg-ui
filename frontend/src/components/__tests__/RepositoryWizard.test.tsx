@@ -111,44 +111,47 @@ vi.mock('../FileExplorerDialog', () => ({
     ) : null,
 }))
 
-vi.mock('../AdvancedRepositoryOptions', () => ({
+vi.mock('../wizard/WizardStepRepositoryPerformance', () => ({
   default: ({
-    remotePath,
-    customFlags,
-    uploadRatelimitMb = '',
-    onRemotePathChange,
-    onCustomFlagsChange,
-    onUploadRatelimitMbChange = () => {},
-    agentRepository = false,
+    data,
+    onChange,
   }: {
-    remotePath: string
-    customFlags: string
-    uploadRatelimitMb?: string
-    onRemotePathChange: (value: string) => void
-    onCustomFlagsChange: (value: string) => void
-    onUploadRatelimitMbChange?: (value: string) => void
-    agentRepository?: boolean
+    data: {
+      compression: string
+      remotePath: string
+      customFlags: string
+      uploadRatelimitMb: string
+    }
+    onChange: (patch: Record<string, string>) => void
   }) => (
-    <div data-testid="advanced-options">
-      <span data-testid="scripts-agent-repository">{String(agentRepository)}</span>
+    <div data-testid="compression-settings">
+      <span>Compression: {data.compression}</span>
       <label htmlFor="remote-borg-path">Remote Borg Path</label>
       <input
         id="remote-borg-path"
-        value={remotePath}
-        onChange={(event) => onRemotePathChange(event.target.value)}
+        value={data.remotePath}
+        onChange={(event) => onChange({ remotePath: event.target.value })}
       />
       <label htmlFor="custom-borg-flags">Custom Borg Flags</label>
       <input
         id="custom-borg-flags"
-        value={customFlags}
-        onChange={(event) => onCustomFlagsChange(event.target.value)}
+        value={data.customFlags}
+        onChange={(event) => onChange({ customFlags: event.target.value })}
       />
       <label htmlFor="upload-speed-limit">Upload speed limit</label>
       <input
         id="upload-speed-limit"
-        value={uploadRatelimitMb}
-        onChange={(event) => onUploadRatelimitMbChange(event.target.value)}
+        value={data.uploadRatelimitMb}
+        onChange={(event) => onChange({ uploadRatelimitMb: event.target.value })}
       />
+    </div>
+  ),
+}))
+
+vi.mock('../wizard/WizardStepRepositoryScripts', () => ({
+  default: ({ agentRepository = false }: { agentRepository?: boolean }) => (
+    <div data-testid="scripts-step">
+      <span data-testid="scripts-agent-repository">{String(agentRepository)}</span>
     </div>
   ),
 }))
@@ -332,7 +335,14 @@ const advanceCreateToSecurity = async (user: ReturnType<typeof userEvent.setup>)
   })
 }
 
-const advanceCreateToAdvanced = async (user: ReturnType<typeof userEvent.setup>) => {
+// The Scripts step follows Performance for a full repository only.
+const passScriptsStep = async (user: ReturnType<typeof userEvent.setup>) => {
+  if (screen.queryByTestId('scripts-step')) {
+    await user.click(screen.getByRole('button', { name: /Next/i }))
+  }
+}
+
+const advanceCreateToPerformance = async (user: ReturnType<typeof userEvent.setup>) => {
   await advanceCreateToSecurity(user)
   setInputValue(screen.getByLabelText(/^Passphrase/i), 'testpass123')
   await user.click(screen.getByRole('button', { name: /Next/i }))
@@ -342,8 +352,9 @@ const advanceCreateToAdvanced = async (user: ReturnType<typeof userEvent.setup>)
 }
 
 const advanceCreateToReview = async (user: ReturnType<typeof userEvent.setup>) => {
-  await advanceCreateToAdvanced(user)
+  await advanceCreateToPerformance(user)
   await user.click(screen.getByRole('button', { name: /Next/i }))
+  await passScriptsStep(user)
   await waitFor(() => {
     expect(screen.getByRole('button', { name: /Create Repository/i })).toBeInTheDocument()
   })
@@ -421,7 +432,8 @@ describe('RepositoryWizard', () => {
 
       expect(screen.getByText('Security')).toBeInTheDocument()
       expect(screen.getByText('Cloud Mirror')).toBeInTheDocument()
-      expect(screen.getByText('Advanced')).toBeInTheDocument()
+      expect(screen.getByText('Performance')).toBeInTheDocument()
+      expect(screen.getByText('Scripts')).toBeInTheDocument()
       expect(screen.getByText('Review')).toBeInTheDocument()
       expect(screen.queryByText('Source')).not.toBeInTheDocument()
       expect(screen.queryByText('Config')).not.toBeInTheDocument()
@@ -567,9 +579,10 @@ describe('RepositoryWizard', () => {
       const user = userEvent.setup()
       const { onSubmit } = renderWizard('create')
 
-      await advanceCreateToAdvanced(user)
+      await advanceCreateToPerformance(user)
       setInputValue(screen.getByLabelText(/Upload speed limit/i), '1.5')
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Create Repository/i })).toBeInTheDocument()
       })
@@ -613,6 +626,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await waitFor(() => {
         expect(screen.getByText('Direct Borg 2 rclone')).toBeInTheDocument()
       })
@@ -695,6 +709,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Create Repository/i }))
 
       await waitFor(() => {
@@ -739,6 +754,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Create Repository/i }))
 
       await waitFor(() => {
@@ -796,6 +812,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Create Repository/i })).toBeInTheDocument()
@@ -847,6 +864,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Create Repository/i }))
 
       await waitFor(() => {
@@ -902,6 +920,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Create Repository/i }))
 
       await waitFor(() => {
@@ -965,6 +984,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Create Repository/i }))
 
       await waitFor(() => {
@@ -1025,6 +1045,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Create Repository/i }))
 
       await waitFor(() => {
@@ -1103,6 +1124,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Create Repository/i }))
 
       await waitFor(() => {
@@ -1256,6 +1278,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Create Repository/i }))
 
       expect(onSubmit).toHaveBeenCalledWith(
@@ -1308,6 +1331,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Import Repository/i }))
 
       await waitFor(() => {
@@ -1356,6 +1380,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Import Repository/i }))
 
       await waitFor(() => {
@@ -1402,6 +1427,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(screen.getByRole('button', { name: /Import Repository/i }))
 
       await waitFor(() => {
@@ -1557,9 +1583,9 @@ describe('RepositoryWizard', () => {
         expect(screen.getByLabelText(/Repository Name/i)).toHaveValue('Throttled Repo')
       })
 
-      const advancedStep = screen.getByText('Advanced').closest('div')
-      expect(advancedStep).not.toBeNull()
-      fireEvent.click(advancedStep!)
+      const performanceStep = screen.getByText('Performance').closest('div')
+      expect(performanceStep).not.toBeNull()
+      fireEvent.click(performanceStep!)
 
       await waitFor(() => {
         expect(screen.getByLabelText(/Upload speed limit/i)).toHaveValue('1.5')
@@ -1589,9 +1615,9 @@ describe('RepositoryWizard', () => {
 
       // switched to an agent in the form, not saved yet
       await chooseDestination(user, /Managed Agent/i)
-      const advancedStep = screen.getByText('Advanced').closest('div')
-      expect(advancedStep).not.toBeNull()
-      fireEvent.click(advancedStep!)
+      const scriptsStep = screen.getByText('Scripts').closest('div')
+      expect(scriptsStep).not.toBeNull()
+      fireEvent.click(scriptsStep!)
 
       // a hook is assigned to the saved repository at once: the server's
       // hooks stay on offer until the switch is saved
@@ -1623,9 +1649,9 @@ describe('RepositoryWizard', () => {
         expect(screen.getByLabelText(/Repository Name/i)).toHaveValue('Clear Limit Repo')
       })
 
-      const advancedStep = screen.getByText('Advanced').closest('div')
-      expect(advancedStep).not.toBeNull()
-      fireEvent.click(advancedStep!)
+      const performanceStep = screen.getByText('Performance').closest('div')
+      expect(performanceStep).not.toBeNull()
+      fireEvent.click(performanceStep!)
       await waitFor(() => {
         expect(screen.getByLabelText(/Upload speed limit/i)).toBeInTheDocument()
       })
@@ -1670,9 +1696,9 @@ describe('RepositoryWizard', () => {
         expect(screen.getByLabelText(/Repository Name/i)).toHaveValue('Tiny Limit Repo')
       })
 
-      const advancedStep = screen.getByText('Advanced').closest('div')
-      expect(advancedStep).not.toBeNull()
-      fireEvent.click(advancedStep!)
+      const performanceStep = screen.getByText('Performance').closest('div')
+      expect(performanceStep).not.toBeNull()
+      fireEvent.click(performanceStep!)
       await waitFor(() => {
         expect(screen.getByLabelText(/Upload speed limit/i)).toHaveValue('0.001')
       })
@@ -1874,6 +1900,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(await screen.findByRole('button', { name: /Create Repository/i }))
     }
 
@@ -2049,6 +2076,7 @@ describe('RepositoryWizard', () => {
         expect(screen.getByTestId('compression-settings')).toBeInTheDocument()
       })
       await user.click(screen.getByRole('button', { name: /Next/i }))
+      await passScriptsStep(user)
       await user.click(await screen.findByRole('button', { name: /Create Repository/i }))
     }
 

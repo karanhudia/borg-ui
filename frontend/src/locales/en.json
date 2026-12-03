@@ -5385,8 +5385,6 @@
     "noJobsDesc": "Create your first scheduled backup job"
   },
   "advancedRepositoryOptions": {
-    "title": "Advanced Options",
-    "subtitle": "Configure remote borg path, custom flags, and backup hooks for advanced use cases",
     "remoteBorgPath": "Remote Borg Path (Optional)",
     "remoteBorgPathHint": "Path to borg binary on remote server (leave empty for default)",
     "customFlags": "Custom Flags (Optional)",
@@ -5395,12 +5393,14 @@
     "uploadSpeedLimitHint": "MB/s. Empty means unlimited. Backup plan settings can override this default.",
     "uploadSpeedLimitBorg2": "Borg 2 has no upload limit. This setting applies to Borg 1 repositories and to Borg 2 repositories behind rclone.",
     "uploadSpeedLimitRclone": "MB/s. Empty means unlimited. Applied as rclone's bandwidth limit during backups, since Borg 2 has no upload limit of its own.",
-    "scripts": "Scripts",
-    "scriptsOptional": "(Optional)",
     "scriptsHint": "Configure inline scripts or assign reusable scripts from your Script Library.",
     "preBackupScript": "Pre-Backup Script",
     "postBackupScript": "Post-Backup Script",
     "agentScriptsHint": "An agent repository runs scripts its agent publishes, on the agent's machine. Inline and library scripts would run on the server, so they are not offered."
+  },
+  "repositoryPerformance": {
+    "expertTitle": "Expert options",
+    "expertSubtitle": "Remote borg path, custom flags and indexing. Most repositories never need these."
   },
   "archiveBrowser": {
     "title": "Browse Archive",
@@ -5586,16 +5586,24 @@
     "preBackup": "Pre-Backup Scripts",
     "postBackup": "Post-Backup Scripts",
     "createFirst": "Create the repository first to add library scripts",
-    "addFromLibrary": "Add script from library",
     "add": "Add",
     "inlineScript": "Inline Script",
-    "configured": "Configured",
     "createFirstAgent": "Create the repository first to add agent scripts",
-    "addAgentScript": "Add a script the agent publishes",
     "inlineNotRun": "This inline script never runs: an agent repository runs only scripts its agent publishes.",
     "removeInline": "Remove",
     "preRestore": "Pre-Restore Scripts",
-    "postRestore": "Post-Restore Scripts"
+    "postRestore": "Post-Restore Scripts",
+    "empty": "No scripts yet",
+    "fromLibrary": "From script library",
+    "fromAgent": "From the agent",
+    "writeInline": "Write inline script",
+    "editInline": "Edit inline script",
+    "moreActions": "More actions for {{name}}",
+    "kindLabel": "Script type",
+    "kind": {
+      "backup": "Backup",
+      "restore": "Restore"
+    }
   },
   "scriptEditor": {
     "testRun": "Test Run",
@@ -5641,7 +5649,8 @@
       "source": "Source",
       "cloudMirror": "Cloud Mirror",
       "security": "Security",
-      "advanced": "Advanced",
+      "performance": "Performance",
+      "scripts": "Scripts",
       "config": "Config",
       "review": "Review"
     },
@@ -5874,7 +5883,6 @@
       "failedToUpdateParameters": "Failed to update script parameters"
     },
     "confirmRemove": "Remove this script from the repository?",
-    "parametersConfigured": "{{count}} parameter(s) configured",
     "parameterCount_one": "{{count}} parameter",
     "parameterCount_other": "{{count}} parameters",
     "tooltips": {
@@ -5886,10 +5894,18 @@
     },
     "chips": {
       "outOfSync": "Out of Sync",
-      "continuesOnError": "Continues on Error",
-      "skipsGracefully": "Skips Gracefully",
-      "agentScript": "Agent",
       "notRunOnAgent": "Never runs"
+    },
+    "caption": {
+      "agent": "agent script",
+      "continuesOnError": "continues on error",
+      "skipsGracefully": "skips the backup on failure",
+      "runOn": {
+        "success": "after success",
+        "failure": "after failure",
+        "warning": "after warnings",
+        "always": "always runs"
+      }
     },
     "dialog": {
       "assignTitle": "Assign Script to Repository",
