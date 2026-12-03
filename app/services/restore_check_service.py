@@ -606,18 +606,39 @@ class RestoreCheckService:
         raw_logs.append(
             f"Restore check started for repository: {repository.name} ({repository.id})"
         )
-        raw_logs.append(f"Mode: {mode}")
 
         if kept_agent_job_id is not None:
             # The row is as the first process left it: started, with the
-            # archive it chose.
+            # archive it chose. What the job extracts and verifies is what
+            # it was queued with, whatever the repository's defaults are by
+            # now.
+            from app.database.models import AgentJob
+
+            kept = db.get(AgentJob, kept_agent_job_id)
+            payload = kept.payload if kept is not None else None
+            queued = (payload if isinstance(payload, dict) else {}).get("operation")
+            queued = queued if isinstance(queued, dict) else {}
+            restore_paths = queued.get("paths") or []
+            verify = queued.get("verify")
+            if isinstance(verify, dict) and verify.get("kind") == "canary":
+                mode = "Canary"
+            elif restore_paths:
+                mode = "Probe Paths"
+            else:
+                mode = "Full Archive"
+            raw_logs.append(f"Mode: {mode}")
             raw_logs.append(f"Archive: {job.archive_name}")
+            raw_logs.append(
+                "Restore paths: "
+                + (", ".join(restore_paths) if restore_paths else "full archive")
+            )
             raw_logs.append("Taken up again after a server restart")
             await self._finish_agent_restore_check(
                 db, job, job_id, repository, kept_agent_job_id, raw_logs
             )
             return
 
+        raw_logs.append(f"Mode: {mode}")
         job.status = "running"
         job.started_at = datetime.utcnow()
         job.progress = 5
@@ -774,9 +795,24 @@ class RestoreCheckService:
 
         self._append_agent_logs(db, raw_logs, agent_job_id)
         self._apply_agent_restore_check_result(
-            db, job, job_id, repository, result, raw_logs
+            db,
+            job,
+            job_id,
+            repository,
+            result,
+            raw_logs,
+            finished_at=self._agent_job_finished_at(db, agent_job_id),
         )
         await self._send_completion_notification(db=db, repository=repository, job=job)
+
+    @staticmethod
+    def _agent_job_finished_at(db, agent_job_id: int) -> datetime | None:
+        """When the agent job ended: the check's finish time, also when its
+        verdict is read later (a job that ended while no task waited)."""
+        from app.database.models import AgentJob
+
+        agent_job = db.get(AgentJob, agent_job_id)
+        return agent_job.completed_at if agent_job is not None else None
 
     async def _agent_list_archives(self, db, repository: Repository) -> list:
         from app.api.repositories import get_operation_timeouts
@@ -1042,8 +1078,11 @@ class RestoreCheckService:
         repository: Repository,
         result: dict,
         raw_logs: list[str],
+        *,
+        finished_at: datetime | None = None,
     ) -> None:
-        job.completed_at = datetime.utcnow()
+        finished_at = finished_at or datetime.utcnow()
+        job.completed_at = finished_at
         job.progress = 100
         warning = bool(result.get("warning")) if isinstance(result, dict) else False
         verification = result.get("verification") if isinstance(result, dict) else None
@@ -1062,7 +1101,7 @@ class RestoreCheckService:
                     if warning
                     else "Restore verification completed successfully"
                 )
-                repository.last_restore_check = datetime.utcnow()
+                repository.last_restore_check = finished_at
             elif vstatus == "needs_backup":
                 job.status = "needs_backup"
                 job.error_message = (
@@ -1087,7 +1126,7 @@ class RestoreCheckService:
                 if warning
                 else "Restore verification completed successfully"
             )
-            repository.last_restore_check = datetime.utcnow()
+            repository.last_restore_check = finished_at
 
         if warning and not job.error_message:
             job.error_message = "Restore verification completed with warnings"

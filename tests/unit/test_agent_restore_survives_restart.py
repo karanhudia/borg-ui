@@ -725,3 +725,69 @@ async def test_the_cancel_that_took_effect_is_read_from_the_agent_that_held_the_
     db.commit()
     assert took_effect(db, repository, db.get(Operation, op_id))
     db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_restore_check_taken_up_later_finished_when_its_job_did(
+    session_factory,  # noqa: F811
+    monkeypatch,
+):
+    agent_id, op_id = _seed(session_factory(), "restore_check", monkeypatch)
+    runner = _process(monkeypatch)
+    job_id = await _start(session_factory, runner)
+    await _killed(session_factory, runner, op_id)
+    _record_job_completion(
+        job_id, AgentJobCompleteRequest(result={"return_code": 0}), agent_id
+    )
+    finished = datetime(2026, 1, 2, 3, 4, 5)
+    db = session_factory()
+    db.get(AgentJob, job_id).completed_at = finished
+    db.commit()
+    db.close()
+
+    replacement = await _restart(session_factory, monkeypatch)
+    await asyncio.wait_for(replacement.running_tasks[op_id], timeout=10.0)
+
+    db = session_factory()
+    assert db.get(Operation, op_id).status == "completed"
+    assert db.query(Repository).one().last_restore_check == finished
+    db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_resumed_restore_check_logs_what_its_job_was_queued_with(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    """The repository's default probe paths were set after the check was
+    queued: the job extracts the full archive all the same."""
+    monkeypatch.setattr(restore_check_service, "log_dir", tmp_path)
+    agent_id, op_id = _seed(session_factory(), "restore_check", monkeypatch)
+    runner = _process(monkeypatch)
+    job_id = await _start(session_factory, runner)
+    await _killed(session_factory, runner, op_id)
+    db = session_factory()
+    db.get(AgentJob, job_id).payload = {
+        **db.get(AgentJob, job_id).payload,
+        "operation": {
+            **db.get(AgentJob, job_id).payload["operation"],
+            "paths": ["etc/hosts"],
+        },
+    }
+    db.commit()
+    db.close()
+
+    replacement = await _restart(session_factory, monkeypatch)
+    _record_job_completion(
+        job_id, AgentJobCompleteRequest(result={"return_code": 0}), agent_id
+    )
+    await asyncio.wait_for(replacement.running_tasks[op_id], timeout=10.0)
+
+    (log,) = tmp_path.glob("restore_check_job_*.log")
+    lines = log.read_text().splitlines()
+    assert "Mode: Probe Paths" in lines
+    assert "Restore paths: etc/hosts" in lines
+    assert "Mode: Full Archive" not in lines
