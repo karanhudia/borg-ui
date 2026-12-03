@@ -6248,7 +6248,7 @@
         "preRestoreHooksFailed": "Pre-Wiederherstellungs-Hooks fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen",
         "postRestoreHooksFailed": "Wiederherstellung erfolgreich, aber Post-Wiederherstellungs-Hooks fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen",
         "postRestoreHooksAlsoFailed": "Post-Wiederherstellungs-Hooks sind ebenfalls fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen",
-        "postRestoreHooksAfterRestart": "Ein Neustart hat diese Wiederherstellung unterbrochen, nachdem ihre Pre-Wiederherstellungs-Hooks gelaufen sind. Bleibt diese Meldung stehen, konnten ihre Post-Wiederherstellungs-Hooks nach dem Neustart nicht laufen oder sind fehlgeschlagen. Prüfe, was die Pre-Wiederherstellungs-Hooks angehalten haben."
+        "postRestoreHooksAfterRestart": "Ein Neustart kam, nachdem die Pre-Wiederherstellungs-Hooks dieser Wiederherstellung gelaufen waren und bevor ihre Post-Wiederherstellungs-Hooks fertig waren. Bleibt diese Meldung stehen, konnten die Post-Wiederherstellungs-Hooks nach dem Neustart nicht laufen oder sind fehlgeschlagen. Prüfe, ob wieder läuft, was die Pre-Wiederherstellungs-Hooks angehalten haben."
       },
       "schedule": {
         "adminAccessRequired": "Administratorzugriff erforderlich",

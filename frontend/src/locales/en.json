@@ -6248,7 +6248,7 @@
         "preRestoreHooksFailed": "Pre-restore hooks failed: {{failed}}/{{total}} scripts failed",
         "postRestoreHooksFailed": "Restore succeeded but post-restore hooks failed: {{failed}}/{{total}} scripts failed",
         "postRestoreHooksAlsoFailed": "Post-restore hooks also failed: {{failed}}/{{total}} scripts failed",
-        "postRestoreHooksAfterRestart": "A restart interrupted this restore after its pre-restore hooks ran. If this message stays, its post-restore hooks could not run after the restart or failed. Check what the pre-restore hooks stopped."
+        "postRestoreHooksAfterRestart": "A restart came after this restore's pre-restore hooks ran and before its post-restore hooks finished. If this message stays, the post-restore hooks could not run after the restart or failed. Check that what the pre-restore hooks stopped is running again."
       },
       "schedule": {
         "adminAccessRequired": "Admin access required",
