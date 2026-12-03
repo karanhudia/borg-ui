@@ -32,6 +32,7 @@ from app.services.operations.backup_facade import (
     backup_jobs_in_maintenance,
     backup_result_summary,
 )
+from app.services.operations.restore_facade import RestoreJobFacade
 from app.utils.backup_maintenance import (
     COMPLETED_BACKUP_STATUSES,
     MAINTENANCE_STATUS_KIND,
@@ -81,6 +82,11 @@ BACKUP_POST_HOOKS_AFTER_RESTART = json.dumps(
 # without settling it: the line stays, and a later start does not report it
 # again.
 BACKUP_POST_HOOKS_REPORTED = "postHooksAfterRestartReported"
+# The same line and the same flag on a server-side restore (#1646).
+RESTORE_POST_HOOKS_AFTER_RESTART = json.dumps(
+    {"key": "backend.errors.restore.postRestoreHooksAfterRestart"}
+)
+RESTORE_POST_HOOKS_REPORTED = BACKUP_POST_HOOKS_REPORTED
 
 
 def backup_hook_result(status: Optional[str]) -> str:
@@ -204,13 +210,18 @@ def _post_backup_scripts_still_pending(
     ]
 
 
-def _backup_post_hooks_state(db: Session, operation_id: int) -> Optional[str]:
+def _backup_post_hooks_state(
+    db: Session,
+    operation_id: int,
+    pre_hook: str = "pre-backup",
+    post_hook: str = "post-backup",
+) -> Optional[str]:
     """What a restart left of the post-backup hooks of a server backup, from
     the script executions its repository's hooks leave, each before it
     starts: "pending" when a pre-backup hook started and no post-backup hook
     did, "interrupted" when a post-backup hook started, since which of them
     still had to run is unknown, else None. Agent hooks run on the agent and
-    are not looked at."""
+    are not looked at. The same for a restore, with its hook types."""
     hook_types = {
         hook_type
         for (hook_type,) in db.query(ScriptExecution.hook_type)
@@ -220,18 +231,20 @@ def _backup_post_hooks_state(db: Session, operation_id: int) -> Optional[str]:
         )
         .distinct()
     }
-    if "post-backup" in hook_types:
+    if post_hook in hook_types:
         return "interrupted"
-    if "pre-backup" in hook_types:
+    if pre_hook in hook_types:
         return "pending"
     return None
 
 
-def backup_post_hooks_settled(db: Session, operation: Operation) -> bool:
+def backup_post_hooks_settled(
+    db: Session, operation: Operation, hook_type: str = "post-backup"
+) -> bool:
     """Whether every library post-backup hook the backup's result makes due
     ran to a success: then the restart came after them. An inline script
     leaves no record, so a repository without library post-backup hooks is
-    never settled this way."""
+    never settled this way. The same for a restore's post-restore hooks."""
     from app.database.models import RepositoryScript
     from app.services.script_library_executor import ScriptLibraryExecutor
 
@@ -241,7 +254,7 @@ def backup_post_hooks_settled(db: Session, operation: Operation) -> bool:
         db.query(RepositoryScript)
         .filter(
             RepositoryScript.repository_id == operation.repository_id,
-            RepositoryScript.hook_type == "post-backup",
+            RepositoryScript.hook_type == hook_type,
             RepositoryScript.enabled == True,  # noqa: E712
             RepositoryScript.script_id.isnot(None),
         )
@@ -260,7 +273,7 @@ def backup_post_hooks_settled(db: Session, operation: Operation) -> bool:
         script_id
         for (script_id,) in db.query(ScriptExecution.script_id).filter(
             ScriptExecution.operation_id == operation.id,
-            ScriptExecution.hook_type == "post-backup",
+            ScriptExecution.hook_type == hook_type,
             ScriptExecution.status == "completed",
         )
     }
@@ -303,38 +316,107 @@ def backup_post_hooks_after_restart(
 
     Each one found is marked in the same commit, so a restart before its
     post-backup hooks start finds it again."""
+    return _post_hooks_after_restart(
+        db,
+        kind="backup",
+        marker=BACKUP_POST_HOOKS_AFTER_RESTART,
+        hooks=("pre-backup", "post-backup"),
+        result_summary=lambda operation: backup_result_summary(
+            BackupJobFacade(db, operation)
+        ),
+        unended=_latest_started_backups(db).filter(
+            Operation.status.in_(("completed", "completed_with_warnings"))
+        ),
+        # `result` is JSON: a row the runner never wrote it on may hold SQL
+        # NULL or JSON null, so it is read rather than filtered on
+        ended=lambda operation: operation.result is not None,
+    )
+
+
+def restore_result_summary(db: Session, operation: Operation) -> dict:
+    """The `result` the runner writes on a completed restore, beside what
+    the restore itself kept there."""
+    job = RestoreJobFacade(db, operation)
+    return {
+        **(operation.result or {}),
+        "nfiles": job.nfiles or 0,
+        "restored_size": job.restored_size or 0,
+    }
+
+
+def restore_post_hooks_after_restart(
+    db: Session,
+) -> list[tuple[int, Optional[int], str]]:
+    """The server-side restores whose post-restore hooks a restart left
+    unrun (#1646), found and marked by the rules of
+    `backup_post_hooks_after_restart`, with two differences. Restores of one
+    repository run side by side, so every completed one that never reached
+    its end is looked at, not the latest only. And a restore keeps entries
+    of its own in `result` before its post-restore hooks, so the runner's
+    write is told by the count it adds. A restore on a managed agent runs
+    its hooks on the agent and is not looked at."""
+    pre_hook_ran = db.query(ScriptExecution.operation_id).filter(
+        ScriptExecution.hook_type == "pre-restore",
+        ScriptExecution.agent_script_name.is_(None),
+        ScriptExecution.operation_id.isnot(None),
+    )
+    return _post_hooks_after_restart(
+        db,
+        kind="restore",
+        marker=RESTORE_POST_HOOKS_AFTER_RESTART,
+        hooks=("pre-restore", "post-restore"),
+        result_summary=lambda operation: restore_result_summary(db, operation),
+        unended=db.query(Operation).filter(
+            Operation.kind == "restore",
+            Operation.status.in_(("completed", "completed_with_warnings")),
+            Operation.id.in_(pre_hook_ran),
+        ),
+        ended=lambda operation: "nfiles" in (operation.result or {}),
+    )
+
+
+def _post_hooks_after_restart(
+    db: Session,
+    *,
+    kind: str,
+    marker: str,
+    hooks: tuple[str, str],
+    result_summary: Callable[[Operation], dict],
+    unended,
+    ended: Callable[[Operation], bool],
+) -> list[tuple[int, Optional[int], str]]:
+    """`unended` are the completed operations to look at, `ended` whether
+    the runner's task reached the end of one."""
     found: list[tuple[int, Optional[int], str]] = []
     candidates = {
         operation.id: operation
         for operation in db.query(Operation).filter(
-            Operation.kind == "backup",
+            Operation.kind == kind,
             or_(
                 Operation.status == "running",
-                Operation.error_message.contains(BACKUP_POST_HOOKS_AFTER_RESTART)
+                Operation.error_message.contains(marker)
                 & Operation.status.notin_(("queued", "running")),
             ),
         )
     }
-    # `result` is JSON: a row the runner never wrote it on may hold SQL NULL
-    # or JSON null, so it is read rather than filtered on
-    for operation in _latest_started_backups(db).filter(
-        Operation.status.in_(("completed", "completed_with_warnings"))
-    ):
-        # a backup copied from the legacy table never had one
+    for operation in unended:
+        # a row copied from the legacy table never had one
         legacy = "legacy_id" in (operation.params or {})
-        if operation.result is None and not legacy:
+        if not ended(operation) and not legacy:
             candidates.setdefault(operation.id, operation)
     for _operation_id, operation in sorted(candidates.items()):
-        marked = BACKUP_POST_HOOKS_AFTER_RESTART in (operation.error_message or "")
+        marked = marker in (operation.error_message or "")
         if marked and (operation.params or {}).get(BACKUP_POST_HOOKS_REPORTED):
             continue
-        state = _backup_post_hooks_state(db, operation.id)
+        state = _backup_post_hooks_state(db, operation.id, *hooks)
         if state is None:
             continue
-        if state == "interrupted" and backup_post_hooks_settled(db, operation):
-            # the restart came after its post-backup hooks
+        if state == "interrupted" and backup_post_hooks_settled(
+            db, operation, hooks[1]
+        ):
+            # the restart came after its post hooks
             if operation.status in ("completed", "completed_with_warnings"):
-                operation.result = backup_result_summary(BackupJobFacade(db, operation))
+                operation.result = result_summary(operation)
             if marked:
                 # a recovery that ran them all and was cut off before it
                 # could say so
@@ -342,14 +424,14 @@ def backup_post_hooks_after_restart(
                     "\n".join(
                         line
                         for line in operation.error_message.split("\n")
-                        if line and line != BACKUP_POST_HOOKS_AFTER_RESTART
+                        if line and line != marker
                     )
                     or None
                 )
             continue
         if not marked:
             operation.error_message = "\n".join(
-                filter(None, [operation.error_message, BACKUP_POST_HOOKS_AFTER_RESTART])
+                filter(None, [operation.error_message, marker])
             )
         found.append((operation.id, operation.repository_id, state))
     db.commit()
