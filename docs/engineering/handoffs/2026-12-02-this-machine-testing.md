@@ -149,8 +149,8 @@ looking at the card.
 
 1. **Same disk nudge:** with only the local repository, the card says the
    snapshots are on the same disk, with **Add a second disk**, **Add a NAS or
-   server**, **Copy to cloud**, **Remind me in 30 days**. Press remind: it
-   goes away.
+   server**, **Copy to cloud**, **Remind me in 30 days**. Do not press remind
+   yet: D.1 starts from this nudge (remind is D.6).
 2. **No read-all access:** start the instance without `--cap-add
    DAC_READ_SEARCH`. The card shows **Needs attention** and a "Grant full read
    access" link.
@@ -191,6 +191,8 @@ looking at the card.
    passphrase. A confirmation explains old kits stop working; after it, the kit
    dialog opens. The Settings section now says the last kit is out of date.
 5. Save the kit file and the code for scenario E.
+6. If the card still shows the same-disk nudge (see D.1 on Docker Desktop),
+   press **Remind me in 30 days**: it goes away.
 
 ### E. Restore Borg UI on a fresh install, with the kit (the main path)
 
@@ -234,19 +236,24 @@ set yourself in D.4 (the guided passphrase change). Without D.4, skip F.
 
 ### H. Things that must be refused
 
-Record each refusal and its message:
+These need the kit step, which only the welcome screen of a fresh install
+shows (G skips it). Wipe the instance only (2.5, keeps `$T/host` and its
+snapshots), `run_instance 2 -e SECRET_KEY=other`, sign in with `admin` /
+`admin123`, set any password, then **Welcome to Borg UI** > **Restore from a
+Borg UI backup** > **Continue**. Record each refusal and its message:
 
-- **Wrong code** (E.6).
+- **Wrong code:** already recorded in E.6.
 - **Not a kit:** choose any other file as the kit. "That file isn't a Borg UI
   recovery kit."
-- **SECRET_KEY override:** wipe the instance only (2.5, keeps `$T/host` and
-  its snapshots), `run_instance 2 -e SECRET_KEY=other`, then restore with the
-  kit from D.5. Expect a refusal that explains SECRET_KEY must match or be
-  removed.
-- **Second restore while one is staged:** press Restore twice quickly (or from
-  two tabs). The second gets "A restore is already under way."
-- **Unreachable repository:** on the manual path, give a path that does not
-  exist. "Couldn't open the repository: ..."
+- **Unreachable repository:** pick **I don't have a kit, enter a repository
+  instead** and give a path that does not exist. "Couldn't open the
+  repository: ..."
+- **SECRET_KEY override:** go back, choose the kit from D.5 with its code and
+  restore. Expect a refusal that explains SECRET_KEY must match or be removed.
+- **Second restore while one is staged:** wipe the instance only again,
+  `run_instance 2` without the override, open the same restore path in two
+  tabs up to the confirm step, then press **Restore and restart** in both
+  quickly. The second gets "A restore is already under way."
 
 ### I. API smoke (no video needed)
 

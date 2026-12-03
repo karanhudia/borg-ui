@@ -145,8 +145,23 @@ async def test_setup_is_idempotent(test_db, admin_user, tmp_path):
         second.plan_id,
         second.repository_id,
     )
-    assert (first.created, second.created) == (True, False)
+    assert (first.created_plan, first.created_repository) == (True, True)
+    assert (second.created_plan, second.created_repository) == (False, False)
     assert test_db.query(BackupPlan).count() == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_setup_reports_only_what_it_made(test_db, admin_user, tmp_path):
+    host = _host(tmp_path)
+    init, mqtt = _patches()
+    with init, mqtt, patch.object(tm, "_host_root", return_value=host):
+        first = await tm.setup_this_machine(test_db, admin_user)
+        test_db.delete(test_db.get(BackupPlan, first.plan_id))
+        test_db.commit()
+        again = await tm.setup_this_machine(test_db, admin_user)
+    assert again.repository_id == first.repository_id
+    assert (again.created_plan, again.created_repository) == (True, False)
 
 
 @pytest.mark.unit
