@@ -242,7 +242,16 @@ class RestoreCheckService:
                 error=str(exc),
             )
 
-    async def execute_restore_check(self, job_id: int, repository_id: int):
+    async def execute_restore_check(
+        self,
+        job_id: int,
+        repository_id: int,
+        *,
+        kept_agent_job_id: int | None = None,
+    ):
+        """`kept_agent_job_id` is the agent job of a check whose extract the
+        agent kept running through a server restart: the check goes on from
+        that job's verdict, and nothing is queued a second time."""
         self._active_jobs.add(job_id)
         db = SessionLocal()
         temp_key_file = None
@@ -271,10 +280,12 @@ class RestoreCheckService:
 
             from app.services.repository_executor import is_agent_executor
 
-            if is_agent_executor(repository):
+            if kept_agent_job_id is not None or is_agent_executor(repository):
                 # Agent-executor repos verify on the node: the server can't reach
                 # the node's filesystem (or, for agent-owned repos, the repo).
-                await self._execute_agent_restore_check(db, job, job_id, repository)
+                await self._execute_agent_restore_check(
+                    db, job, job_id, repository, kept_agent_job_id=kept_agent_job_id
+                )
                 return
 
             job.status = "running"
@@ -559,7 +570,13 @@ class RestoreCheckService:
             db.close()
 
     async def _execute_agent_restore_check(
-        self, db, job, job_id: int, repository: Repository
+        self,
+        db,
+        job,
+        job_id: int,
+        repository: Repository,
+        *,
+        kept_agent_job_id: int | None = None,
     ):
         """Run a restore check by delegating to the repository's managed agent.
 
@@ -574,12 +591,6 @@ class RestoreCheckService:
         )
 
         raw_logs: list[str] = []
-        job.status = "running"
-        job.started_at = datetime.utcnow()
-        job.progress = 5
-        job.progress_message = "Selecting latest archive for restore verification"
-        db.commit()
-
         full_archive = bool(job.full_archive)
         probe_paths = _parse_probe_paths(
             job.probe_paths or repository.restore_check_paths
@@ -596,6 +607,22 @@ class RestoreCheckService:
             f"Restore check started for repository: {repository.name} ({repository.id})"
         )
         raw_logs.append(f"Mode: {mode}")
+
+        if kept_agent_job_id is not None:
+            # The row is as the first process left it: started, with the
+            # archive it chose.
+            raw_logs.append(f"Archive: {job.archive_name}")
+            raw_logs.append("Taken up again after a server restart")
+            await self._finish_agent_restore_check(
+                db, job, job_id, repository, kept_agent_job_id, raw_logs
+            )
+            return
+
+        job.status = "running"
+        job.started_at = datetime.utcnow()
+        job.progress = 5
+        job.progress_message = "Selecting latest archive for restore verification"
+        db.commit()
 
         # 1. List archives on the node and pick the latest.
         try:
@@ -708,12 +735,27 @@ class RestoreCheckService:
         await dispatch_agent_job_best_effort(
             db, agent_job, repository_id=repository.id, archive=archive_selector
         )
+        await self._finish_agent_restore_check(
+            db, job, job_id, repository, agent_job.id, raw_logs
+        )
 
+    async def _finish_agent_restore_check(
+        self,
+        db,
+        job,
+        job_id: int,
+        repository: Repository,
+        agent_job_id: int,
+        raw_logs: list[str],
+    ) -> None:
+        """Wait for the agent job's verdict and map it onto the restore
+        check: for the job this run queued, and for one the agent kept
+        running through a server restart (ended since or not)."""
         try:
-            result = await self._await_agent_operation(db, agent_job.id, job=job)
+            result = await self._await_agent_operation(db, agent_job_id, job=job)
         except HTTPException as exc:
-            self._append_agent_logs(db, raw_logs, agent_job.id)
-            if self._agent_job_was_cancelled(db, agent_job.id):
+            self._append_agent_logs(db, raw_logs, agent_job_id)
+            if self._agent_job_was_cancelled(db, agent_job_id):
                 # As on the server path: a cancelled check verified nothing
                 # and is not a failure, so no notification goes out for it.
                 self._finish_agent_restore_check_cancelled(db, job, job_id, raw_logs)
@@ -730,7 +772,7 @@ class RestoreCheckService:
             )
             return
 
-        self._append_agent_logs(db, raw_logs, agent_job.id)
+        self._append_agent_logs(db, raw_logs, agent_job_id)
         self._apply_agent_restore_check_result(
             db, job, job_id, repository, result, raw_logs
         )

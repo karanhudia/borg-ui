@@ -100,8 +100,8 @@ def take_queued_agent_job(
     """Cancel the agent job that carries `operation_id` while no agent has
     taken it, which needs nothing from the agent. The write is conditional
     on `queued`: an agent that claims the job meanwhile wins, and False
-    comes back. `agent_job_id` names the job whose payload carries no link
-    to the operation (a restore's)."""
+    comes back. `agent_job_id` names the job where the caller knows it (a
+    restore's, from the service that queued it)."""
     if agent_job_id is None:
         job = _agent_job_for_operation(db, repository, operation_id)
         if job is None:
@@ -138,6 +138,7 @@ def _agent_job_for_operation(
     statuses: tuple[str, ...] = _LIVE_AGENT_JOB_STATUSES,
     since: Optional[datetime] = None,
     agent_machine_id: Optional[int] = None,
+    kind: Optional[str] = None,
 ):
     """The newest agent job in `statuses` that carries `operation_id`: a
     repository job of the repository's agent (or of `agent_machine_id`, the
@@ -145,12 +146,16 @@ def _agent_job_for_operation(
     payload names the operation as its maintenance job
     (`operation.maintenance_job`). The payload is JSON, so the id is
     compared as an int, as `process_utils.active_agent_maintenance_refs`
-    does."""
+    does. `kind` also asks for the kind the link names, in the `operations`
+    table (a payload from before that table names an id of another
+    sequence). That names one operation, so without an `agent_machine_id`
+    the job is then looked for on every agent: the repository may have been
+    given to another one since the job was queued."""
     query = db.query(AgentJob).filter(
         AgentJob.job_type == "repository",
         AgentJob.status.in_(statuses),
     )
-    if agent_machine_id is None:
+    if agent_machine_id is None and kind is None:
         agent_machine_id = repository.agent_machine_id
     if agent_machine_id is not None:
         query = query.filter(AgentJob.agent_machine_id == agent_machine_id)
@@ -163,6 +168,10 @@ def _agent_job_for_operation(
         try:
             linked_id = int(link.get("id"))
         except (TypeError, ValueError):
+            continue
+        if kind is not None and (
+            link.get("kind") != kind or link.get("table") != Operation.__tablename__
+        ):
             continue
         if linked_id == operation_id:
             return job
@@ -182,7 +191,10 @@ def _agent_cancel_took_effect(db, repository: Repository, operation: Operation) 
     was set before (the watcher) or after (a route that took a queued job
     off first). A job the server itself stopped after its wait ended
     (`AGENT_WAIT_ABANDONED_MESSAGE`) is not a cancel."""
-    if _agent_job_for_operation(db, repository, operation.id) is not None:
+    # By the full link where the kind carries one, as the cancel request
+    # finds the job: on the agent that holds it.
+    kind = operation.kind if operation.kind in AGENT_CANCEL_GATED_KINDS else None
+    if _agent_job_for_operation(db, repository, operation.id, kind=kind) is not None:
         return False
     canceled = _agent_job_for_operation(
         db,
@@ -190,6 +202,7 @@ def _agent_cancel_took_effect(db, repository: Repository, operation: Operation) 
         operation.id,
         statuses=("canceled",),
         since=operation.created_at,
+        kind=kind,
     )
     return (
         canceled is not None and canceled.error_message != AGENT_WAIT_ABANDONED_MESSAGE
@@ -218,20 +231,30 @@ def agent_run_cannot_stop(db, operation: Operation) -> bool:
     ):
         return False
     repository = db.get(Repository, operation.repository_id)
-    if repository is None or not is_agent_executor(repository):
+    if repository is None:
         return False
-    if agent_stops_on_cancel(db, repository):
-        return False
+    # The agent asked is the one that holds the operation's job: the
+    # repository may have been given to another, or to the server, since it
+    # was queued.
     agent_job_id = None
     if operation.kind == "restore":
-        # A restore's agent job carries no link to its operation.
+        # The service knows the job it waits on; without that (the task has
+        # not taken the restore up again after a restart) the job is found
+        # by the link its payload carries, as for the other kinds.
         from app.services.restore_service import restore_service
 
         agent_job_id = restore_service.agent_restore_jobs.get(operation.id)
-        if agent_job_id is None:
-            return True
+    if agent_job_id is None:
+        agent_job_id = live_agent_job_id(db, operation)
+    agent_job = db.get(AgentJob, agent_job_id) if agent_job_id else None
+    if agent_job is None:
+        return is_agent_executor(repository) and not agent_stops_on_cancel(
+            db, repository
+        )
+    if agent_machine_stops_on_cancel(db, agent_job.agent_machine_id):
+        return False
     return not take_queued_agent_job(
-        db, repository, operation.id, agent_job_id=agent_job_id
+        db, repository, operation.id, agent_job_id=agent_job.id
     )
 
 
@@ -260,11 +283,26 @@ async def _request_agent_cancel(db, repository: Repository, operation_id: int) -
 
     for _ in range(_AGENT_CANCEL_ATTEMPTS):
         db.expire_all()
-        job = _agent_job_for_operation(db, repository, operation_id)
+        operation = db.get(Operation, operation_id)
+        # By the full link where the operation's kind is the link's: the
+        # job is then found on the agent that holds it, also after the
+        # repository was given to another.
+        job = _agent_job_for_operation(
+            db,
+            repository,
+            operation_id,
+            kind=(
+                operation.kind
+                if operation is not None and operation.kind in AGENT_CANCEL_GATED_KINDS
+                else None
+            ),
+        )
         if job is None:
             return False
         observed = job.status
-        if observed != "queued" and not agent_stops_on_cancel(db, repository):
+        if observed != "queued" and not agent_machine_stops_on_cancel(
+            db, job.agent_machine_id
+        ):
             return True
         if observed == "cancel_requested":
             # A session agent learns of the cancel only from the command;
@@ -327,6 +365,60 @@ def agent_runs_maintenance(db, operation: Operation) -> bool:
     )
 
 
+def kept_agent_job(db, repository: Repository, operation: Operation):
+    """The agent job that carries `operation`, live or ended: the one a
+    run resumed after a server restart waits on. An ended job's verdict is
+    taken for the operation's, so the link has to name its kind too."""
+    from app.services.repository_executor import TERMINAL_AGENT_STATUSES
+
+    return _agent_job_for_operation(
+        db,
+        repository,
+        operation.id,
+        statuses=(*_LIVE_AGENT_JOB_STATUSES, *TERMINAL_AGENT_STATUSES),
+        since=operation.created_at,
+        kind=operation.kind,
+    )
+
+
+def live_agent_job_id(db, operation: Operation) -> Optional[int]:
+    """The id of the live agent job that carries `operation`, if any."""
+    repository = (
+        db.get(Repository, operation.repository_id)
+        if operation.repository_id is not None
+        else None
+    )
+    if repository is None:
+        return None
+    job = _agent_job_for_operation(
+        db,
+        repository,
+        operation.id,
+        since=operation.created_at,
+        kind=operation.kind,
+    )
+    return job.id if job is not None else None
+
+
+def agent_job_holds_the_verdict(db, operation: Operation) -> bool:
+    """Whether an agent job carries this restore or restore check, live or
+    ended. The agent's report does not end such a row: only the task that
+    waits on the job maps its verdict. So a row still `running` is the
+    agent's work while the job runs, and after it ended too: the report
+    reached a process in which no task waited (one that had not recovered
+    yet), and the job still holds what the row should say."""
+    repository = (
+        db.get(Repository, operation.repository_id)
+        if operation.repository_id is not None
+        else None
+    )
+    # Not asked of the repository's executor: the job is the record of who
+    # runs the extract, whatever the repository is set to by now.
+    return (
+        repository is not None and kept_agent_job(db, repository, operation) is not None
+    )
+
+
 async def _wait_on_kept_agent_job(ctx, repository: Repository) -> None:
     """The wait `BorgRouter` makes on the agent job of a maintenance
     operation, on the job the agent kept running through a server restart
@@ -336,21 +428,13 @@ async def _wait_on_kept_agent_job(ctx, repository: Repository) -> None:
     from app.database.database import SessionLocal
     from app.database.models import SystemSettings
     from app.services.repository_executor import (
-        TERMINAL_AGENT_STATUSES,
         wait_for_agent_repository_operation_job,
     )
     from app.utils.http_detail import detail_text
 
     db = SessionLocal()
     try:
-        operation = db.get(Operation, ctx.operation_id)
-        agent_job = _agent_job_for_operation(
-            db,
-            repository,
-            ctx.operation_id,
-            statuses=(*_LIVE_AGENT_JOB_STATUSES, *TERMINAL_AGENT_STATUSES),
-            since=operation.created_at,
-        )
+        agent_job = kept_agent_job(db, repository, db.get(Operation, ctx.operation_id))
         if agent_job is None:
             raise RuntimeError("the operation's agent job is gone")
         system_settings = db.query(SystemSettings).first()
@@ -474,19 +558,27 @@ async def _run(
     *,
     canceller: Optional[Callable[[int], Awaitable[bool]]] = None,
     borg2_canceller: Optional[Callable[[int], Awaitable[bool]]] = None,
+    wait_on_kept: Optional[Callable[[Repository], Awaitable[None]]] = None,
 ) -> Outcome:
     """`canceller` is the Borg 1 service's, `borg2_canceller` the Borg 2
     service's; the one the router's route tracks the process is the one the
     watcher calls. The Borg 2 services also poll the row for `cancelled`,
     which the runner's cooperative flag never writes, so without their own
-    canceller a cancel is not seen until the run finishes."""
+    canceller a cancel is not seen until the run finishes.
+
+    `wait_on_kept` is the wait of a resumed run for a kind whose verdict
+    the agent's report does not write on the row (the restore check, which
+    maps it itself)."""
     repository = _load_repository(ctx)
     if repository is None:
         return Outcome(status="skipped", skip_reason="repository_missing")
 
     if borg2_canceller is not None and _borg2_server_service(repository):
         canceller = borg2_canceller
-    if _agent_executed(repository):
+    # A resumed run waits on an agent job whatever the repository's executor
+    # is by now.
+    on_agent = _agent_executed(repository) or ctx.resumed
+    if on_agent:
         # The Borg process runs on the agent: the server has none to kill.
 
         async def agent_canceller(operation_id: int) -> bool:
@@ -503,7 +595,10 @@ async def _run(
         # (`OperationRunner.attach_recovered`).
 
         async def wait_on_kept_job(router: BorgRouter, operation_id: int) -> None:
-            await _wait_on_kept_agent_job(ctx, repository)
+            if wait_on_kept is not None:
+                await wait_on_kept(repository)
+            else:
+                await _wait_on_kept_agent_job(ctx, repository)
 
         call = wait_on_kept_job
     elif _hands_over(ctx, repository):
@@ -524,7 +619,7 @@ async def _run(
         # row below says what the run came to. Not an error while the agent
         # job is still live (a wait that timed out): the agent has not
         # stopped Borg, so the run failed rather than being cancelled.
-        if _agent_executed(repository):
+        if on_agent:
             try:
                 agent_cancelled = _agent_cancel_took_effect(
                     ctx.db, repository, ctx.db.get(Operation, ctx.operation_id)
@@ -550,8 +645,7 @@ async def _run(
     if status not in _TERMINAL or status == "failed":
         # Asked only where the answer decides the verdict.
         cancelled = ctx.cancelled() or (
-            _agent_executed(repository)
-            and _agent_cancel_took_effect(ctx.db, repository, operation)
+            on_agent and _agent_cancel_took_effect(ctx.db, repository, operation)
         )
     if status not in _TERMINAL and cancelled:
         # An agent job cancelled before the agent took it reports nothing,
@@ -716,11 +810,29 @@ async def run_restore_check(ctx) -> Outcome:
     async def call(_router, job_id):
         await restore_check_service.execute_restore_check(job_id, ctx.repository_id)
 
+    async def wait_on_kept(repository: Repository) -> None:
+        # The agent kept the extract running through a restart. Its report
+        # does not end this row: the service maps the verdict, from the
+        # job that is there instead of a second one.
+        agent_job = kept_agent_job(
+            ctx.db, repository, ctx.db.get(Operation, ctx.operation_id)
+        )
+        if agent_job is None:
+            raise RuntimeError("the operation's agent job is gone")
+        await restore_check_service.execute_restore_check(
+            ctx.operation_id, ctx.repository_id, kept_agent_job_id=agent_job.id
+        )
+
     return await _run(
         ctx,
         call,
         canceller=getattr(restore_check_service, "cancel_restore_check", None),
+        wait_on_kept=wait_on_kept,
     )
 
 
-executors.register("restore_check", run_restore_check)
+# Agent work from the moment its extract is queued: the archive listing
+# before that is a job of its own, without a link to the check.
+executors.register(
+    "restore_check", run_restore_check, agent_work=agent_job_holds_the_verdict
+)

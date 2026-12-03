@@ -290,6 +290,14 @@ Nothing is queued a second time, and a run taken up again is never put back
 on the queue. An operation whose agent job is no longer live is failed like
 the rest.
 
+A restore and a restore check whose extract an agent runs go on the same way.
+Their agent job names the operation, and only the task that waits on the job
+records its verdict, so recovery also keeps one whose job ended while no task
+waited. The task taken up again runs no pre-restore hooks and queues nothing;
+it waits on the job, records the verdict and, for a restore, runs the
+post-restore hooks. A restore check that is still listing archives is not
+agent work yet and is failed like the rest.
+
 The agent's report can reach a process before that process has recovered (it
 serves while another still holds the runner lease). The report then ends the
 operation by itself. Recovery finds such a backup, a successful one by the

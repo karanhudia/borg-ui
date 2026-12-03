@@ -182,6 +182,7 @@ async def test_the_executor_passes_the_choice_to_the_service(params, expected):
         operation_id=1,
         params={"paths": ["etc"], **params},
         cancelled=lambda: False,
+        resumed=False,
     )
     facade = SimpleNamespace(
         archive="a",
@@ -257,7 +258,7 @@ async def _delegate(monkeypatch, capabilities, existing_files, borg_version=2):
     monkeypatch.setattr(module, "resolve_restore_job", lambda db, job_id: job)
     queued = {}
 
-    def queue(db, repo, *, job_kind, operation):
+    def queue(db, repo, *, job_kind, operation, **link):
         queued["operation"] = operation
         raise HTTPException(status_code=409, detail={"key": "stop-here"})
 
