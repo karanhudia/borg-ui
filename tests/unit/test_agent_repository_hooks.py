@@ -100,7 +100,7 @@ class Agent:
         self.envs = {}
         self._jobs = {}
 
-        def _queue_script(session, agent, *, script_name, env):
+        def _queue_script(session, agent, *, script_name, env, execution=None):
             agent_job = AgentJob(
                 agent_machine_id=agent.id,
                 job_type="script",
@@ -108,6 +108,9 @@ class Agent:
                 payload={},
             )
             session.add(agent_job)
+            session.flush()
+            if execution is not None:
+                execution.agent_job_id = agent_job.id
             session.commit()
             self._jobs[agent_job.id] = script_name
             self.envs[script_name] = env
@@ -407,6 +410,8 @@ async def test_a_failed_post_hook_fails_a_completed_backup(db, agent_repo, monke
     monkeypatch.setattr(
         f"{EXECUTOR}._enqueue_post_create_chain", lambda ctx, op: chained.append(op.id)
     )
+    # the stand-in keeps no transport job to read the agent's verdict from
+    monkeypatch.setattr(f"{EXECUTOR}._agent_finished_backup", lambda db, job: True)
 
     outcome, job = await _run(db, agent_repo)
 

@@ -635,12 +635,12 @@ async def test_a_pre_hook_warning_counts_without_a_post_hook_too(
 @pytest.mark.unit
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pre_hook", [True, False])
-async def test_a_failed_backup_is_owed_its_cleanup_only(
+async def test_a_failed_backup_is_owed_its_post_hooks(
     session_factory, monkeypatch, chains, pre_hook
 ):
     """A backup that failed has no result to tell an unfinished one by:
-    recovery takes it up only for the post-backup hooks that undo what a
-    pre-backup hook did."""
+    recovery takes it up for the post-backup hooks its task never got to,
+    with or without a pre-backup hook before them."""
     agent_id, op_id = _seed(session_factory(), skip_hooks=False)
     runner = _process(monkeypatch)
     job_id = await _start_agent_backup(session_factory, runner)
@@ -657,10 +657,6 @@ async def test_a_failed_backup_is_owed_its_cleanup_only(
     assert _state(session_factory, op_id, job_id) == ("failed", "failed")
     replacement = await _restart(session_factory, monkeypatch)
 
-    if not pre_hook:
-        assert not replacement.running_tasks
-        assert heard == []
-        return
     await _ended(replacement, op_id)
     assert heard == [("post-backup", "failure")]
     assert _state(session_factory, op_id, job_id) == ("failed", "failed")

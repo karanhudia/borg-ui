@@ -3509,3 +3509,62 @@ def test_recovery_keeps_an_outcome_reported_while_it_ran(
     db.expire_all()
     row = db.get(Operation, op.id)
     assert (row.status, row.error_message) == ("completed", None)
+
+
+async def _shutdown_outlasted_by(runner, db, repo, registry, executor) -> Operation:
+    """Dispatch `executor`, then shut down with a wait it does not end in."""
+    started = asyncio.Event()
+
+    async def run(ctx: OperationContext):
+        await executor(ctx)
+        started.set()
+        await asyncio.sleep(60)
+
+    registry["stats"] = run
+    op = enqueue(db, "stats", repository_id=repo.id)
+    await runner.tick()
+    await asyncio.wait_for(started.wait(), timeout=5.0)
+    tasks = list(runner.running_tasks.values())
+    runner.stop()
+    await runner.drain(timeout=0.05)
+    await asyncio.gather(*tasks, return_exceptions=True)
+    db.expire_all()
+    return op
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_task_the_shutdown_cancels_ends_its_running_row_cancelled(
+    db, repo, runner, registry
+):
+    async def nothing(ctx):
+        return None
+
+    op = await _shutdown_outlasted_by(runner, db, repo, registry, nothing)
+
+    assert op.status == "cancelled"
+    assert op.started_at is not None and op.completed_at is not None
+    assert not runner.unrecorded_outcomes
+    assert not runner.running_tasks
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_task_the_shutdown_cancels_keeps_a_row_that_has_ended(
+    db, repo, runner, registry
+):
+    """The work's verdict is on the row and the task is at what follows it
+    (a backup's post-backup hooks): the cancellation of the task is not a
+    cancel of the work."""
+
+    async def ends_the_row(ctx):
+        row = ctx.db.get(Operation, ctx.operation_id)
+        row.status = "completed"
+        row.completed_at = utc_now()
+        ctx.db.commit()
+
+    op = await _shutdown_outlasted_by(runner, db, repo, registry, ends_the_row)
+
+    assert op.status == "completed"
+    assert not runner.unrecorded_outcomes
+    assert not runner.running_tasks

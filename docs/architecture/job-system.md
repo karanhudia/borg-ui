@@ -295,10 +295,24 @@ serves while another still holds the runner lease). The report then ends the
 operation by itself. Recovery finds such a backup, a successful one by the
 missing `result` the runner writes last, and a task finishes it: the warning
 its pre-backup hooks left, the repository's post-backup hooks, the result. A
-backup that failed is taken up for the post-backup hooks that undo what a
-pre-backup hook did. Post-backup hooks of which one already left a record are
-not run again. A plan run still follows such a backup (its maintenance, the
+backup that ended any other way is taken up for the post-backup hooks due for
+it that have not ended; its task marks the operation (`params`) once it is past
+them, so a hook enabled later is not run for it. A plan run still follows such a backup (its maintenance, the
 repository's status) as it follows one that is still running.
+
+The same lookup finds a backup whose task a restart ended between two of its
+post-backup hooks. Each agent hook leaves a `script_executions` row linked to
+the agent job that runs it, written in the commit that queues the job, and the
+agent ends that job whatever becomes of the server. The task that takes the
+backup up again goes by those rows: a hook that ended counts with the outcome
+it had, one still running on the agent is waited for, and only one that was
+never queued runs, so each hook runs at most once. The hooks hear the result
+the ones before the restart were told. A hook whose row an error on the
+server closed while its job went on is waited for like one still running, and
+a backup whose hooks such an error stopped short of some of them stays owed
+them, although its row already says the hooks failed it. A shutdown whose wait
+runs out during the hooks leaves the operation as the agent's report ended it. The server's
+own hooks have no such link; their rule is the sweep's below.
 
 Two sweeps run beside it, for state that is not an operation:
 

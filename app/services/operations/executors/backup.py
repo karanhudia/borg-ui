@@ -48,7 +48,11 @@ from app.services.agent_presence import AGENT_OFFLINE_SKIP_REASON
 from app.services.agent_repository_hooks import (
     SKIPPED,
     AgentHookResult,
+    HookResume,
     agent_hooks,
+    hooks_left_to_finish,
+    hooks_on_record,
+    result_hooks_heard,
     run_agent_repository_hooks,
     unrunnable_repository_scripts,
 )
@@ -75,6 +79,10 @@ logger = structlog.get_logger()
 # stand the backup down gracefully, and `backup_service` writes that word and
 # returns. Reading it as unfinished would record a failure instead.
 _TERMINAL = TERMINAL_STATUSES
+
+# In an agent backup's params once its task got past the repository's
+# post-backup hooks: a hook enabled later is not one a restart left unrun.
+POST_HOOKS_ENDED = "postBackupHooksEnded"
 
 
 async def _cancel_server_backup(operation_id: int) -> bool:
@@ -170,7 +178,8 @@ async def _run_post_hooks(ctx, repository, backup_result: str) -> AgentHookResul
     """The post-backup hooks. An exception one of them raises is logged and
     counted as a failed hook, from the records they left, and never raised in
     place of the operation's own outcome: a cancel stays a cancel, and a busy
-    repository's 409 still reaches the runner as a deferral."""
+    repository's 409 still reaches the runner as a deferral. A backup
+    resumed after a restart finishes the hooks the last process left."""
     try:
         return await run_agent_repository_hooks(
             ctx.db,
@@ -178,6 +187,7 @@ async def _run_post_hooks(ctx, repository, backup_result: str) -> AgentHookResul
             operation_id=ctx.operation_id,
             hook_type="post-backup",
             backup_result=backup_result,
+            resume=_hook_resume(ctx.db, ctx.operation_id) if ctx.resumed else None,
         )
     except Exception as exc:
         ctx.db.rollback()
@@ -195,7 +205,47 @@ async def _run_post_hooks(ctx, repository, backup_result: str) -> AgentHookResul
             )
         ]
         failed = sum(1 for status in statuses if status not in ("completed", "warning"))
-        return AgentHookResult(executed=max(len(statuses), 1), failed=max(failed, 1))
+        return AgentHookResult(
+            executed=max(len(statuses), 1), failed=max(failed, 1), aborted=True
+        )
+
+
+def _hook_resume(db, operation_id: int) -> HookResume:
+    """The bounds of a backup's post-backup hooks when a resumed task
+    finishes them: they belong to the attempt its agent job ran, and were
+    due when that job ended. That moment is taken from the server's last
+    write of the job, not from the time the agent reported, and not from
+    the row, whose end time moves once more when the task writes its
+    outcome. A log line the agent sends late moves that write too, so the
+    start of the first hook bounds it: the hooks were chosen by then."""
+    operation = db.get(Operation, operation_id)
+    agent_job = get_agent_job_for_backup(db, operation)
+    ended = bool((operation.params or {}).get(POST_HOOKS_ENDED))
+    if agent_job is None:
+        return HookResume(assigned_by=operation.completed_at, ended=ended)
+    assigned_by = agent_job.updated_at or operation.completed_at
+    first = hooks_on_record(db, operation_id, "post-backup", agent_job.created_at)
+    if first and first[0].started_at and assigned_by:
+        assigned_by = min(assigned_by, first[0].started_at)
+    return HookResume(since=agent_job.created_at, assigned_by=assigned_by, ended=ended)
+
+
+def _hooks_failed_it(db, job) -> bool:
+    """Whether the backup ended well and its post-backup hooks failed it
+    afterwards. The message alone does not say so: a failed agent job's
+    own text reaches the row too."""
+    return failed_after_create(job.status, job.error_message) and (
+        _agent_finished_backup(db, job)
+    )
+
+
+def _result_before_hooks(db, operation) -> str:
+    """What the post-backup hooks of an ended backup hear when none of them
+    was queued yet. A backup they failed afterwards ended well before."""
+    if _hooks_failed_it(db, operation):
+        key = json.loads(operation.error_message)["key"]
+        return "success" if key.endswith(".postBackupHooksFailed") else "warning"
+    return _post_hook_result(operation.status)
 
 
 def _pre_hooks_ran(db, operation_id: int) -> bool:
@@ -206,18 +256,6 @@ def _pre_hooks_ran(db, operation_id: int) -> bool:
         .filter(
             ScriptExecution.operation_id == operation_id,
             ScriptExecution.hook_type == "pre-backup",
-        )
-        .first()
-        is not None
-    )
-
-
-def _post_hooks_started(db, operation_id: int) -> bool:
-    return (
-        db.query(ScriptExecution.id)
-        .filter(
-            ScriptExecution.operation_id == operation_id,
-            ScriptExecution.hook_type == "post-backup",
         )
         .first()
         is not None
@@ -261,6 +299,25 @@ def _agent_finished_backup(db, job) -> bool:
     return agent_job is not None and agent_job.status in SUCCESSFUL_AGENT_STATUSES
 
 
+def _post_hooks_left(db, repository, operation) -> bool:
+    """Whether a post-backup hook due for the way the backup ended has not
+    ended (`HookResume` bounds which ones count)."""
+    resume = _hook_resume(db, operation.id)
+    return bool(
+        hooks_left_to_finish(
+            db,
+            repository,
+            operation_id=operation.id,
+            hook_type="post-backup",
+            backup_result=result_hooks_heard(
+                db, operation.id, "post-backup", resume.since
+            )
+            or _result_before_hooks(db, operation),
+            resume=resume,
+        )
+    )
+
+
 def unfinished_agent_backups(db) -> list[Operation]:
     """Agent backups whose row has ended although the task that sees a
     backup through never did: the agent's report reached a process whose
@@ -272,13 +329,20 @@ def unfinished_agent_backups(db) -> list[Operation]:
       task still owes it all it does after the agent's verdict: the warning
       its pre-backup hooks or unrunnable scripts make of it, the
       post-backup hooks, the result;
-    - any other one whose pre-backup hook ran while post-backup hooks due
-      for the way it ended did not: a service that hook stopped is started
-      again by them.
+    - any other one whose post-backup hooks due for the way it ended have
+      not all ended: a service a pre-backup hook stopped is started again
+      by them. Its task marks the row once it is past them
+      (`POST_HOOKS_ENDED`), so a hook enabled later is not taken for one
+      left unrun. Not a backup the agent never got (#1331) unless a
+      pre-backup hook ran: its hooks do not run in the first place.
 
-    Not a backup one of whose post-backup hooks left a record: which of
-    them still had to run when the restart came is not known, and none is
-    run a second time, as for the server's hooks (#1429)."""
+    The same finds a backup whose task a restart ended between two of its
+    post-backup hooks. Each hook leaves a record, so the resumed task runs
+    only those that never started and waits for one still running on the
+    agent (`run_agent_repository_hooks`, `resume`). A backup its
+    post-backup hooks failed is not looked at again once it carries the
+    mark; without it an error ended the hooks short of some of them, and
+    those are still owed."""
     from app.utils.process_utils import _latest_started_backups
 
     unfinished = []
@@ -292,8 +356,6 @@ def unfinished_agent_backups(db) -> list[Operation]:
         agent_job = get_agent_job_for_backup(db, operation)
         if agent_job is None or agent_job.status not in TERMINAL_AGENT_STATUSES:
             continue
-        if _post_hooks_started(db, operation.id):
-            continue
         repository = db.get(Repository, operation.repository_id)
         if repository is None or not is_agent_executor(repository):
             continue
@@ -303,10 +365,15 @@ def unfinished_agent_backups(db) -> list[Operation]:
             continue
         if (
             not params.get("skip_hooks")
-            and _pre_hooks_ran(db, operation.id)
-            and agent_hooks(
-                db, repository, "post-backup", _post_hook_result(operation.status)
+            and not (
+                failed_after_create(operation.status, operation.error_message)
+                and params.get(POST_HOOKS_ENDED)
             )
+            and (
+                operation.skip_reason != AGENT_OFFLINE_SKIP_REASON
+                or _pre_hooks_ran(db, operation.id)
+            )
+            and _post_hooks_left(db, repository, operation)
         ):
             unfinished.append(operation)
     return unfinished
@@ -431,6 +498,23 @@ async def _run_agent_backup(ctx, job, repository, params) -> None:
         # the backup ends with a warning, and its post-backup hooks hear so,
         # as they do after the server's rclone mirror warns
         backup_result = "warning"
+    # a backup whose hooks an error stopped short: its row says so already
+    hooks_failed_before = status == "failed" and _hooks_failed_it(db, job)
+    if ctx.resumed:
+        # hooks the last process queued were told a result, and the rest
+        # hear the same one: the row may have moved on since (a warning
+        # those hooks left turns `completed` into a warning)
+        if hooks_failed_before:
+            backup_result = _result_before_hooks(db, job)
+        backup_result = (
+            result_hooks_heard(
+                db,
+                ctx.operation_id,
+                "post-backup",
+                _hook_resume(db, ctx.operation_id).since,
+            )
+            or backup_result
+        )
     post = None
     if agent_hooks(db, repository, "post-backup", backup_result):
         # The agent transport has ended the row; it stays ended, so a restart
@@ -439,7 +523,14 @@ async def _run_agent_backup(ctx, job, repository, params) -> None:
         post = await _run_post_hooks(ctx, repository, backup_result)
         warnings.extend(post.warnings)
         db.expire_all()
-        job = BackupJobFacade(db, db.get(Operation, ctx.operation_id))
+    # The mark of a task that got this far, which a failed backup has no
+    # `result` for: only the hooks a restart left behind are finished later.
+    # Not after an error that stopped the hooks short of some of them.
+    operation = db.get(Operation, ctx.operation_id)
+    if post is None or not post.aborted:
+        operation.params = {**(operation.params or {}), POST_HOOKS_ENDED: True}
+        db.commit()
+    job = BackupJobFacade(db, operation)
 
     # The agent transport has notified the agent's verdict; a change the
     # hooks make to it is notified here.
@@ -455,7 +546,7 @@ async def _run_agent_backup(ctx, job, repository, params) -> None:
             )
             db.commit()
             await notify_backup_job_finished(db, job)
-        elif status == "failed":
+        elif status == "failed" and not hooks_failed_before:
             job.error_message = (job.error_message or "") + (
                 "\n"
                 + _hook_failure_message(
@@ -679,7 +770,10 @@ async def run_backup(ctx) -> Outcome:
             ),
             settled=settled,
         )
-    if failed_after_create(status, job.error_message):
+    if failed_after_create(status, job.error_message) and (
+        # an agent backup's message can be the agent's own text
+        executor != EXECUTOR_AGENT or _agent_finished_backup(ctx.db, job)
+    ):
         _enqueue_post_create_chain(ctx, operation)
     return Outcome(status="failed", error_message=job.error_message)
 
