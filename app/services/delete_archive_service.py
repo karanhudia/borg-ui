@@ -19,6 +19,7 @@ from app.utils.borg_env import (
 )
 
 from app.services.process_cancel import (
+    end_unread_process,
     heartbeats_while_running,
     terminate_process,
 )
@@ -200,7 +201,7 @@ class DeleteArchiveService:
                 nonlocal cancelled
                 logger.info("Delete task cancelled", job_id=job_id)
                 cancelled = True
-                await terminate_process(process, job_id, "delete_archive")
+                await end_unread_process(process, job_id, "delete_archive")
 
             # Run both tasks concurrently. A heartbeat in its turn is waited
             # for, also by a task that is cancelled meanwhile: its thread

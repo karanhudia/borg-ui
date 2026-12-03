@@ -23,6 +23,7 @@ from app.utils.borg_env import (
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
 
 from app.services.process_cancel import (
+    end_unread_process,
     heartbeats_while_running,
     terminate_process,
     terminate_tracked_process,
@@ -285,7 +286,7 @@ class PruneService:
                 nonlocal cancelled
                 logger.info("Prune task cancelled", job_id=job_id)
                 cancelled = True
-                await terminate_process(process, job_id, "prune")
+                await end_unread_process(process, job_id, "prune")
 
             # Run both tasks concurrently
             await turns.follow(check_cancellation(), stream_logs(), stop=stop_prune)

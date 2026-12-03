@@ -22,6 +22,7 @@ from app.utils.borg_env import (
 )
 
 from app.services.process_cancel import (
+    end_unread_process,
     heartbeats_while_running,
     terminate_process,
     terminate_tracked_process,
@@ -333,7 +334,7 @@ class CheckService:
                 nonlocal cancelled
                 logger.info("Check task cancelled", job_id=job_id)
                 cancelled = True
-                await terminate_process(process, job_id, "check")
+                await end_unread_process(process, job_id, "check")
 
             # Run both tasks concurrently; the last progress is written after
             # the write still under way, also for a task that is cancelled.

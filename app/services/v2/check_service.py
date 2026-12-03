@@ -20,6 +20,7 @@ from app.services.operations.job_facade import (
     resolve_maintenance_job,
 )
 from app.services.process_cancel import (
+    end_unread_process,
     heartbeats_while_running,
     terminate_process,
     terminate_tracked_process,
@@ -296,7 +297,7 @@ class CheckV2Service:
             async def stop_check():
                 nonlocal cancelled
                 cancelled = True
-                await terminate_process(process, job_id, "borg2 check")
+                await end_unread_process(process, job_id, "borg2 check")
 
             # The last progress is written after the write still under way,
             # also for a task that is cancelled.
