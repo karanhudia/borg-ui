@@ -23,6 +23,8 @@ from typing import Optional
 
 import structlog
 
+from app.utils.datetime_utils import utc_now
+
 from app.database.models import Operation, Repository, ScriptExecution
 from app.services.agent_job_dispatcher import (
     dispatch_agent_cancel_if_connected,
@@ -83,6 +85,10 @@ _TERMINAL = TERMINAL_STATUSES
 # In an agent backup's params once its task got past the repository's
 # post-backup hooks: a hook enabled later is not one a restart left unrun.
 POST_HOOKS_ENDED = "postBackupHooksEnded"
+# In an agent backup's params from the moment its task chooses the
+# post-backup hooks to run: the result they are told and when they were
+# chosen, which a task that finishes them after a restart goes by.
+POST_HOOKS_CHOSEN = "postBackupHooksChosen"
 # In the params of a backup its post-backup hooks failed, once the chain for
 # its archive is queued: a task that takes the backup up again for the hooks
 # an error left unrun does not queue it a second time.
@@ -214,24 +220,44 @@ async def _run_post_hooks(ctx, repository, backup_result: str) -> AgentHookResul
         )
 
 
+def _hooks_chosen(operation) -> tuple[Optional[str], Optional[datetime]]:
+    """The result the backup's task told its post-backup hooks and when it
+    chose them (`POST_HOOKS_CHOSEN`); (None, None) when it never did."""
+    chosen = (operation.params or {}).get(POST_HOOKS_CHOSEN)
+    if not isinstance(chosen, dict):
+        return None, None
+    result = chosen.get("result")
+    try:
+        at = datetime.fromisoformat(chosen.get("at"))
+    except (TypeError, ValueError):
+        at = None
+    return (result if isinstance(result, str) and result else None), at
+
+
 def _hook_resume(db, operation_id: int) -> HookResume:
     """The bounds of a backup's post-backup hooks when a resumed task
-    finishes them: they belong to the attempt its agent job ran, and were
-    due when that job ended. That moment is taken from the server's last
-    write of the job, not from the time the agent reported, and not from
-    the row, whose end time moves once more when the task writes its
-    outcome. A log line the agent sends late moves that write too, so the
-    start of the first hook bounds it: the hooks were chosen by then."""
+    finishes them: they belong to the attempt its agent job ran, and are
+    the ones assigned when the backup's task chose them. A backup whose
+    task never got that far has no such moment. Its hooks were due when
+    the agent job ended, taken from the server's last write of the job,
+    not from the time the agent reported, and not from the row, whose end
+    time moves once more when the task writes its outcome. A log line the
+    agent sends late moves that write too, so the start of the first hook
+    bounds it."""
     operation = db.get(Operation, operation_id)
     agent_job = get_agent_job_for_backup(db, operation)
     ended = bool((operation.params or {}).get(POST_HOOKS_ENDED))
+    since = agent_job.created_at if agent_job is not None else None
+    chosen_at = _hooks_chosen(operation)[1]
+    if chosen_at is not None:
+        return HookResume(since=since, assigned_by=chosen_at, ended=ended)
     if agent_job is None:
         return HookResume(assigned_by=operation.completed_at, ended=ended)
     assigned_by = agent_job.updated_at or operation.completed_at
-    first = hooks_on_record(db, operation_id, "post-backup", agent_job.created_at)
+    first = hooks_on_record(db, operation_id, "post-backup", since)
     if first and first[0].started_at and assigned_by:
         assigned_by = min(assigned_by, first[0].started_at)
-    return HookResume(since=agent_job.created_at, assigned_by=assigned_by, ended=ended)
+    return HookResume(since=since, assigned_by=assigned_by, ended=ended)
 
 
 def _hooks_failed_it(db, job) -> bool:
@@ -316,6 +342,7 @@ def _post_hooks_left(db, repository, operation) -> bool:
             backup_result=result_hooks_heard(
                 db, operation.id, "post-backup", resume.since
             )
+            or _hooks_chosen(operation)[0]
             or _result_before_hooks(db, operation),
             resume=resume,
         )
@@ -504,23 +531,33 @@ async def _run_agent_backup(ctx, job, repository, params) -> None:
         backup_result = "warning"
     # a backup whose hooks an error stopped short: its row says so already
     hooks_failed_before = status == "failed" and _hooks_failed_it(db, job)
-    if ctx.resumed:
+    operation = db.get(Operation, ctx.operation_id)
+    chosen_result, chosen_at = _hooks_chosen(operation)
+    resume = _hook_resume(db, ctx.operation_id) if ctx.resumed else None
+    if resume is not None:
         # hooks the last process queued were told a result, and the rest
         # hear the same one: the row may have moved on since (a warning
         # those hooks left turns `completed` into a warning)
         if hooks_failed_before:
             backup_result = _result_before_hooks(db, job)
         backup_result = (
-            result_hooks_heard(
-                db,
-                ctx.operation_id,
-                "post-backup",
-                _hook_resume(db, ctx.operation_id).since,
-            )
+            result_hooks_heard(db, ctx.operation_id, "post-backup", resume.since)
+            or chosen_result
             or backup_result
         )
     post = None
     if agent_hooks(db, repository, "post-backup", backup_result):
+        if chosen_at is None:
+            # Kept before the first hook is queued: what the hooks are
+            # told, and the moment that bounds which ones are due. A task
+            # that takes up a backup whose own task never chose keeps the
+            # bound it found.
+            at = (resume.assigned_by if resume is not None else None) or utc_now()
+            operation.params = {
+                **(operation.params or {}),
+                POST_HOOKS_CHOSEN: {"result": backup_result, "at": at.isoformat()},
+            }
+            db.commit()
         # The agent transport has ended the row; it stays ended, so a restart
         # under the hooks keeps the agent's verdict. The runner holds the
         # repository's lane while this task runs (`_lanes_held`).

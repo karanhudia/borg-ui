@@ -309,7 +309,9 @@ agent ends that job whatever becomes of the server. The task that takes the
 backup up again goes by those rows: a hook that ended counts with the outcome
 it had, one still running on the agent is waited for, and only one that was
 never queued runs, so each hook runs at most once. The hooks hear the result
-the ones before the restart were told. A hook whose row an error on the
+the ones before the restart were told: the task keeps it on the operation
+(`params`) with the moment it chose the hooks, before the first one is queued,
+and a hook assigned after that moment is not one of them. A hook whose row an error on the
 server closed while its job went on is waited for like one still running, and
 a backup whose hooks such an error stopped short of some of them stays owed
 them, although its row already says the hooks failed it. A shutdown whose wait

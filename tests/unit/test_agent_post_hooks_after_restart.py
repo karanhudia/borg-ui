@@ -1362,3 +1362,79 @@ async def test_a_failed_backup_is_not_taken_for_one_its_hooks_failed(
 
         assert agent.ran == [("notify", "failure")]
         assert chained == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_hook_the_task_chose_runs_although_assigned_after_the_report(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    chains,  # noqa: F811
+):
+    """The second hook was assigned after the agent's report and before
+    the backup's task chose its hooks, and the process died before it got
+    a record. The task kept the moment it chose: the hook is still due."""
+    async with _agent(session_factory) as agent:
+        runner, op_id, job_id = await _backup_reported_done(
+            session_factory, monkeypatch, "start-db", "report"
+        )
+        restore = _process_dies_before_hook(monkeypatch, runner, op_id, "report")
+        await _dead(runner, op_id)
+        restore()
+        db = session_factory()
+        reported = db.get(AgentJob, job_id).updated_at
+        chosen = db.get(Operation, op_id).params[backup_executor.POST_HOOKS_CHOSEN]
+        assert chosen["result"] == "success"
+        assert datetime.fromisoformat(chosen["at"]) > reported
+        db.query(RepositoryScript).filter_by(agent_script_name="report").update(
+            {RepositoryScript.created_at: reported + timedelta(microseconds=1)}
+        )
+        db.commit()
+        db.close()
+
+        replacement = await _next_process(session_factory, monkeypatch, runner)
+        await _ended(replacement, op_id)
+
+        assert agent.ran == [("start-db", "success"), ("report", "success")]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_hooks_never_queued_hear_the_result_the_task_chose_them_for(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    chains,  # noqa: F811
+):
+    """The task chose the hooks for a warning and died before the first
+    one was queued, so no job carries what they were to hear, and the row
+    reads completed. The next process goes by what the task kept: a hook
+    meant for a warning runs and hears it."""
+    async with _agent(session_factory) as agent:
+        runner, op_id, job_id = await _backup_reported_done(
+            session_factory, monkeypatch, "start-db"
+        )
+        restore = _process_dies_before_hook(monkeypatch, runner, op_id, "start-db")
+        await _dead(runner, op_id)
+        restore()
+        _assign(session_factory, op_id, "on-warning", custom_run_on="warning")
+        db = session_factory()
+        operation = db.get(Operation, op_id)
+        chosen = dict(operation.params[backup_executor.POST_HOOKS_CHOSEN])
+        # as a task leaves it whose pre-backup hooks left a warning
+        operation.params = {
+            **operation.params,
+            backup_executor.POST_HOOKS_CHOSEN: {**chosen, "result": "warning"},
+        }
+        db.query(RepositoryScript).update(
+            {
+                RepositoryScript.created_at: datetime.fromisoformat(chosen["at"])
+                - timedelta(minutes=1)
+            }
+        )
+        db.commit()
+        db.close()
+
+        replacement = await _next_process(session_factory, monkeypatch, runner)
+        await _ended(replacement, op_id)
+
+        assert agent.ran == [("start-db", "warning"), ("on-warning", "warning")]
