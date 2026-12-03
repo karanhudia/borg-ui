@@ -23,6 +23,7 @@ from app.utils.borg_env import (
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
 
 from app.services.process_cancel import (
+    heartbeats_while_running,
     terminate_process,
     terminate_tracked_process,
 )
@@ -225,8 +226,11 @@ class PruneService:
             async def check_cancellation():
                 """Periodic heartbeat to check for cancellation"""
                 nonlocal cancelled
-                while not cancelled and process.returncode is None:
-                    await asyncio.sleep(CANCELLATION_HEARTBEAT_INTERVAL)
+                async for _ in heartbeats_while_running(
+                    process, CANCELLATION_HEARTBEAT_INTERVAL
+                ):
+                    if cancelled:
+                        break
                     if await turns.heartbeat(read_status_turn) == "cancelled":
                         logger.info(
                             "Prune job cancelled, terminating process", job_id=job_id

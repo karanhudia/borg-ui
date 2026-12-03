@@ -5,7 +5,7 @@ import structlog
 from sqlalchemy.orm import Session
 from app.utils.proc_stat import get_process_start_time
 from app.database.models import Repository
-from app.database.database import SessionLocal
+from app.database.database import JobSessionTurns, SessionLocal
 from app.config import settings
 from app.core.borg import borg
 from app.core.borg_errors import is_borg_warning_exit_code
@@ -18,9 +18,14 @@ from app.utils.borg_env import (
     with_lock_wait,
 )
 
-from app.services.process_cancel import terminate_process
+from app.services.process_cancel import (
+    heartbeats_while_running,
+    terminate_process,
+)
 
 logger = structlog.get_logger()
+
+CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 
 
 class DeleteArchiveService:
@@ -133,11 +138,18 @@ class DeleteArchiveService:
                 repository_id=repository_id,
             )
 
+            # While Borg runs, the session and the job's rows are used in
+            # threads only, one turn at a time. The commit above has ended
+            # the session's transaction, and with it its hold on a pooled
+            # connection: nothing here reads the rows again before Borg has
+            # ended.
+            turns = JobSessionTurns(db, job_id=job_id, job_type="delete_archive")
+
             logger.info(
                 "Stored PID tracking info",
                 job_id=job_id,
-                pid=job.process_pid,
-                start_time=job.process_start_time,
+                pid=process.pid,
+                start_time=process_start_time,
             )
 
             # Track this process so it can be cancelled
@@ -149,13 +161,19 @@ class DeleteArchiveService:
             # In-memory log buffer
             log_buffer = []
 
+            def read_status_turn():
+                refresh_job(db, job)
+                return job.status
+
             async def check_cancellation():
                 """Periodic heartbeat to check for cancellation"""
                 nonlocal cancelled
-                while not cancelled and process.returncode is None:
-                    await asyncio.sleep(3)
-                    refresh_job(db, job)
-                    if job.status == "cancelled":
+                async for _ in heartbeats_while_running(
+                    process, CANCELLATION_HEARTBEAT_INTERVAL
+                ):
+                    if cancelled:
+                        break
+                    if await turns.heartbeat(read_status_turn) == "cancelled":
                         logger.info(
                             "Delete job cancelled, terminating process", job_id=job_id
                         )
@@ -178,16 +196,20 @@ class DeleteArchiveService:
                 except Exception as e:
                     logger.error("Error reading process output", error=str(e))
 
-            # Start both tasks
-            cancellation_task = asyncio.create_task(check_cancellation())
-            log_task = asyncio.create_task(stream_logs())
+            async def stop_delete():
+                nonlocal cancelled
+                logger.info("Delete task cancelled", job_id=job_id)
+                cancelled = True
+                await terminate_process(process, job_id, "delete_archive")
+
+            # Run both tasks concurrently. A heartbeat in its turn is waited
+            # for, also by a task that is cancelled meanwhile: its thread
+            # uses the session.
+            await turns.follow(check_cancellation(), stream_logs(), stop=stop_delete)
 
             # Wait for process to complete
-            await process.wait()
-
-            # Cancel background tasks
-            cancellation_task.cancel()
-            log_task.cancel()
+            if process.returncode is None:
+                await process.wait()
 
             # Clean up process tracking
             self.running_processes.pop(job_id, None)

@@ -15,6 +15,7 @@ from app.services.operations.job_facade import (
     resolve_maintenance_job,
 )
 from app.services.process_cancel import (
+    heartbeats_while_running,
     terminate_process,
     terminate_tracked_process,
 )
@@ -202,8 +203,9 @@ class PruneV2Service:
                 return job.status
 
             async def check_cancellation():
-                while process.returncode is None:
-                    await asyncio.sleep(CANCELLATION_HEARTBEAT_INTERVAL)
+                async for _ in heartbeats_while_running(
+                    process, CANCELLATION_HEARTBEAT_INTERVAL
+                ):
                     if await turns.heartbeat(read_status_turn) == "cancelled":
                         logger.info("Borg2 prune cancelled, terminating", job_id=job_id)
                         await terminate_process(process, job_id, "borg2 prune")

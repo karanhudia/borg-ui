@@ -61,6 +61,23 @@ async def terminate_process(process, job_id: int, label: str) -> bool:
         return False
 
 
+async def heartbeats_while_running(process, interval_seconds: float):
+    """Yield once every `interval_seconds` for as long as `process` runs, and
+    end when it has ended. A heartbeat that sleeps its interval out keeps
+    the job that waits for it from finishing for up to that long after its
+    process. One wait on the process for all the intervals: each cancelled
+    `process.wait()` would leave a waiter behind until the process ends."""
+    ended = asyncio.ensure_future(process.wait())
+    try:
+        while process.returncode is None:
+            done, _ = await asyncio.wait({ended}, timeout=interval_seconds)
+            if done:
+                return
+            yield
+    finally:
+        ended.cancel()
+
+
 async def communicate_or_kill(
     process: asyncio.subprocess.Process,
     *,
