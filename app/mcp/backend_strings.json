@@ -377,6 +377,7 @@
       "failedPreviewRestoreWithReason": "Failed to preview restore: {{reason}}",
       "failedStartRestore": "Failed to start restore",
       "operatorAccessRequired": "Operator or admin access required to restore to an SSH connection",
+      "postRestoreHooksAfterRestart": "A restart interrupted this restore after its pre-restore hooks ran. If this message stays, its post-restore hooks could not run after the restart or failed. Check what the pre-restore hooks stopped.",
       "postRestoreHooksAlsoFailed": "Post-restore hooks also failed: {{failed}}/{{total}} scripts failed",
       "postRestoreHooksFailed": "Restore succeeded but post-restore hooks failed: {{failed}}/{{total}} scripts failed",
       "preRestoreHooksFailed": "Pre-restore hooks failed: {{failed}}/{{total}} scripts failed",

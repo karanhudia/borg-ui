@@ -6247,7 +6247,8 @@
         "agentCannotRestoreIntoExisting": "Der Agent dieses Repositorys ist zu alt, um in vorhandene Dateien wiederherzustellen. Aktualisiere den Agent auf 0.1.17 oder neuer, oder stelle in ein leeres Verzeichnis wieder her.",
         "preRestoreHooksFailed": "Pre-Wiederherstellungs-Hooks fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen",
         "postRestoreHooksFailed": "Wiederherstellung erfolgreich, aber Post-Wiederherstellungs-Hooks fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen",
-        "postRestoreHooksAlsoFailed": "Post-Wiederherstellungs-Hooks sind ebenfalls fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen"
+        "postRestoreHooksAlsoFailed": "Post-Wiederherstellungs-Hooks sind ebenfalls fehlgeschlagen: {{failed}}/{{total}} Skripte fehlgeschlagen",
+        "postRestoreHooksAfterRestart": "Ein Neustart hat diese Wiederherstellung unterbrochen, nachdem ihre Pre-Wiederherstellungs-Hooks gelaufen sind. Bleibt diese Meldung stehen, konnten ihre Post-Wiederherstellungs-Hooks nach dem Neustart nicht laufen oder sind fehlgeschlagen. Prüfe, was die Pre-Wiederherstellungs-Hooks angehalten haben."
       },
       "schedule": {
         "adminAccessRequired": "Administratorzugriff erforderlich",

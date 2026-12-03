@@ -6247,7 +6247,8 @@
         "agentCannotRestoreIntoExisting": "El agente de este repositorio es demasiado antiguo para restaurar sobre archivos existentes. Actualice el agente a 0.1.17 o posterior, o restaure en un directorio vacío.",
         "preRestoreHooksFailed": "Los hooks pre-restauración fallaron: {{failed}}/{{total}} scripts fallaron",
         "postRestoreHooksFailed": "La restauración se completó pero los hooks post-restauración fallaron: {{failed}}/{{total}} scripts fallaron",
-        "postRestoreHooksAlsoFailed": "Los hooks post-restauración también fallaron: {{failed}}/{{total}} scripts fallaron"
+        "postRestoreHooksAlsoFailed": "Los hooks post-restauración también fallaron: {{failed}}/{{total}} scripts fallaron",
+        "postRestoreHooksAfterRestart": "Un reinicio interrumpió esta restauración después de que se ejecutaran sus hooks pre-restauración. Si este mensaje permanece, sus hooks post-restauración no pudieron ejecutarse tras el reinicio o fallaron. Comprueba qué detuvieron los hooks pre-restauración."
       },
       "schedule": {
         "adminAccessRequired": "Se requiere acceso de administrador",

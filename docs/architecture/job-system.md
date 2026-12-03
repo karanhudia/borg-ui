@@ -270,6 +270,16 @@ process left behind. For a local check or compact, Borg UI attempts to break
 the repository lock; for a remote repository it does not, because the remote
 Borg process may still be running.
 
+A backup or a restore the server itself ran, interrupted after its
+repository's pre-backup or pre-restore hooks ran, gets its post hooks after
+the restart: once, with the result its status gives (a failure for an
+interrupted one), so that what a pre hook stopped is started again. The
+operation carries a line saying so until they ran without a failure. Post
+hooks that had already started, and an inline post script (it leaves no
+record of a run), are not run a second time: the line stays and a failure
+notification goes out. A new backup or restore of the same repository waits
+for these hooks before its own pre hooks.
+
 Work a managed agent runs is not the server's to stop. A backup, check, prune,
 compact or archive deletion whose agent job is live goes on through a restart:
 on shutdown the runner asks no cancel of it and leaves its operation
