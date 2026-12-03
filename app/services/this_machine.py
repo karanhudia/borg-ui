@@ -68,6 +68,9 @@ class SetupResult:
     repository_id: int
     in_data_volume: bool
     skipped_roots: list[str]
+    # What this call made, so a caller can undo only its own setup.
+    created_plan: bool = False
+    created_repository: bool = False
 
 
 @dataclass(frozen=True)
@@ -460,9 +463,11 @@ async def _setup(db: Session, user: User) -> SetupResult:
     try:
         plan = system_plan(db)
         repository = system_repository(db) or (plan and _linked_repository(db, plan))
+        created_plan = created_repository = False
         if repository is None:
             _refuse_taken_names(db, repo_path, need_plan=plan is None)
             repository = await _create_repository(db, user, repo_path)
+            created_repository = True
         elif plan is None:
             _refuse_taken_names(db, Path(repository.path), need_plan=True)
         await _ensure_restore_check(db, user, repository)
@@ -471,6 +476,7 @@ async def _setup(db: Session, user: User) -> SetupResult:
         excludes = _excludes_for(host_root, repository, excludes, repo_path)
         if plan is None:
             plan = await _create_plan(db, user, repository, sources, excludes)
+            created_plan = True
         else:
             _ensure_repository_excluded(db, plan, repository)
         _ensure_link(db, plan, repository)
@@ -486,6 +492,8 @@ async def _setup(db: Session, user: User) -> SetupResult:
         repository_id=repository.id,
         in_data_volume=repository_in_data_volume(repository),
         skipped_roots=skipped,
+        created_plan=created_plan,
+        created_repository=created_repository,
     )
 
 
