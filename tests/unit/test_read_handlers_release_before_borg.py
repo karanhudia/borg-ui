@@ -585,6 +585,7 @@ def _borg2_routes(kind):
         # Borg 2's own
         (kind, "GET", "/api/v2/repositories/{id}/info", None),
         (kind, "GET", "/api/v2/repositories/{id}/archives", None),
+        (kind, "GET", "/api/v2/repositories/{id}/stats", None),
         (kind, "GET", "/api/v2/archives/list?repository={id}", None),
         (kind, "GET", f"/api/v2/archives/{archive}/info?repository={{id}}", None),
         (
@@ -624,6 +625,7 @@ SERIALIZED_ROUTES = [
     ("local1", "GET", "/api/repositories/{id}/archives/live", None),
     ("local2", "GET", "/api/v2/repositories/{id}/info", None),
     ("local2", "GET", "/api/v2/repositories/{id}/archives", None),
+    ("local2", "GET", "/api/v2/repositories/{id}/stats", None),
 ]
 
 
@@ -1064,6 +1066,7 @@ def test_a_user_without_access_is_still_refused(
         ("ssh1", "GET", "/api/repositories/{id}/info", None),
         ("ssh2", "GET", "/api/v2/repositories/{id}/info", None),
         ("ssh2", "GET", "/api/v2/repositories/{id}/archives", None),
+        ("ssh2", "GET", "/api/v2/repositories/{id}/stats", None),
     ],
     ids=_route_id,
 )

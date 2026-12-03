@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import contextlib
 import json
 import os
 from datetime import datetime
@@ -845,10 +844,6 @@ class TestV2RepositoryRoutes:
             }
 
         with (
-            patch(
-                "app.api.v2.repositories.repository_borg_env",
-                side_effect=lambda *args, **kwargs: contextlib.nullcontext({}),
-            ),
             patch.object(
                 repositories_v2_api.borg2,
                 "info_repo",
@@ -958,7 +953,7 @@ class TestV2RepositoryRoutes:
             ) as mock_borg2,
         ):
             result = await repositories_v2_api.get_repository_stats(
-                repo.id, current_user=SimpleNamespace(role="admin"), db=test_db
+                repo.id, current_user=User(role="admin"), db=test_db
             )
 
         assert result["borg_version"] == 2
@@ -1568,6 +1563,66 @@ class TestV2RepositoryRoutes:
 
         assert response.status_code == 200
         assert mock_rinfo.await_args.kwargs["bypass_lock"] is True
+
+    def test_get_repository_stats_runs_repo_info_with_the_info_timeout(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """The route goes through the real `borg2.rinfo`, so a keyword the
+        method does not take fails here instead of behind a mock."""
+        _enable_borg_v2(test_db, info_timeout=123)
+        repo = _create_v2_repo(test_db)
+
+        with patch(
+            "app.api.v2.repositories.borg2._run",
+            new=AsyncMock(
+                return_value={
+                    "return_code": 0,
+                    "success": True,
+                    "stdout": json.dumps({"repository": {"id": 7}}),
+                    "stderr": "",
+                }
+            ),
+        ) as mock_run:
+            response = test_client.get(
+                f"/api/v2/repositories/{repo.id}/stats", headers=admin_headers
+            )
+
+        assert response.status_code == 200
+        assert response.json()["stats"] == {"repository": {"id": 7}}
+        mock_run.assert_awaited_once()
+        assert "repo-info" in mock_run.await_args.args[0]
+        assert mock_run.await_args.kwargs["timeout"] == 123
+
+    def test_get_repository_info_runs_repo_info_with_the_info_timeout(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """The repo-info call that follows `info` gets the configured timeout
+        too, not a fixed one."""
+        _enable_borg_v2(test_db, info_timeout=123)
+        repo = _create_v2_repo(test_db)
+
+        with patch(
+            "app.api.v2.repositories.borg2._run",
+            new=AsyncMock(
+                return_value={
+                    "return_code": 0,
+                    "success": True,
+                    "stdout": json.dumps({"archives": []}),
+                    "stderr": "",
+                }
+            ),
+        ) as mock_run:
+            response = test_client.get(
+                f"/api/v2/repositories/{repo.id}/info", headers=admin_headers
+            )
+
+        assert response.status_code == 200
+        commands = [call.args[0] for call in mock_run.await_args_list]
+        assert [("repo-info" in cmd) for cmd in commands] == [False, True]
+        assert [call.kwargs["timeout"] for call in mock_run.await_args_list] == [
+            123,
+            123,
+        ]
 
 
 class TestV2LiveArchiveRoute:
