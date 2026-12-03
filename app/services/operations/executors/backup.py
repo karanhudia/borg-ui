@@ -59,6 +59,7 @@ from app.services.job_admission import (
 )
 from app.services.repository_executor import (
     EXECUTOR_AGENT,
+    SUCCESSFUL_AGENT_STATUSES,
     TERMINAL_AGENT_STATUSES,
     agent_runs_backup,
     cancel_agent_backup_job,
@@ -252,6 +253,14 @@ def _post_hook_result(status: Optional[str]) -> str:
     }.get(status or "", "failure")
 
 
+def _agent_finished_backup(db, job) -> bool:
+    """Whether the agent reported the backup done. Its Borg ended by itself
+    then: a cancel accepted meanwhile reached the agent too late to stop
+    anything, and the archive exists."""
+    agent_job = get_agent_job_for_backup(db, job)
+    return agent_job is not None and agent_job.status in SUCCESSFUL_AGENT_STATUSES
+
+
 def unfinished_agent_backups(db) -> list[Operation]:
     """Agent backups whose row has ended although the task that sees a
     backup through never did: the agent's report reached a process whose
@@ -411,7 +420,12 @@ async def _run_agent_backup(ctx, job, repository, params) -> None:
         # from, they run, so a service it stopped is started again when the
         # agent is back.
         return
-    status = "cancelled" if ctx.cancelled() else job.status
+    status = job.status
+    if ctx.cancelled() and not (
+        status in ("completed", "completed_with_warnings")
+        and _agent_finished_backup(db, job)
+    ):
+        status = "cancelled"
     backup_result = _post_hook_result(status)
     if backup_result == "success" and (unrunnable or warnings):
         # the backup ends with a warning, and its post-backup hooks hear so,
@@ -621,14 +635,25 @@ async def run_backup(ctx) -> Outcome:
     operation = ctx.db.get(Operation, ctx.operation_id)
     job = BackupJobFacade(ctx.db, operation)
 
-    if ctx.cancelled():
+    status = operation.status
+    # A backup its agent reported done stands, whatever a cancel accepted
+    # while it ran: the archive exists, so the row says what became of it
+    # (with what the post-backup hooks made of it) and its chain follows.
+    settled = (
+        executor == EXECUTOR_AGENT
+        and (
+            status in ("completed", "completed_with_warnings")
+            or failed_after_create(status, job.error_message)
+        )
+        and _agent_finished_backup(ctx.db, job)
+    )
+    if ctx.cancelled() and not settled:
         operation.status = "cancelled"
         if operation.error_message not in CANCEL_MESSAGES:
             operation.error_message = CANCELLED_BY_USER
         ctx.db.commit()
         return Outcome(status="failed", error_message=operation.error_message)
 
-    status = operation.status
     if status not in _TERMINAL:
         return Outcome(
             status="failed",
@@ -652,6 +677,7 @@ async def run_backup(ctx) -> Outcome:
             error_message=(
                 job.error_message if status == "completed_with_warnings" else None
             ),
+            settled=settled,
         )
     if failed_after_create(status, job.error_message):
         _enqueue_post_create_chain(ctx, operation)

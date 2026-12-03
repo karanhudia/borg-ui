@@ -137,18 +137,23 @@ def _agent_job_for_operation(
     *,
     statuses: tuple[str, ...] = _LIVE_AGENT_JOB_STATUSES,
     since: Optional[datetime] = None,
+    agent_machine_id: Optional[int] = None,
 ):
     """The newest agent job in `statuses` that carries `operation_id`: a
-    repository job of the repository's agent whose payload names the
-    operation as its maintenance job (`operation.maintenance_job`). The
-    payload is JSON, so the id is compared as an int, as
-    `process_utils.active_agent_maintenance_refs` does."""
+    repository job of the repository's agent (or of `agent_machine_id`, the
+    agent the work was given to, whoever has the repository now) whose
+    payload names the operation as its maintenance job
+    (`operation.maintenance_job`). The payload is JSON, so the id is
+    compared as an int, as `process_utils.active_agent_maintenance_refs`
+    does."""
     query = db.query(AgentJob).filter(
         AgentJob.job_type == "repository",
         AgentJob.status.in_(statuses),
     )
-    if repository.agent_machine_id is not None:
-        query = query.filter(AgentJob.agent_machine_id == repository.agent_machine_id)
+    if agent_machine_id is None:
+        agent_machine_id = repository.agent_machine_id
+    if agent_machine_id is not None:
+        query = query.filter(AgentJob.agent_machine_id == agent_machine_id)
     if since is not None:
         # an operation's agent jobs are queued after it
         query = query.filter(AgentJob.created_at >= since)
@@ -369,6 +374,36 @@ async def _wait_on_kept_agent_job(ctx, repository: Repository) -> None:
         db.close()
 
 
+# The kinds whose row an agent's report ends (`_finish_linked_repository_
+# operation_job`); a restore check's is ended by its service.
+_AGENT_REPORTED_KINDS = ("check", "prune", "compact", "delete_archive")
+
+
+def _agent_finished(
+    db, repository: Repository, operation: Operation, agent_machine_id: int
+) -> bool:
+    """Whether the agent that ran `operation` reported it done. Its Borg
+    ended by itself then: a cancel accepted meanwhile reached the agent too
+    late to stop anything, and the repository is as the finished run left
+    it. Asked of the agent the work went to: a repository given to another
+    agent or to the server while the job ran was still changed by that
+    job."""
+    from app.services.repository_executor import SUCCESSFUL_AGENT_STATUSES
+
+    return (
+        operation.kind in _AGENT_REPORTED_KINDS
+        and _agent_job_for_operation(
+            db,
+            repository,
+            operation.id,
+            statuses=tuple(sorted(SUCCESSFUL_AGENT_STATUSES)),
+            since=operation.created_at,
+            agent_machine_id=agent_machine_id,
+        )
+        is not None
+    )
+
+
 def _agent_executed(repository: Repository) -> bool:
     from app.services.repository_executor import is_agent_executor
 
@@ -459,6 +494,9 @@ async def _run(
 
         canceller = agent_canceller
 
+    # The agent the work goes to; the repository may have another by the
+    # time it reports.
+    ran_on = repository.agent_machine_id if _agent_executed(repository) else None
     if ctx.resumed:
         # An agent kept the work running through a restart: the wait is on
         # its job, and nothing is queued a second time
@@ -541,7 +579,18 @@ async def _run(
             # `result["stats"]` (spec 6.1); the runner writes the row's
             # result from this outcome, so it has to travel through it.
             result["stats"] = job.stats
-        return Outcome(status=status, result=result)
+        return Outcome(
+            status=status,
+            result=result,
+            # the agent's report ended the row and stamped the repository
+            # with it: a cancel accepted while it ran does not unsay that
+            settled=(
+                ctx.cancelled()
+                and ran_on is not None
+                and repository is not None
+                and _agent_finished(ctx.db, repository, operation, ran_on)
+            ),
+        )
     if status == "failed" and cancelled:
         # A killed process is a failure to the service: the row never read
         # `cancelled` (the runner's flag does not write it), so it recorded
