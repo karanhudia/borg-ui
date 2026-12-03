@@ -83,6 +83,10 @@ _TERMINAL = TERMINAL_STATUSES
 # In an agent backup's params once its task got past the repository's
 # post-backup hooks: a hook enabled later is not one a restart left unrun.
 POST_HOOKS_ENDED = "postBackupHooksEnded"
+# In the params of a backup its post-backup hooks failed, once the chain for
+# its archive is queued: a task that takes the backup up again for the hooks
+# an error left unrun does not queue it a second time.
+POST_CREATE_CHAIN_QUEUED = "postCreateChainQueued"
 
 
 async def _cancel_server_backup(operation_id: int) -> bool:
@@ -770,11 +774,17 @@ async def run_backup(ctx) -> Outcome:
             ),
             settled=settled,
         )
-    if failed_after_create(status, job.error_message) and (
-        # an agent backup's message can be the agent's own text
-        executor != EXECUTOR_AGENT or _agent_finished_backup(ctx.db, job)
+    if (
+        failed_after_create(status, job.error_message)
+        and (
+            # an agent backup's message can be the agent's own text
+            executor != EXECUTOR_AGENT or _agent_finished_backup(ctx.db, job)
+        )
+        and not (operation.params or {}).get(POST_CREATE_CHAIN_QUEUED)
     ):
         _enqueue_post_create_chain(ctx, operation)
+        operation.params = {**(operation.params or {}), POST_CREATE_CHAIN_QUEUED: True}
+        ctx.db.commit()
     return Outcome(status="failed", error_message=job.error_message)
 
 

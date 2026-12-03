@@ -1169,8 +1169,14 @@ async def test_an_error_under_the_hooks_of_a_successful_backup_leaves_the_rest_o
     """The backup succeeded and an error ends its hooks under the first
     one. The row then says the hooks failed it, without the mark: the next
     process still runs the hook that is left, and the row keeps what it
-    says."""
+    says. The chain for its archive is queued once, by the first task."""
     real = agent_repository_hooks.wait_for_agent_script_job
+    chained = []
+    monkeypatch.setattr(
+        backup_executor,
+        "_enqueue_post_create_chain",
+        lambda ctx, operation: chained.append(operation.id),
+    )
 
     async def broken(*args, **kwargs):
         raise RuntimeError("the database went away")
@@ -1196,6 +1202,7 @@ async def test_an_error_under_the_hooks_of_a_successful_backup_leaves_the_rest_o
         assert failed_after_create(operation.status, operation.error_message)
         assert operation.params[backup_executor.POST_HOOKS_ENDED] is True
         assert backup_executor.unfinished_agent_backups(session_factory()) == []
+        assert chained == [op_id]
 
 
 @pytest.mark.unit

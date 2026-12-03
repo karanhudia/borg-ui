@@ -297,7 +297,9 @@ missing `result` the runner writes last, and a task finishes it: the warning
 its pre-backup hooks left, the repository's post-backup hooks, the result. A
 backup that ended any other way is taken up for the post-backup hooks due for
 it that have not ended; its task marks the operation (`params`) once it is past
-them, so a hook enabled later is not run for it. A plan run still follows such a backup (its maintenance, the
+them, so a hook enabled later is not run for it. Looked at is each repository's
+latest backup that started, and only once its agent job has ended: an older
+backup, and one that failed before its job was queued, are not taken up. A plan run still follows such a backup (its maintenance, the
 repository's status) as it follows one that is still running.
 
 The same lookup finds a backup whose task a restart ended between two of its
