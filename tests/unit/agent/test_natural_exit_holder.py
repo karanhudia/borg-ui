@@ -552,6 +552,25 @@ def test_a_delete_whose_output_grew_after_borgs_exit_still_completes(
     assert result.status == "completed"
 
 
+def test_undecodable_bytes_after_a_deletes_exit_do_not_fail_it(
+    monkeypatch, go_after_exit_is_noted
+):
+    """What Borg wrote is decoded as before; what a process it left behind
+    wrote after its exit is not Borg's to fail on."""
+    client = RecordingClient()
+    late = _wait_for(go_after_exit_is_noted) + "printf '\\377\\n'"
+
+    result = _run_repository_job(
+        monkeypatch, client, *_DELETE, _borg_leaving_a_process("stdout", late)
+    )
+
+    assert result.status == "completed"
+    assert any(
+        call[:2] == ("log", "stdout") and call[2].startswith("ready\n\ufffd")
+        for call in client.calls
+    )
+
+
 def test_a_multi_archive_delete_keeps_borgs_success(monkeypatch):
     command = _borg_leaving_a_process("stdout")
     monkeypatch.setattr(

@@ -1407,7 +1407,11 @@ def _run_captured(
             raise read_errors[0]
         foreign_bytes = counted.read_after_exit() if counted is not None else 0
         stdout = _captured_output(
-            chunks["stdout"], process.stdout, pipes["stdout"], text
+            chunks["stdout"],
+            process.stdout,
+            pipes["stdout"],
+            text,
+            own_bytes=counted.written_at_exit if foreign_bytes else None,
         )
         stderr = _captured_output(
             chunks["stderr"], process.stderr, pipes["stderr"], text
@@ -1423,20 +1427,38 @@ def _run_captured(
 
 
 def _captured_output(
-    chunks: list[Any], stream: Any, pipe: Optional[CountedPipe], text: bool
+    chunks: list[Any],
+    stream: Any,
+    pipe: Optional[CountedPipe],
+    text: bool,
+    *,
+    own_bytes: Optional[int] = None,
 ) -> Any:
     """One stream's captured output as `subprocess.run` gives it. Bytes read
     by the descriptor are decoded as the text stream would have (its
     encoding and errors, universal newlines); a decoding error is raised,
-    as it was by `subprocess.run`."""
+    as it was by `subprocess.run`.
+
+    `own_bytes`: how much of the output is the command's; what follows came
+    from a process it left behind, after its exit. That part is decoded
+    with replacement: it is not the command's to fail on (a caller that
+    takes stdout as its answer fails on it anyway, `foreign_bytes`)."""
     if pipe is None:
         return chunks[0] if chunks else ("" if text else b"")
     data = b"".join(chunks)
     if not text:
         return data
-    return io.TextIOWrapper(
-        io.BytesIO(data), encoding=stream.encoding, errors=stream.errors
-    ).read()
+
+    def _decode(part: bytes, errors: Optional[str]) -> str:
+        return io.TextIOWrapper(
+            io.BytesIO(part), encoding=stream.encoding, errors=errors
+        ).read()
+
+    if own_bytes is None or own_bytes >= len(data):
+        return _decode(data, stream.errors)
+    return _decode(data[:own_bytes], stream.errors) + _decode(
+        data[own_bytes:], "replace"
+    )
 
 
 def _start_cancel_poller(
@@ -1500,6 +1522,9 @@ def _execute_limited_output_repository_operation(
         )
     started_at = time.monotonic()
     last_line_at = [started_at]
+    # Taken around a line's timestamp and the idle verdict: a line recorded
+    # before the verdict counts.
+    activity = threading.Lock()
     timed_out = threading.Event()
     limit = _listing_limit(payload)
     # Set once Borg has been waited for: the cancel poller, the keepalive and
@@ -1511,16 +1536,18 @@ def _execute_limited_output_repository_operation(
         while not finished.wait(CANCEL_POLL_SECONDS):
             if process.poll() is not None:
                 return
-            since = last_line_at[0] if limit.idle else started_at
-            if time.monotonic() - since >= limit.seconds:
+            with activity:
+                since = last_line_at[0] if limit.idle else started_at
+                if time.monotonic() - since < limit.seconds:
+                    continue
                 if process.poll() is not None:
                     return  # Borg's own end is its verdict
                 timed_out.set()
-                _terminate_process(process)
-                # A child that ignored the SIGTERM may hold a pipe the
-                # worker still reads.
-                kill_group_after_grace(process, stderr_read)
-                return
+            _terminate_process(process)
+            # A child that ignored the SIGTERM may hold a pipe the worker
+            # still reads.
+            kill_group_after_grace(process, stderr_read)
+            return
 
     threading.Thread(target=_watchdog, daemon=True).start()
     cancelled = _start_cancel_poller(process, should_cancel, finished)
@@ -1530,7 +1557,8 @@ def _execute_limited_output_repository_operation(
         try:
             if stdout is not None:
                 for line in stdout:
-                    last_line_at[0] = time.monotonic()
+                    with activity:
+                        last_line_at[0] = time.monotonic()
                     line_count += 1
                     if line_count > max_lines:
                         line_count_exceeded = True

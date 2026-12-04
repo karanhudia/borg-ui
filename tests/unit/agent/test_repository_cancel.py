@@ -1049,7 +1049,10 @@ def test_a_silent_listing_is_cancelled(monkeypatch):
     monkeypatch.setattr(repository_ops.subprocess, "Popen", RecordingPopen)
 
     result, client, took = _run_listing(
-        monkeypatch, SILENT, should_cancel=_cancel_after(0.2)
+        # requested once Borg runs: a cancel before the start runs nothing
+        monkeypatch,
+        SILENT,
+        should_cancel=lambda: bool(started),
     )
 
     assert result.status == "canceled"
