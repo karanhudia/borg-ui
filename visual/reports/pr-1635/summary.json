@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-02T09:57:27.926Z",
+  "generatedAt": "2026-12-04T10:21:24.567Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1635 visual report",
-    "commitSha": "e68d108b1b24",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/46855950961"
+    "commitSha": "1b8e0faf1408",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/47314975720"
   },
   "totals": {
-    "baseline": 1476,
-    "actual": 1484,
-    "compared": 1476,
+    "baseline": 1482,
+    "actual": 1490,
+    "compared": 1482,
     "changed": 24,
     "added": 8,
     "removed": 0,
-    "unchanged": 1452
+    "unchanged": 1458
   },
   "changed": [
     {
@@ -1240,60 +1240,6 @@
     },
     {
       "fileName": "components-activebackupplanruncard--live-hook-activity.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-repository-new--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-repository-new.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-repository-with-hooks--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-repository-with-hooks.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-repository-with-restore-hooks--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-repository-with-restore-hooks.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-script-dialog--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-script-dialog-offline--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-script-dialog-offline.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--agent-script-dialog.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--borg-2-behind-rclone-upload-limit--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--borg-2-behind-rclone-upload-limit.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--borg-2-without-upload-limit--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--borg-2-without-upload-limit.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--default--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--default.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--with-upload-limit--mobile.png"
-    },
-    {
-      "fileName": "components-advancedrepositoryoptions--with-upload-limit.png"
     },
     {
       "fileName": "components-analyticsconsentbanner--default--mobile.png"
@@ -2766,6 +2712,48 @@
       "fileName": "components-repositoryinfodialog--statistics-unknown.png"
     },
     {
+      "fileName": "components-repositoryscriptssection--agent-repository-new--mobile.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--agent-repository-new.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--agent-repository-with-hooks--mobile.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--agent-repository-with-hooks.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--agent-script-dialog--mobile.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--agent-script-dialog-offline--mobile.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--agent-script-dialog-offline.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--agent-script-dialog.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--new-repository--mobile.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--new-repository.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--restore-scripts--mobile.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--restore-scripts.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--server-repository-with-scripts--mobile.png"
+    },
+    {
+      "fileName": "components-repositoryscriptssection--server-repository-with-scripts.png"
+    },
+    {
       "fileName": "components-repositorystats--borg-1-detail--mobile.png"
     },
     {
@@ -3466,6 +3454,36 @@
     },
     {
       "fileName": "components-wizard-repository-location--ssh-destination.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--borg-2-behind-rclone-upload-limit--mobile.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--borg-2-behind-rclone-upload-limit.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--borg-2-without-upload-limit--mobile.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--borg-2-without-upload-limit.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--default--mobile.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--default.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--editing-with-expert-options--mobile.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--editing-with-expert-options.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--observe-only--mobile.png"
+    },
+    {
+      "fileName": "components-wizard-repository-performance--observe-only.png"
     },
     {
       "fileName": "components-wizard-repository-review--borg-2-authenticated--mobile.png"
