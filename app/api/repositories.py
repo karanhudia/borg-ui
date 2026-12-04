@@ -5151,6 +5151,33 @@ class _RepositoryWithExecutor:
         return getattr(self._repository, name)
 
 
+def _ssh_repository_path(
+    repository: Repository, path: str, connection_id: int, db: Session
+) -> str:
+    """The ssh:// URL an update stores for a path on an SSH connection."""
+    connection_details = get_connection_details(connection_id, db)
+    raw = path
+    # Extract plain path if it's already in SSH URL format
+    if path.startswith("ssh://"):
+        match = re.match(r"ssh://[^/]+(/.*)", path)
+        path = match.group(1) if match else path.split("/", 3)[-1]
+
+    # Apply SSH path prefix if configured
+    ssh_path_prefix = connection_details.get("ssh_path_prefix")
+    if ssh_path_prefix:
+        path = apply_ssh_command_prefix(path, ssh_path_prefix)
+        logger.info(
+            "Applying SSH path prefix", original_path=path, prefix=ssh_path_prefix
+        )
+
+    borg1_url = f"ssh://{connection_details['username']}@{connection_details['host']}:{connection_details['port']}/{path.lstrip('/')}"
+    # Borg 2 tells a relative path from an absolute one by the second slash,
+    # which the text above cannot carry.
+    return BorgRouter(repository).ssh_repository_url(
+        raw, connection_details, borg1_url=borg1_url
+    )
+
+
 async def _verify_updated_passphrase(
     repository: Repository, db: Session, passphrase: str
 ) -> None:
@@ -5258,18 +5285,20 @@ async def update_repository(
             # it does not change the repository's own. One the repository
             # does not open with is refused here, before the kit warning.
             submitted = (repo_data.path or "").strip()
-            same_connection = (
-                "connection_id" not in update_data
-                or repo_data.connection_id == repository.connection_id
+            connection_id = (
+                repo_data.connection_id
+                if "connection_id" in update_data
+                else repository.connection_id
             )
-            # The form sends an SSH repository's path without the ssh:// part.
+            # The form sends an SSH repository's path without the ssh:// part,
+            # so compare the URL the update would store, not the text.
             same_path = (
                 not submitted
                 or submitted == repository.path
                 or (
-                    same_connection
-                    and repository.path.startswith("ssh://")
-                    and repository.path.rstrip("/").endswith(submitted.rstrip("/"))
+                    bool(connection_id)
+                    and _ssh_repository_path(repository, submitted, connection_id, db)
+                    == repository.path
                 )
             )
             if same_path and repository_executor_type(repository) != "agent":
@@ -5787,41 +5816,8 @@ async def update_repository(
 
             if final_connection_id:
                 # Remote repository - reconstruct SSH URL
-                connection_details = get_connection_details(final_connection_id, db)
-
-                # Extract plain path if it's already in SSH URL format
-                if path_to_use.startswith("ssh://"):
-                    # Extract path part from SSH URL
-                    import re
-
-                    match = re.match(r"ssh://[^/]+(/.*)", path_to_use)
-                    if match:
-                        path_to_use = match.group(1)
-                    else:
-                        path_to_use = (
-                            path_to_use.split("/", 3)[-1]
-                            if "/" in path_to_use
-                            else path_to_use
-                        )
-
-                # Apply SSH path prefix if configured
-                ssh_path_prefix = connection_details.get("ssh_path_prefix")
-                if ssh_path_prefix:
-                    path_to_use = apply_ssh_command_prefix(path_to_use, ssh_path_prefix)
-                    logger.info(
-                        "Applying SSH path prefix",
-                        original_path=path_to_use,
-                        prefix=ssh_path_prefix,
-                    )
-
-                # Reconstruct SSH URL
-                final_path = f"ssh://{connection_details['username']}@{connection_details['host']}:{connection_details['port']}/{path_to_use.lstrip('/')}"
-                # Borg 2 tells a relative path from an absolute one by the
-                # second slash, which the text above cannot carry.
-                final_path = BorgRouter(repository).ssh_repository_url(
-                    raw_path if raw_path is not None else repository.path,
-                    connection_details,
-                    borg1_url=final_path,
+                final_path = _ssh_repository_path(
+                    repository, path_to_use, final_connection_id, db
                 )
 
                 # Check if path already exists (for a different repository)

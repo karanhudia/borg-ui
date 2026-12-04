@@ -185,4 +185,14 @@ describe('useQuickStartAutoOpen', () => {
     )
     await waitFor(() => expect(result.current.pending).toBe(false))
   })
+
+  it('stops being pending when the check fails', async () => {
+    mockCounts(0, 0)
+    vi.mocked(repositoriesAPI.getRepositories).mockRejectedValue(new Error('offline'))
+    const { result } = renderHook(
+      () => useQuickStartAutoOpen({ enabled: false, eligible: true, onOpen: vi.fn() }),
+      { wrapper: wrapperAt('/dashboard') }
+    )
+    await waitFor(() => expect(result.current.pending).toBe(false))
+  })
 })

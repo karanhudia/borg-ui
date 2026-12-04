@@ -625,3 +625,27 @@ def test_an_ssh_system_repository_checks_the_passphrase_first_too(
         )
     assert response.status_code == 400
     wrong.assert_awaited_once()
+
+
+@pytest.mark.unit
+def test_a_tail_of_the_ssh_path_is_another_repository(
+    test_client, admin_headers, test_db, host
+):
+    """/box on the same connection is ssh://borg@nas:22/box, not this one."""
+    _, local = _system(test_db, host)
+    conn = SSHConnection(host="nas", username="borg", port=22)
+    test_db.add(conn)
+    test_db.commit()
+    local.repository_type = "ssh"
+    local.connection_id = conn.id
+    local.path = "ssh://borg@nas:22/backups/box"
+    test_db.commit()
+    verify = AsyncMock()
+    with patch("app.api.repositories._verify_updated_passphrase", new=verify):
+        response = test_client.put(
+            f"/api/repositories/{local.id}",
+            json={"passphrase": "new", "path": "/box", "connection_id": conn.id},
+            headers=admin_headers,
+        )
+    assert response.status_code == 409
+    verify.assert_not_awaited()

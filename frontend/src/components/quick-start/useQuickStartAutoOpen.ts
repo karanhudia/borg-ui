@@ -28,7 +28,7 @@ function markDismissed() {
  *
  * `eligible`: it could open here, whatever else is on screen; `enabled`: it
  * may open now. `pending` is true while an eligible first start has not been
- * decided, so other prompts can wait for it.
+ * decided, so other prompts can wait for it; a failed check ends it.
  */
 export function useQuickStartAutoOpen({
   enabled,
@@ -79,5 +79,8 @@ export function useQuickStartAutoOpen({
   }, [active, settled, repositoryCount, planCount, onOpen])
 
   const empty = repositoryCount === 0 && planCount === 0
-  return { pending: possible && (!settled || empty) }
+  // A check that gave up (retries spent) cannot decide first start, so other
+  // prompts stop waiting for it.
+  const failed = [repositories, plans].some((query) => query.isError && !query.isFetching)
+  return { pending: possible && !failed && (!settled || empty) }
 }
