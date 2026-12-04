@@ -1,6 +1,6 @@
 """A remote backup writes its progress off the event loop.
 
-While Borg runs on the remote host, every progress line it printed was
+While Borg runs on the remote host, every progress report it printed was
 written on the loop with the job's own session, after a query for the job: a
 write lock held elsewhere, a locked row or a pool with no free connection then
 held every request of the process until it was free. Now one write is under
@@ -112,11 +112,14 @@ class RemoteBackups:
         connection = self.session.get(SSHConnection, connection_id)
         self.task = asyncio.ensure_future(
             self.service._execute_ssh_command(
-                connection, "borg create --json --progress", job_id, self.session
+                connection,
+                "borg create --progress --json --log-json",
+                job_id,
+                self.session,
             )
         )
         await until(
-            lambda: self.process.stdout.asked == 1 or self.task.done(),
+            lambda: self.process.stderr.asked == 1 or self.task.done(),
             "the backup reads Borg's output",
         )
         assert not self.task.done(), self.task
@@ -167,7 +170,7 @@ async def impatient_backups(impatient_database, tmp_path, monkeypatch):
 
 
 def _prints_progress(process: Process, files: int) -> None:
-    process.stdout.prints(
+    process.stderr.prints(
         json.dumps(
             {
                 "type": "archive_progress",
@@ -188,7 +191,7 @@ async def _prints_until_written(process, database, job_id, at_least: int) -> int
     while True:
         _prints_progress(process, files)
         await until(
-            lambda: process.stdout.has_read(process.stdout.printed),
+            lambda: process.stderr.has_read(process.stderr.printed),
             "the backup reads the line",
         )
         if (database.job(job_id)["nfiles"] or 0) >= at_least:
@@ -221,7 +224,7 @@ async def test_the_loop_runs_while_a_progress_write_waits_for_a_lock(database, b
         assert held.still_held(), "the progress write waited on the loop"
 
         _prints_progress(process, 2)
-        await until(lambda: process.stdout.has_read(2), "the backup reads on")
+        await until(lambda: process.stderr.has_read(2), "the backup reads on")
         assert held.still_held()
         assert not database.job(job_id)["nfiles"]
     finally:
@@ -249,7 +252,7 @@ async def test_the_newest_progress_follows_the_write_under_way(database, backups
             "the progress write waits for the lock",
         )
         await until(
-            lambda: process.stdout.has_read(10) or not held.still_held(),
+            lambda: process.stderr.has_read(10) or not held.still_held(),
             "the backup has read every line",
         )
         await a_while()
@@ -367,7 +370,7 @@ async def test_a_cancelled_remote_backup_ends_after_its_write_under_way(
             "the progress write waits for the lock",
         )
         _prints_progress(process, 2)
-        await until(lambda: process.stdout.has_read(2), "the backup reads on")
+        await until(lambda: process.stderr.has_read(2), "the backup reads on")
 
         task.cancel()
         await a_while()
@@ -389,11 +392,11 @@ async def test_a_cancelled_remote_backup_ends_after_its_write_under_way(
 async def test_a_stream_that_fails_ends_the_command_while_borg_still_runs(
     database, backups
 ):
-    """Reading stderr fails, as with a line over the stream's limit, while
-    Borg runs on and stdout stays open. The command fails at once, as it
-    did: it does not wait for a stream that may never end. The write under
-    way has ended before. Stdout is read on, as it was, so that Borg is not
-    held by a pipe nobody reads; what it still prints is not written."""
+    """Reading stdout fails while Borg runs on and stderr stays open. The
+    command fails at once, as it did: it does not wait for a stream that may
+    never end. The write under way has ended before. Stderr is read on, as
+    the other stream was, so that Borg is not held by a pipe nobody reads;
+    the progress it still prints is not written."""
     job_id, process, task = await backups.start()
     held = database.hold_writes(job_id)
     try:
@@ -402,21 +405,21 @@ async def test_a_stream_that_fails_ends_the_command_while_borg_still_runs(
             lambda: database.statements.writes_under_way() or not held.still_held(),
             "the progress write waits for the lock",
         )
-        process.stderr.breaks(ValueError("chunk exceed the limit"))
+        process.stdout.breaks(OSError("the stream broke"))
         await a_while()
         assert not task.done()
         assert held.still_held(), "the progress write waited on the loop"
     finally:
         held.release()
 
-    result = await ended(task, "the command ends while stdout is still open")
+    result = await ended(task, "the command ends while stderr is still open")
     statements_when_it_ended = database.statements.count
     assert result["success"] is False
-    assert result["error"] == "chunk exceed the limit"
+    assert result["error"] == "the stream broke"
     assert process.returncode is None
     assert database.job(job_id) == _written(1)
 
     _prints_progress(process, 2)
-    await until(lambda: process.stdout.has_read(2), "stdout is read on")
+    await until(lambda: process.stderr.has_read(2), "stderr is read on")
     await every_thread_is_free()
     assert database.statements.count == statements_when_it_ended

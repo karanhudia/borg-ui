@@ -6263,7 +6263,8 @@
         "agentCannotRestoreIntoExisting": "L'agente di questo repository è troppo vecchio per ripristinare sui file esistenti. Aggiorni l'agente alla versione 0.1.17 o successiva, oppure ripristini in una directory vuota.",
         "preRestoreHooksFailed": "Hook pre-ripristino falliti: {{failed}}/{{total}} script falliti",
         "postRestoreHooksFailed": "Ripristino riuscito ma gli hook post-ripristino sono falliti: {{failed}}/{{total}} script falliti",
-        "postRestoreHooksAlsoFailed": "Anche gli hook post-ripristino sono falliti: {{failed}}/{{total}} script falliti"
+        "postRestoreHooksAlsoFailed": "Anche gli hook post-ripristino sono falliti: {{failed}}/{{total}} script falliti",
+        "postRestoreHooksAfterRestart": "Un riavvio è avvenuto dopo l'esecuzione degli hook pre-ripristino di questo ripristino e prima che i suoi hook post-ripristino terminassero. Se questo messaggio resta, gli hook post-ripristino non sono riusciti a essere eseguiti dopo il riavvio o sono falliti. Controlla che sia di nuovo in funzione ciò che gli hook pre-ripristino hanno fermato."
       },
       "schedule": {
         "adminAccessRequired": "Accesso amministratore richiesto",

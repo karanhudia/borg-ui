@@ -4130,6 +4130,12 @@ def test_repository_diff_streams_through_a_padding_reader(monkeypatch):
         def read(self, *args):
             return self._stream.read(*args)
 
+        def note_exit_of(self, process):
+            pass
+
+        def read_after_exit(self):
+            return 0
+
         def close(self):
             self._stream.close()
 

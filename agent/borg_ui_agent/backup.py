@@ -23,8 +23,10 @@ from agent.borg_ui_agent.children import track_child
 from agent.borg_ui_agent.cancel import (
     cancel_requested,
     kill_group_after_grace,
+    log_leftover_killed,
     start_cancel_poller,
     start_keepalive,
+    start_leftover_watch,
 )
 from agent.borg_ui_agent.client import AgentClient
 from agent.borg_ui_agent.failure_report import FailureTail, failure_report
@@ -746,6 +748,9 @@ def _run_backup_create(
     # poller reaches a borg that is silent (a lock wait, a stalled store).
     cancelled = start_cancel_poller(process, should_cancel, done, _terminate_process)
     start_keepalive(process, client, job_id, done)
+    # A process borg left behind may hold stderr or stdout open after
+    # borg's exit; the reads below would last for as long as it lives.
+    leftover_killed = start_leftover_watch(process, done)
     # The last plain lines borg wrote, for the failure report.
     failure_tail = FailureTail()
     try:
@@ -774,8 +779,9 @@ def _run_backup_create(
                     ).start()
                     break
         return_code = process.wait()
-        # A child of borg's that ignored SIGTERM may still hold stdout;
-        # whoever sent it kills the group unless `done` is set first.
+        # A child of borg's that ignored SIGTERM, or one it left behind
+        # when it exited, may still hold stdout; whoever ended borg, or the
+        # leftover watch, kills the group unless `done` is set first.
         stdout_thread.join()
     except BaseException:
         # A report that failed (the server unreachable) unwinds this worker;
@@ -799,6 +805,8 @@ def _run_backup_create(
             return_code=return_code,
             message="backup.create canceled",
         )
+    if leftover_killed.is_set():
+        log_leftover_killed(client, job_id, sequence, "backup.create")
     if return_code == 0 or is_warning_return_code(return_code):
         # Warnings (rc 1 / 100-127) still produced an archive: complete the
         # job and let the server record completed_with_warnings from the

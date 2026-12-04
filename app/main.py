@@ -711,6 +711,7 @@ def _recover_interrupted_work() -> None:
     from app.utils.process_utils import (
         backup_post_hooks_after_restart,
         cleanup_orphaned_jobs,
+        restore_post_hooks_after_restart,
     )
 
     # Before the runner's recovery fails the backups the restart
@@ -725,6 +726,19 @@ def _recover_interrupted_work() -> None:
         backup_service.recover_post_hooks_after_restart(backup_post_hooks)
     except Exception as e:
         logger.error("Failed to recover backup post-backup hooks", error=str(e))
+
+    # The same for the restores it interrupted (#1646).
+    try:
+        from app.services import restore_hooks
+
+        db = SessionLocal()
+        try:
+            restore_post_hooks = restore_post_hooks_after_restart(db)
+        finally:
+            db.close()
+        restore_hooks.recover_post_hooks_after_restart(restore_post_hooks)
+    except Exception as e:
+        logger.error("Failed to recover restore post-restore hooks", error=str(e))
 
     try:
         db = SessionLocal()

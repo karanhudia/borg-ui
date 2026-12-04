@@ -168,6 +168,32 @@ async def test_run_backup_keeps_the_cancelled_verdict(db, repository, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_a_server_backup_that_completed_under_a_cancel_stays_cancelled(
+    db, repository, monkeypatch
+):
+    """Only a backup its agent reported done keeps its verdict under a
+    cancel; the server's own Borg is the server's to stop."""
+    load_default_executors()
+    op = _operation(db, repository)
+    ctx = FakeContext(db, op)
+
+    async def _execute_backup(job_id, repository_path, session, **kw):
+        ctx._cancelled = True
+        job = BackupJobFacade(db, db.get(Operation, job_id))
+        job.status = "completed"
+        db.commit()
+
+    monkeypatch.setattr(
+        "app.services.backup_service.backup_service.execute_backup", _execute_backup
+    )
+    outcome = await get_executor("backup")(ctx)
+
+    assert (outcome.status, outcome.settled) == ("failed", False)
+    assert db.get(Operation, op.id).status == "cancelled"
+    assert db.get(Operation, op.id).error_message == CANCELLED_BY_USER
+
+
+@pytest.mark.asyncio
 async def test_post_hook_failure_still_enqueues_the_index_chain(
     db, repository, monkeypatch
 ):

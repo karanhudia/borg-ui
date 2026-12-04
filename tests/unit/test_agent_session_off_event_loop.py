@@ -846,8 +846,11 @@ class _SignalledLocks:
             assert self.arrivals.acquire(timeout=HOLD_SECONDS)
 
 
-def _session_until(client, release: threading.Event, hello: dict) -> None:
+def _session_until(
+    client, started: threading.Event, release: threading.Event, hello: dict
+) -> None:
     with _connected(client, hello=hello):
+        started.set()
         assert release.wait(HOLD_SECONDS * 2)
 
 
@@ -863,11 +866,20 @@ def test_two_hellos_at_once_count_one_list_as_complete(
     locks = _SignalledLocks(monkeypatch)
     gate = Gate()
     completeness: list[bool] = []
+    first_started = threading.Event()
+    first_started_in_time: list[bool] = []
     original = agents._record_session_hello
 
     def recording(db, current_agent, hello, running_job_ids_complete):
         completeness.append(running_job_ids_complete)
-        gate.hold()
+        if len(completeness) == 1:
+            gate.hold()
+        else:
+            # Decided by now. The second start waits for the first: `_STARTED`
+            # does not tell the two apart, and a session that left on the
+            # other's signal would cancel its own start, whose signal the
+            # other then never gets.
+            first_started_in_time.append(first_started.wait(HOLD_SECONDS))
         return original(db, current_agent, hello, running_job_ids_complete)
 
     monkeypatch.setattr(agents, "_record_session_hello", recording)
@@ -875,10 +887,12 @@ def test_two_hellos_at_once_count_one_list_as_complete(
     release = threading.Event()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(_session_until, test_client, release, hello)
+        first = pool.submit(_session_until, test_client, first_started, release, hello)
         assert gate.reached.wait(HOLD_SECONDS)
         locks.wait(1)
-        second = pool.submit(_session_until, test_client, release, hello)
+        second = pool.submit(
+            _session_until, test_client, threading.Event(), release, hello
+        )
         # The second hello is at the lock while the first is recorded.
         locks.wait(1)
         gate.open()
@@ -888,6 +902,7 @@ def test_two_hellos_at_once_count_one_list_as_complete(
 
     assert gate.opened_in_time == [True]
     assert gate.reached_on_the_loop == [False]
+    assert first_started_in_time == [True]
     assert completeness == [True, False]
 
 
