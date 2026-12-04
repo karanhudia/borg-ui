@@ -48,6 +48,23 @@ def _wait_for_snapshot(client: SmokeClient, timeout: float = 240) -> dict:
     raise SmokeFailure(f"This machine snapshot did not finish: {status}")
 
 
+def _narrow_sources(client: SmokeClient, plan_id: int) -> None:
+    """Back up only the host's etc folder. Where Borg UI runs natively (CI)
+    the host is the whole runner, which takes far longer than a smoke can
+    wait; the self-backup the restore needs is added at run time anyway.
+    Without a host (Docker with no host mount) the plan already backs up
+    only Borg UI's own self-backup folder, so it is left as it is."""
+    plan = client.request_ok("GET", f"/api/backup-plans/{plan_id}").json()
+    etc = [path for path in plan["source_directories"] if path.endswith("/etc")]
+    if not etc:
+        return
+    # The host root's etc is the shortest one (not <host>/usr/local/etc).
+    sources = [min(etc, key=len)]
+    plan["source_directories"] = sources
+    plan["source_locations"] = [{"source_type": "local", "paths": sources}]
+    client.request_ok("PUT", f"/api/backup-plans/{plan_id}", json=plan)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run This machine smoke test")
     parser.add_argument("--url", default="http://localhost:8082")
@@ -89,6 +106,8 @@ def main() -> int:
             f"setup is not idempotent: {setup} then {again}",
         )
         client.log(f"This machine set up (plan {plan_id}, repository {repository_id})")
+
+        _narrow_sources(client, plan_id)
 
         client.request_ok(
             "POST", f"/api/backup-plans/{plan_id}/run", expected=(200, 201, 202)
