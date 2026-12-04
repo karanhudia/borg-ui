@@ -119,6 +119,7 @@ vi.mock('../../services/api', () => ({
     getStorage: vi.fn(),
     getRepositoryCheckJobs: vi.fn(),
     permanentlyDeleteRepository: vi.fn(),
+    updateRepository: vi.fn(),
   },
   backupPlansAPI: {
     list: vi.fn(),
@@ -166,7 +167,28 @@ vi.mock('../../components/CompactWarningDialog', () => ({
 }))
 
 vi.mock('../../components/RepositoryWizard', () => ({
-  default: () => null,
+  default: ({
+    open,
+    onClose,
+    onSubmit,
+    submitError,
+  }: {
+    open: boolean
+    onClose: () => void
+    onSubmit: (data: object) => void
+    submitError?: string | null
+  }) =>
+    open ? (
+      <div data-testid="wizard">
+        <button type="button" onClick={() => onSubmit({})}>
+          save wizard
+        </button>
+        <button type="button" onClick={onClose}>
+          dismiss wizard
+        </button>
+        {submitError ? <p>{submitError}</p> : null}
+      </div>
+    ) : null,
 }))
 
 vi.mock('../../components/PruneRepositoryDialog', () => ({
@@ -244,6 +266,7 @@ vi.mock('../repositories-page/RepositoryGroups', () => ({
     onPermanentDelete,
     canPermanentDeleteRepository,
     onJobCompleted,
+    onEdit,
   }: {
     repositories: Array<typeof mockRepository>
     canBreakLock: (repository: typeof mockRepository) => boolean
@@ -253,6 +276,7 @@ vi.mock('../repositories-page/RepositoryGroups', () => ({
     onBreakLock: (repository: typeof mockRepository) => void
     onPermanentDelete: (repository: typeof mockRepository) => void
     onJobCompleted: (repositoryId: number) => void
+    onEdit: (repository: typeof mockRepository) => void
   }) => {
     if (repositories.length === 0) {
       return <div>loading repositories</div>
@@ -279,6 +303,9 @@ vi.mock('../repositories-page/RepositoryGroups', () => ({
         ) : null}
         <button type="button" onClick={() => onJobCompleted(1)}>
           complete check
+        </button>
+        <button type="button" onClick={() => onEdit(repositories[0])}>
+          edit repository
         </button>
       </div>
     )
@@ -508,6 +535,26 @@ describe('Repositories', () => {
     expect(
       screen.getByText('Broken Repo is locked by another process or has a stale lock.')
     ).toBeInTheDocument()
+  })
+
+  it('keeps a save failure from a dismissed wizard out of the next one', async () => {
+    let fail: (error: unknown) => void = () => {}
+    vi.mocked(repositoriesAPI.updateRepository).mockReturnValue(
+      new Promise((_, reject) => {
+        fail = reject
+      }) as never
+    )
+    renderWithProviders(<Repositories />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'edit repository' }))
+    fireEvent.click(screen.getByRole('button', { name: 'save wizard' }))
+    fireEvent.click(screen.getByRole('button', { name: 'dismiss wizard' }))
+    fireEvent.click(screen.getByRole('button', { name: 'edit repository' }))
+    fail({ response: { data: { detail: 'first save failed' } } })
+
+    await waitFor(() => expect(vi.mocked(toast.error)).toHaveBeenCalled())
+    expect(screen.getByTestId('wizard')).toBeInTheDocument()
+    expect(screen.queryByText(/first save failed|wizardFailed/)).not.toBeInTheDocument()
   })
 
   it('permanently deletes a repository after typed confirmation and removes it from the list', async () => {

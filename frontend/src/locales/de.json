@@ -1014,7 +1014,11 @@
       "selfBackupUnsupported": "Bei PostgreSQL-Installationen werden die Einstellungen von Borg UI nicht gesichert. Folge dafür der Anleitung zur Notfallwiederherstellung.",
       "selfBackupMissed": "Der letzte Snapshot enthielt die Einstellungen von Borg UI nicht.",
       "attachFailed": "Dieser Rechner kann dort nicht sichern. Das Repository wurde angelegt; füge es unter Backup-Pläne zu Dieser Rechner hinzu.",
-      "restoreSettings": "Borg UI Einstellungen wiederherstellen"
+      "restoreSettings": "Borg UI Einstellungen wiederherstellen",
+      "noReadAll": "Borg UI kann nicht jede Datei auf diesem Rechner lesen, Ordner, die nur root öffnen kann, fehlen daher womöglich.",
+      "timelineCount_one": "{{count}} Snapshot",
+      "timelineCount_other": "{{count}} Snapshots",
+      "timelineHint": "Wähle einen Balken, um ihn zu durchsuchen"
     }
   },
   "backup": {
@@ -5209,7 +5213,7 @@
       "passphraseRequired": "Passphrase",
       "passphrasePlaceholderEdit": "Leer lassen, um die zuletzt gespeicherte Passphrase beizubehalten",
       "passphrasePlaceholderCreate": "Passphrase eingeben",
-      "passphraseHelperEdit": "Optional - leer lassen, um die zuletzt gespeicherte Passphrase beizubehalten",
+      "passphraseHelperEdit": "Leer lassen, um die gespeicherte Passphrase zu behalten. Hier legst du fest, mit welcher Passphrase Borg UI das Repository öffnet; die Passphrase des Repositorys selbst ändert sich dadurch nicht.",
       "passphraseHelperCreate": "Sicher aufbewahren - ohne sie kannst du nicht auf Sicherungen zugreifen!",
       "options": {
         "repokey": {

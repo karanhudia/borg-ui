@@ -2427,3 +2427,17 @@ describe('RepositoryWizard', () => {
     })
   })
 })
+
+describe('RepositoryWizard save errors', () => {
+  it('keeps a failed save in view next to the buttons', () => {
+    renderWizard('create', undefined, vi.fn(), vi.fn(), {
+      submitError: 'Repository is encrypted but the passphrase is incorrect or missing.',
+    })
+    expect(screen.getByTestId('wizard-submit-error')).toHaveTextContent('passphrase is incorrect')
+  })
+
+  it('shows nothing when the last save did not fail', () => {
+    renderWizard('create', undefined, vi.fn(), vi.fn(), { submitError: null })
+    expect(screen.queryByTestId('wizard-submit-error')).not.toBeInTheDocument()
+  })
+})

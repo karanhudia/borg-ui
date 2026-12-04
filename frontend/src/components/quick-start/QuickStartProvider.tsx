@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { useAuth } from '../../hooks/useAuth'
 import QuickStartDialog, { type QuickStartTrigger } from './QuickStartDialog'
@@ -10,9 +10,16 @@ interface QuickStartProviderProps {
   children: ReactNode
   /** False while another first-login surface (consent, passkey, announcement) is up. */
   allowAutoOpen: boolean
+  /** True while an empty install's first start is undecided or open, so
+   *  optional prompts (passkey enrolment) wait until after it. */
+  onFirstStartBusy?: (busy: boolean) => void
 }
 
-export function QuickStartProvider({ children, allowAutoOpen }: QuickStartProviderProps) {
+export function QuickStartProvider({
+  children,
+  allowAutoOpen,
+  onFirstStartBusy,
+}: QuickStartProviderProps) {
   const { hasGlobalPermission } = useAuth()
   // Quick Start creates a repository; the Repositories page gates that on the same permission.
   const canQuickStart = hasGlobalPermission('repositories.manage_all')
@@ -28,10 +35,13 @@ export function QuickStartProvider({ children, allowAutoOpen }: QuickStartProvid
     [canWelcome]
   )
 
-  useQuickStartAutoOpen({
+  const { pending } = useQuickStartAutoOpen({
     enabled: canQuickStart && allowAutoOpen && openedBy === null && !welcomeOpen,
+    eligible: canQuickStart && openedBy === null && !welcomeOpen,
     onOpen: autoOpen,
   })
+  const busy = pending || welcomeOpen || openedBy === 'auto'
+  useEffect(() => onFirstStartBusy?.(busy), [busy, onFirstStartBusy])
 
   const value = useMemo(
     () => (canQuickStart ? { openQuickStart } : null),

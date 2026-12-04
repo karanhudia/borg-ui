@@ -180,6 +180,7 @@ def test_prompt_and_staleness(test_client, admin_headers, test_db, host, tmp_pat
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("borg_accepts_passphrases")
 @pytest.mark.parametrize(
     "change",
     [{"passphrase": "new"}, {"path": "/elsewhere/repo"}, {"connection_id": "nas"}],
@@ -559,3 +560,92 @@ def test_url_only_ssh_repository_without_a_connection_keeps_its_url_port(test_db
     test_db.commit()
     old = rk.build_kit_payload(test_db).repositories[0]
     assert (old.ssh.host, old.ssh.port, old.ssh.username) == ("nas", 2222, "borg")
+
+
+@pytest.mark.unit
+def test_a_wrong_passphrase_is_refused_before_the_guided_confirmation(
+    test_client, admin_headers, test_db, host
+):
+    """The field sets the passphrase Borg UI uses; one the repository does
+    not open with fails right away, not after the kit warning."""
+    from fastapi import HTTPException
+
+    _, local = _system(test_db, host)
+    local.passphrase = "old"
+    test_db.commit()
+    wrong = AsyncMock(
+        side_effect=HTTPException(
+            status_code=400,
+            detail={"key": "backend.errors.repo.encryptedPassphraseIncorrect"},
+        )
+    )
+    with patch("app.api.repositories._verify_updated_passphrase", new=wrong):
+        response = test_client.put(
+            f"/api/repositories/{local.id}",
+            json={"passphrase": "not-the-one"},
+            headers=admin_headers,
+        )
+    assert response.status_code == 400
+    assert response.json()["detail"]["key"] == (
+        "backend.errors.repo.encryptedPassphraseIncorrect"
+    )
+    wrong.assert_awaited_once()
+
+
+@pytest.mark.unit
+def test_an_ssh_system_repository_checks_the_passphrase_first_too(
+    test_client, admin_headers, test_db, host
+):
+    from fastapi import HTTPException
+
+    _, local = _system(test_db, host)
+    conn = SSHConnection(host="nas", username="borg", port=22)
+    test_db.add(conn)
+    test_db.commit()
+    local.repository_type = "ssh"
+    local.connection_id = conn.id
+    local.path = "ssh://borg@nas:22/backups/box"
+    local.passphrase = "old"
+    test_db.commit()
+    wrong = AsyncMock(
+        side_effect=HTTPException(
+            status_code=400,
+            detail={"key": "backend.errors.repo.encryptedPassphraseIncorrect"},
+        )
+    )
+    with patch("app.api.repositories._verify_updated_passphrase", new=wrong):
+        response = test_client.put(
+            f"/api/repositories/{local.id}",
+            json={
+                "passphrase": "nope",
+                "path": "/backups/box",
+                "connection_id": conn.id,
+            },
+            headers=admin_headers,
+        )
+    assert response.status_code == 400
+    wrong.assert_awaited_once()
+
+
+@pytest.mark.unit
+def test_a_tail_of_the_ssh_path_is_another_repository(
+    test_client, admin_headers, test_db, host
+):
+    """/box on the same connection is ssh://borg@nas:22/box, not this one."""
+    _, local = _system(test_db, host)
+    conn = SSHConnection(host="nas", username="borg", port=22)
+    test_db.add(conn)
+    test_db.commit()
+    local.repository_type = "ssh"
+    local.connection_id = conn.id
+    local.path = "ssh://borg@nas:22/backups/box"
+    test_db.commit()
+    verify = AsyncMock()
+    with patch("app.api.repositories._verify_updated_passphrase", new=verify):
+        response = test_client.put(
+            f"/api/repositories/{local.id}",
+            json={"passphrase": "new", "path": "/box", "connection_id": conn.id},
+            headers=admin_headers,
+        )
+    assert response.status_code == 409
+    verify.assert_not_awaited()

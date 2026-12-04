@@ -19,8 +19,10 @@ const {
   isWebAuthnSupportedMock,
   useAuthMock,
   quickStartProviderMock,
+  firstStartBusy,
 } = vi.hoisted(() => ({
   quickStartProviderMock: vi.fn(),
+  firstStartBusy: { value: false },
   logoutMock: vi.fn(),
   refreshUserMock: vi.fn(),
   hasConsentBeenGivenMock: vi.fn(),
@@ -106,18 +108,24 @@ vi.mock('../PasskeyEnrollmentPrompt', () => ({
     ) : null,
 }))
 
-vi.mock('../quick-start/QuickStartProvider', () => ({
-  QuickStartProvider: ({
-    children,
-    allowAutoOpen,
-  }: {
-    children: React.ReactNode
-    allowAutoOpen: boolean
-  }) => {
-    quickStartProviderMock(allowAutoOpen)
-    return <>{children}</>
-  },
-}))
+vi.mock('../quick-start/QuickStartProvider', async () => {
+  const { useEffect } = await vi.importActual<typeof import('react')>('react')
+  return {
+    QuickStartProvider: ({
+      children,
+      allowAutoOpen,
+      onFirstStartBusy,
+    }: {
+      children: React.ReactNode
+      allowAutoOpen: boolean
+      onFirstStartBusy?: (busy: boolean) => void
+    }) => {
+      quickStartProviderMock(allowAutoOpen)
+      useEffect(() => onFirstStartBusy?.(firstStartBusy.value), [onFirstStartBusy])
+      return <>{children}</>
+    },
+  }
+})
 
 vi.mock('../AppSidebar', () => ({
   default: () => <div>Sidebar</div>,
@@ -511,5 +519,22 @@ describe('Layout', () => {
     renderLayout(<Layout>content</Layout>)
     await waitFor(() => expect(loadUserPreferenceMock).toHaveBeenCalled())
     expect(quickStartProviderMock).not.toHaveBeenCalledWith(true)
+  })
+
+  it('holds the passkey prompt until the first-start choice is made', async () => {
+    sessionStorage.setItem('recent_password_login', '1')
+    firstStartBusy.value = true
+    try {
+      renderLayout(
+        <Layout>
+          <div>Page Content</div>
+        </Layout>
+      )
+      await screen.findByText('Page Content')
+      // Not over the welcome screen: a restore may replace this account.
+      expect(screen.queryByText('Passkey Prompt')).not.toBeInTheDocument()
+    } finally {
+      firstStartBusy.value = false
+    }
   })
 })

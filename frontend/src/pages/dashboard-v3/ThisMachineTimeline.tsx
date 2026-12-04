@@ -7,6 +7,7 @@ import type { ThisMachineSnapshot } from './useThisMachine'
 
 const HEIGHT = 44
 const MIN_BAR = 3
+const MAX_BAR_WIDTH = 14
 
 /** One bar per snapshot, oldest first; height is how much changed. */
 export function ThisMachineTimeline({
@@ -29,9 +30,23 @@ export function ThisMachineTimeline({
   const scale = Math.sqrt(Math.max(...snapshots.map((s) => s.changed_bytes ?? 0), 1))
   return (
     <Box>
-      <Typography sx={{ fontSize: '0.6875rem', fontWeight: 500, color: T.textMuted, mb: 0.5 }}>
-        {t('dashboard.thisMachine.timelineLabel')}
-      </Typography>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          gap: 1,
+          flexWrap: 'wrap',
+          mb: 0.5,
+        }}
+      >
+        <Typography sx={{ fontSize: '0.6875rem', fontWeight: 500, color: T.textMuted }}>
+          {t('dashboard.thisMachine.timelineCount', { count: snapshots.length })}
+        </Typography>
+        {/* Visible on touch screens too, where there is no hover. */}
+        <Typography sx={{ fontSize: '0.6875rem', color: T.textMuted }}>
+          {t('dashboard.thisMachine.timelineHint')}
+        </Typography>
+      </Box>
       <Box
         role="group"
         aria-label={t('dashboard.thisMachine.timelineLabel')}
@@ -56,6 +71,8 @@ export function ThisMachineTimeline({
                 sx={{
                   flex: '1 1 0',
                   minWidth: 0,
+                  // A few snapshots stay bars, not one wide block.
+                  maxWidth: MAX_BAR_WIDTH,
                   height: '100%',
                   display: 'flex',
                   alignItems: 'flex-end',

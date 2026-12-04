@@ -162,4 +162,55 @@ describe('useQuickStartAutoOpen', () => {
     await settleEffects()
     expect(onOpen).not.toHaveBeenCalled()
   })
+
+  it('reports first start as pending on an empty install even before it may open', async () => {
+    mockCounts(0, 0)
+    const onOpen = vi.fn()
+    const { result } = renderHook(
+      () => useQuickStartAutoOpen({ enabled: false, eligible: true, onOpen }),
+      { wrapper: wrapperAt('/dashboard') }
+    )
+    expect(result.current.pending).toBe(true)
+    await settleEffects()
+    await waitFor(() => expect(repositoriesAPI.getRepositories).toHaveBeenCalled())
+    expect(result.current.pending).toBe(true)
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('is not pending once the install has something', async () => {
+    mockCounts(1, 0)
+    const { result } = renderHook(
+      () => useQuickStartAutoOpen({ enabled: false, eligible: true, onOpen: vi.fn() }),
+      { wrapper: wrapperAt('/dashboard') }
+    )
+    await waitFor(() => expect(result.current.pending).toBe(false))
+  })
+
+  it('does not open on counts fetched before it was allowed to', async () => {
+    mockCounts(0, 0)
+    const onOpen = vi.fn()
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useQuickStartAutoOpen({ enabled, eligible: true, onOpen }),
+      { wrapper: wrapperAt('/dashboard'), initialProps: { enabled: false } }
+    )
+    await waitFor(() => expect(result.current.pending).toBe(true))
+    await waitFor(() => expect(repositoriesAPI.getRepositories).toHaveBeenCalled())
+    await settleEffects()
+    // A repository was created in another tab while opening was blocked.
+    mockCounts(1, 0)
+    rerender({ enabled: true })
+    await waitFor(() => expect(result.current.pending).toBe(false))
+    await settleEffects()
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('stops being pending when the check fails', async () => {
+    mockCounts(0, 0)
+    vi.mocked(repositoriesAPI.getRepositories).mockRejectedValue(new Error('offline'))
+    const { result } = renderHook(
+      () => useQuickStartAutoOpen({ enabled: false, eligible: true, onOpen: vi.fn() }),
+      { wrapper: wrapperAt('/dashboard') }
+    )
+    await waitFor(() => expect(result.current.pending).toBe(false))
+  })
 })

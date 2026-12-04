@@ -56,6 +56,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [showConsentBanner, setShowConsentBanner] = useState(false)
   const [consentChecked, setConsentChecked] = useState(false)
   const [showPasskeyPrompt, setShowPasskeyPrompt] = useState(false)
+  // Set by QuickStartProvider while an empty install decides how to start.
+  const [firstStartBusy, setFirstStartBusy] = useState(false)
   const activeBackendTarget = useActiveBackendTarget()
   const queryClient = useQueryClient()
   const previousBackendTargetId = useRef(activeBackendTarget.id)
@@ -130,17 +132,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     setShowPasskeyPrompt(false)
   }
 
-  const activeSurface: ActivePostLoginSurface = showPasskeyPrompt
-    ? 'passkey'
-    : showConsentBanner
-      ? 'analytics'
-      : announcement
-        ? 'announcement'
-        : null
+  const activeSurface: ActivePostLoginSurface =
+    // Not over the first-start choice: a restore may replace this account.
+    showPasskeyPrompt && !firstStartBusy
+      ? 'passkey'
+      : showConsentBanner
+        ? 'analytics'
+        : announcement
+          ? 'announcement'
+          : null
 
   return (
     <QuickStartProvider
       allowAutoOpen={consentChecked && announcementSettled && activeSurface === null}
+      onFirstStartBusy={setFirstStartBusy}
     >
       <Box sx={{ display: 'flex' }}>
         <AppHeader onToggleMobileMenu={() => setMobileOpen(!mobileOpen)} />

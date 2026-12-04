@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { DialogActions, Box, Button, CircularProgress } from '@mui/material'
+import { Alert, DialogActions, Box, Button, CircularProgress } from '@mui/material'
 import { Cloud, FolderOpen, Database, Shield, Gauge, FileCode, CheckCircle } from 'lucide-react'
 import WizardDialog from './shared/WizardDialog'
 import {
@@ -70,6 +70,8 @@ interface RepositoryWizardProps {
   mode: 'create' | 'edit' | 'import'
   repository?: Repository
   onSubmit: (data: RepositoryData, keyfile?: File | null) => void | Promise<void>
+  /** Why the last save failed; stays next to the buttons until the next try. */
+  submitError?: string | null
   canUseRclone?: boolean
   /** Create or import opens with these filled in (the MCP hand-off link). */
   initialValues?: RepositoryWizardInitialValues
@@ -281,6 +283,7 @@ const RepositoryWizard = ({
   onSubmit,
   canUseRclone = true,
   initialValues,
+  submitError,
 }: RepositoryWizardProps) => {
   const { trackRepository, EventAction, EventCategory } = useAnalytics()
   const { trackFeatureUsed, trackFeatureBlocked } = useFeatureAnalytics()
@@ -1573,45 +1576,54 @@ const RepositoryWizard = ({
         currentStep={activeStep}
         onStepClick={setActiveStep}
         footer={
-          <DialogActions sx={{ px: { xs: 1, sm: 3 }, pb: { xs: 1, sm: 2 } }}>
-            <Button onClick={handleCancel} disabled={isSubmitting}>
-              {t('common.buttons.cancel')}
-            </Button>
-            <Box sx={{ flex: 1 }} />
-            <Button disabled={activeStep === 0 || isSubmitting} onClick={handleBack}>
-              {t('common.buttons.back')}
-            </Button>
-            {activeStep < steps.length - 1 ? (
-              <Button
-                variant="contained"
-                onClick={handleNext}
-                disabled={!canProceed()}
-                sx={{ boxShadow: '0 2px 8px rgba(37,99,235,0.3)' }}
-              >
-                {t('common.buttons.next')}
-              </Button>
-            ) : (
-              <Button
-                variant="contained"
-                onClick={handleSubmit}
-                disabled={!canProceed() || isSubmitting}
-                startIcon={
-                  isSubmitting ? <CircularProgress size={16} color="inherit" /> : undefined
-                }
-                sx={{ boxShadow: isSubmitting ? 'none' : '0 2px 8px rgba(37,99,235,0.3)' }}
-              >
-                {isSubmitting
-                  ? t(
-                      `repositoryWizard.finalButton${mode === 'create' ? 'Creating' : mode === 'edit' ? 'Saving' : 'Importing'}`
-                    )
-                  : mode === 'create'
-                    ? t('repositoryWizard.finalButtonCreate')
-                    : mode === 'edit'
-                      ? t('repositoryWizard.finalButtonEdit')
-                      : t('repositoryWizard.finalButtonImport')}
-              </Button>
+          <>
+            {submitError && (
+              <Box sx={{ px: { xs: 1, sm: 3 }, pt: 1 }}>
+                <Alert severity="error" variant="outlined" data-testid="wizard-submit-error">
+                  {submitError}
+                </Alert>
+              </Box>
             )}
-          </DialogActions>
+            <DialogActions sx={{ px: { xs: 1, sm: 3 }, pb: { xs: 1, sm: 2 } }}>
+              <Button onClick={handleCancel} disabled={isSubmitting}>
+                {t('common.buttons.cancel')}
+              </Button>
+              <Box sx={{ flex: 1 }} />
+              <Button disabled={activeStep === 0 || isSubmitting} onClick={handleBack}>
+                {t('common.buttons.back')}
+              </Button>
+              {activeStep < steps.length - 1 ? (
+                <Button
+                  variant="contained"
+                  onClick={handleNext}
+                  disabled={!canProceed()}
+                  sx={{ boxShadow: '0 2px 8px rgba(37,99,235,0.3)' }}
+                >
+                  {t('common.buttons.next')}
+                </Button>
+              ) : (
+                <Button
+                  variant="contained"
+                  onClick={handleSubmit}
+                  disabled={!canProceed() || isSubmitting}
+                  startIcon={
+                    isSubmitting ? <CircularProgress size={16} color="inherit" /> : undefined
+                  }
+                  sx={{ boxShadow: isSubmitting ? 'none' : '0 2px 8px rgba(37,99,235,0.3)' }}
+                >
+                  {isSubmitting
+                    ? t(
+                        `repositoryWizard.finalButton${mode === 'create' ? 'Creating' : mode === 'edit' ? 'Saving' : 'Importing'}`
+                      )
+                    : mode === 'create'
+                      ? t('repositoryWizard.finalButtonCreate')
+                      : mode === 'edit'
+                        ? t('repositoryWizard.finalButtonEdit')
+                        : t('repositoryWizard.finalButtonImport')}
+                </Button>
+              )}
+            </DialogActions>
+          </>
         }
       >
         {renderStepContent()}

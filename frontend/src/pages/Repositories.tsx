@@ -175,6 +175,11 @@ export default function Repositories() {
   >(undefined)
   const [wizardRepository, setWizardRepository] = useState<Repository | null>(null)
   const [kitOpen, setKitOpen] = useState(false)
+  // A failed save stays in the wizard; a toast alone disappears.
+  const [wizardError, setWizardError] = useState<string | null>(null)
+  // Bumped each time the wizard opens or closes, so a save that outlives its
+  // wizard cannot close or show an error in the next one.
+  const wizardSession = useRef(0)
   // Set when the This machine nudge opened the wizard: the new repository
   // joins the system plan instead of getting a plan of its own.
   const [attachToThisMachine, setAttachToThisMachine] = useState(false)
@@ -970,12 +975,16 @@ export default function Repositories() {
 
   // Wizard functions
   const openWizard = (mode: 'create' | 'edit' | 'import', repository?: Repository) => {
+    wizardSession.current += 1
     setWizardMode(mode)
     setWizardRepository(repository || null)
+    setWizardError(null)
     setShowWizard(true)
   }
 
   const closeWizard = () => {
+    wizardSession.current += 1
+    setWizardError(null)
     setShowWizard(false)
     setWizardRepository(null)
     setWizardInitialValues(undefined)
@@ -996,6 +1005,15 @@ export default function Repositories() {
   }, [importPrefill])
 
   const handleWizardSubmit = async (data: RepositoryData, keyfile?: File | null) => {
+    const session = wizardSession.current
+    // Closes the wizard and says so only if this save's wizard is still
+    // open; a newer one is left alone, and so is where the user went.
+    const closeIfCurrent = () => {
+      if (wizardSession.current !== session) return false
+      closeWizard()
+      return true
+    }
+    setWizardError(null)
     try {
       if (wizardMode === 'edit' && wizardRepository) {
         // This machine's location and passphrase are in the recovery kit.
@@ -1034,8 +1052,9 @@ export default function Repositories() {
           queryClient.invalidateQueries({ queryKey: ['repositories'] })
           queryClient.invalidateQueries({ queryKey: ['app-repositories'] })
           appState.refetch()
-          closeWizard()
-          navigate('/backup-plans', { state: { createPlanForRepositoryId: repositoryId } })
+          if (closeIfCurrent()) {
+            navigate('/backup-plans', { state: { createPlanForRepositoryId: repositoryId } })
+          }
           return
         }
       } else {
@@ -1046,11 +1065,12 @@ export default function Repositories() {
           // The repository exists either way, so the wizard closes: a retry
           // from it would create a second one.
           queryClient.invalidateQueries({ queryKey: ['repositories'] })
-          closeWizard()
+          const wasCurrent = closeIfCurrent()
           try {
             await thisMachineAPI.attachRepository(repositoryId)
             queryClient.invalidateQueries({ queryKey: ['this-machine'] })
-            navigate('/dashboard')
+            // Only if no wizard was opened while the attach ran.
+            if (wasCurrent && wizardSession.current === session + 1) navigate('/dashboard')
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
           } catch (attachError: any) {
             toast.error(
@@ -1066,27 +1086,25 @@ export default function Repositories() {
           queryClient.invalidateQueries({ queryKey: ['repositories'] })
           queryClient.invalidateQueries({ queryKey: ['app-repositories'] })
           appState.refetch()
-          closeWizard()
-          navigate('/backup-plans', { state: { createPlanForRepositoryId: repositoryId } })
+          if (closeIfCurrent()) {
+            navigate('/backup-plans', { state: { createPlanForRepositoryId: repositoryId } })
+          }
           return
         }
       }
       queryClient.invalidateQueries({ queryKey: ['repositories'] })
-      closeWizard()
+      closeIfCurrent()
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
-      toast.error(
+      const message =
         translateBackendKey(error.response?.data?.detail) ||
-          t('repositories.toasts.wizardFailed', { mode: wizardMode })
-      )
+        t('repositories.toasts.wizardFailed', { mode: wizardMode })
+      toast.error(message)
+      if (wizardSession.current === session) setWizardError(message)
     }
   }
 
-  const openEditModal = (repository: Repository) => {
-    setWizardMode('edit')
-    setWizardRepository(repository)
-    setShowWizard(true)
-  }
+  const openEditModal = (repository: Repository) => openWizard('edit', repository)
 
   // The This machine nudge on the dashboard: add a disk or server to the
   // system plan, or open its local repository to set up a cloud copy.
@@ -1370,6 +1388,7 @@ export default function Repositories() {
         initialValues={wizardInitialValues}
         canUseRclone={canUseRclone}
         onSubmit={handleWizardSubmit}
+        submitError={wizardError}
       />
       <RecoveryKitDialog open={kitOpen} onClose={() => setKitOpen(false)} />
     </Box>

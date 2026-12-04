@@ -117,3 +117,13 @@ export const KitPrompt: Story = {
 export const WithSettingsRestore: Story = {
   args: { onRestoreSettings: fn() },
 }
+
+export const WarningNoReadAll: Story = {
+  args: {
+    status: { ...protectedStatus, state: 'warning', read_all_access: false, skipped_paths: [] },
+  },
+}
+
+export const OneSnapshot: Story = {
+  args: { status: { ...protectedStatus, timeline: protectedStatus.timeline.slice(-1) } },
+}
