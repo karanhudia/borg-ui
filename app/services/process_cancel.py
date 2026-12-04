@@ -61,6 +61,39 @@ async def terminate_process(process, job_id: int, label: str) -> bool:
         return False
 
 
+async def end_unread_process(process, job_id: int, label: str) -> None:
+    """End a process whose output nobody reads any more: the stop a job
+    hands to `JobSessionTurns.follow`, which has cancelled the coroutines
+    that read the pipes by the time it awaits this. `terminate_process`
+    would wait for the exit with the pipes unread, and asyncio reports an
+    exit only once both pipes are closed: a Borg that goes on writing while
+    it shuts down fills a pipe nobody empties, and that wait never ends.
+    Here the pipes are drained while waiting and each wait is bounded
+    (`_end_child`)."""
+    # The cancelled readers end at the loop's next turn, and a pipe takes
+    # one reader at a time.
+    await asyncio.sleep(0)
+    logger.info("Ending process", job_id=job_id, kind=label, pid=process.pid)
+    await _end_child(process)
+
+
+async def heartbeats_while_running(process, interval_seconds: float):
+    """Yield once every `interval_seconds` for as long as `process` runs, and
+    end when it has ended. A heartbeat that sleeps its interval out keeps
+    the job that waits for it from finishing for up to that long after its
+    process. One wait on the process for all the intervals: each cancelled
+    `process.wait()` would leave a waiter behind until the process ends."""
+    ended = asyncio.ensure_future(process.wait())
+    try:
+        while process.returncode is None:
+            done, _ = await asyncio.wait({ended}, timeout=interval_seconds)
+            if done:
+                return
+            yield
+    finally:
+        ended.cancel()
+
+
 async def communicate_or_kill(
     process: asyncio.subprocess.Process,
     *,
@@ -107,7 +140,13 @@ async def _end_child(process: asyncio.subprocess.Process) -> None:
 
 async def _drain_and_wait(process: asyncio.subprocess.Process) -> None:
     async def discard(pipe: asyncio.StreamReader) -> None:
-        while await pipe.read(65536):
+        try:
+            while await pipe.read(65536):
+                pass
+        except RuntimeError:
+            # Another coroutine still reads this pipe (a pipe takes one
+            # reader at a time): it is being emptied, which is all that
+            # the wait for the exit needs.
             pass
 
     pipes = [discard(p) for p in (process.stdout, process.stderr) if p is not None]

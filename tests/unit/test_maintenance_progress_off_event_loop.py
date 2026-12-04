@@ -1,8 +1,9 @@
-"""A running check, compact or prune does its periodic database work off the
-event loop, on Borg 1 and Borg 2.
+"""A running check, compact, prune or archive delete does its periodic
+database work off the event loop, on Borg 1 and Borg 2 (the archive delete
+has a service of its own on Borg 1 only).
 
 While Borg runs, check and compact write their progress every few seconds,
-and all three read their status for a cancel request. That ran on the loop
+and all of them read their status for a cancel request. That ran on the loop
 with the job's own session: a write lock held elsewhere, a locked row or a
 pool with no free connection then held every request of the process until it
 was free.
@@ -25,6 +26,7 @@ from structlog.testing import capture_logs
 
 import app.services.check_service as check_v1
 import app.services.compact_service as compact_v1
+import app.services.delete_archive_service as delete_v1
 import app.services.prune_service as prune_v1
 import app.services.v2.check_service as check_v2
 import app.services.v2.compact_service as compact_v2
@@ -38,6 +40,7 @@ from tests.utils.off_loop import (
     Process,
     a_while,
     databases,
+    ended,
     every_thread_is_free,
     until,
     warnings,
@@ -65,12 +68,17 @@ class Service:
     def run(self, service, job_id: int, repository_id: int):
         if self.operation == "prune":
             return service.execute_prune(job_id, repository_id, 0, 1, 0, 0, 0, 0)
+        if self.operation == "delete_archive":
+            return service.execute_delete(job_id, repository_id, ARCHIVE)
         return getattr(service, f"execute_{self.operation}")(job_id, repository_id)
 
     def prints_progress(self, process: Process, step: int) -> None:
         """A line the job reads; for check and compact one with progress."""
         if self.operation == "prune":
             process.stdout.prints(f"Keeping archive: archive-{step}".encode())
+            return
+        if self.operation == "delete_archive":
+            process.stderr.prints(f"Deleting segment {step}".encode())
             return
         process.stderr.prints(
             json.dumps(
@@ -108,8 +116,10 @@ SERVICES = [
         False,
         stops_borg_when_cancelled=False,
     ),
+    Service("delete-1", delete_v1, "DeleteArchiveService", "delete_archive", 1, False),
 ]
 WRITING = [service for service in SERVICES if service.writes_progress]
+ARCHIVE = "archive-1"
 
 
 def _message(step: int) -> str:
@@ -153,7 +163,7 @@ class Jobs:
         [process] = [
             process
             for path, process in self.processes.items()
-            if path in map(str, command)
+            if path in map(str, command) or f"{path}::{ARCHIVE}" in map(str, command)
         ]
         return process
 
@@ -245,7 +255,15 @@ def _database(request, tmp_path, monkeypatch, lock_wait_seconds=20):
     for database in databases(
         request.param, tmp_path, lock_wait_seconds, cls=MaintenanceDatabase
     ):
-        for module in (check_v1, check_v2, compact_v1, compact_v2, prune_v1, prune_v2):
+        for module in (
+            check_v1,
+            check_v2,
+            compact_v1,
+            compact_v2,
+            prune_v1,
+            prune_v2,
+            delete_v1,
+        ):
             monkeypatch.setattr(module, "SessionLocal", database.sessions)
         yield database
 
@@ -688,15 +706,15 @@ async def test_a_first_message_leaves_the_progress_unknown(
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "kind",
-    [kind for kind in SERVICES if kind.name == "prune-2"],
+    [kind for kind in SERVICES if kind.name in ("prune-2", "delete-1")],
     ids=str,
     indirect=True,
 )
-async def test_a_prune_cancelled_after_borg_ended_waits_for_its_heartbeat_turn(
+async def test_a_job_cancelled_after_borg_ended_waits_for_its_heartbeat_turn(
     kind, database, jobs, heartbeats, monkeypatch
 ):
-    """Borg 2's prune has ended and the job waits for its heartbeat, which
-    reads in a thread. The task is cancelled meanwhile: it does not go on
+    """Borg 2's prune, or the archive delete, has ended and the job waits for
+    its heartbeat, which reads in a thread. The task is cancelled meanwhile: it does not go on
     to write the job's end with the session while that thread still uses
     it, and it ends cancelled, not as if nobody had cancelled it."""
     _heartbeat_often(kind, monkeypatch)
@@ -722,3 +740,30 @@ async def test_a_prune_cancelled_after_borg_ended_waits_for_its_heartbeat_turn(
 
     await every_thread_is_free()
     assert database.statements.count == statements_when_it_ended
+
+
+# --- the end of the job --------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "kind",
+    # Borg 2's prune never waited for its heartbeat's interval, and with an
+    # interval that never passes the test has no heartbeat to see it run by.
+    [kind for kind in SERVICES if kind.name != "prune-2"],
+    ids=str,
+    indirect=True,
+)
+async def test_a_job_ends_with_its_process_not_with_its_heartbeat_interval(
+    kind, database, jobs, monkeypatch
+):
+    """The heartbeat waits for its interval or for the end of the process,
+    whichever comes first. With an interval that never passes here, a job
+    whose heartbeat sleeps it out does not end."""
+    monkeypatch.setattr(kind.module, "CANCELLATION_HEARTBEAT_INTERVAL", 3600)
+    job_id, process, task = await jobs.start()
+
+    process.exits(0)
+    await ended(task, "the job ends when its process has ended")
+
+    assert database.job(job_id, kind.operation)["status"] == "completed"

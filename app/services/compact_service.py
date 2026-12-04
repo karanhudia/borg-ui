@@ -20,6 +20,8 @@ from app.utils.borg_env import (
 )
 
 from app.services.process_cancel import (
+    end_unread_process,
+    heartbeats_while_running,
     terminate_process,
     terminate_tracked_process,
 )
@@ -197,8 +199,11 @@ class CompactService:
             async def check_cancellation():
                 """Periodic heartbeat to check for cancellation"""
                 nonlocal cancelled
-                while not cancelled and process.returncode is None:
-                    await asyncio.sleep(CANCELLATION_HEARTBEAT_INTERVAL)
+                async for _ in heartbeats_while_running(
+                    process, CANCELLATION_HEARTBEAT_INTERVAL
+                ):
+                    if cancelled:
+                        break
                     if await turns.heartbeat(read_status_turn) == "cancelled":
                         logger.info(
                             "Compact job cancelled, terminating process", job_id=job_id
@@ -296,7 +301,7 @@ class CompactService:
                 nonlocal cancelled
                 logger.info("Compact task cancelled", job_id=job_id)
                 cancelled = True
-                await terminate_process(process, job_id, "compact")
+                await end_unread_process(process, job_id, "compact")
 
             # Run both tasks concurrently; the last progress is written after
             # the write still under way, also for a task that is cancelled.
