@@ -570,13 +570,19 @@ async def _agent_read_result(
     result: the deprecated routes' agent path (#1393)."""
     from app.api.repositories import get_operation_timeouts
 
+    timeout_seconds = get_operation_timeouts(db)[timeout_key]
+    if job_kind == "repository.list_archive_contents":
+        # The agent bounds a listing of one path by the time this request
+        # waits for it: it prints nothing while it reads past the other
+        # entries.
+        operation = {**(operation or {}), "timeout_seconds": timeout_seconds}
     agent_job = queue_agent_repository_operation_job(
         db, repo, job_kind=job_kind, operation=operation
     )
     await dispatch_agent_job_best_effort(db, agent_job, repository_id=repo.id)
     try:
         return await wait_for_agent_repository_operation_job(
-            db, agent_job.id, timeout_seconds=get_operation_timeouts(db)[timeout_key]
+            db, agent_job.id, timeout_seconds=timeout_seconds
         )
     except HTTPException as exc:
         if exc.status_code == status.HTTP_504_GATEWAY_TIMEOUT:

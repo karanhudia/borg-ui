@@ -19,12 +19,14 @@ from agent.borg_ui_agent.backup import (
 from agent.borg_ui_agent.borg import detect_borg_binaries
 from agent.borg_ui_agent.client import AGENT_AUTH_HEADER, AgentClient
 from agent.borg_ui_agent.config import AgentConfig, load_config, save_config
+from agent.borg_ui_agent import repository_ops
 from agent.borg_ui_agent.repository_ops import (
     RepositoryOperationPayload,
     RepositoryOperationResult,
     execute_repository_operation_job,
     _write_temp_rclone_config,
 )
+from tests.unit.agent.captured_run import captured_run
 from agent.borg_ui_agent.runtime import AgentRuntime, get_capabilities
 
 
@@ -2815,10 +2817,7 @@ def test_repository_extract_file_job_returns_base64_content(monkeypatch):
         assert timeout == 300
         return SimpleNamespace(returncode=0, stdout=b"\x00hello\n", stderr=b"")
 
-    monkeypatch.setattr(
-        "agent.borg_ui_agent.repository_ops.subprocess.run",
-        fake_run,
-    )
+    monkeypatch.setattr(repository_ops, "_run_captured", captured_run(fake_run))
     client = FakeRuntimeClient([])
 
     result = execute_repository_operation_job(
@@ -2856,7 +2855,7 @@ def test_machine_parsed_repository_operations_run_under_tz_utc(monkeypatch):
         seen_env.update(env)
         return SimpleNamespace(returncode=0, stdout='{"archives":[]}', stderr="")
 
-    monkeypatch.setattr("agent.borg_ui_agent.repository_ops.subprocess.run", fake_run)
+    monkeypatch.setattr(repository_ops, "_run_captured", captured_run(fake_run))
     monkeypatch.setenv("TZ", "Europe/Berlin")
     client = FakeRuntimeClient([])
 
@@ -3025,7 +3024,7 @@ def test_repository_extract_file_falls_back_to_base64_without_upload(monkeypatch
     def fake_run(cmd, *, capture_output, env, timeout):
         return SimpleNamespace(returncode=0, stdout=b"data", stderr=b"")
 
-    monkeypatch.setattr("agent.borg_ui_agent.repository_ops.subprocess.run", fake_run)
+    monkeypatch.setattr(repository_ops, "_run_captured", captured_run(fake_run))
     client = FakeRuntimeClient([])  # no upload_artifact attribute
 
     result = execute_repository_operation_job(

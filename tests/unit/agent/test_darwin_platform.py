@@ -22,6 +22,7 @@ from agent.borg_ui_agent import (
     self_upgrade,
 )
 from agent.borg_ui_agent import storage_usage
+from tests.unit.agent.captured_run import captured_run
 
 
 @pytest.fixture
@@ -170,7 +171,7 @@ def _disk_usage(monkeypatch, du_stdout: str) -> dict:
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, stdout=du_stdout, stderr="")
 
-    monkeypatch.setattr(repository_ops.subprocess, "run", fake_run)
+    monkeypatch.setattr(repository_ops, "_run_captured", captured_run(fake_run))
     client = _CompletionClient()
     repository_ops.execute_repository_operation_job(
         {

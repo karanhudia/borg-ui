@@ -3,16 +3,18 @@ of its pipes: the worker must still report the job, with Borg's verdict,
 instead of reading that pipe for as long as the process lives."""
 
 import argparse
+import base64
 import os
 import signal
 import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 
-from agent.borg_ui_agent import backup, cancel, cli, scripts
+from agent.borg_ui_agent import backup, cancel, cli, repository_ops, scripts
 from agent.borg_ui_agent.backup import execute_backup_create_job
 from agent.borg_ui_agent.cancel import leftover_killed_line, start_leftover_watch
 from agent.borg_ui_agent.pipes import CountedPipe
@@ -21,6 +23,7 @@ from agent.borg_ui_agent.repository_ops import (
     _ActivityTrackingReader,
     _execute_restore_operation,
     _execute_streaming_repository_operation,
+    _run_captured,
     execute_repository_operation_job,
 )
 from agent.borg_ui_agent.scripts import execute_script_run_job
@@ -455,6 +458,325 @@ def test_a_listing_that_grew_after_borgs_exit_fails(
     assert result.status == "failed"
     assert "output is not borg's alone" in result.message
     assert client.kinds()[-1] == "fail"
+
+
+# --- short jobs (captured output) -------------------------------------------
+
+_INFO = ("repository.info", {})
+_DELETE = ("repository.delete_archive", {"archive": "daily-1"})
+_BASE64_EXTRACT = (
+    "repository.extract_archive_file",
+    {"archive": "daily-1", "file_path": "etc/hosts"},
+)
+_SHORT_JOBS = [
+    _INFO,
+    ("repository.list_archives", {}),
+    ("repository.break_lock", {}),
+    _DELETE,
+    _BASE64_EXTRACT,
+]
+
+
+def _short_job_output(client, job_kind) -> bytes:
+    kind, report = client.calls[-1]
+    assert kind == "complete"
+    if job_kind == "repository.extract_archive_file":
+        return base64.b64decode(report["content_base64"])
+    return report["stdout"].encode()
+
+
+@pytest.mark.parametrize("job_kind,operation", _SHORT_JOBS)
+@pytest.mark.parametrize("keeps", ["stdout", "stderr"])
+def test_a_short_job_keeps_borgs_success(monkeypatch, job_kind, operation, keeps):
+    """The captured output is Borg's, the job completes as Borg did, and
+    the log names the kill. The agent itself is not in the killed group:
+    the command runs in a session of its own."""
+    client = RecordingClient()
+
+    result = _run_repository_job(
+        monkeypatch, client, job_kind, operation, _borg_leaving_a_process(keeps)
+    )
+
+    assert result.status == "completed"
+    assert _short_job_output(client, job_kind) == b"ready\n"
+    assert client.was_told_of_the_kill(job_kind)
+
+
+def test_a_short_job_keeps_borgs_failure(monkeypatch):
+    client = RecordingClient()
+
+    result = _run_repository_job(
+        monkeypatch, client, *_INFO, _borg_leaving_a_process("stderr", rc=2)
+    )
+
+    assert result.status == "failed"
+    assert result.message == "repository.info exited with code 2"
+    assert client.failure_reports[-1]["stderr_tail"] == "borg said so"
+
+
+@pytest.mark.parametrize("job_kind,operation", [_INFO, _BASE64_EXTRACT])
+@pytest.mark.parametrize("leftover", [_writes_once, _writes_on])
+def test_a_short_answer_that_grew_after_borgs_exit_fails(
+    monkeypatch, go_after_exit_is_noted, job_kind, operation, leftover
+):
+    """What the server reads as the answer (JSON, a file's bytes) carries
+    bytes Borg did not write."""
+    client = RecordingClient()
+
+    result = _run_repository_job(
+        monkeypatch,
+        client,
+        job_kind,
+        operation,
+        _borg_leaving_a_process("stdout", leftover(go_after_exit_is_noted)),
+    )
+
+    assert result.status == "failed"
+    assert "output is not borg's alone" in result.message
+    assert client.kinds()[-1] == "fail"
+
+
+def test_a_delete_whose_output_grew_after_borgs_exit_still_completes(
+    monkeypatch, go_after_exit_is_noted
+):
+    """A delete's output is only logged: the archive is gone either way."""
+    client = RecordingClient()
+
+    result = _run_repository_job(
+        monkeypatch,
+        client,
+        *_DELETE,
+        _borg_leaving_a_process("stdout", _writes_once(go_after_exit_is_noted)),
+    )
+
+    assert result.status == "completed"
+
+
+def test_a_multi_archive_delete_keeps_borgs_success(monkeypatch):
+    command = _borg_leaving_a_process("stdout")
+    monkeypatch.setattr(
+        RepositoryOperationPayload,
+        "delete_archives_commands",
+        lambda self: [("daily-1", command), ("daily-2", command)],
+    )
+    client = RecordingClient()
+
+    result = _run_repository_job(
+        monkeypatch,
+        client,
+        "repository.delete_archives",
+        {"archives": ["daily-1", "daily-2"]},
+        command,
+    )
+
+    assert result.status == "completed"
+    assert client.kinds()[-1] == "complete"
+    assert client.was_told_of_the_kill("repository.delete_archives")
+
+
+def test_a_holder_outside_the_group_still_ends_at_the_timeout(monkeypatch):
+    """A process that left Borg's group is out of the kill's reach: the
+    run's own timeout still bounds the wait for its pipe, as before. The
+    group, empty since the grace, is not signalled at the timeout: its id
+    may be another group's by then."""
+    monkeypatch.setattr(repository_ops, "KILL_GROUP_AFTER_SECONDS", GRACE)
+    signalled = []
+    monkeypatch.setattr(
+        repository_ops, "kill_process_group", lambda *args: signalled.append(args)
+    )
+    command = [
+        sys.executable,
+        "-c",
+        "import subprocess, sys; "
+        f"subprocess.Popen(['sleep', '{LEFTOVER_SECONDS}'], start_new_session=True); "
+        "print('ready', flush=True)",
+    ]
+    started = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        _run_captured(command, dict(os.environ), timeout=2)
+
+    assert time.monotonic() - started < REPORT_WITHIN
+    assert signalled == []
+
+
+def _running(pid) -> bool:
+    """Alive and not a zombie its new parent has yet to reap."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def _wait_until_gone(pid_file) -> None:
+    for _ in range(200):
+        if pid_file.exists() and pid_file.read_text().strip():
+            break
+        time.sleep(0.05)
+    pid = int(pid_file.read_text())
+    for _ in range(200):
+        if not _running(pid):
+            return
+        time.sleep(0.05)
+    os.kill(pid, signal.SIGKILL)
+    pytest.fail("the holder outlived the run")
+
+
+def test_a_deadline_in_the_grace_still_ends_the_holder(monkeypatch, tmp_path):
+    """The run's own deadline comes while the holder still has its grace:
+    the run sees the grace to its end and the holder killed before it
+    reports the timeout (`once` may exit right after)."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 2)
+    pid_file = tmp_path / "pid"
+    command = _borg_leaving_a_process(
+        "stdout", f'echo $$ > "{pid_file}"; exec sleep {LEFTOVER_SECONDS}'
+    )
+    started = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        _run_captured(command, dict(os.environ), timeout=0.5)
+
+    assert time.monotonic() - started < REPORT_WITHIN
+    pid = int(pid_file.read_text())
+    time.sleep(0.2)  # the kill lands; its reaping is the new parent's
+    assert not _running(pid)
+
+
+def test_a_run_that_timed_out_stops_reading_a_holder_outside_the_group(tmp_path):
+    """The pipes are closed at the timeout: what the holder writes on is not
+    read and kept by the agent (it gets SIGPIPE here)."""
+    pid_file = tmp_path / "pid"
+    holder = (
+        f'echo $$ > "{pid_file}"; '
+        "while :; do echo late || exit; echo late >&2 || exit; sleep 0.05; done"
+    )
+    command = [
+        sys.executable,
+        "-c",
+        "import subprocess; "
+        f"subprocess.Popen(['sh', '-c', {holder!r}], start_new_session=True)",
+    ]
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        _run_captured(command, dict(os.environ), timeout=1)
+
+    _wait_until_gone(pid_file)
+
+
+def test_a_failed_read_of_a_plain_stream_fails_the_run(monkeypatch):
+    """Without a pipe to read by its descriptor the streams are read whole;
+    a read that fails there fails the run too."""
+    monkeypatch.setattr(repository_ops.CountedPipe, "of", lambda stream: None)
+    command = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'\\xff')"]
+
+    with pytest.raises(UnicodeDecodeError):
+        _run_captured(command, dict(os.environ), timeout=10)
+
+
+def test_an_interrupted_run_leaves_no_child_behind(monkeypatch, tmp_path):
+    """Ctrl-C on `once`: the command's session is out of the terminal's
+    reach, so a child that ignores SIGTERM is killed with the group."""
+    pid_file = tmp_path / "pid"
+    child = f'trap "" TERM; echo $$ > "{pid_file}"; exec sleep {LEFTOVER_SECONDS}'
+    command = [
+        sys.executable,
+        "-c",
+        "import subprocess, time; "
+        f"subprocess.Popen(['sh', '-c', {child!r}], stdout=subprocess.DEVNULL, "
+        "stderr=subprocess.DEVNULL); time.sleep(30)",
+    ]
+    real_popen = subprocess.Popen
+
+    class InterruptedPopen(real_popen):
+        interrupted = False
+
+        def wait(self, timeout=None):
+            if timeout is not None and not InterruptedPopen.interrupted:
+                InterruptedPopen.interrupted = True
+                for _ in range(200):
+                    if pid_file.exists() and pid_file.read_text().strip():
+                        break
+                    time.sleep(0.05)
+                raise KeyboardInterrupt
+            return super().wait(timeout)
+
+    monkeypatch.setattr(repository_ops.subprocess, "Popen", InterruptedPopen)
+
+    with pytest.raises(KeyboardInterrupt):
+        _run_captured(command, dict(os.environ), timeout=300)
+
+    _wait_until_gone(pid_file)
+
+
+def test_an_interrupt_after_the_exit_ends_what_holds_a_pipe(monkeypatch, tmp_path):
+    """Ctrl-C on `once` while a process Borg left in its group still holds
+    stdout and has its grace: it is killed now, not at the grace's end,
+    which the exiting agent would not live to see."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", LEFTOVER_SECONDS)
+    pid_file = tmp_path / "pid"
+    command = _borg_leaving_a_process(
+        "stdout", f'echo $$ > "{pid_file}"; exec sleep {LEFTOVER_SECONDS}'
+    )
+    real_join = threading.Thread.join
+    interrupted = []
+
+    def join(self, timeout=None):
+        if timeout is not None and timeout > 60 and not interrupted:
+            interrupted.append(self)
+            time.sleep(1)  # Borg has exited; the leftover holds stdout
+            raise KeyboardInterrupt
+        return real_join(self, timeout)
+
+    monkeypatch.setattr(threading.Thread, "join", join)
+
+    with pytest.raises(KeyboardInterrupt):
+        _run_captured(command, dict(os.environ), timeout=300)
+
+    pid = int(pid_file.read_text())
+    time.sleep(0.2)  # the kill lands; its reaping is the new parent's
+    assert not _running(pid)
+
+
+def test_output_the_locale_cannot_decode_fails_the_run():
+    """As it failed `subprocess.run(text=True)`: not an empty answer."""
+    stream = types.SimpleNamespace(encoding="utf-8", errors="strict")
+
+    with pytest.raises(UnicodeDecodeError):
+        repository_ops._captured_output([b"\xff"], stream, object(), True)
+
+    assert (
+        repository_ops._captured_output([b"a\r\nb"], stream, object(), True) == "a\nb"
+    )
+
+
+def test_the_kill_line_does_not_take_an_output_lines_place(monkeypatch):
+    """Log lines are kept by their sequence number: two with the same one
+    would cost a line."""
+
+    class SequenceClient(RecordingClient):
+        def __init__(self):
+            super().__init__()
+            self.sequences = []
+
+        def send_log(self, job_id, *, sequence, stream, message):
+            self.sequences.append(sequence)
+            super().send_log(job_id, sequence=sequence, stream=stream, message=message)
+
+    for job_kind, operation in [("repository.break_lock", {}), _BASE64_EXTRACT]:
+        client = SequenceClient()
+        _run_repository_job(
+            monkeypatch,
+            client,
+            job_kind,
+            operation,
+            _borg_leaving_a_process("both", rc=2),
+        )
+        assert client.was_told_of_the_kill(job_kind)
+        assert len(client.sequences) == len(set(client.sequences))
 
 
 # --- backup.create -----------------------------------------------------------

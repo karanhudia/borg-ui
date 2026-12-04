@@ -438,4 +438,6 @@ The first implementation supports:
 - cancellation through heartbeat; from 0.1.7 (`jobs.cancel`) a running
   backup, check, prune, compact, restore or archive delete stops as well,
   even while Borg prints nothing; so do a restore preview, a key export and
-  the delete of several archives (#1425)
+  the delete of several archives (#1425), and an archive content listing,
+  which also ends and fails after five minutes without output (versioned at
+  its release)
