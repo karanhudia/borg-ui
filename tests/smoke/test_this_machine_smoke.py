@@ -51,10 +51,13 @@ def _wait_for_snapshot(client: SmokeClient, timeout: float = 240) -> dict:
 def _narrow_sources(client: SmokeClient, plan_id: int) -> None:
     """Back up only the host's etc folder. Where Borg UI runs natively (CI)
     the host is the whole runner, which takes far longer than a smoke can
-    wait; the self-backup the restore needs is added at run time anyway."""
+    wait; the self-backup the restore needs is added at run time anyway.
+    Without a host (Docker with no host mount) the plan already backs up
+    only Borg UI's own self-backup folder, so it is left as it is."""
     plan = client.request_ok("GET", f"/api/backup-plans/{plan_id}").json()
     sources = [path for path in plan["source_directories"] if path.endswith("/etc")]
-    _expect(sources, f"no etc folder among the plan sources: {plan}")
+    if not sources:
+        return
     plan["source_directories"] = sources
     plan["source_locations"] = [{"source_type": "local", "paths": sources}]
     client.request_ok("PUT", f"/api/backup-plans/{plan_id}", json=plan)
