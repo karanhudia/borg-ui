@@ -63,11 +63,32 @@ export function useQuickStartAutoOpen({
   const fresh = (query: typeof repositories | typeof plans) =>
     query.isFetchedAfterMount && !query.isFetching && query.isSuccess
   const settled = fresh(repositories) && fresh(plans)
+
+  // The lists may have been fetched while opening was still blocked (another
+  // dialog was up), and something may have been created since. Opening uses
+  // only results fetched after it became allowed.
+  const [activeSince, setActiveSince] = useState<number | null>(null)
+  const { refetch: refetchRepositories } = repositories
+  const { refetch: refetchPlans } = plans
+  useEffect(() => {
+    if (!active) {
+      setActiveSince(null)
+      return
+    }
+    setActiveSince(Date.now())
+    void refetchRepositories()
+    void refetchPlans()
+  }, [active, refetchRepositories, refetchPlans])
+  const current =
+    settled &&
+    activeSince !== null &&
+    repositories.dataUpdatedAt >= activeSince &&
+    plans.dataUpdatedAt >= activeSince
   const repositoryCount = repositories.data?.data?.repositories?.length
   const planCount = plans.data?.data?.backup_plans?.length
 
   useEffect(() => {
-    if (!active || !settled || repositoryCount !== 0 || planCount !== 0) return
+    if (!active || !current || repositoryCount !== 0 || planCount !== 0) return
     // Another tab may have opened it since this one mounted.
     if (isDismissed()) {
       setDismissed(true)
@@ -76,7 +97,7 @@ export function useQuickStartAutoOpen({
     markDismissed()
     setDismissed(true)
     onOpen()
-  }, [active, settled, repositoryCount, planCount, onOpen])
+  }, [active, current, repositoryCount, planCount, onOpen])
 
   const empty = repositoryCount === 0 && planCount === 0
   // A check that gave up (retries spent) cannot decide first start, so other

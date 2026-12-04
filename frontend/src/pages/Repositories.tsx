@@ -1006,8 +1006,12 @@ export default function Repositories() {
 
   const handleWizardSubmit = async (data: RepositoryData, keyfile?: File | null) => {
     const session = wizardSession.current
+    // Closes the wizard and says so only if this save's wizard is still
+    // open; a newer one is left alone, and so is where the user went.
     const closeIfCurrent = () => {
-      if (wizardSession.current === session) closeWizard()
+      if (wizardSession.current !== session) return false
+      closeWizard()
+      return true
     }
     setWizardError(null)
     try {
@@ -1048,8 +1052,9 @@ export default function Repositories() {
           queryClient.invalidateQueries({ queryKey: ['repositories'] })
           queryClient.invalidateQueries({ queryKey: ['app-repositories'] })
           appState.refetch()
-          closeIfCurrent()
-          navigate('/backup-plans', { state: { createPlanForRepositoryId: repositoryId } })
+          if (closeIfCurrent()) {
+            navigate('/backup-plans', { state: { createPlanForRepositoryId: repositoryId } })
+          }
           return
         }
       } else {
@@ -1060,11 +1065,12 @@ export default function Repositories() {
           // The repository exists either way, so the wizard closes: a retry
           // from it would create a second one.
           queryClient.invalidateQueries({ queryKey: ['repositories'] })
-          closeIfCurrent()
+          const wasCurrent = closeIfCurrent()
           try {
             await thisMachineAPI.attachRepository(repositoryId)
             queryClient.invalidateQueries({ queryKey: ['this-machine'] })
-            navigate('/dashboard')
+            // Only if no wizard was opened while the attach ran.
+            if (wasCurrent && wizardSession.current === session + 1) navigate('/dashboard')
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
           } catch (attachError: any) {
             toast.error(
@@ -1080,8 +1086,9 @@ export default function Repositories() {
           queryClient.invalidateQueries({ queryKey: ['repositories'] })
           queryClient.invalidateQueries({ queryKey: ['app-repositories'] })
           appState.refetch()
-          closeIfCurrent()
-          navigate('/backup-plans', { state: { createPlanForRepositoryId: repositoryId } })
+          if (closeIfCurrent()) {
+            navigate('/backup-plans', { state: { createPlanForRepositoryId: repositoryId } })
+          }
           return
         }
       }
