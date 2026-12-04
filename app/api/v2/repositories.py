@@ -50,7 +50,6 @@ from app.utils.borg_env import (
     build_repository_borg_env,
     cleanup_temp_key_file,
     effective_repository_remote_path,
-    repository_borg_env,
 )
 from app.utils.archive_job_metadata import enrich_archives_with_backup_metadata
 from app.utils.borg_flags import borg_flags_validator
@@ -681,6 +680,7 @@ async def get_repository_info(
             repository=repo.path,
             passphrase=repo.passphrase,
             remote_path=remote_path,
+            timeout=info_timeout,
             env=env,
         )
         if rinfo_result["success"]:
@@ -822,42 +822,71 @@ async def get_repository_stats(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get storage statistics for a Borg 2 repository via borg2 rinfo."""
-    repo = (
-        db.query(Repository)
-        .filter(Repository.id == repo_id, Repository.borg_version == 2)
-        .first()
-    )
-    if not repo:
-        raise HTTPException(
-            status_code=404, detail={"key": "backend.errors.repo.notFound"}
-        )
-    check_repo_access(db, current_user, repo, "viewer")
+    """Get storage statistics for a Borg 2 repository via borg2 rinfo.
 
-    info_timeout = _get_info_timeout(db)
-    if is_agent_executor(repo):
-        result = await _agent_repo_read(
-            db, repo, job_kind="repository.rinfo", timeout_seconds=info_timeout
+    As the repository info above: no pooled connection is held while the
+    request waits for its turn on the repository or for Borg.
+    """
+    temp_key_file = None
+
+    def prepare():
+        nonlocal temp_key_file
+        repo = (
+            db.query(Repository)
+            .filter(Repository.id == repo_id, Repository.borg_version == 2)
+            .first()
         )
-    else:
-        with repository_borg_env(repo, db) as env:
+        if not repo:
+            raise HTTPException(
+                status_code=404, detail={"key": "backend.errors.repo.notFound"}
+            )
+        check_repo_access(db, current_user, repo, "viewer")
+
+        info_timeout = _get_info_timeout(db)
+        if is_agent_executor(repo):
+            # As before: its job is queued and awaited through the session.
+            return repo, info_timeout, None
+        bypass_lock = _resolve_bypass_lock(repo, db, "bypass_lock_on_info")
+        remote_path = effective_repository_remote_path(repo)
+        env, temp_key_file = build_repository_borg_env(repo, db)
+        end_read_loaded(db, repo)
+        return repo, info_timeout, (bypass_lock, remote_path, env)
+
+    async def _operation():
+        repo, info_timeout, command = await run_off_loop(prepare)
+
+        if command is None:
+            result = await _agent_repo_read(
+                db, repo, job_kind="repository.rinfo", timeout_seconds=info_timeout
+            )
+        else:
+            bypass_lock, remote_path, env = command
             result = await borg2.rinfo(
                 repository=repo.path,
                 passphrase=repo.passphrase,
-                remote_path=effective_repository_remote_path(repo),
-                bypass_lock=_resolve_bypass_lock(repo, db, "bypass_lock_on_info"),
+                remote_path=remote_path,
+                bypass_lock=bypass_lock,
                 timeout=info_timeout,
                 env=env,
             )
-    if not result.get("success", bool(result.get("stdout"))):
-        raise HTTPException(
-            status_code=500,
-            detail=_borg2_failure_detail(result, "backend.errors.repo.infoFailed"),
-        )
+        if not result.get("success", bool(result.get("stdout"))):
+            raise HTTPException(
+                status_code=500,
+                detail=_borg2_failure_detail(result, "backend.errors.repo.infoFailed"),
+            )
 
+        try:
+            stats_data = json.loads(result.get("stdout", "{}"))
+        except json.JSONDecodeError:
+            stats_data = {}
+
+        return {"stats": normalize_repo_info_encryption(stats_data), "borg_version": 2}
+
+    # The wait for the repository's turn holds no connection.
+    end_read_keeping_loaded(db, current_user)
     try:
-        stats_data = json.loads(result.get("stdout", "{}"))
-    except json.JSONDecodeError:
-        stats_data = {}
-
-    return {"stats": normalize_repo_info_encryption(stats_data), "borg_version": 2}
+        return await run_serialized_repository_command(repo_id, _operation)
+    finally:
+        # Here, not in the thread that wrote it: a caller cancelled while that
+        # thread ran never got the path.
+        cleanup_temp_key_file(temp_key_file)

@@ -731,6 +731,7 @@ class Borg2Interface:
         passphrase: Optional[str] = None,
         remote_path: Optional[str] = None,
         bypass_lock: bool = False,
+        timeout: int = 60,
         env: Optional[Dict] = None,
     ) -> Dict:
         """Get repository-level metadata only (no archive stats).
@@ -747,7 +748,7 @@ class Borg2Interface:
         # Machine-parsed output: render timestamps in UTC (borg2 timestamps
         # carry an offset either way; pinned for uniformity with borg1).
         exec_env["TZ"] = "UTC"
-        return await self._run(cmd, timeout=60, env=exec_env)
+        return await self._run(cmd, timeout=timeout, env=exec_env)
 
     async def info_repo(
         self,
