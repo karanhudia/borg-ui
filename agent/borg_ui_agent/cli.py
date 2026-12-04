@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import shlex
+import sys
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
@@ -19,6 +20,7 @@ from agent.borg_ui_agent.config import (
     save_config,
 )
 from agent.borg_ui_agent.runtime import AgentRuntime, get_capabilities
+from agent.borg_ui_agent.scripts import wait_for_left_output
 from agent.borg_ui_agent.self_upgrade import move_recorded_server, recorded_server
 from agent.borg_ui_agent.service_setup import (
     DEFAULT_SERVICE_CONFIG,
@@ -125,10 +127,14 @@ def _status(args: argparse.Namespace) -> int:
 def _once(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     result = AgentRuntime(config).run_once()
+    # Flushed: the wait below may be long, and the result is known now.
     if result.job_id is None:
-        print(result.message)
+        print(result.message, flush=True)
     else:
-        print(f"Job {result.job_id}: {result.status}")
+        print(f"Job {result.job_id}: {result.status}", flush=True)
+    # A script's background process may still write to a pipe this process
+    # holds; exiting now would close it. The wait is bounded and says so.
+    wait_for_left_output(lambda message: print(message, file=sys.stderr, flush=True))
     return 0
 
 
