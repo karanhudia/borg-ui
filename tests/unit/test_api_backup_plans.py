@@ -4609,6 +4609,110 @@ class TestBackupPlanRoutes:
         assert backup_job.route_strategy == "remote_direct"
         assert backup_job.execution_mode == "remote_ssh"
 
+    @pytest.mark.parametrize("with_source_scripts", [False, True])
+    @pytest.mark.asyncio
+    async def test_execute_plan_run_passes_the_shared_connection_to_remote_direct_for_several_locations(
+        self, test_db, with_source_scripts
+    ):
+        # Several locations on the repository's host make the plan "mixed"
+        # with no plan-level connection; remote execution still needs the host.
+        source_connection = _create_ssh_connection(test_db, is_backup_source=True)
+        repo = _create_repo(test_db, "Primary", "/repos/primary")
+        repo.repository_type = "ssh"
+        repo.connection_id = source_connection.id
+        test_db.commit()
+        test_db.refresh(repo)
+        database_location = {
+            "source_type": "remote",
+            "source_ssh_connection_id": source_connection.id,
+            "agent_machine_id": None,
+            "paths": ["/var/backups/db"],
+        }
+        if with_source_scripts:
+            pre_script = _create_script(test_db, "Dump database")
+            script_path = Path(settings.data_dir) / "scripts" / pre_script.file_path
+            script_path.parent.mkdir(parents=True, exist_ok=True)
+            script_path.write_text("echo dump\n")
+            database_location["database"] = {
+                "template_id": "postgresql",
+                "engine": "PostgreSQL",
+                "display_name": "App database",
+                "capture_mode": "dump",
+                "dump_path": "/var/backups/db",
+                "backup_paths": ["/var/backups/db"],
+                "script_execution_target": "source",
+                "pre_backup_script_id": pre_script.id,
+                "pre_backup_script_parameters": {},
+            }
+        source_locations = [
+            database_location,
+            {
+                "source_type": "remote",
+                "source_ssh_connection_id": source_connection.id,
+                "agent_machine_id": None,
+                "paths": ["/srv/app"],
+            },
+        ]
+        _plan, run = _create_execution_plan(
+            test_db,
+            [repo],
+            source_type="mixed",
+            source_ssh_connection_id=None,
+            source_directories=json.dumps(["/var/backups/db", "/srv/app"]),
+            source_locations=json.dumps(source_locations),
+        )
+        calls = []
+
+        async def fake_remote_source_script(*, source_connection, context, **kwargs):
+            calls.append(("script", source_connection.id))
+            return {
+                "success": True,
+                "exit_code": 0,
+                "stdout": "dump",
+                "stderr": "",
+                "execution_time": 0.01,
+            }
+
+        async def fake_execute_backup(job_id, repository, db, **kwargs):
+            job = resolve_backup_job(db, job_id)
+            calls.append(
+                (
+                    "backup",
+                    job.route_strategy,
+                    job.source_ssh_connection_id,
+                    kwargs["source_ssh_connection_id"],
+                    kwargs["source_directories"],
+                )
+            )
+            job.status = "completed"
+            job.completed_at = datetime.utcnow()
+            db.commit()
+
+        with (
+            patch.object(
+                backup_plan_execution_service,
+                "_execute_remote_source_script",
+                side_effect=fake_remote_source_script,
+            ),
+            patch(
+                "app.services.operations.backup_facade.wait_for_backup_operation",
+                new=_plan_backup_seam(fake_execute_backup),
+            ),
+        ):
+            await backup_plan_execution_service.execute_run(run.id)
+
+        backup_call = (
+            "backup",
+            "remote_direct",
+            source_connection.id,
+            source_connection.id,
+            ["/var/backups/db", "/srv/app"],
+        )
+        if with_source_scripts:
+            assert calls == [("script", source_connection.id), backup_call]
+        else:
+            assert calls == [backup_call]
+
     @pytest.mark.asyncio
     async def test_execute_multi_repository_plan_routes_each_repository(self, test_db):
         source_connection = _create_ssh_connection(
