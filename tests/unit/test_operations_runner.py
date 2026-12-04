@@ -3568,3 +3568,33 @@ async def test_a_task_the_shutdown_cancels_keeps_a_row_that_has_ended(
     assert op.status == "completed"
     assert not runner.unrecorded_outcomes
     assert not runner.running_tasks
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_task_the_shutdown_cancels_keeps_a_row_another_session_ended(
+    db, repo, runner, registry
+):
+    """The row is ended through another session, as the agent's report
+    ends it, and the task's own copy still reads `running`: the write is
+    decided on the row, not on that copy."""
+    ended = utc_now()
+
+    async def the_row_is_ended_elsewhere(ctx):
+        assert ctx.db.get(Operation, ctx.operation_id).status == "running"
+        other = sessionmaker(bind=ctx.db.get_bind())()
+        try:
+            other.query(Operation).filter(Operation.id == ctx.operation_id).update(
+                {Operation.status: "failed", Operation.completed_at: ended}
+            )
+            other.commit()
+        finally:
+            other.close()
+
+    op = await _shutdown_outlasted_by(
+        runner, db, repo, registry, the_row_is_ended_elsewhere
+    )
+
+    assert (op.status, op.completed_at) == ("failed", ended)
+    assert not runner.unrecorded_outcomes
+    assert not runner.running_tasks
