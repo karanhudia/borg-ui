@@ -55,9 +55,11 @@ def _narrow_sources(client: SmokeClient, plan_id: int) -> None:
     Without a host (Docker with no host mount) the plan already backs up
     only Borg UI's own self-backup folder, so it is left as it is."""
     plan = client.request_ok("GET", f"/api/backup-plans/{plan_id}").json()
-    sources = [path for path in plan["source_directories"] if path.endswith("/etc")]
-    if not sources:
+    etc = [path for path in plan["source_directories"] if path.endswith("/etc")]
+    if not etc:
         return
+    # The host root's etc is the shortest one (not <host>/usr/local/etc).
+    sources = [min(etc, key=len)]
     plan["source_directories"] = sources
     plan["source_locations"] = [{"source_type": "local", "paths": sources}]
     client.request_ok("PUT", f"/api/backup-plans/{plan_id}", json=plan)
