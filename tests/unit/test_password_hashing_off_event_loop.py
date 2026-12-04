@@ -18,15 +18,12 @@ import json
 import os
 import threading
 import time
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import create_engine, text
 from sqlalchemy.pool import QueuePool
-from sqlalchemy.orm import sessionmaker
 
 import app.api.auth as auth
 import app.api.managed_machines as managed_machines
@@ -39,7 +36,7 @@ from app.core.security import (
     encrypt_secret,
 )
 from app.core.totp import _hotp, generate_totp_secret, hash_recovery_code
-from app.database.database import Base, get_db, register_utc_session_timezone
+from app.database.database import get_db
 from app.database.models import (
     AgentEnrollmentToken,
     AuthEvent,
@@ -47,6 +44,8 @@ from app.database.models import (
     LicensingState,
     User,
 )
+
+from tests.unit.test_agent_endpoints_off_event_loop import _postgres_sessions
 
 POSTGRES_URL = os.getenv("BORG_TEST_POSTGRES_URL")
 PASSWORD = "admin123"
@@ -56,27 +55,6 @@ RECOVERY_CODE = "ABCD-EFGH-JKLM"
 # Long enough for a request to arrive, short enough that a call held on the
 # loop fails the test instead of hanging it.
 HOLD_SECONDS = 5
-
-
-@contextmanager
-def _postgres_sessions():
-    """A schema of its own: the other PostgreSQL tests drop `public`."""
-    schema = f"password_hashing_{uuid.uuid4().hex}"
-    admin = create_engine(POSTGRES_URL)
-    with admin.begin() as conn:
-        conn.execute(text(f"CREATE SCHEMA {schema}"))
-    engine = create_engine(
-        POSTGRES_URL, connect_args={"options": f"-c search_path={schema}"}
-    )
-    register_utc_session_timezone(engine)
-    try:
-        Base.metadata.create_all(engine)
-        yield sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    finally:
-        engine.dispose()
-        with admin.begin() as conn:
-            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
-        admin.dispose()
 
 
 @pytest.fixture(
@@ -99,7 +77,7 @@ def database(request, test_client, session_per_request):
 
     from app.main import app
 
-    with _postgres_sessions() as sessions:
+    with _postgres_sessions("password_hashing") as sessions:
 
         def override_get_db():
             db = sessions()
