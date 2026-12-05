@@ -1581,6 +1581,27 @@ def test_session_cancel_command_cancels_target_job_not_completes(
 
 
 @pytest.mark.unit
+def test_session_worker_cancel_report_echoes_the_dispatch_attempt():
+    import queue
+    from unittest.mock import Mock
+
+    from agent.borg_ui_agent.session import SessionCommandClient
+
+    http = Mock()
+    client = SessionCommandClient(
+        command_id="cmd-1646",
+        job_id=55,
+        outbox=queue.Queue(),
+        http_client=http,
+        attempt=123456,
+    )
+
+    client.cancel_job(55)
+
+    http.cancel_job.assert_called_once_with(55, attempt=123456)
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "command",
     [
@@ -1589,6 +1610,7 @@ def test_session_cancel_command_cancels_target_job_not_completes(
         "repository.extract_archive_file",
         "repository.export_archive_tar",
         "repository.diff",
+        "script.run",
     ],
 )
 def test_session_cancel_command_leaves_a_running_job_to_its_worker(

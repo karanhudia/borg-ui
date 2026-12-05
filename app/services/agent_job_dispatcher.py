@@ -9,7 +9,10 @@ import structlog
 
 from app.core.agent_auth import INACTIVE_AGENT_STATUSES, agent_is_active
 from app.database.models import AgentJob, AgentMachine
-from app.services.agent_connection_manager import agent_connection_manager
+from app.services.agent_connection_manager import (
+    AgentConnectionUnavailable,
+    agent_connection_manager,
+)
 
 logger = structlog.get_logger()
 
@@ -47,6 +50,26 @@ def agent_job_kind(job: AgentJob) -> str:
     return job.job_type
 
 
+def _restore_hook_deadline_passed(job: AgentJob, now: datetime) -> bool:
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    value = payload.get("restore_hook_deadline")
+    if value is None:
+        return False
+    try:
+        deadline = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return True
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+    return now >= deadline
+
+
+def _is_restore_hook(job: AgentJob) -> bool:
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    env = payload.get("env") if isinstance(payload.get("env"), dict) else {}
+    return env.get("BORG_UI_HOOK_TYPE") in ("pre-restore", "post-restore")
+
+
 async def dispatch_agent_job_if_connected(
     db: Session,
     job: AgentJob,
@@ -73,6 +96,22 @@ async def dispatch_agent_job_if_connected(
         # reconnect of the same agent): after the first send commits, the
         # caller's copy reloads with whatever the other pass wrote.
         return False
+    if _restore_hook_deadline_passed(job, _now_utc()):
+        (
+            db.query(AgentJob)
+            .filter(AgentJob.id == job.id, AgentJob.status == "queued")
+            .update(
+                {
+                    AgentJob.status: "canceled",
+                    AgentJob.error_message: "agent script timed out before delivery",
+                    AgentJob.completed_at: _now_utc(),
+                },
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+        db.refresh(job)
+        return False
     # Lazy: the API module imports this one.
     from app.api.agents import _refuse_unsupported_scoped_prune
 
@@ -94,6 +133,17 @@ async def dispatch_agent_job_if_connected(
     # And on an agent that may still act: a session opened before the agent
     # was revoked, disabled or deleted stays registered until its next
     # message, and must not be handed a job meanwhile.
+    claim_values = {
+        AgentJob.status: "claimed",
+        AgentJob.claimed_at: now,
+        AgentJob.updated_at: now,
+    }
+    if _is_restore_hook(job):
+        claim_values[AgentJob.payload] = {
+            **(job.payload or {}),
+            "restore_session_attempt_required": True,
+            "restore_hook_keepalive": "script.run.keepalive" in (capabilities or []),
+        }
     claimed = (
         db.query(AgentJob)
         .filter(
@@ -105,14 +155,7 @@ async def dispatch_agent_job_if_connected(
                 )
             ),
         )
-        .update(
-            {
-                AgentJob.status: "claimed",
-                AgentJob.claimed_at: now,
-                AgentJob.updated_at: now,
-            },
-            synchronize_session=False,
-        )
+        .update(claim_values, synchronize_session=False)
     )
     db.commit()
     db.refresh(job)
@@ -132,26 +175,48 @@ async def dispatch_agent_job_if_connected(
             # for the session: an agent revoked meanwhile is not sent the
             # job either. Read when the frame is next to go out, on the
             # connection this dispatch already holds.
-            still_wanted=lambda: agent_is_active(db, agent_machine_id),
+            still_wanted=lambda: (
+                agent_is_active(db, agent_machine_id)
+                and agent_connection_manager.get(agent_machine_id) is connection
+                and not _restore_hook_deadline_passed(job, _now_utc())
+            ),
         )
     except Exception as exc:
-        # Back on the queue, unless a cancel landed meanwhile. Only this
-        # dispatch's own claim: the agent's newer session may have put the
-        # undelivered job back and claimed it since, and that run is not
-        # this dispatch's to give up.
-        db.query(AgentJob).filter(
-            AgentJob.id == job.id,
-            AgentJob.status == "claimed",
-            AgentJob.claimed_at == now,
-        ).update(
-            {
-                AgentJob.status: "queued",
-                AgentJob.claimed_at: previous_claimed_at,
-                AgentJob.updated_at: _now_utc(),
-            },
-            synchronize_session=False,
-        )
-        db.commit()
+        if not _is_restore_hook(job) or isinstance(exc, AgentConnectionUnavailable):
+            # A restore send that failed after the socket write may have
+            # reached its worker. Requeue only when delivery was ruled out;
+            # otherwise keep this claim for its report or the orphan reaper.
+            db.query(AgentJob).filter(
+                AgentJob.id == job.id,
+                AgentJob.status == "claimed",
+                AgentJob.claimed_at == now,
+            ).update(
+                {
+                    AgentJob.status: "queued",
+                    AgentJob.claimed_at: previous_claimed_at,
+                    AgentJob.updated_at: _now_utc(),
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+        if _is_restore_hook(job) and isinstance(exc, AgentConnectionUnavailable):
+            # The connection rejected the frame before the socket write. If
+            # cancellation won while send_command waited for its lock, no
+            # agent worker can report it, so settle only this claim attempt.
+            finished_at = _now_utc()
+            db.query(AgentJob).filter(
+                AgentJob.id == job.id,
+                AgentJob.status == "cancel_requested",
+                AgentJob.claimed_at == now,
+            ).update(
+                {
+                    AgentJob.status: "canceled",
+                    AgentJob.completed_at: finished_at,
+                    AgentJob.updated_at: finished_at,
+                },
+                synchronize_session=False,
+            )
+            db.commit()
         db.refresh(job)
         agent_connection_manager.append_log(
             agent_machine_id,
@@ -161,6 +226,8 @@ async def dispatch_agent_job_if_connected(
             message=f"Failed to dispatch job over session: {exc}",
         )
         return False
+    if connection is not None and _is_restore_hook(job):
+        connection.metadata.setdefault("dispatched_restore_job_ids", set()).add(job.id)
     return True
 
 
@@ -198,7 +265,23 @@ async def dispatch_agent_cancel_if_connected(
     *,
     timeout_seconds: float = 1.0,
 ) -> bool:
-    if not agent_connection_manager.is_connected(job.agent_machine_id):
+    connection = agent_connection_manager.get(job.agent_machine_id)
+    if connection is None or not agent_connection_manager.is_connected(
+        job.agent_machine_id
+    ):
+        return False
+    if _is_restore_hook(job) and "script.run.cancel_after_stop" not in (
+        connection.metadata.get("capabilities") or []
+    ):
+        # Older session agents report a script.run cancel on receipt of the
+        # command, before its worker terminates the script.
+        return False
+    if _is_restore_hook(job) and job.id not in (
+        set(connection.metadata.get("running_job_ids") or ())
+        | set(connection.metadata.get("dispatched_restore_job_ids") or ())
+    ):
+        # A replacement session's empty inventory cannot stop the prior
+        # process. It must not report a cancellation on its behalf.
         return False
 
     try:
@@ -209,6 +292,9 @@ async def dispatch_agent_cancel_if_connected(
             job_id=job.id,
             timeout_seconds=timeout_seconds,
             wait_for_result=False,
+            still_wanted=lambda: (
+                agent_connection_manager.get(job.agent_machine_id) is connection
+            ),
         )
     except Exception as exc:
         agent_connection_manager.append_log(

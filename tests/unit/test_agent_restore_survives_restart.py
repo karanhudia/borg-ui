@@ -16,10 +16,12 @@ import app.services.operations.executors.restore as restore_executor
 import app.services.restore_check_service as restore_check_module
 import app.services.restore_service as restore_module
 from app.api.agents import (
+    AgentJobCanceledRequest,
     AgentJobCompleteRequest,
     AgentJobFailRequest,
     _record_job_completion,
     _record_job_failure,
+    mark_job_canceled,
 )
 from app.core.security import get_password_hash
 from app.database.models import (
@@ -502,9 +504,19 @@ async def test_the_restore_cancel_route_finds_the_job_before_the_task_does(
     assert db.get(AgentJob, job_id).status == "cancel_requested"
     db.close()
 
+    await asyncio.sleep(0.1)
+    assert not replacement.running_tasks[op_id].done()
+    assert ("post-restore", "failure") not in hooks
+    db = session_factory()
+    try:
+        mark_job_canceled(
+            job_id, AgentJobCanceledRequest(), db.get(AgentMachine, agent_id), db
+        )
+    finally:
+        db.close()
     await asyncio.wait_for(replacement.running_tasks[op_id], timeout=10.0)
 
-    assert _state(session_factory, op_id, job_id) == ("cancelled", "cancel_requested")
+    assert _state(session_factory, op_id, job_id) == ("cancelled", "canceled")
     assert hooks[-1] == ("post-restore", "failure")
 
 
@@ -526,9 +538,18 @@ async def test_a_restore_cancelled_while_no_task_waited_stops_the_agent(
     db.commit()
     db.close()
 
+    await asyncio.sleep(0.1)
+    assert not replacement.running_tasks[op_id].done()
+    db = session_factory()
+    try:
+        mark_job_canceled(
+            job_id, AgentJobCanceledRequest(), db.get(AgentMachine, agent_id), db
+        )
+    finally:
+        db.close()
     await asyncio.wait_for(replacement.running_tasks[op_id], timeout=10.0)
 
-    assert _state(session_factory, op_id, job_id) == ("cancelled", "cancel_requested")
+    assert _state(session_factory, op_id, job_id) == ("cancelled", "canceled")
 
 
 @pytest.mark.unit

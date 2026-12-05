@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -135,6 +136,103 @@ async def test_a_failed_send_puts_the_job_back_on_the_queue(test_db, monkeypatch
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_uncertain_restore_send_keeps_its_claim(test_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.database.models import AgentJob
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+    }
+    test_db.commit()
+    manager = agent_job_dispatcher.agent_connection_manager
+    connection = SimpleNamespace(
+        metadata={"capabilities": ["script.run", "script.run.keepalive"]}
+    )
+    monkeypatch.setattr(manager, "is_connected", lambda agent_machine_id: True)
+    monkeypatch.setattr(manager, "get", lambda agent_machine_id: connection)
+    monkeypatch.setattr(
+        manager,
+        "send_command",
+        AsyncMock(side_effect=RuntimeError("socket closed after possible delivery")),
+    )
+
+    assert not await agent_job_dispatcher.dispatch_agent_job_if_connected(test_db, job)
+    test_db.expire_all()
+    job = test_db.get(AgentJob, job.id)
+    assert job.status == "claimed"
+    assert job.payload["restore_session_attempt_required"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_restore_send_withdrawn_before_write_requeues(test_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.database.models import AgentJob
+    from app.services.agent_connection_manager import AgentConnectionUnavailable
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+    }
+    test_db.commit()
+    manager = agent_job_dispatcher.agent_connection_manager
+    connection = SimpleNamespace(metadata={"capabilities": ["script.run"]})
+    monkeypatch.setattr(manager, "is_connected", lambda agent_machine_id: True)
+    monkeypatch.setattr(manager, "get", lambda agent_machine_id: connection)
+    monkeypatch.setattr(
+        manager,
+        "send_command",
+        AsyncMock(side_effect=AgentConnectionUnavailable("withdrawn before write")),
+    )
+
+    assert not await agent_job_dispatcher.dispatch_agent_job_if_connected(test_db, job)
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "queued"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_restore_cancel_during_send_lock_settles_undelivered_claim(
+    test_db, monkeypatch
+):
+    from app.database.models import AgentJob
+    from app.services.agent_connection_manager import AgentConnectionUnavailable
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+    }
+    test_db.commit()
+    manager = agent_job_dispatcher.agent_connection_manager
+    connection = SimpleNamespace(metadata={"capabilities": ["script.run"]})
+    monkeypatch.setattr(manager, "is_connected", lambda agent_machine_id: True)
+    monkeypatch.setattr(manager, "get", lambda agent_machine_id: connection)
+
+    async def cancel_before_socket_write(*args, **kwargs):
+        test_db.query(AgentJob).filter(AgentJob.id == job.id).update(
+            {AgentJob.status: "cancel_requested"}, synchronize_session=False
+        )
+        test_db.commit()
+        raise AgentConnectionUnavailable("withdrawn before write")
+
+    monkeypatch.setattr(manager, "send_command", cancel_before_socket_write)
+
+    assert not await agent_job_dispatcher.dispatch_agent_job_if_connected(test_db, job)
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "canceled"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["canceled", "cancel_requested"])
 async def test_a_job_that_reads_cancelled_is_not_sent(test_db, monkeypatch, status):
     """A batch dispatch reloads the next job after committing the first;
@@ -157,3 +255,184 @@ async def test_a_job_that_reads_cancelled_is_not_sent(test_db, monkeypatch, stat
     send.assert_not_awaited()
     test_db.expire_all()
     assert test_db.get(AgentJob, job.id).status == status
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_expired_restore_hook_is_not_sent_on_reconnect(test_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.database.models import AgentJob
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_hook_deadline": (
+            datetime.now(timezone.utc) - timedelta(minutes=1)
+        ).isoformat(),
+    }
+    test_db.commit()
+    send = AsyncMock()
+    manager = agent_job_dispatcher.agent_connection_manager
+    monkeypatch.setattr(manager, "is_connected", lambda agent_machine_id: True)
+    monkeypatch.setattr(manager, "send_command", send)
+
+    assert not await agent_job_dispatcher.dispatch_agent_job_if_connected(test_db, job)
+    send.assert_not_awaited()
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "canceled"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_restore_cancel_is_not_sent_to_replacement_process(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    manager = agent_job_dispatcher.agent_connection_manager
+    connection = SimpleNamespace(
+        metadata={
+            "running_job_ids": [],
+            "capabilities": ["script.run.cancel_after_stop"],
+        }
+    )
+    send = AsyncMock()
+    monkeypatch.setattr(manager, "get", lambda agent_machine_id: connection)
+    monkeypatch.setattr(manager, "is_connected", lambda agent_machine_id: True)
+    monkeypatch.setattr(manager, "send_command", send)
+    job = SimpleNamespace(
+        id=1646,
+        agent_machine_id=17,
+        payload={"env": {"BORG_UI_HOOK_TYPE": "post-restore"}},
+    )
+
+    assert not await agent_job_dispatcher.dispatch_agent_cancel_if_connected(job)
+    send.assert_not_awaited()
+
+    connection.metadata["running_job_ids"] = [job.id]
+    assert await agent_job_dispatcher.dispatch_agent_cancel_if_connected(job)
+    send.assert_awaited_once()
+
+    send.reset_mock()
+    connection.metadata["capabilities"] = ["script.run"]
+    assert not await agent_job_dispatcher.dispatch_agent_cancel_if_connected(job)
+    send.assert_not_awaited()
+
+
+@pytest.mark.unit
+def test_restore_cancel_report_must_name_the_claimed_attempt(test_db):
+    from app.api.agents import AgentJobCanceledRequest, mark_job_canceled
+    from app.database.models import AgentJob, AgentMachine
+
+    job = _queued_job(test_db)
+    job.status = "cancel_requested"
+    job.claimed_at = datetime.now(timezone.utc)
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_session_attempt_required": True,
+    }
+    test_db.commit()
+    agent = test_db.get(AgentMachine, job.agent_machine_id)
+    attempt = agent_job_dispatcher.agent_job_attempt(job)
+
+    mark_job_canceled(job.id, AgentJobCanceledRequest(), agent, test_db)
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "cancel_requested"
+
+    mark_job_canceled(
+        job.id, AgentJobCanceledRequest(attempt=attempt + 1), agent, test_db
+    )
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "cancel_requested"
+
+    mark_job_canceled(job.id, AgentJobCanceledRequest(attempt=attempt), agent, test_db)
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "canceled"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_restore_dispatch_records_attempt_requirement(test_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.database.models import AgentJob
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+    }
+    test_db.commit()
+    connection = SimpleNamespace(
+        metadata={"capabilities": ["script.run", "script.run.keepalive"]}
+    )
+    manager = agent_job_dispatcher.agent_connection_manager
+    monkeypatch.setattr(manager, "is_connected", lambda agent_machine_id: True)
+    monkeypatch.setattr(manager, "get", lambda agent_machine_id: connection)
+    send = AsyncMock()
+    monkeypatch.setattr(manager, "send_command", send)
+
+    assert await agent_job_dispatcher.dispatch_agent_job_if_connected(test_db, job)
+    test_db.expire_all()
+    job = test_db.get(AgentJob, job.id)
+    assert job.payload["restore_session_attempt_required"] is True
+    assert job.payload["restore_hook_keepalive"] is True
+    assert job.id in connection.metadata["dispatched_restore_job_ids"]
+    assert send.await_args.kwargs["attempt"] == agent_job_dispatcher.agent_job_attempt(
+        job
+    )
+
+
+@pytest.mark.unit
+def test_polling_claim_clears_session_only_restore_guards(test_db):
+    from app.api.agents import claim_job
+    from app.database.models import AgentJob, AgentMachine
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_session_attempt_required": True,
+        "restore_hook_keepalive": True,
+    }
+    test_db.commit()
+    agent = test_db.get(AgentMachine, job.agent_machine_id)
+
+    claim_job(job.id, agent, test_db)
+
+    test_db.expire_all()
+    job = test_db.get(AgentJob, job.id)
+    assert job.status == "claimed"
+    assert job.payload.get("restore_session_attempt_required") is not True
+    assert job.payload.get("restore_hook_keepalive") is not True
+
+
+@pytest.mark.unit
+def test_polling_cannot_claim_expired_restore_hook(test_db):
+    from fastapi import HTTPException
+
+    from app.api.agents import claim_job
+    from app.database.models import AgentJob, AgentMachine
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_hook_deadline": (
+            datetime.now(timezone.utc) - timedelta(seconds=1)
+        ).isoformat(),
+    }
+    test_db.commit()
+    agent = test_db.get(AgentMachine, job.agent_machine_id)
+
+    with pytest.raises(HTTPException) as refusal:
+        claim_job(job.id, agent, test_db)
+
+    assert refusal.value.status_code == 409
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "queued"

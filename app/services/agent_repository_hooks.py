@@ -21,9 +21,10 @@ say so instead of passing over them in silence.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 import structlog
@@ -37,7 +38,10 @@ from app.database.models import (
     RepositoryScript,
     ScriptExecution,
 )
-from app.services.agent_job_dispatcher import dispatch_agent_job_best_effort
+from app.services.agent_job_dispatcher import (
+    dispatch_agent_cancel_if_connected,
+    dispatch_agent_job_best_effort,
+)
 from app.services.operations.backup_facade import backup_job_link_columns
 from app.services.repository_executor import (
     SCRIPT_AGENT_JOB_TYPE,
@@ -144,6 +148,11 @@ class HookResume:
     since: Optional[datetime] = None
     assigned_by: Optional[datetime] = None
     ended: bool = False
+    selected_hooks: Optional[list[dict]] = None
+
+
+class LegacyHookOwnerAmbiguous(RuntimeError):
+    """A pre-ID hook record cannot safely authorize replay of an assignment."""
 
 
 def hooks_on_record(
@@ -168,16 +177,93 @@ def _hooks_with_records(
     operation_id: int,
     hook_type: str,
     resume: HookResume,
+    backup_result: Optional[str],
 ) -> list[tuple[RepositoryScript, Optional[ScriptExecution]]]:
     """Each of `hooks` that counts for the resumed operation, with the
     record it left. The records of a script name go to its assignments in
     order, so a script assigned twice needs two of them."""
-    by_name: dict[str, list[ScriptExecution]] = {}
-    for record in hooks_on_record(db, operation_id, hook_type, resume.since):
-        by_name.setdefault(record.agent_script_name, []).append(record)
+    records = hooks_on_record(db, operation_id, hook_type, resume.since)
+    unmatched = list(records)
+    selected_names = {rs.agent_script_name for rs in hooks}
+    enabled_selected_ids: Optional[set[int]] = None
+    if resume.selected_hooks is not None and hooks:
+        enabled_selected_ids = {
+            row.id
+            for row in db.query(RepositoryScript.id)
+            .filter(
+                RepositoryScript.id.in_([rs.id for rs in hooks]),
+                RepositoryScript.repository_id == hooks[0].repository_id,
+                RepositoryScript.hook_type == hook_type,
+                RepositoryScript.enabled == True,  # noqa: E712
+            )
+            .all()
+        }
+    # Older execution rows have no assignment id. Account for assignments
+    # disabled since the run, so their earlier same-name records do not get
+    # handed to a later enabled assignment. Where history cannot distinguish
+    # two identical assignments, their original order is the best evidence.
+    legacy_owner: dict[int, int] = {}
+    if hooks and any(record.repository_script_id is None for record in records):
+        assignments = (
+            db.query(RepositoryScript)
+            .filter(
+                RepositoryScript.repository_id == hooks[0].repository_id,
+                RepositoryScript.hook_type == hook_type,
+                RepositoryScript.agent_script_name.isnot(None),
+            )
+            .order_by(RepositoryScript.execution_order, RepositoryScript.id)
+            .all()
+        )
+        used = {
+            r.repository_script_id
+            for r in records
+            if r.repository_script_id is not None
+        }
+        for record in records:
+            if (
+                record.repository_script_id is not None
+                or record.agent_script_name not in selected_names
+            ):
+                continue
+            candidates = [
+                rs
+                for rs in assignments
+                if rs.id not in used
+                and rs.agent_script_name == record.agent_script_name
+                and (
+                    not hook_type.startswith("post-")
+                    or (rs.custom_run_on or "always") in ("always", backup_result)
+                )
+                and (
+                    rs.created_at is None
+                    or rs.created_at <= record.started_at + timedelta(seconds=1)
+                )
+            ]
+            if len(candidates) > 1:
+                raise LegacyHookOwnerAmbiguous(
+                    f"Ambiguous legacy {hook_type} hook owner for "
+                    f"'{record.agent_script_name}' in operation {operation_id}; "
+                    "manual review is required before replay."
+                )
+            owner = candidates[0] if candidates else None
+            if owner is not None:
+                legacy_owner[record.id] = owner.id
+                used.add(owner.id)
     matched = []
     for rs in hooks:
-        left = by_name.get(rs.agent_script_name, [])
+        # New records name their assignment. A same-name record belonging to
+        # a disabled or deleted assignment must never satisfy this one.
+        own = next((r for r in unmatched if r.repository_script_id == rs.id), None)
+        if own is None:
+            own = next(
+                (
+                    r
+                    for r in unmatched
+                    if r.repository_script_id is None
+                    and legacy_owner.get(r.id) == rs.id
+                ),
+                None,
+            )
         if not (
             resume.assigned_by is None
             or rs.created_at is None
@@ -186,14 +272,16 @@ def _hooks_with_records(
             # Assigned later. It counts only with a record of its own, which
             # the task left when it chose the hooks after that moment: it
             # takes no record of an earlier assignment and is not run anew.
-            own = next((r for r in left if r.started_at >= rs.created_at), None)
-            if own is not None:
-                left.remove(own)
+            if own is not None and own.started_at >= rs.created_at:
+                unmatched.remove(own)
                 matched.append((rs, own))
             continue
-        if left:
-            matched.append((rs, left.pop(0)))
-        elif not resume.ended:
+        if own is not None:
+            unmatched.remove(own)
+            matched.append((rs, own))
+        elif not resume.ended and (
+            enabled_selected_ids is None or rs.id in enabled_selected_ids
+        ):
             matched.append((rs, None))
     return matched
 
@@ -210,6 +298,8 @@ def _in_flight(db: Session, record: ScriptExecution) -> bool:
     agent_job = db.get(AgentJob, record.agent_job_id)
     if agent_job is None:
         return False
+    if _server_reaped_in_flight(agent_job):
+        return True
     if agent_job.status not in TERMINAL_AGENT_STATUSES:
         return True
     result = agent_job.result if isinstance(agent_job.result, dict) else {}
@@ -218,6 +308,22 @@ def _in_flight(db: Session, record: ScriptExecution) -> bool:
         and record.exit_code is None
         and result.get("return_code") is not None
     )
+
+
+def _server_reaped_in_flight(job: AgentJob) -> bool:
+    message = job.error_message or ""
+    return (
+        job.status == "failed"
+        and message.startswith("Reaped by server:")
+        and "never delivered" not in message
+    )
+
+
+def _deadline_passed(started_at: datetime, timeout_seconds: float) -> bool:
+    # SQLite stores UTC without tzinfo; timestamp() would interpret it in
+    # the server's local timezone instead.
+    now = datetime.now(timezone.utc) if started_at.tzinfo else datetime.utcnow()
+    return (now - started_at).total_seconds() >= timeout_seconds
 
 
 def hooks_left_to_finish(
@@ -236,13 +342,35 @@ def hooks_left_to_finish(
         rs
         for rs, record in _hooks_with_records(
             db,
-            agent_hooks(db, repository, hook_type, backup_result),
+            (
+                _selected_hooks(resume.selected_hooks, repository, hook_type)
+                if resume.selected_hooks is not None
+                else agent_hooks(db, repository, hook_type, backup_result)
+            ),
             operation_id=operation_id,
             hook_type=hook_type,
             resume=resume,
+            backup_result=backup_result,
         )
         if record is None or _in_flight(db, record)
     ]
+
+
+def recorded_agent_hook_jobs_left(
+    db: Session,
+    operation_id: int,
+    hook_type: str,
+    since: Optional[datetime] = None,
+) -> bool:
+    """Whether a recorded agent job still needs its outcome, enabled or not."""
+    for execution in hooks_on_record(db, operation_id, hook_type, since):
+        if not _in_flight(db, execution):
+            continue
+        if execution.agent_job_id is not None or _job_queued_without_link(
+            db, execution, operation_id
+        ):
+            return True
+    return False
 
 
 def result_hooks_heard(
@@ -314,6 +442,35 @@ def _recorded_outcome(execution: ScriptExecution) -> tuple[bool, Optional[str]]:
     return execution.status == "warning", message
 
 
+def _policy(rs: RepositoryScript, repository: Repository, hook_type: str) -> dict:
+    return {
+        "continue_on_error": rs.continue_on_error,
+        "skip_on_failure": rs.skip_on_failure,
+        "timeout": float(rs.custom_timeout or hook_timeout(repository, hook_type)),
+    }
+
+
+def _selected_hooks(
+    selected: list[dict], repository: Repository, hook_type: str
+) -> list[RepositoryScript]:
+    """Rebuild the post-hook selection made before the first server crash."""
+    hooks = []
+    for item in selected:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), int):
+            continue
+        rs = RepositoryScript(
+            id=item["id"],
+            repository_id=repository.id,
+            hook_type=hook_type,
+            agent_script_name=item.get("name"),
+            continue_on_error=item.get("continue_on_error"),
+            skip_on_failure=item.get("skip_on_failure", False),
+            custom_timeout=item.get("timeout"),
+        )
+        hooks.append(rs)
+    return hooks
+
+
 def _hook_env(
     repository: Repository,
     *,
@@ -332,6 +489,93 @@ def _hook_env(
     )
     env.update(extra_env or {})
     return {key: str(value) for key, value in env.items() if value is not None}
+
+
+async def wait_for_recovered_agent_script_job(
+    db: Session,
+    agent_job_id: int,
+    *,
+    timeout_seconds: float,
+    started_at: datetime,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+    poll_interval_seconds: float = 0.5,
+    cancel_retry_seconds: float = 5.0,
+) -> dict:
+    """Settle a restore hook only when it cannot still run on the agent.
+
+    An undelivered job can be canceled locally. A delivered job stays active
+    until its agent reports, even after its deadline or the server reaper.
+    Reconnecting agents resend the cancel for cancel_requested jobs.
+    """
+    next_cancel_at = 0.0
+    while True:
+        db.expire_all()
+        job = db.get(AgentJob, agent_job_id)
+        if job is None:
+            return {"status": "failed", "result": {}, "error_message": "job not found"}
+        if _server_reaped_in_flight(job):
+            changed = (
+                db.query(AgentJob)
+                .filter(
+                    AgentJob.id == job.id,
+                    AgentJob.status == "failed",
+                    AgentJob.error_message == job.error_message,
+                )
+                .update(
+                    {AgentJob.status: "cancel_requested", AgentJob.completed_at: None},
+                    synchronize_session=False,
+                )
+            )
+            if changed:
+                db.commit()
+            else:
+                db.rollback()
+            continue
+        if job.status in TERMINAL_AGENT_STATUSES:
+            return {
+                "status": job.status,
+                "result": job.result or {},
+                "error_message": job.error_message,
+            }
+        if _deadline_passed(started_at, timeout_seconds) or (
+            is_cancelled and is_cancelled()
+        ):
+            if job.status == "queued":
+                changed = (
+                    db.query(AgentJob)
+                    .filter(AgentJob.id == job.id, AgentJob.status == "queued")
+                    .update(
+                        {
+                            AgentJob.status: "canceled",
+                            AgentJob.error_message: "agent script timed out before delivery",
+                            AgentJob.completed_at: datetime.utcnow(),
+                        },
+                        synchronize_session=False,
+                    )
+                )
+                if changed:
+                    db.commit()
+                else:
+                    db.rollback()
+                continue
+            if job.status in ("claimed", "running"):
+                changed = (
+                    db.query(AgentJob)
+                    .filter(AgentJob.id == job.id, AgentJob.status == job.status)
+                    .update(
+                        {AgentJob.status: "cancel_requested"}, synchronize_session=False
+                    )
+                )
+                if changed:
+                    db.commit()
+                else:
+                    db.rollback()
+                continue
+            if job.status == "cancel_requested" and time.monotonic() >= next_cancel_at:
+                await dispatch_agent_cancel_if_connected(job)
+                next_cancel_at = time.monotonic() + cancel_retry_seconds
+        db.rollback()
+        await asyncio.sleep(poll_interval_seconds)
 
 
 async def _run_one(
@@ -362,6 +606,8 @@ async def _run_one(
         execution = ScriptExecution(
             script_id=None,
             agent_script_name=name,
+            repository_script_id=rs.id,
+            hook_policy=_policy(rs, repository, hook_type),
             repository_id=repository.id,
             **backup_job_link_columns(db, operation_id),
             hook_type=hook_type,
@@ -391,9 +637,11 @@ async def _run_one(
         db.commit()
 
     queued = execution.agent_job_id is not None
-    timeout = float(rs.custom_timeout or hook_timeout(repository, hook_type))
-    if queued:
-        # the time the hook has had on the agent counts
+    restore_job = hook_type in RESTORE_HOOK_TYPES
+    policy = execution.hook_policy or _policy(rs, repository, hook_type)
+    timeout = float(policy["timeout"])
+    if queued and not restore_job:
+        # Backup hook recovery retains its original timeout behavior.
         timeout = max(0.0, timeout - (datetime.utcnow() - started_at).total_seconds())
     waiting_since = time.monotonic()
     if agent is None and not queued:
@@ -405,6 +653,16 @@ async def _run_one(
             agent_job = db.get(AgentJob, execution.agent_job_id)
         else:
             try:
+                queue_options = {}
+                if restore_job:
+                    restore_started_at = (
+                        started_at.replace(tzinfo=timezone.utc)
+                        if started_at.tzinfo is None
+                        else started_at
+                    )
+                    queue_options["restore_hook_deadline"] = (
+                        restore_started_at + timedelta(seconds=timeout)
+                    )
                 # The record gets its link in the commit that queues the
                 # job, so a restart finds both or neither. The log endpoint
                 # streams the agent's output through the link.
@@ -420,25 +678,43 @@ async def _run_one(
                         extra_env=extra_env,
                     ),
                     execution=execution,
+                    **queue_options,
                 )
             except HTTPException as exc:
                 reason = detail_text(exc.detail) or "agent cannot run scripts"
                 message = f"Repository {hook_type} agent script '{name}': {reason}"
                 _finish("failed", message)
                 return False, message
-        if agent_job is not None and timeout > 0:
-            # a job still queued goes to a connected agent now; one the
-            # agent has taken is left as it is, and one whose time is up
-            # is not sent any more
+        if agent_job is not None and (
+            (not restore_job and timeout > 0)
+            or (
+                restore_job
+                and not (
+                    agent_job.status == "queued"
+                    and _deadline_passed(started_at, timeout)
+                )
+            )
+        ):
+            # A queued job may still be dispatched before its deadline.
+            # A queued job already past it is canceled without delivery by
+            # the waiter below; an active job waits for an agent report.
             await dispatch_agent_job_best_effort(db, agent_job)
 
-        outcome = await wait_for_agent_script_job(
-            db,
-            execution.agent_job_id,
-            is_cancelled=is_cancelled,
-            # less what the dispatch took
-            timeout_seconds=max(0.0, timeout - (time.monotonic() - waiting_since)),
-        )
+        if restore_job:
+            outcome = await wait_for_recovered_agent_script_job(
+                db,
+                execution.agent_job_id,
+                timeout_seconds=timeout,
+                started_at=started_at,
+                is_cancelled=None if queued else is_cancelled,
+            )
+        else:
+            outcome = await wait_for_agent_script_job(
+                db,
+                execution.agent_job_id,
+                is_cancelled=is_cancelled,
+                timeout_seconds=max(0.0, timeout - (time.monotonic() - waiting_since)),
+            )
         result = outcome.get("result") or {}
         hook_ok, status_value, message = _classify_agent_script_outcome(
             outcome, hook_type=hook_type, script_name=name, scope="Repository"
@@ -461,9 +737,12 @@ async def _run_one(
         )
         return hook_ok, message
     except Exception as exc:
-        # an unexpected error still closes the record, so the history does
-        # not show the hook running forever; the caller sees the error
         db.rollback()
+        if restore_job and execution.agent_job_id is not None:
+            # A transient database or polling failure does not settle the
+            # agent job. Recovery will retry this record before cleanup.
+            raise
+        # A non-recoverable hook failure closes its history record.
         _finish("failed", f"Repository {hook_type} agent script '{name}': {exc}")
         raise
 
@@ -490,17 +769,29 @@ async def run_agent_repository_hooks(
     interrupted, from the records they left: a hook that ended counts with
     the outcome it had, one in flight on the agent is waited for (also one
     an error on the server closed while its job went on, so the next hook
-    never starts beside it), and only one that was never queued runs. Its timeout is what is left of it.
+    never starts beside it), and only one that was never queued runs. A
+    restore job past its deadline requests cancellation, then waits for the
+    agent's terminal report; a local timeout cannot prove its script stopped.
+    Backup hooks keep their original remaining-time budget.
     """
     result = AgentHookResult()
-    hooks = agent_hooks(db, repository, hook_type, backup_result)
+    hooks = (
+        _selected_hooks(resume.selected_hooks, repository, hook_type)
+        if resume is not None and resume.selected_hooks is not None
+        else agent_hooks(db, repository, hook_type, backup_result)
+    )
     if not hooks:
         return result
     recorded: list[tuple[RepositoryScript, Optional[ScriptExecution]]] = (
         [(rs, None) for rs in hooks]
         if resume is None
         else _hooks_with_records(
-            db, hooks, operation_id=operation_id, hook_type=hook_type, resume=resume
+            db,
+            hooks,
+            operation_id=operation_id,
+            hook_type=hook_type,
+            resume=resume,
+            backup_result=backup_result,
         )
     )
 
@@ -533,12 +824,93 @@ async def run_agent_repository_hooks(
             if message:
                 result.warnings.append(message)
             continue
-        if hook_type == "pre-backup" and rs.skip_on_failure:
+        policy = execution.hook_policy if execution is not None else None
+        skip_on_failure = (policy or {}).get("skip_on_failure", rs.skip_on_failure)
+        continue_on_error = (policy or {}).get(
+            "continue_on_error", rs.continue_on_error
+        )
+        if hook_type == "pre-backup" and skip_on_failure:
             result.skip_script = rs.agent_script_name
             return result
-        if rs.continue_on_error is None or rs.continue_on_error:
+        if continue_on_error is None or continue_on_error:
             result.warnings.append(message)
             continue
         result.failed += 1
         result.failures.append(message)
     return result
+
+
+async def finish_recorded_agent_hook_jobs(
+    db: Session,
+    repository: Repository,
+    *,
+    operation_id: int,
+    hook_type: str,
+    since: Optional[datetime] = None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+) -> None:
+    """Settle jobs a hook already queued, even if its assignment was disabled.
+
+    A resumed operation must not start its cleanup while a pre-hook's agent
+    job can still change the same files or service. The ordinary hook runner
+    reads today's enabled assignments, so settle linked records first; it
+    then reads the finished records and applies the enabled hooks' policy.
+    """
+    agent = (
+        db.get(AgentMachine, repository.agent_machine_id)
+        if repository.agent_machine_id
+        else None
+    )
+    link_recorded_agent_hook_jobs(db, operation_id, hook_type, since)
+    for execution in hooks_on_record(db, operation_id, hook_type, since):
+        if not _in_flight(db, execution):
+            continue
+        if execution.agent_job_id is None:
+            continue
+        if not _in_flight(db, execution):
+            continue
+        assignment = RepositoryScript(
+            repository_id=repository.id,
+            hook_type=hook_type,
+            agent_script_name=execution.agent_script_name,
+        )
+        while _in_flight(db, execution):
+            try:
+                await _run_one(
+                    db,
+                    repository,
+                    agent,
+                    assignment,
+                    operation_id=operation_id,
+                    hook_type=hook_type,
+                    backup_result=None,
+                    is_cancelled=is_cancelled,
+                    execution=execution,
+                )
+                break
+            except Exception as exc:
+                db.rollback()
+                logger.warning(
+                    "Retrying agent restore hook outcome after transient error",
+                    operation_id=operation_id,
+                    agent_job_id=execution.agent_job_id,
+                    error=str(exc),
+                )
+                await asyncio.sleep(0.5)
+                db.expire_all()
+
+
+def link_recorded_agent_hook_jobs(
+    db: Session,
+    operation_id: int,
+    hook_type: str,
+    since: Optional[datetime] = None,
+) -> None:
+    """Restore orphaned job links before inspecting a hook's chosen result."""
+    for execution in hooks_on_record(db, operation_id, hook_type, since):
+        if execution.agent_job_id is not None or not _in_flight(db, execution):
+            continue
+        earlier = _job_queued_without_link(db, execution, operation_id)
+        if earlier is not None:
+            execution.agent_job_id = earlier.id
+            db.commit()

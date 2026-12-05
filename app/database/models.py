@@ -2205,6 +2205,11 @@ class ScriptExecution(Base):
         index=True,
     )
     agent_script_name = Column(String(255), nullable=True)
+    # Stable assignment identity for agent hooks. Kept after an assignment is
+    # removed, so a same-name replacement cannot inherit its execution.
+    repository_script_id = Column(Integer, nullable=True)
+    # Effective policy at dispatch time, retained across configuration edits.
+    hook_policy = Column(JSON, nullable=True)
     repository_id = Column(
         Integer,
         ForeignKey("repositories.id", ondelete="SET NULL"),

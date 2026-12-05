@@ -53,6 +53,7 @@ from app.database.models import (
     AgentMachine,
     Operation,
     Repository,
+    ScriptExecution,
 )
 from app.services.operations.backup_facade import (
     BackupJobFacade,
@@ -72,6 +73,8 @@ from app.services.agent_connection_manager import (
     agent_connection_manager,
 )
 from app.services.agent_job_dispatcher import (
+    _is_restore_hook,
+    _restore_hook_deadline_passed,
     agent_job_attempt,
     agent_job_kind as live_agent_job_kind,
     dispatch_agent_cancel_if_connected,
@@ -354,6 +357,7 @@ class AgentJobFailRequest(BaseModel):
 
 class AgentJobCanceledRequest(BaseModel):
     completed_at: Optional[datetime] = None
+    attempt: Optional[StrictInt] = None
 
 
 def _resolve_enrollment_token(raw_token: str, db: Session) -> AgentEnrollmentToken:
@@ -678,6 +682,39 @@ def _requeue_stale_agent_jobs(
     )
     for job in jobs:
         if job.id in running_ids:
+            continue
+
+        payload = job.payload if isinstance(job.payload, dict) else {}
+        env = payload.get("env") if isinstance(payload.get("env"), dict) else {}
+        restore_hook = job.job_type == SCRIPT_AGENT_JOB_TYPE and env.get(
+            "BORG_UI_HOOK_TYPE"
+        ) in ("pre-restore", "post-restore")
+        operation_payload = payload.get("operation")
+        maintenance_link = (
+            operation_payload.get("maintenance_job")
+            if isinstance(operation_payload, dict)
+            else None
+        )
+        restore_extract = (
+            job.job_type == "repository"
+            and payload.get("job_kind") == "repository.restore"
+            and isinstance(maintenance_link, dict)
+            and maintenance_link.get("kind") == "restore"
+            and maintenance_link.get("table") == Operation.__tablename__
+        )
+        if (
+            restore_hook
+            or restore_extract
+            or db.query(ScriptExecution.id)
+            .filter(
+                ScriptExecution.agent_job_id == job.id,
+                ScriptExecution.hook_type.in_(("pre-restore", "post-restore")),
+            )
+            .first()
+        ):
+            # A current process's inventory says nothing about a previous
+            # process's script or extract. Only the owning worker's report
+            # establishes that it stopped; requeueing can run it twice.
             continue
 
         undelivered = job.status == "claimed" and job.started_at is None
@@ -1421,6 +1458,13 @@ def _is_superseded_attempt(job: AgentJob, attempt: Any) -> bool:
     return agent_job_attempt(job) != attempt
 
 
+def _restore_cancel_attempt_matches(job: AgentJob, attempt: Any) -> bool:
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    if payload.get("restore_session_attempt_required") is not True:
+        return True
+    return type(attempt) is int and agent_job_attempt(job) == attempt
+
+
 def _reported_running_job_ids(message: dict[str, Any]) -> Optional[list[int]]:
     """The running_job_ids of a session heartbeat (agent 0.1.21 on), or None
     when the heartbeat has none or a malformed one: such a list proves
@@ -2082,12 +2126,13 @@ def _record_session_message(
         )
         db.commit()
     elif message_type == "job_canceled":
-        _cancel_agent_job(
-            job,
-            db,
-            completed_at=_parse_optional_datetime(message.get("completed_at")),
-        )
-        db.commit()
+        if _restore_cancel_attempt_matches(job, message.get("attempt")):
+            _cancel_agent_job(
+                job,
+                db,
+                completed_at=_parse_optional_datetime(message.get("completed_at")),
+            )
+            db.commit()
     # Every write above is committed; end what is left of the read, or the
     # session holds a pooled connection until the next message. The loop
     # only hands the job on to notifications, which read in threads.
@@ -2141,6 +2186,13 @@ async def _handle_agent_session_message(
             check_active,
             speaks_for_agent,
         )
+        if message_type == "heartbeat" and speaks_for_agent:
+            running_ids = _reported_running_job_ids(message)
+            if running_ids is not None:
+                connection.metadata["running_job_ids"] = running_ids
+                dispatched = connection.metadata.get("dispatched_restore_job_ids")
+                if isinstance(dispatched, set):
+                    dispatched.intersection_update(running_ids)
 
     if message_type == "heartbeat":
         if connection is not None:
@@ -2594,13 +2646,25 @@ def claim_job(
     _reject_final_job(job)
 
     if job.status == "queued":
-        if _is_scoped_prune(job):
+        if _is_scoped_prune(job) or (
+            _is_restore_hook(job) and _restore_hook_deadline_passed(job, _now_utc())
+        ):
             # Left queued for a session (see `poll_jobs`).
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={"key": "backend.errors.agents.jobNotStartable"},
             )
         claimed = _mark_agent_job_claimed(job, db)
+        if claimed:
+            payload = job.payload if isinstance(job.payload, dict) else {}
+            env = payload.get("env") if isinstance(payload.get("env"), dict) else {}
+            if job.job_type == SCRIPT_AGENT_JOB_TYPE and env.get(
+                "BORG_UI_HOOK_TYPE"
+            ) in ("pre-restore", "post-restore"):
+                polling_payload = dict(payload)
+                polling_payload.pop("restore_session_attempt_required", None)
+                polling_payload["restore_hook_keepalive"] = False
+                job.payload = polling_payload
         db.commit()
         db.refresh(job)
         if not claimed:
@@ -2962,6 +3026,8 @@ def mark_job_canceled(
 ):
     job = _get_agent_job(job_id, current_agent, db)
     if job.status in FINAL_AGENT_JOB_STATUSES:
+        return AgentJobStatusResponse(id=job.id, status=job.status)
+    if not _restore_cancel_attempt_matches(job, payload.attempt):
         return AgentJobStatusResponse(id=job.id, status=job.status)
 
     # Same path the WebSocket transport takes - the guarded transition keeps a

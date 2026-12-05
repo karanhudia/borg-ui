@@ -23,7 +23,11 @@ import structlog
 from sqlalchemy.orm import Session
 
 from app.database.models import Operation, Repository, RepositoryScript
-from app.services.agent_repository_hooks import run_agent_repository_hooks
+from app.services.agent_repository_hooks import (
+    HookResume,
+    LegacyHookOwnerAmbiguous,
+    run_agent_repository_hooks,
+)
 from app.services.repository_executor import is_agent_executor
 
 logger = structlog.get_logger()
@@ -38,6 +42,7 @@ class RestoreHookResult:
     executed: int = 0
     failed: int = 0
     logs: list[str] = field(default_factory=list)
+    blocked_reason: Optional[str] = None
 
     @property
     def success(self) -> bool:
@@ -62,6 +67,8 @@ async def run_restore_hooks(
     destination: Optional[str],
     restore_result: Optional[str] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
+    resume: Optional[HookResume] = None,
+    raise_on_error: bool = False,
 ) -> RestoreHookResult:
     """Run the repository's `hook_type` hooks. An exception is logged and
     counted as a failed hook, never raised in place of the restore's own
@@ -70,7 +77,7 @@ async def run_restore_hooks(
     Pre-restore hooks first wait for post-restore hooks a restart left to run
     for the repository (#1646): those undo what an earlier restore's
     pre-restore hooks did, not what these do."""
-    if hook_type == "pre-restore":
+    if hook_type == "pre-restore" and resume is None:
         await wait_for_post_hooks_after_restart(repository.id)
     extra_env = {
         "BORG_UI_ARCHIVE_NAME": archive or "",
@@ -86,6 +93,7 @@ async def run_restore_hooks(
                 backup_result=restore_result,
                 is_cancelled=is_cancelled,
                 extra_env=extra_env,
+                resume=resume,
             )
             return RestoreHookResult(
                 agent.executed, agent.failed, agent.warnings + agent.failures
@@ -115,6 +123,10 @@ async def run_restore_hooks(
             hook_type=hook_type,
             error=str(exc),
         )
+        if isinstance(exc, LegacyHookOwnerAmbiguous):
+            return RestoreHookResult(1, 1, [str(exc)], blocked_reason=str(exc))
+        if raise_on_error:
+            raise
         return RestoreHookResult(1, 1, [f"{hook_type} hooks failed: {exc}"])
 
 
@@ -139,7 +151,7 @@ async def wait_for_post_hooks_after_restart(repository_id: int) -> None:
     tasks = [
         task
         for repo_id, task in list(post_hooks_after_restart.values())
-        if repo_id == repository_id
+        if repo_id == repository_id and task is not asyncio.current_task()
     ]
     if tasks:
         await asyncio.wait(tasks)

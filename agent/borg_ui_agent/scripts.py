@@ -32,7 +32,12 @@ from typing import Any, Callable, Optional
 
 from agent.borg_ui_agent.backup import _terminate_process
 from agent.borg_ui_agent.children import track_child
-from agent.borg_ui_agent.cancel import CANCEL_POLL_SECONDS, cancel_requested
+from agent.borg_ui_agent.cancel import (
+    CANCEL_POLL_SECONDS,
+    KEEPALIVE_SECONDS,
+    cancel_requested,
+    kill_process_group,
+)
 from agent.borg_ui_agent.paths import default_config_dir, is_darwin
 from agent.borg_ui_agent.pipes import CountedPipe
 
@@ -590,15 +595,26 @@ def execute_script_run_job(
             _left_readers.extend((job_id, reader.thread) for reader in left)
         return tails
 
+    last_keepalive = time.monotonic()
     while True:
         try:
             return_code = process.wait(timeout=0.2)
             break
         except subprocess.TimeoutExpired:
+            if time.monotonic() - last_keepalive >= KEEPALIVE_SECONDS:
+                try:
+                    client.send_progress(job_id, {})
+                except Exception:  # noqa: BLE001 - liveness is best effort
+                    pass
+                last_keepalive = time.monotonic()
             if should_cancel and should_cancel():
                 cancel_message = "Cancellation requested; stopping script"
                 log("stderr", cancel_message)
                 return_code = _terminate_process(process)
+                # The leader may exit on SIGTERM while a child keeps running.
+                # Confirm that its whole process group is gone before the
+                # server may start restore cleanup.
+                kill_process_group(process)
                 # Bounded joins so a descendant holding the pipe open can't hang
                 # cancellation. The pipes are closed then: what survived the
                 # SIGTERM and still writes is not read any further.

@@ -1206,6 +1206,7 @@ def queue_agent_script_job(
     script_name: str,
     env: Optional[dict[str, str]] = None,
     execution: Optional[Any] = None,
+    restore_hook_deadline: Optional[datetime] = None,
 ) -> AgentJob:
     """Enqueue a ``script.run`` job for a resolved agent. Not a borg operation, so
     it carries no repository admission — it wraps a plan run, not the borg call.
@@ -1222,11 +1223,14 @@ def queue_agent_script_job(
     """
     validate_agent_script(agent)
     now = datetime.utcnow()
+    payload = build_agent_script_payload(script_name, env)
+    if restore_hook_deadline is not None:
+        payload["restore_hook_deadline"] = restore_hook_deadline.isoformat()
     agent_job = AgentJob(
         agent_machine_id=agent.id,
         job_type=SCRIPT_AGENT_JOB_TYPE,
         status="queued",
-        payload=build_agent_script_payload(script_name, env),
+        payload=payload,
         created_at=now,
         updated_at=now,
     )

@@ -35,6 +35,7 @@ SELF_CANCELLING_JOB_KINDS = frozenset(
         # also run by the streaming path, which reports its own cancel
         "repository.init",
         "repository.rclone_sync",
+        "script.run",
     }
 )
 

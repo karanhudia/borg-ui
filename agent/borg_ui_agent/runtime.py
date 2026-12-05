@@ -69,6 +69,8 @@ DEFAULT_CAPABILITIES = [
     CANCEL_CAPABILITY,
     "agent.list_scripts",
     "script.run",
+    "script.run.keepalive",
+    "script.run.cancel_after_stop",
 ]
 
 JOB_HANDLERS = {

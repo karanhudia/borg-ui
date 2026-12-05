@@ -28,10 +28,13 @@ ALLOWED = {
     "app/api/filesystem.py",  # local file stat mtimes
     "app/api/source_discovery.py",  # app folder stat mtimes (epoch seconds)
     "app/services/log_manager.py",  # log file stat mtimes
+    "app/services/agent_job_dispatcher.py",  # server-authored restore-hook deadline
     "app/mcp/render.py",  # API-serialized times (already offset-aware), not borg output
     "app/mcp/resolve.py",  # a user's "since" date typed into an MCP tool
     # the server's own naive-UTC time, kept in an operation's params
     "app/services/operations/executors/backup.py",
+    # the server's own post-hook choice time, kept in an operation's params
+    "app/services/operations/executors/restore.py",
 }
 
 

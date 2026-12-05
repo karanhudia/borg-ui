@@ -26,7 +26,25 @@ from datetime import datetime, timezone
 
 import structlog
 
-from app.database.models import Operation, Repository
+from app.database.models import (
+    AgentJob,
+    Operation,
+    Repository,
+    RepositoryScript,
+    ScriptExecution,
+)
+from app.services.agent_repository_hooks import (
+    HookResume,
+    LegacyHookOwnerAmbiguous,
+    _server_reaped_in_flight,
+    agent_hooks,
+    finish_recorded_agent_hook_jobs,
+    hooks_left_to_finish,
+    hooks_on_record,
+    link_recorded_agent_hook_jobs,
+    recorded_agent_hook_jobs_left,
+    result_hooks_heard,
+)
 from app.services.operations import executors
 from app.services.operations.executors.maintenance import (
     agent_job_holds_the_verdict,
@@ -39,12 +57,265 @@ from app.services.operations.restore_facade import (
     RestoreJobFacade,
 )
 from app.services.operations.runner import Outcome
-from app.services.restore_hooks import RestoreHookResult, run_restore_hooks
+from app.services.repository_executor import TERMINAL_AGENT_STATUSES, is_agent_executor
+from app.services.restore_hooks import (
+    RestoreHookResult,
+    post_hooks_after_restart,
+    run_restore_hooks,
+)
+from app.services.script_library_executor import hook_timeout
+from app.utils.datetime_utils import utc_now
 from app.utils.restore_layout import RESTORE_LAYOUT_PRESERVE_PATH
 
 logger = structlog.get_logger()
 
 _TERMINAL = ("completed", "completed_with_warnings", "failed", "cancelled")
+POST_HOOKS_CHOSEN = "postRestoreHooksChosen"
+POST_HOOKS_ENDED = "postRestoreHooksEnded"
+POST_HOOKS_PENDING = "postRestoreHooksPending"
+
+
+def _hooks_chosen(operation: Operation) -> tuple[str | None, datetime | None]:
+    chosen = (operation.params or {}).get(POST_HOOKS_CHOSEN)
+    if not isinstance(chosen, dict):
+        return None, None
+    result = chosen.get("result")
+    try:
+        at = datetime.fromisoformat(chosen.get("at"))
+    except (TypeError, ValueError):
+        at = None
+    return (result if isinstance(result, str) and result else None), at
+
+
+def _chosen_selection(operation: Operation) -> list[dict] | None:
+    chosen = (operation.params or {}).get(POST_HOOKS_CHOSEN)
+    selected = chosen.get("hooks") if isinstance(chosen, dict) else None
+    return selected if isinstance(selected, list) else None
+
+
+def _select_post_hooks(
+    db, repository: Repository, result: str, *, assigned_by: datetime
+) -> list[dict]:
+    cutoff = (
+        assigned_by.astimezone(timezone.utc).replace(tzinfo=None)
+        if assigned_by.tzinfo
+        else assigned_by
+    )
+    return [
+        {
+            "id": rs.id,
+            "name": rs.agent_script_name,
+            "continue_on_error": rs.continue_on_error,
+            "skip_on_failure": rs.skip_on_failure,
+            "timeout": rs.custom_timeout or hook_timeout(repository, "post-restore"),
+        }
+        for rs in agent_hooks(db, repository, "post-restore", result)
+        if rs.created_at is None or rs.created_at <= cutoff
+    ]
+
+
+def _hook_resume(db, repository: Repository, operation: Operation) -> HookResume:
+    """Keep the selected hooks and their result stable across more restarts."""
+    agent_job = kept_agent_job(db, repository, operation)
+    since = agent_job.created_at if agent_job else operation.started_at
+    chosen_at = _hooks_chosen(operation)[1]
+    assigned_by = chosen_at or (
+        (agent_job.updated_at if agent_job else None) or operation.completed_at
+    )
+    if chosen_at is None:
+        first = hooks_on_record(db, operation.id, "post-restore", since)
+        if first and first[0].started_at:
+            assigned_by = (
+                min(assigned_by, first[0].started_at)
+                if assigned_by
+                else first[0].started_at
+            )
+    return HookResume(
+        since=since,
+        assigned_by=assigned_by,
+        ended=bool((operation.params or {}).get(POST_HOOKS_ENDED)),
+        selected_hooks=_chosen_selection(operation),
+    )
+
+
+def _post_result(status: str) -> str:
+    return {
+        "completed": "success",
+        "completed_with_warnings": "warning",
+    }.get(status, "failure")
+
+
+def _post_hooks_left(db, repository: Repository, operation: Operation) -> bool:
+    resume = _hook_resume(db, repository, operation)
+    if recorded_agent_hook_jobs_left(db, operation.id, "post-restore", resume.since):
+        return True
+    result = (
+        result_hooks_heard(db, operation.id, "post-restore", resume.since)
+        or _hooks_chosen(operation)[0]
+        or _post_result(operation.status)
+    )
+    try:
+        return bool(
+            hooks_left_to_finish(
+                db,
+                repository,
+                operation_id=operation.id,
+                hook_type="post-restore",
+                backup_result=result,
+                resume=resume,
+            )
+        )
+    except LegacyHookOwnerAmbiguous:
+        return True
+
+
+def _agent_hooks_owed(db, repository: Repository, operation: Operation) -> bool:
+    params = operation.params or {}
+    if "legacy_id" in params:
+        return False
+    result_missing = operation.status in (
+        "completed",
+        "completed_with_warnings",
+    ) and "nfiles" not in (operation.result or {})
+    if result_missing:
+        return True
+    if params.get(POST_HOOKS_ENDED):
+        return recorded_agent_hook_jobs_left(
+            db, operation.id, "post-restore", operation.started_at
+        )
+    if params.get(POST_HOOKS_PENDING):
+        return True
+    chosen = _hooks_chosen(operation)[0]
+    if chosen:
+        return True
+    recorded = (
+        db.query(ScriptExecution.id)
+        .filter(
+            ScriptExecution.operation_id == operation.id,
+            ScriptExecution.hook_type.in_(("pre-restore", "post-restore")),
+            ScriptExecution.agent_script_name.isnot(None),
+        )
+        .first()
+    )
+    if not recorded:
+        # A failed restore from an older server has no marker telling us
+        # whether its post-hooks were selected. Today's assignments alone
+        # cannot establish that cleanup was interrupted.
+        return False
+    return recorded_agent_hook_jobs_left(
+        db, operation.id, "post-restore", operation.started_at
+    ) or _post_hooks_left(db, repository, operation)
+
+
+def _has_agent_restore_hook(db, repository: Repository) -> bool:
+    return bool(
+        db.query(RepositoryScript.id)
+        .filter(
+            RepositoryScript.repository_id == repository.id,
+            RepositoryScript.hook_type.in_(("pre-restore", "post-restore")),
+            RepositoryScript.enabled == True,  # noqa: E712
+            RepositoryScript.agent_script_name.isnot(None),
+        )
+        .first()
+    )
+
+
+def unfinished_agent_restores(db) -> list[Operation]:
+    """Terminal agent restores whose selected cleanup or verdict is owed."""
+    unfinished = []
+    for operation in db.query(Operation).filter(
+        Operation.kind == "restore",
+        Operation.status.in_(_TERMINAL),
+    ):
+        repository = db.get(Repository, operation.repository_id)
+        if (
+            repository is not None
+            and is_agent_executor(repository)
+            and _agent_hooks_owed(db, repository, operation)
+        ):
+            unfinished.append(operation)
+    return unfinished
+
+
+def _track_post_hooks_after_restart(operation_id: int, repository_id: int) -> None:
+    """Let later pre-restore hooks wait for this resumed cleanup task."""
+    task = asyncio.current_task()
+    if task is None:
+        return
+    post_hooks_after_restart[operation_id] = (repository_id, task)
+
+    def remove(done: asyncio.Task) -> None:
+        current = post_hooks_after_restart.get(operation_id)
+        if current is not None and current[1] is done:
+            post_hooks_after_restart.pop(operation_id, None)
+
+    task.add_done_callback(remove)
+
+
+async def _wait_for_terminal_extract(ctx, repository: Repository) -> None:
+    """Keep cleanup behind an agent extract that still runs on a terminal row."""
+    agent_job = kept_agent_job(
+        ctx.db, repository, ctx.db.get(Operation, ctx.operation_id)
+    )
+    if agent_job is None:
+        return
+    while True:
+        ctx.db.expire_all()
+        current = ctx.db.get(AgentJob, agent_job.id)
+        if current is not None and _server_reaped_in_flight(current):
+            # A server timeout did not stop Borg on the agent. Reopen the job
+            # so the original worker can still report, and keep cleanup held.
+            changed = (
+                ctx.db.query(AgentJob)
+                .filter(
+                    AgentJob.id == current.id,
+                    AgentJob.status == "failed",
+                    AgentJob.error_message == current.error_message,
+                )
+                .update(
+                    {
+                        AgentJob.status: "cancel_requested",
+                        AgentJob.completed_at: None,
+                        AgentJob.payload: {
+                            **(current.payload or {}),
+                            "restore_extract_waiting_for_stop": True,
+                        },
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if changed:
+                ctx.db.commit()
+            else:
+                ctx.db.rollback()
+            continue
+        if current is None or current.status in TERMINAL_AGENT_STATUSES:
+            return
+        ctx.db.rollback()
+        await asyncio.sleep(0.5)
+
+
+def _restart_marker(
+    operation: Operation, *, settled: bool, reported: bool = False
+) -> None:
+    from app.utils.process_utils import (
+        RESTORE_POST_HOOKS_AFTER_RESTART,
+        RESTORE_POST_HOOKS_REPORTED,
+    )
+
+    lines = [
+        line
+        for line in (operation.error_message or "").split("\n")
+        if line and line != RESTORE_POST_HOOKS_AFTER_RESTART
+    ]
+    if not settled:
+        lines.append(RESTORE_POST_HOOKS_AFTER_RESTART)
+        if reported:
+            operation.params = {
+                **(operation.params or {}),
+                RESTORE_POST_HOOKS_REPORTED: True,
+            }
+    operation.error_message = "\n".join(lines) or None
 
 
 async def run_restore(ctx) -> Outcome:
@@ -61,13 +332,59 @@ async def run_restore(ctx) -> Outcome:
     hook_context = dict(
         operation_id=ctx.operation_id, archive=job.archive, destination=job.destination
     )
+    agent_repository = is_agent_executor(repository)
+    hooks_only = (
+        ctx.resumed
+        and agent_repository
+        and job.operation.status in _TERMINAL
+        and _agent_hooks_owed(ctx.db, repository, job.operation)
+    )
+    if hooks_only and agent_repository:
+        _track_post_hooks_after_restart(ctx.operation_id, repository.id)
+    if (
+        agent_repository
+        and not ctx.resumed
+        and _has_agent_restore_hook(ctx.db, repository)
+    ):
+        # A failed restore may commit its terminal row in the service before
+        # control returns here. This marker makes that cleanup recoverable.
+        job.operation.params = {
+            **(job.operation.params or {}),
+            POST_HOOKS_PENDING: True,
+        }
+        ctx.db.commit()
     if ctx.resumed:
         # The agent kept the extract running through a restart: the
         # pre-restore hooks ran before it (their output went with that
         # process), and nothing is queued a second time
         # (`OperationRunner.attach_recovered`).
         pre = RestoreHookResult()
+        if hooks_only and agent_repository:
+            await finish_recorded_agent_hook_jobs(
+                ctx.db,
+                repository,
+                operation_id=ctx.operation_id,
+                hook_type="pre-restore",
+                since=job.operation.started_at,
+                is_cancelled=ctx.cancelled,
+            )
+            pre = await run_restore_hooks(
+                ctx.db,
+                repository,
+                "pre-restore",
+                is_cancelled=ctx.cancelled,
+                resume=HookResume(
+                    since=job.operation.started_at,
+                    assigned_by=job.operation.completed_at,
+                    ended=True,
+                ),
+                **hook_context,
+            )
+        # A cancelled row may still have a live extract to cancel; the
+        # service's resume call handles that even when the row is terminal.
         await _wait_on_kept_agent_restore(ctx, repository)
+        if agent_repository:
+            await _wait_for_terminal_extract(ctx, repository)
     else:
         pre = await run_restore_hooks(
             ctx.db,
@@ -80,8 +397,10 @@ async def run_restore(ctx) -> Outcome:
         # restore before it writes anything; the post-restore hooks still run
         # below
         if (
-            pre.success or repository.continue_on_restore_hook_failure
-        ) and not ctx.cancelled():
+            (pre.success or repository.continue_on_restore_hook_failure)
+            and not pre.blocked_reason
+            and not ctx.cancelled()
+        ):
             await _execute_restore(ctx, repository, job, params)
 
     # The service ran in its own session and committed there. Expire this one
@@ -90,25 +409,105 @@ async def run_restore(ctx) -> Outcome:
     operation = ctx.db.get(Operation, ctx.operation_id)
     job = RestoreJobFacade(ctx.db, operation)
     hooks_failed = False
-    if not (pre.success or repository.continue_on_restore_hook_failure):
+    if (
+        pre.blocked_reason
+        or not (pre.success or repository.continue_on_restore_hook_failure)
+    ) and operation.status not in ("completed", "completed_with_warnings", "cancelled"):
         hooks_failed = True
         operation.status = "failed"
-        operation.error_message = pre.error("preRestoreHooksFailed")
+        operation.error_message = pre.blocked_reason or pre.error(
+            "preRestoreHooksFailed"
+        )
         operation.completed_at = datetime.now(timezone.utc)
         # kept even if a post-restore hook raises and rolls the session back
         ctx.db.commit()
 
     status = "cancelled" if ctx.cancelled() else operation.status
-    post = await run_restore_hooks(
-        ctx.db,
-        repository,
-        "post-restore",
-        restore_result={
-            "completed": "success",
-            "completed_with_warnings": "warning",
-        }.get(status, "failure"),
-        **hook_context,
+    resume = (
+        _hook_resume(ctx.db, repository, operation)
+        if ctx.resumed and agent_repository
+        else None
     )
+    post_result = _post_result(status)
+    chosen_result, chosen_at = (
+        _hooks_chosen(operation) if agent_repository else (None, None)
+    )
+    if resume is not None:
+        link_recorded_agent_hook_jobs(
+            ctx.db, operation.id, "post-restore", resume.since
+        )
+        post_result = (
+            result_hooks_heard(ctx.db, operation.id, "post-restore", resume.since)
+            or chosen_result
+            or post_result
+        )
+    if agent_repository:
+        if chosen_at is None:
+            at = (resume.assigned_by if resume is not None else None) or utc_now()
+            assigned_by = operation.completed_at or at
+            selected = _select_post_hooks(
+                ctx.db, repository, post_result, assigned_by=assigned_by
+            )
+            operation.params = {
+                **(operation.params or {}),
+                POST_HOOKS_CHOSEN: {
+                    "result": post_result,
+                    "at": at.isoformat(),
+                    "hooks": selected,
+                },
+            }
+            resume = HookResume(
+                # This is the first selection in the current task. Records
+                # from a deferred earlier attempt must not satisfy it.
+                since=resume.since if resume is not None else at,
+                assigned_by=at,
+                ended=resume.ended if resume is not None else False,
+                selected_hooks=selected,
+            )
+        if hooks_only:
+            _restart_marker(operation, settled=False)
+        ctx.db.commit()
+    if resume is not None:
+        await finish_recorded_agent_hook_jobs(
+            ctx.db,
+            repository,
+            operation_id=ctx.operation_id,
+            hook_type="post-restore",
+            since=resume.since,
+        )
+    while True:
+        try:
+            post = await run_restore_hooks(
+                ctx.db,
+                repository,
+                "post-restore",
+                restore_result=post_result,
+                resume=resume,
+                raise_on_error=ctx.resumed and agent_repository,
+                **hook_context,
+            )
+            break
+        except Exception as exc:
+            # A newly queued hook may still be running after the wrapper's
+            # polling fails. Keep this recovery task, and the repository's
+            # next restore, waiting until the agent outcome is known.
+            logger.warning(
+                "Retrying restore post-hook recovery after transient error",
+                operation_id=ctx.operation_id,
+                error=str(exc),
+            )
+            await finish_recorded_agent_hook_jobs(
+                ctx.db,
+                repository,
+                operation_id=ctx.operation_id,
+                hook_type="post-restore",
+                since=resume.since,
+            )
+            await asyncio.sleep(0.5)
+            ctx.db.expire_all()
+    ctx.db.expire_all()
+    operation = ctx.db.get(Operation, ctx.operation_id)
+    job = RestoreJobFacade(ctx.db, operation)
     if not post.success and status != "cancelled":
         if status in ("completed", "completed_with_warnings"):
             hooks_failed = True
@@ -120,10 +519,22 @@ async def run_restore(ctx) -> Outcome:
                 + "\n"
                 + post.error("postRestoreHooksAlsoFailed")
             )
+        if post.blocked_reason:
+            operation.error_message = post.blocked_reason
     if pre.logs or post.logs:
         job.logs = "\n".join([*pre.logs, job.logs, *post.logs])
+    if agent_repository:
+        if post.blocked_reason or not _post_hooks_left(ctx.db, repository, operation):
+            operation.params = {**(operation.params or {}), POST_HOOKS_ENDED: True}
+        if hooks_only:
+            _restart_marker(
+                operation,
+                settled=post.success
+                and bool((operation.params or {}).get(POST_HOOKS_ENDED)),
+                reported=not post.success,
+            )
     ctx.db.commit()
-    if hooks_failed:
+    if hooks_failed or (hooks_only and not post.success):
         # the service notified its own verdict, if it ran; the hooks changed it
         await _notify_hook_failure(ctx.db, job)
 
@@ -150,6 +561,9 @@ async def run_restore(ctx) -> Outcome:
         return Outcome(
             status=status,
             result={"nfiles": job.nfiles or 0, "restored_size": job.restored_size or 0},
+            error_message=job.error_message
+            if status == "completed_with_warnings"
+            else None,
         )
     # `Outcome` has no cancelled status (spec 6.3 gives that to the row, not to
     # the executor's verdict); a row the service itself marked cancelled (an
@@ -215,4 +629,9 @@ async def _notify_hook_failure(db, job) -> None:
         )
 
 
-executors.register("restore", run_restore, agent_work=agent_job_holds_the_verdict)
+executors.register(
+    "restore",
+    run_restore,
+    agent_work=agent_job_holds_the_verdict,
+    owed_work=unfinished_agent_restores,
+)

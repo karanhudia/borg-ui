@@ -1,4 +1,8 @@
 from pathlib import Path
+import os
+import shlex
+import signal
+import time
 
 import pytest
 
@@ -182,6 +186,21 @@ def test_execute_reports_return_code_and_streams(scripts_dir, rc):
     assert "out-line" not in payload["stderr"]
 
 
+def test_silent_script_reports_liveness_while_running(scripts_dir, monkeypatch):
+    import agent.borg_ui_agent.scripts as scripts
+
+    _write_script(scripts_dir / "quiet.sh", body="sleep 0.6")
+    monkeypatch.setattr(scripts, "KEEPALIVE_SECONDS", 0.1, raising=False)
+    client = RecordingClient()
+
+    result = execute_script_run_job(
+        {"id": 1646, "payload": {"script": {"name": "quiet.sh"}}}, client
+    )
+
+    assert result.status == "completed"
+    assert ("progress", {}) in client.calls
+
+
 def test_execute_rejects_disallowed_name(scripts_dir):
     client = RecordingClient()
 
@@ -302,6 +321,49 @@ def test_execute_cancellation_terminates(scripts_dir):
 
     assert result.status == "canceled"
     assert client.calls[-1][0] == "cancel"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups require POSIX")
+def test_cancel_waits_until_term_ignoring_script_descendant_stops(scripts_dir):
+    pid_file = scripts_dir / "descendant.pid"
+    _write_script(
+        scripts_dir / "with-descendant.sh",
+        body=(
+            "trap 'exit 0' TERM\n"
+            "(trap '' TERM; while :; do sleep 1; done) &\n"
+            f"echo $! > {shlex.quote(str(pid_file))}\n"
+            "wait"
+        ),
+    )
+    client = RecordingClient()
+    child_pid = None
+    child_stopped = False
+    try:
+        result = execute_script_run_job(
+            {"id": 13, "payload": {"script": {"name": "with-descendant.sh"}}},
+            client,
+            should_cancel=pid_file.exists,
+        )
+        child_pid = int(pid_file.read_text())
+        assert result.status == "canceled"
+        assert client.calls[-1][0] == "cancel"
+        for _ in range(20):
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                child_stopped = True
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("script descendant still runs after cancellation was reported")
+    finally:
+        if child_pid is None and pid_file.exists():
+            child_pid = int(pid_file.read_text())
+        if child_pid is not None and not child_stopped:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def test_a_script_cancelled_before_it_starts_runs_nothing(monkeypatch):

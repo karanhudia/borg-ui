@@ -44,6 +44,7 @@ from app.database.models import (
     BackupPlanRun,
     Operation,
     ScheduledJob,
+    ScriptExecution,
 )
 from app.services.agent_presence import (
     AGENT_OFFLINE_GRACE,
@@ -127,6 +128,28 @@ def reap_stale_agent_jobs(
     reaped = 0
     for job in candidates:
         if _job_activity_at(job) > cutoff:
+            continue
+        payload = job.payload if isinstance(job.payload, dict) else {}
+        if payload.get("restore_extract_waiting_for_stop") is True:
+            # A failed restore extract was reaped without proof that Borg
+            # stopped. Its original worker may still report its outcome.
+            continue
+        env = payload.get("env") if isinstance(payload.get("env"), dict) else {}
+        restore_hook = job.job_type == "script" and env.get("BORG_UI_HOOK_TYPE") in (
+            "pre-restore",
+            "post-restore",
+        )
+        if restore_hook or (
+            db.query(ScriptExecution.id)
+            .filter(
+                ScriptExecution.agent_job_id == job.id,
+                ScriptExecution.hook_type.in_(("pre-restore", "post-restore")),
+            )
+            .first()
+        ):
+            # Lost keepalive proves neither that the worker stopped nor that
+            # its result can be discarded. The owning worker may reconnect
+            # and report later; keep cleanup behind that report.
             continue
         if _fail_agent_job(
             db,

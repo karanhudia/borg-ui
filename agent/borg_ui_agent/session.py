@@ -112,7 +112,10 @@ def _send_outcome(
     elif kind == "fail":
         client.fail_job(job_id, **body)
     elif kind == "cancel":
-        client.cancel_job(job_id)
+        if body.get("attempt") is None:
+            client.cancel_job(job_id)
+        else:
+            client.cancel_job(job_id, attempt=body["attempt"])
     elif kind == "refused":
         client.fail_job(job_id, error_message=body["error_message"])
     else:  # pragma: no cover - written by this module only
@@ -323,8 +326,12 @@ class SessionCommandClient:
 
     def cancel_job(self, job_id: int) -> dict[str, Any]:
         self.finished = True
+        attempt = {"attempt": self.attempt} if self.attempt is not None else {}
         self._deliver_terminal(
-            {"type": "job_canceled", "job_id": job_id}, job_id, "cancel", {}
+            {"type": "job_canceled", "job_id": job_id, **attempt},
+            job_id,
+            "cancel",
+            attempt,
         )
         return {"id": job_id, "status": "canceled"}
 

@@ -231,8 +231,11 @@ class AgentClient:
             body["deleted_archives"] = deleted_archives
         return self._request("POST", f"/api/agents/jobs/{job_id}/fail", json=body)
 
-    def cancel_job(self, job_id: int) -> dict[str, Any]:
-        return self._request("POST", f"/api/agents/jobs/{job_id}/cancel", json={})
+    def cancel_job(
+        self, job_id: int, *, attempt: Optional[int] = None
+    ) -> dict[str, Any]:
+        body = {"attempt": attempt} if attempt is not None else {}
+        return self._request("POST", f"/api/agents/jobs/{job_id}/cancel", json=body)
 
     def upload_artifact(self, job_id: int, data: Any) -> dict[str, Any]:
         """Stream a job artifact (e.g. an extracted file) to the server.
