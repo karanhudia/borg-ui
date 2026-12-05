@@ -133,9 +133,99 @@ class TestEventManagerInternals:
         assert targeted["data"]["ok"] is True
         assert queue_two.empty()
 
-        await manager.remove_connection("1")
-        await manager.remove_connection("2")
+        await manager.remove_connection("1", queue_one)
+        await manager.remove_connection("2", queue_two)
         assert await manager.get_connection_count() == 0
+
+    async def test_two_connections_receive_targeted_and_broadcast_events(self):
+        from app.api import events
+
+        manager = events.EventManager()
+        older = await manager.add_connection("1")
+        newer = await manager.add_connection("1")
+
+        await manager.broadcast_event("targeted", {}, user_id="1")
+        await manager.broadcast_event("broadcast", {})
+
+        assert [older.get_nowait()["type"], older.get_nowait()["type"]] == [
+            "targeted",
+            "broadcast",
+        ]
+        assert [newer.get_nowait()["type"], newer.get_nowait()["type"]] == [
+            "targeted",
+            "broadcast",
+        ]
+
+    async def test_removing_older_connection_preserves_newer_connection(self):
+        from app.api import events
+
+        manager = events.EventManager()
+        older = await manager.add_connection("1")
+        newer = await manager.add_connection("1")
+
+        await manager.remove_connection("1", older)
+        await manager.broadcast_event("still_connected", {}, user_id="1")
+
+        assert older.empty()
+        assert newer.get_nowait()["type"] == "still_connected"
+        assert await manager.get_connection_count() == 1
+
+        await manager.remove_connection("1", newer)
+        async with manager.lock:
+            assert "1" not in manager.connections
+
+    async def test_failed_queue_does_not_block_another_connection(self, monkeypatch):
+        from app.api import events
+
+        manager = events.EventManager()
+        older = await manager.add_connection("1")
+        newer = await manager.add_connection("1")
+        async with manager.lock:
+            failed = next(iter(manager.connections["1"]))
+        healthy = newer if failed is older else older
+
+        async def fail_put(event):
+            raise RuntimeError("queue unavailable")
+
+        monkeypatch.setattr(failed, "put", fail_put)
+        await manager.broadcast_event("targeted", {}, user_id="1")
+        await manager.broadcast_event("broadcast", {})
+
+        assert [healthy.get_nowait()["type"], healthy.get_nowait()["type"]] == [
+            "targeted",
+            "broadcast",
+        ]
+
+    async def test_connection_count_includes_each_stream_for_same_user(self):
+        from app.api import events
+
+        manager = events.EventManager()
+        await manager.add_connection("1")
+        await manager.add_connection("1")
+
+        assert await manager.get_connection_count() == 2
+
+    async def test_closing_older_generator_preserves_newer_stream(self, monkeypatch):
+        from app.api import events
+
+        manager = events.EventManager()
+        monkeypatch.setattr(events, "event_manager", manager)
+        older = events.event_generator("1")
+        newer = events.event_generator("1")
+
+        try:
+            assert "connection_established" in await older.__anext__()
+            assert "connection_established" in await newer.__anext__()
+            await older.aclose()
+
+            await manager.broadcast_event("still_connected", {}, user_id="1")
+            event = await asyncio.wait_for(newer.__anext__(), timeout=1)
+
+            assert '"type": "still_connected"' in event
+            assert await manager.get_connection_count() == 1
+        finally:
+            await older.aclose()
+            await newer.aclose()
 
     async def test_event_generator_emits_initial_event_keepalive_and_cleans_up(
         self, monkeypatch

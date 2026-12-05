@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import StreamingResponse
-from typing import AsyncGenerator, Dict, Any
+from typing import AsyncGenerator, Dict, Any, Set
 import asyncio
 import json
 import structlog
@@ -11,15 +11,12 @@ from app.utils.datetime_utils import serialize_datetime
 logger = structlog.get_logger()
 router = APIRouter(tags=["events"])
 
-# Store active connections for broadcasting
-active_connections: Dict[str, asyncio.Queue] = {}
-
 
 class EventManager:
     """Manages real-time events and broadcasting"""
 
     def __init__(self):
-        self.connections: Dict[str, asyncio.Queue] = {}
+        self.connections: Dict[str, Set[asyncio.Queue]] = {}
         self._lock = None
 
     @property
@@ -33,23 +30,30 @@ class EventManager:
         """Add a new connection for a user"""
         async with self.lock:
             queue = asyncio.Queue()
-            self.connections[user_id] = queue
+            self.connections.setdefault(user_id, set()).add(queue)
             logger.debug(
                 "Added SSE connection",
                 user_id=user_id,
-                total_connections=len(self.connections),
+                total_connections=sum(
+                    len(queues) for queues in self.connections.values()
+                ),
             )
             return queue
 
-    async def remove_connection(self, user_id: str):
+    async def remove_connection(self, user_id: str, queue: asyncio.Queue):
         """Remove a connection for a user"""
         async with self.lock:
-            if user_id in self.connections:
-                del self.connections[user_id]
+            queues = self.connections.get(user_id)
+            if queues is not None and queue in queues:
+                queues.remove(queue)
+                if not queues:
+                    del self.connections[user_id]
                 logger.debug(
                     "Removed SSE connection",
                     user_id=user_id,
-                    total_connections=len(self.connections),
+                    total_connections=sum(
+                        len(queues) for queues in self.connections.values()
+                    ),
                 )
 
     async def broadcast_event(
@@ -63,11 +67,11 @@ class EventManager:
         }
 
         async with self.lock:
-            if user_id:
+            if user_id is not None:
                 # Send to specific user
-                if user_id in self.connections:
+                for queue in self.connections.get(user_id, ()):
                     try:
-                        await self.connections[user_id].put(event)
+                        await queue.put(event)
                     except Exception as e:
                         logger.error(
                             "Failed to send event to user",
@@ -76,20 +80,21 @@ class EventManager:
                         )
             else:
                 # Broadcast to all users
-                for uid, queue in self.connections.items():
-                    try:
-                        await queue.put(event)
-                    except Exception as e:
-                        logger.error(
-                            "Failed to broadcast event to user",
-                            user_id=uid,
-                            error=str(e),
-                        )
+                for uid, queues in self.connections.items():
+                    for queue in queues:
+                        try:
+                            await queue.put(event)
+                        except Exception as e:
+                            logger.error(
+                                "Failed to broadcast event to user",
+                                user_id=uid,
+                                error=str(e),
+                            )
 
     async def get_connection_count(self) -> int:
         """Get the number of active connections"""
         async with self.lock:
-            return len(self.connections)
+            return sum(len(queues) for queues in self.connections.values())
 
 
 # Global event manager instance
@@ -130,7 +135,7 @@ async def event_generator(user_id: str) -> AsyncGenerator[str, None]:
     except Exception as e:
         logger.error("Event generator error", user_id=user_id, error=str(e))
     finally:
-        await event_manager.remove_connection(user_id)
+        await event_manager.remove_connection(user_id, queue)
 
 
 @router.get("/stream")
