@@ -42,6 +42,7 @@ from app.services.operations.backup_facade import (
     create_backup_operation,
     is_backup_operation,
     list_backup_jobs,
+    record_agent_outcome_applied,
     resolve_backup_job,
 )
 from app.services.operations.enqueue import wake_runner
@@ -641,6 +642,7 @@ def _take_queued_agent_backup(db: Session, backup_job) -> bool:
     if taken:
         backup_job.status = "cancelled"
         backup_job.completed_at = now
+        record_agent_outcome_applied(backup_job.operation, now)
     # Committed before the runner is asked: it writes the row in a session
     # of its own, which would wait on this transaction.
     db.commit()

@@ -25,11 +25,14 @@ from app.database.models import (
 )
 from datetime import datetime
 import json
-from app.services.operations.backup_facade import BackupJobFacade
+from app.services.operations.backup_facade import (
+    AGENT_OUTCOME_APPLIED_AT,
+    BackupJobFacade,
+    resolve_backup_job,
+)
 from app.services.operations.details import backup_details
 from app.services.repository_executor import queue_agent_backup_job
 from tests.unit.helpers import assert_auth_required
-from app.services.operations.backup_facade import resolve_backup_job
 from tests.utils.operations import seed_job_operation
 
 
@@ -1661,6 +1664,48 @@ class TestBackupCancel:
         assert agent_job.status == "canceled"
         assert backup_job.status == "cancelled"
         assert backup_job.completed_at is not None
+
+    def test_taking_a_queued_agent_backup_records_its_cancel_time(self, test_db):
+        """The queued-job cancel records the time used to close the backup."""
+        from app.api.backup import _take_queued_agent_backup
+
+        agent = AgentMachine(
+            name="queued-cancel-agent",
+            agent_id="agt_queued_cancel",
+            token_hash=get_password_hash("secret"),
+            token_prefix="secret",
+            status="online",
+        )
+        test_db.add(agent)
+        test_db.commit()
+        operation = seed_job_operation(
+            test_db,
+            "backup",
+            repository="/queued-cancel",
+            status="running",
+            execution_mode="agent",
+        )
+        agent_job = AgentJob(
+            agent_machine_id=agent.id,
+            job_type="backup",
+            status="queued",
+            operation_id=operation.id,
+            payload={},
+        )
+        test_db.add(agent_job)
+        test_db.commit()
+
+        assert _take_queued_agent_backup(
+            test_db, resolve_backup_job(test_db, operation.id)
+        )
+        test_db.refresh(agent_job)
+        test_db.refresh(operation)
+
+        assert agent_job.status == "canceled"
+        assert operation.status == "cancelled"
+        assert operation.params[AGENT_OUTCOME_APPLIED_AT] == (
+            agent_job.completed_at.isoformat()
+        )
 
     def test_cancel_backup_nonexistent(self, test_client: TestClient, admin_headers):
         """Test canceling non-existent backup job"""
