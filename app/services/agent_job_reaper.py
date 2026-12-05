@@ -51,6 +51,7 @@ from app.services.agent_presence import (
     agent_is_gone,
 )
 from app.services.job_admission import BACKUP_AGENT_JOB_TYPE
+from app.services.operations.backup_facade import record_agent_outcome_applied
 from app.utils.schedule_time import calculate_next_cron_run
 
 logger = structlog.get_logger()
@@ -394,6 +395,9 @@ def _fail_agent_job(
                 synchronize_session=False,
             )
         )
+        if operation_failed:
+            operation = db.get(Operation, job.operation_id)
+            record_agent_outcome_applied(operation, now)
         if operation_failed and failed_backup_job_ids is not None:
             failed_backup_job_ids.append(job.operation_id)
 

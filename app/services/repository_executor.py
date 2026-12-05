@@ -37,6 +37,7 @@ from app.services.job_admission import (
 from app.services.operations.backup_facade import (
     admission_ignore_for,
     backup_job_link_columns,
+    record_agent_outcome_applied,
     resolve_backup_job,
 )
 from app.services.restore_check_canary import agent_restore_canary_payload
@@ -1471,6 +1472,7 @@ def cancel_agent_backup_job(
         if observed == "queued":
             backup_job.status = "cancelled"
             backup_job.completed_at = now
+            record_agent_outcome_applied(backup_job.operation, now)
         else:
             backup_job.status = "running"
         return agent_job, False
