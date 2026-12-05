@@ -129,6 +129,7 @@ from app.utils.schedule_time import calculate_next_cron_run, to_utc_naive
 from app.utils.source_locations import (
     decode_source_locations,
     plan_script_host_id,
+    single_remote_connection_id,
 )
 from app.services.schedule_availability import (
     location_probe_targets,
@@ -3129,6 +3130,17 @@ class BackupPlanExecutionService:
             route = plan_repository_route(repo, context.source_locations)
             if not route.supported:
                 raise ValueError(route.reason_key or "Unsupported backup route")
+            # The plan's source connection, which need not be the repository's.
+            # A plan with several locations stores none of its own ("mixed");
+            # running on the source host then takes the one host they share,
+            # which the route planner checked is the repository's.
+            source_ssh_connection_id = (
+                context.source_ssh_connection_id
+                if context.source_type == "remote"
+                else single_remote_connection_id(context.source_locations)
+                if route.strategy == "remote_direct"
+                else None
+            )
 
             # Read work on the repository (an agent listing, a repository
             # info, the history index's `repository.diff`) refuses a write
@@ -3173,11 +3185,7 @@ class BackupPlanExecutionService:
                     "archive_name": archive_name,
                     "skip_hooks": not context.run_repository_scripts,
                     "source_directories": context.source_directories,
-                    "source_ssh_connection_id": (
-                        context.source_ssh_connection_id
-                        if context.source_type == "remote"
-                        else None
-                    ),
+                    "source_ssh_connection_id": source_ssh_connection_id,
                     "source_locations": context.source_locations,
                     "exclude_patterns_override": context.exclude_patterns,
                     "compression_override": repository_context.compression,
@@ -3190,12 +3198,7 @@ class BackupPlanExecutionService:
             if not is_agent_executor(repo):
                 backup_job.execution_mode = execution_mode_for_route(route)
             backup_job.route_strategy = route.strategy
-            # The plan's source connection, which need not be the repository's.
-            backup_job.source_ssh_connection_id = (
-                context.source_ssh_connection_id
-                if context.source_type == "remote"
-                else None
-            )
+            backup_job.source_ssh_connection_id = source_ssh_connection_id
 
             # `cancel_run` may have closed this row while the backup was
             # being prepared -- a window the read-work wait above can hold
