@@ -308,12 +308,15 @@ async def _await_download_verdict(db: Session, agent_job_id: int) -> None:
     )
 
 
-async def _agent_download_body(first_chunk, stream, db: Session, agent_job_id: int):
-    """The chunks of a streamed agent download, first one included. The
-    body ends only once the job succeeded; a stream that broke off or a job
-    that failed ends it incomplete."""
+def _agent_download_response(
+    first_chunk, stream, db: Session, agent_job_id: int, **kwargs
+) -> _ClosingStreamingResponse:
+    """Stream an agent download, first chunk included. Only a successful
+    job counts as delivered; any other response end takes its job back."""
     delivered = False
-    try:
+
+    async def body():
+        nonlocal delivered
         try:
             yield first_chunk
             async for chunk in stream:
@@ -330,11 +333,14 @@ async def _agent_download_body(first_chunk, stream, db: Session, agent_job_id: i
             )
             raise _DownloadIncomplete() from exc
         delivered = True
-    finally:
+
+    async def on_end():
         # Once the job succeeded a cancel would turn a delivered download
         # into a failure; any other end takes a live job back.
         if not delivered:
             await _take_back_streamed_agent_job(db, agent_job_id)
+
+    return _ClosingStreamingResponse(body(), on_end=on_end, **kwargs)
 
 
 async def _empty_agent_download(
@@ -417,8 +423,8 @@ async def _stream_agent_archive_file(
     }
     if first_chunk is None:
         return await _empty_agent_download(db, agent_job.id, **response_kwargs)
-    return _ClosingStreamingResponse(
-        _agent_download_body(first_chunk, stream, db, agent_job.id), **response_kwargs
+    return _agent_download_response(
+        first_chunk, stream, db, agent_job.id, **response_kwargs
     )
 
 
@@ -492,8 +498,8 @@ async def _stream_agent_archive_tar(
     }
     if first_chunk is None:
         return await _empty_agent_download(db, agent_job.id, **response_kwargs)
-    return _ClosingStreamingResponse(
-        _agent_download_body(first_chunk, stream, db, agent_job.id), **response_kwargs
+    return _agent_download_response(
+        first_chunk, stream, db, agent_job.id, **response_kwargs
     )
 
 
