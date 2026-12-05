@@ -231,6 +231,8 @@ class TestStreamedAgentFileDownload:
         assert send_cancel.await_args.args[0].id == job.id
 
     async def test_a_client_that_goes_away_takes_the_job_back(self, test_db):
+        from starlette.requests import ClientDisconnect
+
         from app.api.archives import _stream_agent_archive_file
         from app.services.agent_artifact_relay import agent_artifact_relay
 
@@ -253,10 +255,21 @@ class TestStreamedAgentFileDownload:
             response = await _stream_agent_archive_file(
                 test_db, repo, f"aid:{ARCHIVE_ID}", "data/hello.txt"
             )
-            body = response.body_iterator
-            assert await body.__anext__() == b"first"
-            # the client disconnects before the rest of the file
-            await body.aclose()
+
+            async def send(message):
+                if message["type"] == "http.response.body":
+                    assert message["body"] == b"first"
+                    raise OSError("client gone")
+
+            async def receive():
+                await asyncio.Event().wait()
+
+            with pytest.raises(ClientDisconnect):
+                await response(
+                    {"type": "http", "asgi": {"spec_version": "2.4"}},
+                    receive,
+                    send,
+                )
 
         (job,) = _agent_jobs(test_db, "repository.extract_archive_file")
         assert job.status == "cancel_requested"
