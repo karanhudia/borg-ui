@@ -2,6 +2,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import yaml
+
 
 def test_borg2_venv_installs_pyfuse3():
     dockerfile = Path(__file__).resolve().parents[2] / "Dockerfile.runtime-base"
@@ -142,6 +144,29 @@ def test_runtime_base_ci_smoke_checks_btrfs_tooling():
     content = workflow.read_text()
 
     assert "btrfs --version" in content
+
+
+def test_runtime_base_ci_always_rebuilds_the_final_stage():
+    """The final stage runs apt-get upgrade. Reused from the build cache, that
+    layer keeps packages Debian has since fixed, so every build of the runtime
+    base must run it again; the builder stages may stay cached."""
+    workflow = (
+        Path(__file__).resolve().parents[2]
+        / ".github"
+        / "workflows"
+        / "docker-runtime-base.yml"
+    )
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    build_steps = [
+        step
+        for job in jobs.values()
+        for step in job["steps"]
+        if step.get("uses", "").startswith("docker/build-push-action@")
+    ]
+
+    assert len(build_steps) == 2
+    for step in build_steps:
+        assert step["with"].get("no-cache-filters") == "runtime-base", step["name"]
 
 
 def _runtime_base_env(repo_root):
