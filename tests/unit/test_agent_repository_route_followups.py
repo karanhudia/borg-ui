@@ -354,10 +354,13 @@ class TestStreamedAgentFileDownload:
         )
         test_db.add(job)
         test_db.commit()
+        started = asyncio.Event()
+        release = asyncio.Event()
         sent = asyncio.Event()
 
         async def send_cancel(_job):
-            await asyncio.sleep(0.05)  # the agent's send lock is busy
+            started.set()
+            await release.wait()  # the agent's send lock is busy
             sent.set()
 
         with patch(
@@ -368,9 +371,17 @@ class TestStreamedAgentFileDownload:
             take_back = asyncio.create_task(
                 _take_back_streamed_agent_job(test_db, job.id)
             )
-            await asyncio.sleep(0.01)
-            take_back.cancel()
-            await asyncio.wait_for(sent.wait(), timeout=1)
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                take_back.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await take_back
+            finally:
+                release.set()
+                if not take_back.done():
+                    take_back.cancel()
+                    await asyncio.gather(take_back, return_exceptions=True)
+            await asyncio.wait_for(sent.wait(), timeout=5)
 
         assert sent.is_set()
         test_db.expire_all()
@@ -388,10 +399,11 @@ class TestStreamedAgentFileDownload:
         )
         test_db.add(job)
         test_db.commit()
+        release = asyncio.Event()
         sent = asyncio.Event()
 
         async def send_cancel(_job):
-            await asyncio.sleep(0.2)  # queued behind a stalled send
+            await release.wait()  # queued behind a stalled send
             sent.set()
 
         with (
@@ -401,15 +413,23 @@ class TestStreamedAgentFileDownload:
             ),
             patch("app.api.archives.AGENT_CANCEL_SEND_TIMEOUT", 0.01),
         ):
-            await asyncio.wait_for(
-                _take_back_streamed_agent_job(test_db, job.id), timeout=0.1
-            )
-            assert not sent.is_set()
-            # the send goes on, held until it is done, and reaches the agent
-            assert len(_CANCEL_SEND_TASKS) == 1
-            await asyncio.wait_for(sent.wait(), timeout=1)
-            await asyncio.sleep(0)
-            assert not _CANCEL_SEND_TASKS
+            try:
+                await asyncio.wait_for(
+                    _take_back_streamed_agent_job(test_db, job.id), timeout=5
+                )
+                assert not sent.is_set()
+                # the send goes on, held until it is done, and reaches the agent
+                assert len(_CANCEL_SEND_TASKS) == 1
+                release.set()
+                await asyncio.wait_for(sent.wait(), timeout=5)
+                await asyncio.sleep(0)
+                assert not _CANCEL_SEND_TASKS
+            finally:
+                release.set()
+                if _CANCEL_SEND_TASKS:
+                    await asyncio.wait_for(
+                        asyncio.gather(*tuple(_CANCEL_SEND_TASKS)), timeout=5
+                    )
 
     @pytest.mark.parametrize("kind", ["file", "tar"])
     async def test_a_request_cancelled_before_the_first_byte_takes_the_job_back(
@@ -435,14 +455,30 @@ class TestStreamedAgentFileDownload:
             ),
         }[kind]
 
-        with patch("app.api.archives.dispatch_agent_job_best_effort", new=AsyncMock()):
+        waiting = asyncio.Event()
+        original_stream = agent_artifact_relay.stream
+
+        async def waiting_stream(*args, **kwargs):
+            waiting.set()
+            async for chunk in original_stream(*args, **kwargs):
+                yield chunk
+
+        with (
+            patch("app.api.archives.dispatch_agent_job_best_effort", new=AsyncMock()),
+            patch.object(agent_artifact_relay, "stream", new=waiting_stream),
+        ):
             download = asyncio.create_task(
                 stream(test_db, repo, f"aid:{ARCHIVE_ID}", path)
             )
-            await asyncio.sleep(0.05)  # waiting for the first byte
-            download.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await download
+            try:
+                await asyncio.wait_for(waiting.wait(), timeout=5)
+                download.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(download, timeout=5)
+            finally:
+                if not download.done():
+                    download.cancel()
+                    await asyncio.gather(download, return_exceptions=True)
 
         (job,) = _agent_jobs(test_db, job_kind)
         assert job.status == "canceled"
@@ -472,8 +508,12 @@ class TestStreamedAgentFileDownload:
             ),
         }[kind]
 
+        dispatching = asyncio.Event()
+        release = asyncio.Event()
+
         async def slow_dispatch(*_args, **_kwargs):
-            await asyncio.sleep(10)
+            dispatching.set()
+            await release.wait()
 
         with patch(
             "app.api.archives.dispatch_agent_job_best_effort",
@@ -482,10 +522,16 @@ class TestStreamedAgentFileDownload:
             download = asyncio.create_task(
                 stream(test_db, repo, f"aid:{ARCHIVE_ID}", path)
             )
-            await asyncio.sleep(0.05)  # handing the job over
-            download.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await download
+            try:
+                await asyncio.wait_for(dispatching.wait(), timeout=5)
+                download.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(download, timeout=5)
+            finally:
+                release.set()
+                if not download.done():
+                    download.cancel()
+                    await asyncio.gather(download, return_exceptions=True)
 
         (job,) = _agent_jobs(test_db, job_kind)
         assert job.status == "canceled"
