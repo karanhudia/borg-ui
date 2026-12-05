@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from cryptography.fernet import Fernet
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
@@ -883,6 +884,42 @@ class TestV2RepositoryRoutes:
         assert state["max_active"] == 1
         assert archives_result["archives"] == []
         assert info_result["borg_version"] == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "handler",
+        [
+            repositories_v2_api.get_repository_info,
+            repositories_v2_api.list_archives,
+            repositories_v2_api.get_repository_stats,
+        ],
+    )
+    async def test_v2_metadata_route_reports_deletion_before_its_turn(
+        self, test_db, handler
+    ):
+        repo = _create_v2_repo(test_db)
+        repo_id = repo.id
+        sessions = sessionmaker(bind=test_db.get_bind())
+
+        async def delete_before_operation(_repo_id, operation):
+            with sessions() as other:
+                other.delete(other.get(Repository, repo_id))
+                other.commit()
+            return await operation()
+
+        with (
+            sessions() as request_db,
+            patch.object(
+                repositories_v2_api,
+                "run_serialized_repository_command",
+                side_effect=delete_before_operation,
+            ),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await handler(repo_id, current_user=User(role="admin"), db=request_db)
+
+        assert exc.value.status_code == 404
+        assert exc.value.detail == {"key": "backend.errors.repo.notFound"}
 
     @pytest.mark.asyncio
     async def test_list_archives_delegates_to_agent(self, test_db):

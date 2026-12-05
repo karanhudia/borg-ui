@@ -1061,6 +1061,55 @@ def test_a_user_without_access_is_still_refused(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v2/repositories/{id}/info",
+        "/api/v2/repositories/{id}/archives",
+        "/api/v2/repositories/{id}/stats",
+    ],
+)
+@pytest.mark.parametrize("expected_status", [403, 404])
+def test_v2_refusal_does_not_wait_for_repository_turn(
+    harness_factory, auth_headers, path, expected_status
+):
+    from app.services.repository_command_lock import run_serialized_repository_command
+
+    harness, repositories = harness_factory("sqlite")
+    harness.headers = auth_headers
+    repo_id = repositories["local2"].id
+    if expected_status == 404:
+        repo_id = 987654
+
+    async def scenario(harness, client):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold_turn():
+            entered.set()
+            await release.wait()
+
+        holder = asyncio.create_task(
+            run_serialized_repository_command(repo_id, hold_turn)
+        )
+        try:
+            await entered.wait()
+            request = harness.request(client, "GET", path.format(id=repo_id))
+            response = await asyncio.wait_for(request, 5)
+            assert not holder.done()
+            return response
+        finally:
+            release.set()
+            await holder
+
+    response = harness.run(scenario)
+
+    assert response.status_code == expected_status
+    assert harness.borg.commands == []
+    assert harness.loop_checkouts == 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     "route",
     [
         ("ssh1", "GET", "/api/repositories/{id}/info", None),
