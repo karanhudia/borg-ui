@@ -140,6 +140,34 @@ def _get_info_timeout(db: Session) -> int:
     return 600
 
 
+def _get_accessible_borg2_repository(
+    db: Session, current_user: User, repo_id: int
+) -> Repository:
+    repo = (
+        db.query(Repository)
+        .filter(Repository.id == repo_id, Repository.borg_version == 2)
+        .first()
+    )
+    if not repo:
+        raise HTTPException(
+            status_code=404, detail={"key": "backend.errors.repo.notFound"}
+        )
+    check_repo_access(db, current_user, repo, "viewer")
+    return repo
+
+
+async def _refuse_before_turn(db: Session, current_user: User, repo_id: int) -> None:
+    """Raise the 404/403 before the request waits for the repository's turn.
+
+    The read runs in a thread and is ended again, so the wait holds no
+    connection."""
+    end_read_keeping_loaded(db, current_user)
+    try:
+        await run_off_loop(_get_accessible_borg2_repository, db, current_user, repo_id)
+    finally:
+        end_read_keeping_loaded(db, current_user)
+
+
 def _validate_upload_ratelimit_kib(value: Optional[int]) -> None:
     if value is not None and value <= 0:
         raise HTTPException(
@@ -586,24 +614,14 @@ async def get_repository_info(
 ):
     """Get Borg 2 repository-level information via borg2 rinfo.
 
-    For a server repository it comes from Borg: the request holds no pooled
-    connection while it waits for its turn on the repository or for Borg,
-    and reads in threads meanwhile, never waiting for a connection on the
-    event loop."""
+    For a server repository it comes from Borg: access is checked before
+    waiting for the repository's turn. The request holds no pooled connection
+    while it waits for the turn or for Borg, and reads in threads meanwhile."""
     temp_key_file = None
 
     def prepare():
         nonlocal temp_key_file
-        repo = (
-            db.query(Repository)
-            .filter(Repository.id == repo_id, Repository.borg_version == 2)
-            .first()
-        )
-        if not repo:
-            raise HTTPException(
-                status_code=404, detail={"key": "backend.errors.repo.notFound"}
-            )
-        check_repo_access(db, current_user, repo, "viewer")
+        repo = _get_accessible_borg2_repository(db, current_user, repo_id)
 
         info_timeout = _get_info_timeout(db)
         if is_agent_executor(repo):
@@ -705,9 +723,8 @@ async def get_repository_info(
         # the case where borg2 info already supplied one.
         return {"info": normalize_repo_info_encryption(info_data), "borg_version": 2}
 
-    # The wait for the repository's turn holds no connection.
-    end_read_keeping_loaded(db, current_user)
     try:
+        await _refuse_before_turn(db, current_user, repo_id)
         return await run_serialized_repository_command(repo_id, _operation)
     finally:
         # Here, not in the thread that wrote it: a caller cancelled while that
@@ -728,23 +745,14 @@ async def list_archives(
     live listing on both borg versions: on the v1 router that path is what
     the persisted archive index left free (see `app/api/archive_index.py`).
 
-    As the repository info above: no pooled connection is held while the
-    request waits for its turn on the repository or for Borg.
+    As with repository info, access is checked before the turn, and no pooled
+    connection is held while waiting for the turn or for Borg.
     """
     temp_key_file = None
 
     def prepare():
         nonlocal temp_key_file
-        repo = (
-            db.query(Repository)
-            .filter(Repository.id == repo_id, Repository.borg_version == 2)
-            .first()
-        )
-        if not repo:
-            raise HTTPException(
-                status_code=404, detail={"key": "backend.errors.repo.notFound"}
-            )
-        check_repo_access(db, current_user, repo, "viewer")
+        repo = _get_accessible_borg2_repository(db, current_user, repo_id)
 
         from app.database.models import SystemSettings
 
@@ -806,9 +814,8 @@ async def list_archives(
         )
         return {"archives": archives, "borg_version": 2}
 
-    # The wait for the repository's turn holds no connection.
-    end_read_keeping_loaded(db, current_user)
     try:
+        await _refuse_before_turn(db, current_user, repo_id)
         return await run_serialized_repository_command(repo_id, _operation)
     finally:
         # Here, not in the thread that wrote it: a caller cancelled while that
@@ -824,23 +831,14 @@ async def get_repository_stats(
 ):
     """Get storage statistics for a Borg 2 repository via borg2 rinfo.
 
-    As the repository info above: no pooled connection is held while the
-    request waits for its turn on the repository or for Borg.
+    As with repository info, access is checked before the turn, and no pooled
+    connection is held while waiting for the turn or for Borg.
     """
     temp_key_file = None
 
     def prepare():
         nonlocal temp_key_file
-        repo = (
-            db.query(Repository)
-            .filter(Repository.id == repo_id, Repository.borg_version == 2)
-            .first()
-        )
-        if not repo:
-            raise HTTPException(
-                status_code=404, detail={"key": "backend.errors.repo.notFound"}
-            )
-        check_repo_access(db, current_user, repo, "viewer")
+        repo = _get_accessible_borg2_repository(db, current_user, repo_id)
 
         info_timeout = _get_info_timeout(db)
         if is_agent_executor(repo):
@@ -882,9 +880,8 @@ async def get_repository_stats(
 
         return {"stats": normalize_repo_info_encryption(stats_data), "borg_version": 2}
 
-    # The wait for the repository's turn holds no connection.
-    end_read_keeping_loaded(db, current_user)
     try:
+        await _refuse_before_turn(db, current_user, repo_id)
         return await run_serialized_repository_command(repo_id, _operation)
     finally:
         # Here, not in the thread that wrote it: a caller cancelled while that
