@@ -5,7 +5,7 @@ import asyncio
 import math
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
@@ -166,9 +166,10 @@ class _UnrecordedOutcome:
     """The terminal state a task of this runner reached but could not
     commit: what `run_operation` would have written. `kind`,
     `repository_id` and `run_id` identify the row beyond its id, which
-    SQLite hands out again once the last row is deleted; `fallback` marks a
-    failure the runner made up for a task that ended before any outcome,
-    which only a row still `running` takes."""
+    SQLite hands out again once the last row is deleted; `fallback` marks an
+    outcome only a row still `running` takes: a failure the runner made up
+    for a task that ended before any outcome, or the `cancelled` of a task
+    that was cancelled outright."""
 
     kind: str
     repository_id: Optional[int]
@@ -1077,14 +1078,36 @@ class OperationRunner:
                     # stays `running` for the next process's recovery.
                     detached = True
                     raise
-                op.status = "cancelled"
-                if op.started_at is None:
-                    op.started_at = claimed_at
-                op.completed_at = utc_now()
-                terminal = self._terminal_of(op)
+                # Only while the row still runs. One that has ended keeps
+                # what it says: an agent reported its backup done and this
+                # task was at the backup's post-backup hooks, which the
+                # next process finishes.
+                completed_at = utc_now()
+                started_at = op.started_at or claimed_at
+                terminal = replace(
+                    self._terminal_of(op),
+                    status="cancelled",
+                    started_at=started_at,
+                    completed_at=completed_at,
+                    fallback=True,
+                )
+                cancelled = (
+                    db.query(Operation)
+                    .filter(Operation.id == operation_id, Operation.status == "running")
+                    .update(
+                        {
+                            Operation.status: "cancelled",
+                            Operation.started_at: started_at,
+                            Operation.completed_at: completed_at,
+                        },
+                        synchronize_session=False,
+                    )
+                )
                 db.commit()
                 terminal_committed = True
-                await broadcast_operation_updated(op, db)
+                if cancelled:
+                    db.refresh(op)
+                    await broadcast_operation_updated(op, db)
                 raise
             except Exception as exc:
                 # A resumed run is never put back on the queue: its work

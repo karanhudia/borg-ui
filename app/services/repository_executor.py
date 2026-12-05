@@ -1205,6 +1205,7 @@ def queue_agent_script_job(
     *,
     script_name: str,
     env: Optional[dict[str, str]] = None,
+    execution: Optional[Any] = None,
 ) -> AgentJob:
     """Enqueue a ``script.run`` job for a resolved agent. Not a borg operation, so
     it carries no repository admission — it wraps a plan run, not the borg call.
@@ -1216,7 +1217,8 @@ def queue_agent_script_job(
     fail a finished backup, overwrite its log and be cancelled in its
     place. What ties a hook to the run it belongs to is its
     `script_executions` row, through the plan run and the `agent_job_id`
-    the caller writes back onto it.
+    the caller writes back onto it. Given that row as `execution`, the link
+    is written in the commit that queues the job.
     """
     validate_agent_script(agent)
     now = datetime.utcnow()
@@ -1229,6 +1231,9 @@ def queue_agent_script_job(
         updated_at=now,
     )
     db.add(agent_job)
+    if execution is not None:
+        db.flush()
+        execution.agent_job_id = agent_job.id
     db.commit()
     db.refresh(agent_job)
     return agent_job

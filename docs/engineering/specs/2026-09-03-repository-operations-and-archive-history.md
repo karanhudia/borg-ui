@@ -605,6 +605,12 @@ A shutdown requests cancellation of every running operation except those a
 managed agent is running: their tasks end without a terminal write and the
 next process waits on the agent job again (7.6).
 
+A task the shutdown has to cancel outright, because it did not end within the
+shutdown's wait, writes `cancelled` only on a row that is still `running`. A
+row that has ended keeps its status: the work's verdict is recorded and the
+task was at what follows it, such as the post-backup hooks of a backup its
+agent reported done, which the next process finishes (`job-system.md`).
+
 If the terminal database write fails, the runner retains an accepted cancel
 request. The runtime sweep completes that cancellation after the database
 recovers, without restarting the index executor or dispatching its dependants.
