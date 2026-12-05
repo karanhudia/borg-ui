@@ -104,6 +104,8 @@ class RestoreService:
     def __init__(self):
         self.running_processes = {}  # Track running restore processes by job_id
         # Track agent job ids for agent-delegated restores, keyed by restore job_id.
+        # The job's payload names the restore too (`operation.maintenance_job`),
+        # which is how a process started after a restart finds it again.
         self.agent_restore_jobs = {}
 
     def _ensure_local_destination(self, destination: str) -> None:
@@ -366,6 +368,10 @@ class RestoreService:
                     repository,
                     job_kind="repository.restore",
                     operation=operation,
+                    # the link a server restart finds the job by again; the
+                    # agent does not read it
+                    maintenance_job_kind="restore",
+                    maintenance_job_id=job_id,
                 )
             except HTTPException as exc:
                 job.status = "failed"
@@ -389,28 +395,65 @@ class RestoreService:
             )
             await self._await_agent_restore_job(db, job_id, agent_job.id)
         except Exception as exc:
-            logger.error(
-                "Agent restore execution failed", job_id=job_id, error=str(exc)
-            )
-            try:
-                db.rollback()
-                job = resolve_restore_job(db, job_id)
-                if job and job.status not in _RESTORE_TERMINAL_STATUSES:
-                    job.status = "failed"
-                    job.error_message = json.dumps(
-                        {
-                            "key": "backend.errors.restore.failedStartRestore",
-                            "params": {"error": str(exc)},
-                        }
-                    )
-                    job.completed_at = datetime.now(timezone.utc)
-                    db.commit()
-                    await self._notify_agent_restore(db, job)
-            except Exception:
-                db.rollback()
+            await self._fail_agent_restore_after_error(db, job_id, exc)
         finally:
             self.agent_restore_jobs.pop(job_id, None)
             db.close()
+
+    async def resume_agent_restore(
+        self, job_id: int, agent_job_id: Optional[int]
+    ) -> None:
+        """Take up a restore whose extract the agent kept running through a
+        server restart: mirror the kept agent job (ended since or not) onto
+        the restore row until it reaches a terminal state, as
+        `_execute_agent_restore` does for the job it queued. Nothing is
+        queued here. The stall bounds start again with this wait."""
+        db = SessionLocal()
+        try:
+            job = resolve_restore_job(db, job_id)
+            if not job:
+                logger.error("Restore job not found", job_id=job_id)
+                return
+            if job.status in _RESTORE_TERMINAL_STATUSES:
+                # Ended while no task waited, by a cancel: nothing to
+                # mirror. The cancel may not have found the job, so the
+                # agent is asked here (again).
+                if job.status == "cancelled" and agent_job_id is not None:
+                    await self._cancel_agent_restore(job_id, agent_job_id)
+                return
+            if agent_job_id is None:
+                self._fail_agent_restore(db, job, "agent job not found")
+                await self._notify_agent_restore(db, job)
+                return
+            # a cancel finds the job here, as in the run that queued it
+            self.agent_restore_jobs[job_id] = agent_job_id
+            await self._await_agent_restore_job(db, job_id, agent_job_id)
+        except Exception as exc:
+            await self._fail_agent_restore_after_error(db, job_id, exc)
+        finally:
+            self.agent_restore_jobs.pop(job_id, None)
+            db.close()
+
+    async def _fail_agent_restore_after_error(
+        self, db, job_id: int, exc: Exception
+    ) -> None:
+        logger.error("Agent restore execution failed", job_id=job_id, error=str(exc))
+        try:
+            db.rollback()
+            job = resolve_restore_job(db, job_id)
+            if job and job.status not in _RESTORE_TERMINAL_STATUSES:
+                job.status = "failed"
+                job.error_message = json.dumps(
+                    {
+                        "key": "backend.errors.restore.failedStartRestore",
+                        "params": {"error": str(exc)},
+                    }
+                )
+                job.completed_at = datetime.now(timezone.utc)
+                db.commit()
+                await self._notify_agent_restore(db, job)
+        except Exception:
+            db.rollback()
 
     async def _await_agent_restore_job(
         self,
@@ -1371,12 +1414,37 @@ class RestoreService:
         """
         # Agent-delegated restores are stopped by asking the agent to cancel.
         agent_job_id = self.agent_restore_jobs.get(job_id)
+        if agent_job_id is None:
+            agent_job_id = self._linked_agent_restore_job(job_id)
         if agent_job_id is not None:
             return await self._cancel_agent_restore(job_id, agent_job_id)
 
         return await terminate_tracked_process(
             self.running_processes, job_id, "restore"
         )
+
+    def _linked_agent_restore_job(self, job_id: int) -> Optional[int]:
+        """The live agent job of a restore no task of this process has
+        registered: after a server restart, until the restore is taken up
+        again. Found by the link the job's payload carries."""
+        from app.database.models import Operation
+        from app.services.operations.executors.maintenance import live_agent_job_id
+
+        db = SessionLocal()
+        try:
+            operation = db.get(Operation, job_id)
+            if operation is None or operation.kind != "restore":
+                return None
+            return live_agent_job_id(db, operation)
+        except Exception as exc:
+            logger.warning(
+                "Could not look for the restore's agent job",
+                job_id=job_id,
+                error=str(exc),
+            )
+            return None
+        finally:
+            db.close()
 
     async def _cancel_agent_restore(self, job_id: int, agent_job_id: int) -> bool:
         from app.database.models import AgentJob

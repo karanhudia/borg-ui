@@ -15,6 +15,10 @@ The repository's restore hooks (#1518) run here, around every restore however
 it was started: a failed pre-restore hook cancels the restore unless the
 repository continues on hook failure, and the post-restore hooks run on every
 way out, so a service a pre-restore hook stopped is started again.
+
+A restore whose extract runs on a managed agent goes on through a server
+restart: the run taken up again (`ctx.resumed`) waits on the agent job that
+is there, then runs the post-restore hooks as the first run would have.
 """
 
 import asyncio
@@ -24,14 +28,18 @@ import structlog
 
 from app.database.models import Operation, Repository
 from app.services.operations import executors
-from app.services.operations.executors.maintenance import cancel_watcher
+from app.services.operations.executors.maintenance import (
+    agent_job_holds_the_verdict,
+    cancel_watcher,
+    kept_agent_job,
+)
 from app.services.operations.restore_facade import (
     CANCEL_MESSAGES,
     CANCELLED_BY_USER,
     RestoreJobFacade,
 )
 from app.services.operations.runner import Outcome
-from app.services.restore_hooks import run_restore_hooks
+from app.services.restore_hooks import RestoreHookResult, run_restore_hooks
 from app.utils.restore_layout import RESTORE_LAYOUT_PRESERVE_PATH
 
 logger = structlog.get_logger()
@@ -53,15 +61,28 @@ async def run_restore(ctx) -> Outcome:
     hook_context = dict(
         operation_id=ctx.operation_id, archive=job.archive, destination=job.destination
     )
-    pre = await run_restore_hooks(
-        ctx.db, repository, "pre-restore", is_cancelled=ctx.cancelled, **hook_context
-    )
-    # a cancel that arrived while the pre-restore hooks ran stops the restore
-    # before it writes anything; the post-restore hooks still run below
-    if (
-        pre.success or repository.continue_on_restore_hook_failure
-    ) and not ctx.cancelled():
-        await _execute_restore(ctx, repository, job, params)
+    if ctx.resumed:
+        # The agent kept the extract running through a restart: the
+        # pre-restore hooks ran before it (their output went with that
+        # process), and nothing is queued a second time
+        # (`OperationRunner.attach_recovered`).
+        pre = RestoreHookResult()
+        await _wait_on_kept_agent_restore(ctx, repository)
+    else:
+        pre = await run_restore_hooks(
+            ctx.db,
+            repository,
+            "pre-restore",
+            is_cancelled=ctx.cancelled,
+            **hook_context,
+        )
+        # a cancel that arrived while the pre-restore hooks ran stops the
+        # restore before it writes anything; the post-restore hooks still run
+        # below
+        if (
+            pre.success or repository.continue_on_restore_hook_failure
+        ) and not ctx.cancelled():
+            await _execute_restore(ctx, repository, job, params)
 
     # The service ran in its own session and committed there. Expire this one
     # so the verdict it wrote is read back rather than assumed.
@@ -164,6 +185,21 @@ async def _execute_restore(ctx, repository, job, params) -> None:
         watcher.cancel()
 
 
+async def _wait_on_kept_agent_restore(ctx, repository) -> None:
+    from app.services.restore_service import restore_service
+
+    agent_job = kept_agent_job(
+        ctx.db, repository, ctx.db.get(Operation, ctx.operation_id)
+    )
+    watcher = asyncio.create_task(cancel_watcher(ctx, restore_service.cancel_restore))
+    try:
+        await restore_service.resume_agent_restore(
+            ctx.operation_id, agent_job.id if agent_job is not None else None
+        )
+    finally:
+        watcher.cancel()
+
+
 async def _notify_hook_failure(db, job) -> None:
     from app.services.notification_service import notification_service
 
@@ -179,4 +215,4 @@ async def _notify_hook_failure(db, job) -> None:
         )
 
 
-executors.register("restore", run_restore)
+executors.register("restore", run_restore, agent_work=agent_job_holds_the_verdict)
