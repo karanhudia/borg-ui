@@ -17,7 +17,7 @@ from agent.borg_ui_agent.repository_ops import (
     _execute_restore_operation,
     _execute_short_repository_operation,
     _execute_streaming_repository_operation,
-    _run_cancellable,
+    _run_captured,
     execute_repository_operation_job,
 )
 from agent.borg_ui_agent.runtime import get_capabilities
@@ -523,7 +523,7 @@ def test_cancellable_run_keeps_the_timeout():
     started = time.monotonic()
 
     with pytest.raises(subprocess.TimeoutExpired):
-        _run_cancellable(SILENT, dict(os.environ), lambda: False, timeout=0.5)
+        _run_captured(SILENT, dict(os.environ), lambda: False, timeout=0.5)
 
     assert time.monotonic() - started < 15
 
@@ -570,7 +570,6 @@ def test_a_job_cancelled_before_it_starts_runs_nothing(monkeypatch):
         raise AssertionError("no process may start")
 
     monkeypatch.setattr(repository_ops.subprocess, "Popen", no_process)
-    monkeypatch.setattr(repository_ops.subprocess, "run", no_process)
     client = RecordingClient()
 
     result = execute_repository_operation_job(
@@ -817,16 +816,16 @@ def test_an_interrupted_delete_ends_borg(monkeypatch):
     real_popen = subprocess.Popen
 
     class InterruptedPopen(real_popen):
-        def communicate(self, *args, timeout=None, **kwargs):
-            if timeout is not None:
+        def wait(self, timeout=None):
+            if timeout is not None and not started:
                 started.append(self)
                 raise KeyboardInterrupt
-            return super().communicate(*args, **kwargs)
+            return super().wait(timeout)
 
     monkeypatch.setattr(repository_ops.subprocess, "Popen", InterruptedPopen)
 
     with pytest.raises(KeyboardInterrupt):
-        _run_cancellable(SILENT, dict(os.environ), lambda: False, timeout=300)
+        _run_captured(SILENT, dict(os.environ), lambda: False, timeout=300)
 
     assert started[0].poll() is not None
 
@@ -999,3 +998,261 @@ def test_a_cancel_answered_after_borg_finished_keeps_its_result():
 
     assert result.status == "completed"
     assert "cancel" not in client.kinds()
+
+
+# --- archive content listing -----------------------------------------------
+
+
+def _listing_job(job_id, operation=None, borg_version=1):
+    return {
+        "id": job_id,
+        "payload": {
+            "schema_version": 1,
+            "job_kind": "repository.list_archive_contents",
+            "repository": {"path": "/agent/repo", "borg_version": borg_version},
+            "operation": {"archive": "daily-1", **(operation or {})},
+        },
+    }
+
+
+def _run_listing(
+    monkeypatch, command, *, should_cancel, operation=None, borg_version=1
+):
+    monkeypatch.setattr(
+        RepositoryOperationPayload, "build_command", lambda self: command
+    )
+    client = RecordingClient()
+    started = time.monotonic()
+    result = execute_repository_operation_job(
+        _listing_job(41, operation, borg_version),
+        client,
+        should_cancel=should_cancel,
+    )
+    return result, client, time.monotonic() - started
+
+
+def test_the_listing_reports_its_own_cancel():
+    """The session leaves the report to the worker, which sends it once
+    Borg ended: the server releases the repository only then."""
+    assert "repository.list_archive_contents" in cancel.SELF_CANCELLING_JOB_KINDS
+
+
+def test_a_silent_listing_is_cancelled(monkeypatch):
+    started = []
+    real_popen = subprocess.Popen
+
+    class RecordingPopen(real_popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    monkeypatch.setattr(repository_ops.subprocess, "Popen", RecordingPopen)
+
+    result, client, took = _run_listing(
+        # requested once Borg runs: a cancel before the start runs nothing
+        monkeypatch,
+        SILENT,
+        should_cancel=lambda: bool(started),
+    )
+
+    assert result.status == "canceled"
+    assert took < 10
+    assert client.kinds()[-1] == "cancel"
+    assert started[0].poll() is not None
+
+
+def test_a_listing_cancelled_while_it_prints_is_cancelled(monkeypatch):
+    printing = [
+        sys.executable,
+        "-c",
+        "import time\nfor i in range(300):\n    print(i, flush=True)\n"
+        "    time.sleep(0.1)",
+    ]
+
+    result, client, took = _run_listing(
+        monkeypatch, printing, should_cancel=_cancel_after(0.5)
+    )
+
+    assert result.status == "canceled"
+    assert took < 10
+    assert "complete" not in client.kinds()
+
+
+def test_a_silent_listing_ends_at_its_idle_bound(monkeypatch):
+    monkeypatch.setattr(repository_ops, "LISTING_IDLE_SECONDS", 0.5)
+
+    result, client, took = _run_listing(
+        monkeypatch, SILENT, should_cancel=lambda: False
+    )
+
+    assert result.status == "failed"
+    assert result.message == (
+        "repository.list_archive_contents timed out: no output for 0.5s"
+    )
+    assert took < 10
+    assert client.kinds()[-1] == "fail"
+
+
+def test_a_listing_ended_at_its_bound_reports_what_borg_said(monkeypatch):
+    monkeypatch.setattr(repository_ops, "LISTING_IDLE_SECONDS", 0.5)
+    stalls = [
+        sys.executable,
+        "-c",
+        "import sys, time; print('Remote: connection stalled', file=sys.stderr, "
+        "flush=True); time.sleep(30)",
+    ]
+
+    result, client, _ = _run_listing(monkeypatch, stalls, should_cancel=lambda: False)
+
+    assert result.status == "failed"
+    assert ("log", "stderr", "Remote: connection stalled") in client.calls
+    assert client.failure_reports[-1]["stderr_tail"] == "Remote: connection stalled"
+
+
+def test_a_listing_that_keeps_printing_is_not_cut_by_its_idle_bound(monkeypatch):
+    """The bound is on silence, not on the listing's length."""
+    monkeypatch.setattr(repository_ops, "LISTING_IDLE_SECONDS", 0.5)
+    slow = [
+        sys.executable,
+        "-c",
+        "import time\nfor i in range(8):\n    print(i, flush=True)\n"
+        "    time.sleep(0.2)",
+    ]
+
+    result, client, _ = _run_listing(monkeypatch, slow, should_cancel=lambda: False)
+
+    assert result.status == "completed"
+    assert client.calls[-1][1]["stdout"] == "\n".join(str(i) for i in range(8))
+
+
+def test_a_silent_listing_reports_a_keepalive(monkeypatch):
+    monkeypatch.setattr(repository_ops, "STREAM_KEEPALIVE_SECONDS", 0.2)
+
+    result, client, _ = _run_listing(
+        monkeypatch,
+        [sys.executable, "-c", "import time; time.sleep(1); print('a')"],
+        should_cancel=lambda: False,
+    )
+
+    assert result.status == "completed"
+    assert ("progress", {}) in client.calls
+
+
+# Closes its output and runs on: the pipes end, Borg does not.
+_RUNS_ON_WITHOUT_PIPES = [
+    sys.executable,
+    "-c",
+    "import os, time; os.close(1); os.close(2); time.sleep(30)",
+]
+
+
+def test_a_listing_that_closed_its_pipes_is_still_cancelled(monkeypatch):
+    result, client, took = _run_listing(
+        monkeypatch, _RUNS_ON_WITHOUT_PIPES, should_cancel=_cancel_after(0.5)
+    )
+
+    assert result.status == "canceled"
+    assert took < 10
+    assert client.kinds()[-1] == "cancel"
+
+
+def test_a_listing_that_closed_its_pipes_still_ends_at_its_bound(monkeypatch):
+    monkeypatch.setattr(repository_ops, "LISTING_IDLE_SECONDS", 0.5)
+
+    result, _, took = _run_listing(
+        monkeypatch, _RUNS_ON_WITHOUT_PIPES, should_cancel=lambda: False
+    )
+
+    assert result.status == "failed"
+    assert took < 10
+
+
+def test_a_borg2_listing_of_one_path_has_an_absolute_bound(monkeypatch):
+    """Borg reads past the entries outside the path without printing: a
+    long silence is no sign of a wedged Borg, so the bound is the server's
+    budget, not the idle one."""
+    monkeypatch.setattr(repository_ops, "LISTING_IDLE_SECONDS", 0.2)
+    quiet_then_done = [
+        sys.executable,
+        "-c",
+        "import time; time.sleep(1); print('{}', flush=True)",
+    ]
+
+    result, _, _ = _run_listing(
+        monkeypatch,
+        quiet_then_done,
+        should_cancel=lambda: False,
+        operation={"path": "etc"},
+        borg_version=2,
+    )
+    assert result.status == "completed"
+
+    result, _, took = _run_listing(
+        monkeypatch,
+        SILENT,
+        should_cancel=lambda: False,
+        operation={"path": "etc", "timeout_seconds": 0.5},
+        borg_version=2,
+    )
+    assert result.status == "failed"
+    assert result.message == (
+        "repository.list_archive_contents timed out: ran longer than 0.5s"
+    )
+    assert took < 10
+
+
+@pytest.mark.parametrize(
+    "borg_version,operation,expected",
+    [
+        (1, {"path": "etc"}, (300, True)),
+        (2, {}, (300, True)),
+        (2, {"path": "/"}, (300, True)),
+        (2, {"path": "etc"}, (3600, False)),
+        (2, {"path": "etc", "timeout_seconds": 900}, (900, False)),
+    ],
+)
+def test_the_listing_bound(borg_version, operation, expected):
+    payload = RepositoryOperationPayload.from_job_payload(
+        _listing_job(1, operation, borg_version)["payload"]
+    )
+
+    limit = repository_ops._listing_limit(payload)
+
+    assert (limit.seconds, limit.idle) == expected
+
+
+def test_an_interrupted_listing_leaves_no_child_behind(monkeypatch, tmp_path):
+    """Ctrl-C on `once`: Borg's session is out of the terminal's reach, so a
+    child that ignores SIGTERM goes with the group."""
+    pid_file = tmp_path / "pid"
+    child = f'trap "" TERM; echo $$ > "{pid_file}"; exec sleep 30'
+    command = [
+        sys.executable,
+        "-c",
+        "import subprocess, time; "
+        f"subprocess.Popen(['sh', '-c', {child!r}], stdout=subprocess.DEVNULL, "
+        "stderr=subprocess.DEVNULL); print('a', flush=True); time.sleep(30)",
+    ]
+
+    def interrupt_at_the_first_line(*args):
+        # The line limit (0) is where the worker is: Ctrl-C lands there.
+        for _ in range(200):
+            if pid_file.exists() and pid_file.read_text().strip():
+                break
+            time.sleep(0.05)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(repository_ops, "_operation_max_lines", lambda op: 0)
+    monkeypatch.setattr(
+        repository_ops, "_terminate_unwatched", interrupt_at_the_first_line
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        _run_listing(monkeypatch, command, should_cancel=lambda: False)
+
+    pid = int(pid_file.read_text())
+    time.sleep(0.2)
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    assert not state or state.startswith("Z")

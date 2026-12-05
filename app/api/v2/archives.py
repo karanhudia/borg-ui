@@ -125,7 +125,9 @@ async def _agent_archive_contents_result(
     and the returned ``stdout`` is parsed exactly like the server-side result.
     Without `max_lines` the agent applies its own default cap.
     """
-    operation = {"archive": archive, "path": path}
+    # The agent bounds a listing of one path by the time this request waits
+    # for it: it prints nothing while it reads past the other entries.
+    operation = {"archive": archive, "path": path, "timeout_seconds": timeout_seconds}
     if max_lines is not None:
         operation["max_lines"] = max_lines
     agent_job = queue_agent_repository_operation_job(

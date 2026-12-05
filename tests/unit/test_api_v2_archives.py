@@ -260,6 +260,8 @@ class TestV2ArchiveRoutes:
         assert (
             mock_queue.call_args.kwargs["operation"]["archive"] == f"aid:{archive_id}"
         )
+        # the agent's bound for a listing of one path: as long as this waits
+        assert mock_queue.call_args.kwargs["operation"]["timeout_seconds"] == 600
         mock_dispatch.assert_awaited_once()
         assert mock_dispatch.await_args.args[1].id == 99
         mock_wait.assert_awaited_once()

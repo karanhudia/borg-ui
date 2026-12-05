@@ -31,6 +31,7 @@ SELF_CANCELLING_JOB_KINDS = frozenset(
         "repository.diff",
         "repository.delete_archive",
         "repository.delete_archives",
+        "repository.list_archive_contents",
         # also run by the streaming path, which reports its own cancel
         "repository.init",
         "repository.rclone_sync",
@@ -166,7 +167,9 @@ def kill_group_after_grace(
 
 
 def start_leftover_watch(
-    process: subprocess.Popen, done: threading.Event
+    process: subprocess.Popen,
+    done: threading.Event,
+    ended: Optional[threading.Event] = None,
 ) -> threading.Event:
     """For a worker that reads the process's pipes to their end: a process
     it left behind in its group may hold one of them open long after the
@@ -193,16 +196,23 @@ def start_leftover_watch(
     from the old one, which no signal sent to a group id can.
 
     Only a process in the group is reached: one that left it (its own
-    session) and holds a pipe keeps the worker as before."""
+    session) and holds a pipe keeps the worker as before.
+
+    `ended` is set when the watch stops: while it is not, the group was
+    seen alive within a poll period, or the process has not exited."""
     killed = threading.Event()
 
     def _watch() -> None:
-        while not done.wait(CANCEL_POLL_SECONDS):
-            if process.poll() is not None:
-                break
-        else:
-            return
-        kill_group_after_grace(process, done, killed)
+        try:
+            while not done.wait(CANCEL_POLL_SECONDS):
+                if process.poll() is not None:
+                    break
+            else:
+                return
+            kill_group_after_grace(process, done, killed)
+        finally:
+            if ended is not None:
+                ended.set()
 
     threading.Thread(target=_watch, daemon=True).start()
     return killed

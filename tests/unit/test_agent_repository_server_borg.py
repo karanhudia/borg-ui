@@ -1248,6 +1248,8 @@ def test_deprecated_info_cuts_an_agent_file_listing_at_the_limit(
     (job,) = _agent_jobs(test_db, "repository.list_archive_contents")
     # no line cap on the agent: it would end the listing as a failure
     assert "max_lines" not in job.payload["operation"]
+    # the agent's bound for a listing of one path: as long as the request waits
+    assert job.payload["operation"]["timeout_seconds"] == 600
 
 
 # -- the choke point -------------------------------------------------------------

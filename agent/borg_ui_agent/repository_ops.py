@@ -33,6 +33,7 @@ from agent.borg_ui_agent.borg import is_warning_return_code
 from agent.borg_ui_agent.borg_flags import parse_borg_flags
 from agent.borg_ui_agent.children import track_child
 from agent.borg_ui_agent.cancel import (
+    CANCEL_POLL_SECONDS,
     KILL_GROUP_AFTER_SECONDS,
     SELF_CANCELLING_JOB_KINDS,
     cancel_requested,
@@ -153,6 +154,18 @@ STREAM_KEEPALIVE_SECONDS = 60
 # consumer of this stream must keep doing so. Never for an extract: its
 # bytes are the file.
 STREAM_DIFF_PAD_IDLE_SECONDS = 30
+
+# An archive content listing prints a line per path as it reads the
+# archive, so a listing that prints nothing for this long is a wedged
+# borg (a lock wait, a stalled store), not a slow one: it is ended and the
+# job fails. Idle, not absolute, so a large archive is never cut short.
+LISTING_IDLE_SECONDS = 300
+
+# A Borg 2 listing of one path prints only the entries under it and reads
+# past the others silently, so silence says nothing about it. Its bound is
+# absolute instead, as a change listing's (`STREAM_DIFF_MAX_SECONDS`): the
+# server's budget from the payload, else an hour.
+LISTING_FILTERED_MAX_SECONDS = 3600
 
 # One archive's delete in a `repository.delete_archives` job gets what a
 # `repository.delete_archive` job gets (`_execute_short_repository_operation`).
@@ -969,7 +982,7 @@ def execute_repository_operation_job(
     if payload.job_kind == "repository.list_archive_contents":
         try:
             return _execute_limited_output_repository_operation(
-                job_id, payload, client, cmd, env
+                job_id, payload, client, cmd, env, should_cancel=should_cancel
             )
         finally:
             _remove_temp_file(rclone_config_path)
@@ -1062,23 +1075,19 @@ def _execute_short_repository_operation(
     should_cancel: Optional[Callable[[], bool]] = None,
 ) -> RepositoryOperationResult:
     """Run a command that finishes within five minutes and report its
-    captured output. With `should_cancel` it runs in its own process group
-    under a cancel poller, which ends it when the server cancels the job."""
+    captured output (`_run_captured`). With `should_cancel` a cancel poller
+    ends it when the server cancels the job."""
     try:
-        if should_cancel is None:
-            process = subprocess.run(
-                cmd, text=True, capture_output=True, env=env, timeout=300
+        run = _run_captured(cmd, env, should_cancel, timeout=300)
+        process = run.process
+        if run.cancelled:
+            client.cancel_job(job_id)
+            return RepositoryOperationResult(
+                job_id=job_id,
+                status="canceled",
+                return_code=process.returncode,
+                message=f"{payload.job_kind} canceled",
             )
-        else:
-            process, cancelled = _run_cancellable(cmd, env, should_cancel, timeout=300)
-            if cancelled:
-                client.cancel_job(job_id)
-                return RepositoryOperationResult(
-                    job_id=job_id,
-                    status="canceled",
-                    return_code=process.returncode,
-                    message=f"{payload.job_kind} canceled",
-                )
     except OSError as exc:
         error_message = f"Failed to start {payload.job_kind}: {exc}"
         client.send_log(job_id, sequence=1, stream="stderr", message=error_message)
@@ -1092,6 +1101,18 @@ def _execute_short_repository_operation(
         client.fail_job(job_id, error_message=error_message)
         return RepositoryOperationResult(
             job_id=job_id, status="failed", message=error_message
+        )
+
+    if run.leftover_killed:
+        # after the output's lines (1 and 2)
+        log_leftover_killed(client, job_id, 3, payload.job_kind)
+    if (
+        run.foreign_bytes
+        and payload.job_kind in _STDOUT_IS_THE_ANSWER
+        and (process.returncode == 0 or is_warning_return_code(process.returncode))
+    ):
+        return _fail_grown_output(
+            client, job_id, payload.job_kind, process.returncode, run.foreign_bytes
         )
 
     if payload.job_kind == "repository.disk_usage":
@@ -1160,6 +1181,44 @@ def _execute_short_repository_operation(
     )
 
 
+# The short kinds whose stdout is what the server reads as the answer. A
+# delete's or a lock break's output is only logged: bytes a process the
+# command left behind wrote there do not change what the command did.
+_STDOUT_IS_THE_ANSWER = frozenset(
+    {
+        "repository.info",
+        "repository.rinfo",
+        "repository.archive_info",
+        "repository.list_archives",
+        "repository.disk_usage",
+    }
+)
+
+
+def _fail_grown_output(
+    client: AgentClient,
+    job_id: int,
+    job_kind: str,
+    return_code: int,
+    foreign_bytes: int,
+) -> RepositoryOperationResult:
+    """Fail a job whose command succeeded but whose stdout grew after the
+    command exited: a process it left behind wrote there, and what was read
+    is not the command's answer alone."""
+    error_message = (
+        f"{job_kind} output is not borg's alone: {foreign_bytes} more bytes "
+        f"arrived after borg exited with code {return_code}, from a process "
+        "it left running"
+    )
+    client.fail_job(job_id, error_message=error_message, return_code=return_code)
+    return RepositoryOperationResult(
+        job_id=job_id,
+        status="failed",
+        return_code=return_code,
+        message=error_message,
+    )
+
+
 def _output_summary(
     job_kind: str, process: subprocess.CompletedProcess, parsed: Any
 ) -> str:
@@ -1173,17 +1232,46 @@ def _output_summary(
     return f"{name}: {detail}, rc {process.returncode}"
 
 
-def _run_cancellable(
+@dataclass
+class _CapturedRun:
+    """What `_run_captured` returns: the finished process, as `subprocess.run`
+    gives it, and what happened around it."""
+
+    process: subprocess.CompletedProcess
+    # a cancel ended the command
+    cancelled: bool = False
+    # stdout bytes read beyond what the command had written when it exited:
+    # a process it left behind wrote them (`pipes.CountedPipe`)
+    foreign_bytes: int = 0
+    # `start_leftover_watch` ended what the command left running
+    leftover_killed: bool = False
+
+
+def _run_captured(
     cmd: list[str],
     env: dict[str, str],
-    should_cancel: Callable[[], bool],
+    should_cancel: Optional[Callable[[], bool]] = None,
     *,
     timeout: float,
     text: bool = True,
-) -> tuple[subprocess.CompletedProcess, bool]:
-    """`subprocess.run(capture_output=True, timeout=...)` with a cancel
-    poller: returns the finished process and whether a cancel ended it.
-    Raises `subprocess.TimeoutExpired` like `run` once borg is ended."""
+) -> _CapturedRun:
+    """`subprocess.run(capture_output=True, timeout=...)` for a Borg command
+    that finishes in minutes, started in a session of its own.
+
+    With `should_cancel`, a cancel poller ends the command when the job is
+    cancelled. Once the command has exited, a process it left behind that
+    still holds stdout or stderr is given `KILL_GROUP_AFTER_SECONDS` and then
+    killed with what is left of its group (`start_leftover_watch`): the
+    command's output and return code stand. What reached stdout after the
+    exit is counted, not taken for the command's (`foreign_bytes`).
+
+    `timeout` bounds the whole run, as for `subprocess.run`: once it passes
+    with the command still running, the command is ended and
+    `subprocess.TimeoutExpired` raised; the same once it passes while a
+    pipe is still held after the exit (a holder outside the group, which
+    no group kill reaches). The reads stop then and the pipes are closed;
+    the leftover watch goes on to the end of its grace."""
+    deadline = time.monotonic() + timeout
     popen_kwargs: dict[str, Any] = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
@@ -1194,33 +1282,183 @@ def _run_cancellable(
         popen_kwargs["start_new_session"] = True
     process = subprocess.Popen(cmd, **popen_kwargs)
     track_child(process)
+
+    pipes = {
+        "stdout": CountedPipe.of(process.stdout) if process.stdout else None,
+        "stderr": CountedPipe.of(process.stderr) if process.stderr else None,
+    }
+    counted = pipes["stdout"]
+    if counted is not None:
+        counted.note_exit_of(process)
+    chunks: dict[str, list[Any]] = {"stdout": [], "stderr": []}
+    stop_reading = threading.Event()
+    # A read that failed (text the locale cannot decode) fails the run, as
+    # it failed `subprocess.run`, instead of passing for empty output.
+    read_errors: list[BaseException] = []
+
+    def _read(name: str) -> None:
+        pipe = pipes[name]
+        if pipe is None:
+            # No pipe to read by its descriptor (not posix, a stand-in):
+            # read the stream to its end, as `subprocess.run` does.
+            stream = getattr(process, name)
+            if stream is not None:
+                try:
+                    chunks[name].append(stream.read())
+                except BaseException as exc:  # noqa: BLE001 - raised below
+                    read_errors.append(exc)
+            return
+        while not stop_reading.is_set():
+            if not pipe.wait_readable(CANCEL_POLL_SECONDS):
+                continue
+            data = pipe.read_ready(65536)
+            if not data:
+                return
+            chunks[name].append(data)
+
+    readers = [
+        threading.Thread(target=_read, args=(name,), daemon=True)
+        for name in ("stdout", "stderr")
+    ]
+    for thread in readers:
+        thread.start()
     done = threading.Event()
     cancelled = _start_cancel_poller(process, should_cancel, done)
+    # Set once the reads are done: until then the watch may end what the
+    # command left in its group.
+    reads_done = threading.Event()
+    watch_ended = threading.Event()
+    leftover_killed = start_leftover_watch(process, reads_done, watch_ended)
+
+    def _end_the_rest_of_the_group() -> None:
+        """For a run given up after the command exited: kill what is left
+        of its group now rather than at the end of its grace, which `once`
+        may not live to see. Only while the watch still runs: it has seen
+        the group alive within a poll period, as its own kill has. Once it
+        ended, it killed the group or saw it empty, and the id may be
+        another group's by now."""
+        if not watch_ended.is_set():
+            kill_process_group(process)
+
+    def _join_readers(until: float) -> bool:
+        for thread in readers:
+            thread.join(max(0.0, until - time.monotonic()))
+        return not any(thread.is_alive() for thread in readers)
+
+    def _give_up_reading() -> None:
+        stop_reading.set()
+        _join_readers(time.monotonic() + 2 * CANCEL_POLL_SECONDS + 1)
+        if not any(thread.is_alive() for thread in readers):
+            _close_pipes()
+
+    def _close_pipes() -> None:
+        for pipe in pipes.values():
+            if pipe is not None:
+                pipe.close()
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+
     try:
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
+            process.wait(timeout=max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             _terminate_process(process)
-            try:
-                process.communicate(timeout=KILL_GROUP_AFTER_SECONDS)
-            except subprocess.TimeoutExpired:
-                # A child that ignored SIGTERM still holds the pipes.
-                kill_process_group(process)
-                try:
-                    process.communicate(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
+            if not _join_readers(time.monotonic() + KILL_GROUP_AFTER_SECONDS):
+                # A child that ignored SIGTERM may still hold the pipes.
+                _end_the_rest_of_the_group()
+                _join_readers(time.monotonic() + 5)
+            reads_done.set()
+            _give_up_reading()
             raise
         except BaseException:
-            # Interrupted (Ctrl-C on `once`): borg runs in a session of its
-            # own and would go on unsupervised, as `subprocess.run` never let
-            # it.
+            # Interrupted (Ctrl-C on `once`): the command runs in a session
+            # of its own, out of the terminal's reach, and would go on
+            # unsupervised, as `subprocess.run` never let it. What it
+            # started and did not end with it goes too: no watch is left to
+            # see to it.
             _terminate_process(process)
+            kill_process_group(process)
+            reads_done.set()
+            _give_up_reading()
             raise
+        try:
+            joined = _join_readers(deadline)
+        except BaseException:
+            # Interrupted while a pipe is held after the exit.
+            _end_the_rest_of_the_group()
+            reads_done.set()
+            _give_up_reading()
+            raise
+        if not joined:
+            # A pipe is still held: by what is left of the group, whose
+            # grace may not be over, or by a holder outside it, which no
+            # group kill reaches.
+            _end_the_rest_of_the_group()
+            reads_done.set()
+            _give_up_reading()
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        reads_done.set()
     finally:
         done.set()
-    completed = subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
-    return completed, cancelled.is_set()
+
+    try:
+        if read_errors:
+            raise read_errors[0]
+        foreign_bytes = counted.read_after_exit() if counted is not None else 0
+        stdout = _captured_output(
+            chunks["stdout"],
+            process.stdout,
+            pipes["stdout"],
+            text,
+            own_bytes=counted.written_at_exit if foreign_bytes else None,
+        )
+        stderr = _captured_output(
+            chunks["stderr"], process.stderr, pipes["stderr"], text
+        )
+    finally:
+        _close_pipes()
+    return _CapturedRun(
+        process=subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr),
+        cancelled=cancelled.is_set(),
+        foreign_bytes=foreign_bytes,
+        leftover_killed=leftover_killed.is_set(),
+    )
+
+
+def _captured_output(
+    chunks: list[Any],
+    stream: Any,
+    pipe: Optional[CountedPipe],
+    text: bool,
+    *,
+    own_bytes: Optional[int] = None,
+) -> Any:
+    """One stream's captured output as `subprocess.run` gives it. Bytes read
+    by the descriptor are decoded as the text stream would have (its
+    encoding and errors, universal newlines); a decoding error is raised,
+    as it was by `subprocess.run`.
+
+    `own_bytes`: how much of the output is the command's; what follows came
+    from a process it left behind, after its exit. That part is decoded
+    with replacement: it is not the command's to fail on (a caller that
+    takes stdout as its answer fails on it anyway, `foreign_bytes`)."""
+    if pipe is None:
+        return chunks[0] if chunks else ("" if text else b"")
+    data = b"".join(chunks)
+    if not text:
+        return data
+
+    def _decode(part: bytes, errors: Optional[str]) -> str:
+        return io.TextIOWrapper(
+            io.BytesIO(part), encoding=stream.encoding, errors=errors
+        ).read()
+
+    if own_bytes is None or own_bytes >= len(data):
+        return _decode(data, stream.errors)
+    return _decode(data[:own_bytes], stream.errors) + _decode(
+        data[own_bytes:], "replace"
+    )
 
 
 def _start_cancel_poller(
@@ -1238,7 +1476,15 @@ def _execute_limited_output_repository_operation(
     client: AgentClient,
     cmd: list[str],
     env: dict[str, str],
+    *,
+    should_cancel: Optional[Callable[[], bool]] = None,
 ) -> RepositoryOperationResult:
+    """List an archive's contents (`repository.list_archive_contents`), up to
+    the payload's line limit. A cancel poller ends Borg when the job is
+    cancelled, and the job reports the cancel once Borg ended
+    (SELF_CANCELLING_JOB_KINDS); a keepalive keeps the job alive on the
+    server while Borg is silent; a listing silent for
+    `LISTING_IDLE_SECONDS` is ended and fails."""
     max_lines = _operation_max_lines(payload.operation)
     try:
         process = subprocess.Popen(
@@ -1274,27 +1520,99 @@ def _execute_limited_output_repository_operation(
             encoding=process.stdout.encoding,
             errors=process.stdout.errors,
         )
+    started_at = time.monotonic()
+    last_line_at = [started_at]
+    # Taken around a line's timestamp and the idle verdict: a line recorded
+    # before the verdict counts.
+    activity = threading.Lock()
+    timed_out = threading.Event()
+    limit = _listing_limit(payload)
+    # Set once Borg has been waited for: the cancel poller, the keepalive and
+    # the deadline follow Borg itself, which may run on after it closed its
+    # pipes. The leftover watch follows the reads (`stderr_read`).
+    finished = threading.Event()
+
+    def _watchdog() -> None:
+        while not finished.wait(CANCEL_POLL_SECONDS):
+            if process.poll() is not None:
+                return
+            with activity:
+                since = last_line_at[0] if limit.idle else started_at
+                if time.monotonic() - since < limit.seconds:
+                    continue
+                if process.poll() is not None:
+                    return  # Borg's own end is its verdict
+                timed_out.set()
+            _terminate_process(process)
+            # A child that ignored the SIGTERM may hold a pipe the worker
+            # still reads.
+            kill_group_after_grace(process, stderr_read)
+            return
+
+    threading.Thread(target=_watchdog, daemon=True).start()
+    cancelled = _start_cancel_poller(process, should_cancel, finished)
+    start_keepalive(process, client, job_id, finished, seconds=STREAM_KEEPALIVE_SECONDS)
     leftover_killed = start_leftover_watch(process, stderr_read)
     try:
-        if stdout is not None:
-            for line in stdout:
-                line_count += 1
-                if line_count > max_lines:
-                    line_count_exceeded = True
-                    return_code = _terminate_unwatched(process, stderr_read)
-                    break
-                stdout_lines.append(line.rstrip("\n"))
+        try:
+            if stdout is not None:
+                for line in stdout:
+                    with activity:
+                        last_line_at[0] = time.monotonic()
+                    line_count += 1
+                    if line_count > max_lines:
+                        line_count_exceeded = True
+                        return_code = _terminate_unwatched(process, stderr_read)
+                        break
+                    stdout_lines.append(line.rstrip("\n"))
 
-        stderr = process.stderr.read() if process.stderr is not None else ""
+            stderr = process.stderr.read() if process.stderr is not None else ""
+        finally:
+            stderr_read.set()
+        if return_code is None:
+            return_code = process.wait()
+    except BaseException:
+        # Borg runs in a session of its own, out of the terminal's reach,
+        # and must not run on unsupervised; nor must what it started.
+        _terminate_process(process)
+        kill_process_group(process)
+        raise
     finally:
-        stderr_read.set()
-    if return_code is None:
-        return_code = process.wait()
+        finished.set()
     # A listing cut at its line limit was not read to its end.
     foreign_bytes = 0
     if counted is not None:
         foreign_bytes = counted.read_after_exit()
         counted.close()
+    if cancelled.is_set():
+        client.cancel_job(job_id)
+        return RepositoryOperationResult(
+            job_id=job_id,
+            status="canceled",
+            return_code=return_code,
+            message=f"{payload.job_kind} canceled",
+        )
+    if timed_out.is_set():
+        error_message = f"{payload.job_kind} timed out: {limit.reason()}"
+        # What Borg said before it went silent (a connection or lock
+        # message) explains the stall.
+        if stderr:
+            client.send_log(
+                job_id, sequence=1, stream="stderr", message=stderr.rstrip()
+            )
+        client.send_log(job_id, sequence=2, stream="stderr", message=error_message)
+        client.fail_job(
+            job_id,
+            error_message=error_message,
+            return_code=return_code,
+            **failure_report(return_code, stderr),
+        )
+        return RepositoryOperationResult(
+            job_id=job_id,
+            status="failed",
+            return_code=return_code,
+            message=error_message,
+        )
     if leftover_killed.is_set():
         log_leftover_killed(client, job_id, 2, payload.job_kind)
 
@@ -1311,17 +1629,8 @@ def _execute_limited_output_repository_operation(
     # Before the line limit: a line of the leftover process may be the one
     # that crossed it.
     if return_code == 0 and foreign_bytes:
-        error_message = (
-            f"{payload.job_kind} output is not borg's alone: {foreign_bytes} "
-            "more bytes arrived after borg exited with code 0, from a "
-            "process it left running"
-        )
-        client.fail_job(job_id, error_message=error_message, return_code=return_code)
-        return RepositoryOperationResult(
-            job_id=job_id,
-            status="failed",
-            return_code=return_code,
-            message=error_message,
+        return _fail_grown_output(
+            client, job_id, payload.job_kind, return_code, foreign_bytes
         )
 
     if line_count_exceeded:
@@ -1359,6 +1668,33 @@ def _execute_limited_output_repository_operation(
         return_code=return_code,
         message=error_message,
     )
+
+
+@dataclass(frozen=True)
+class _ListingLimit:
+    seconds: float
+    # on the time since the last line, else on the time since the start
+    idle: bool
+
+    def reason(self) -> str:
+        if self.idle:
+            return f"no output for {self.seconds:g}s"
+        return f"ran longer than {self.seconds:g}s"
+
+
+def _listing_limit(payload: RepositoryOperationPayload) -> _ListingLimit:
+    """An archive content listing's deadline. A full listing prints a line
+    per entry, so silence means a wedged Borg (`LISTING_IDLE_SECONDS`). A
+    Borg 2 listing of one path prints only the entries under it and reads
+    the rest of the archive silently: its bound is absolute, the server's
+    budget (`timeout_seconds`) or `LISTING_FILTERED_MAX_SECONDS`."""
+    path = (payload.operation or {}).get("path")
+    if payload.borg_version == 2 and isinstance(path, str) and path.strip().strip("/"):
+        return _ListingLimit(
+            _operation_timeout_seconds(payload.operation, LISTING_FILTERED_MAX_SECONDS),
+            idle=False,
+        )
+    return _ListingLimit(LISTING_IDLE_SECONDS, idle=True)
 
 
 def _operation_max_lines(operation: dict[str, Any] | None) -> int:
@@ -1807,22 +2143,18 @@ def _execute_binary_output_repository_operation(
         )
 
     try:
-        if should_cancel is None:
-            process = subprocess.run(cmd, capture_output=True, env=env, timeout=300)
-        else:
-            # The session leaves the cancel report of this kind to the
-            # worker (SELF_CANCELLING_JOB_KINDS): end Borg and report it.
-            process, cancelled = _run_cancellable(
-                cmd, env, should_cancel, timeout=300, text=False
+        # The session leaves the cancel report of this kind to the worker
+        # (SELF_CANCELLING_JOB_KINDS): end Borg and report it.
+        run = _run_captured(cmd, env, should_cancel, timeout=300, text=False)
+        process = run.process
+        if run.cancelled:
+            client.cancel_job(job_id)
+            return RepositoryOperationResult(
+                job_id=job_id,
+                status="canceled",
+                return_code=process.returncode,
+                message=f"{payload.job_kind} canceled",
             )
-            if cancelled:
-                client.cancel_job(job_id)
-                return RepositoryOperationResult(
-                    job_id=job_id,
-                    status="canceled",
-                    return_code=process.returncode,
-                    message=f"{payload.job_kind} canceled",
-                )
     except OSError as exc:
         error_message = f"Failed to start {payload.job_kind}: {exc}"
         client.send_log(job_id, sequence=1, stream="stderr", message=error_message)
@@ -1854,6 +2186,15 @@ def _execute_binary_output_repository_operation(
         )
         return RepositoryOperationResult(
             job_id=job_id, status="completed", message=error_message
+        )
+
+    if run.leftover_killed:
+        # after the stderr line (1)
+        log_leftover_killed(client, job_id, 2, payload.job_kind)
+    if process.returncode == 0 and run.foreign_bytes:
+        # The file would carry them: not Borg's content.
+        return _fail_grown_output(
+            client, job_id, payload.job_kind, process.returncode, run.foreign_bytes
         )
 
     stderr = process.stderr.decode("utf-8", errors="replace")
@@ -2081,19 +2422,20 @@ def _execute_delete_archives(
         stdout = stderr = ""
         reason: Optional[str] = None
         try:
-            process, was_cancelled = _run_cancellable(
-                cmd,
-                env,
-                should_cancel or (lambda: False),
-                timeout=DELETE_ARCHIVE_TIMEOUT_SECONDS,
+            run = _run_captured(
+                cmd, env, should_cancel, timeout=DELETE_ARCHIVE_TIMEOUT_SECONDS
             )
         except OSError as exc:
             reason = f"could not start: {exc}"
         except subprocess.TimeoutExpired:
             reason = f"timed out after {DELETE_ARCHIVE_TIMEOUT_SECONDS}s"
         else:
-            if was_cancelled:
+            process = run.process
+            if run.cancelled:
                 return canceled(deleted, process.returncode)
+            if run.leftover_killed:
+                log_leftover_killed(client, job_id, sequence, payload.job_kind)
+                sequence += 1
             return_code = process.returncode
             stdout, stderr = process.stdout or "", process.stderr or ""
             for stream, text in (("stdout", stdout), ("stderr", stderr)):

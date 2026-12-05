@@ -9,10 +9,12 @@ import pytest
 
 from agent.borg_ui_agent import storage_usage
 from agent.borg_ui_agent.backup import execute_backup_create_job
+from agent.borg_ui_agent import repository_ops
 from agent.borg_ui_agent.repository_ops import (
     RepositoryOperationPayload,
     execute_repository_operation_job,
 )
+from tests.unit.agent.captured_run import captured_run
 
 # One operation block that satisfies every job kind's required fields.
 _OPERATION = {
@@ -143,7 +145,7 @@ def test_borg2_operation_runs_with_remote_path_and_passphrase(monkeypatch, job_k
         def poll(self):
             return 0
 
-    monkeypatch.setattr("agent.borg_ui_agent.repository_ops.subprocess.run", fake_run)
+    monkeypatch.setattr(repository_ops, "_run_captured", captured_run(fake_run))
     monkeypatch.setattr(
         "agent.borg_ui_agent.repository_ops.subprocess.Popen", FakePopen
     )
@@ -347,7 +349,7 @@ def test_a_refused_rest_url_fails_the_job_without_running_borg(monkeypatch):
     monkeypatch.setattr(
         "agent.borg_ui_agent.repository_ops.subprocess.Popen", no_process
     )
-    monkeypatch.setattr("agent.borg_ui_agent.repository_ops.subprocess.run", no_process)
+    monkeypatch.setattr(repository_ops, "_run_captured", captured_run(no_process))
     client = _Client()
 
     result = execute_repository_operation_job(
@@ -540,7 +542,7 @@ def test_the_agent_writes_the_port_into_a_remote_shell_it_was_given(
         def poll(self):
             return 0
 
-    monkeypatch.setattr("agent.borg_ui_agent.repository_ops.subprocess.run", fake_run)
+    monkeypatch.setattr(repository_ops, "_run_captured", captured_run(fake_run))
     monkeypatch.setattr(
         "agent.borg_ui_agent.repository_ops.subprocess.Popen", FakePopen
     )
