@@ -1277,6 +1277,65 @@ def test_a_replaced_session_leaves_its_successor_online(
 
 
 @pytest.mark.unit
+def test_a_replaced_session_ends_quietly_after_its_start_read(
+    test_client, database, handled, monkeypatch
+):
+    """The old session may resume its start read after its socket is closed."""
+    from app.services import agent_connection_manager as manager_module
+
+    agent_id = _seed_agent(database, status="offline")
+    gate = Gate()
+    _hold_in(monkeypatch, "_jobs_owed_at_hello", gate)
+    old_closed = threading.Event()
+    original_close = manager_module._close_replaced
+
+    async def close_and_tell(connection):
+        await original_close(connection)
+        old_closed.set()
+
+    monkeypatch.setattr(manager_module, "_close_replaced", close_and_tell)
+    first_gone = threading.Event()
+    original_disconnect = agent_connection_manager.disconnect
+
+    async def disconnect_and_tell(agent_machine_id, connection):
+        result = await original_disconnect(agent_machine_id, connection)
+        if not result:
+            first_gone.set()
+        return result
+
+    monkeypatch.setattr(agent_connection_manager, "disconnect", disconnect_and_tell)
+
+    def first_session():
+        with test_client.websocket_connect(
+            "/api/agents/session",
+            headers={"X-Borg-Agent-Authorization": f"Bearer {RAW_TOKEN}"},
+        ) as websocket:
+            websocket.send_json(_hello())
+            assert _receive(websocket)["type"] == "hello_ack"
+            assert first_gone.wait(HOLD_SECONDS * 2)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(first_session)
+        try:
+            assert gate.reached.wait(HOLD_SECONDS)
+            with _connected(test_client) as second:
+                assert old_closed.wait(HOLD_SECONDS)
+                gate.open()
+                assert first_gone.wait(HOLD_SECONDS)
+                _send_and_wait(
+                    second, handled, {"type": "heartbeat", "running_job_ids": []}
+                )
+                assert agent_connection_manager.is_connected(agent_id)
+                assert _row(database, AgentMachine, agent_id).status == "online"
+                first.result(HOLD_SECONDS * 2)
+        finally:
+            gate.open()
+
+    assert gate.opened_in_time == [True]
+    assert gate.reached_on_the_loop == [False]
+
+
+@pytest.mark.unit
 def test_a_session_ending_on_a_failed_message_marks_the_agent_offline(
     test_client, database
 ):

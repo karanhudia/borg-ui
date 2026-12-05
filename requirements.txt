@@ -18,6 +18,7 @@ pyyaml==6.0.4
 redis==8.2.0
 requests==2.34.2
 sqlalchemy==2.1.9
+starlette==1.10.0
 structlog==26.1.0
 truststore==0.10.5
 tzdata==2026.6

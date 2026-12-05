@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy import case, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.websockets import WebSocketDisconnected
 import structlog
 
 from app.core.borg_major import is_borg2
@@ -2528,7 +2529,9 @@ async def session(websocket: WebSocket, db: Session = Depends(get_db)):
                 await run_off_loop(_check_session_agent, db, agent_pk)
     except AgentSessionRevoked:
         await websocket.close(code=1008, reason="Agent disabled")
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, WebSocketDisconnected):
+        # A session replaced by a newer one has its socket closed by the
+        # server: its next receive or send raises WebSocketDisconnected.
         pass
     finally:
         if hello_state.get("online"):
