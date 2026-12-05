@@ -37,6 +37,7 @@ from agent.borg_ui_agent.cancel import (
     KILL_GROUP_AFTER_SECONDS,
     SELF_CANCELLING_JOB_KINDS,
     cancel_requested,
+    finish_pipe_reads,
     kill_group_after_grace,
     kill_process_group,
     log_leftover_killed,
@@ -47,7 +48,12 @@ from agent.borg_ui_agent.cancel import (
 from agent.borg_ui_agent.client import AgentClient
 from agent.borg_ui_agent.compact_stats import TAIL_LINES, parse_compact_stats
 from agent.borg_ui_agent.failure_report import FailureTail, failure_report
-from agent.borg_ui_agent.pipes import CountedPipe
+from agent.borg_ui_agent.pipes import (
+    CountedPipe,
+    bounded_binary_pipe,
+    bounded_text_pipe,
+    close_bounded_pipe,
+)
 from agent.borg_ui_agent.borg_arguments import validate_operand
 
 
@@ -1219,6 +1225,23 @@ def _fail_grown_output(
     )
 
 
+def _fail_incomplete_output(
+    client: AgentClient, job_id: int, job_kind: str, return_code: int
+) -> RepositoryOperationResult:
+    """Never report success when a pipe had to stop with unread bytes."""
+    error_message = (
+        f"{job_kind} output may be incomplete: the pipe remained readable "
+        "after borg exited and its read deadline passed"
+    )
+    client.fail_job(job_id, error_message=error_message, return_code=return_code)
+    return RepositoryOperationResult(
+        job_id=job_id,
+        status="failed",
+        return_code=return_code,
+        message=error_message,
+    )
+
+
 def _output_summary(
     job_kind: str, process: subprocess.CompletedProcess, parsed: Any
 ) -> str:
@@ -1511,15 +1534,13 @@ def _execute_limited_output_repository_operation(
     stderr_read = threading.Event()
     # The listing is stdout: counted, so that lines a process Borg left
     # behind wrote after Borg's exit are not taken for Borg's.
-    stdout = process.stdout
-    counted = CountedPipe.of(stdout) if stdout is not None else None
-    if counted is not None:
-        counted.note_exit_of(process)
-        stdout = io.TextIOWrapper(
-            io.BufferedReader(counted, 65536),
-            encoding=process.stdout.encoding,
-            errors=process.stdout.errors,
-        )
+    read_grace = KILL_GROUP_AFTER_SECONDS + 2 * CANCEL_POLL_SECONDS
+    stdout, counted = bounded_text_pipe(
+        process.stdout, process, give_up_after=read_grace
+    )
+    stderr_stream, _stderr_counted = bounded_text_pipe(
+        process.stderr, process, give_up_after=read_grace
+    )
     started_at = time.monotonic()
     last_line_at = [started_at]
     # Taken around a line's timestamp and the idle verdict: a line recorded
@@ -1552,7 +1573,9 @@ def _execute_limited_output_repository_operation(
     threading.Thread(target=_watchdog, daemon=True).start()
     cancelled = _start_cancel_poller(process, should_cancel, finished)
     start_keepalive(process, client, job_id, finished, seconds=STREAM_KEEPALIVE_SECONDS)
-    leftover_killed = start_leftover_watch(process, stderr_read)
+    watch_ended = threading.Event()
+    leftover_killed = start_leftover_watch(process, stderr_read, watch_ended)
+    foreign_bytes = 0
     try:
         try:
             if stdout is not None:
@@ -1566,11 +1589,24 @@ def _execute_limited_output_repository_operation(
                         break
                     stdout_lines.append(line.rstrip("\n"))
 
-            stderr = process.stderr.read() if process.stderr is not None else ""
+            stderr = stderr_stream.read() if stderr_stream is not None else ""
         finally:
-            stderr_read.set()
+            finish_pipe_reads(
+                process,
+                stderr_read,
+                watch_ended,
+                leftover_killed,
+                stopped_early=any(
+                    pipe is not None and pipe.stopped_early
+                    for pipe in (counted, _stderr_counted)
+                ),
+            )
         if return_code is None:
             return_code = process.wait()
+        # Keep the descriptor open until the exit watcher has recorded its
+        # byte count; closing it first can hide output from a leftover writer.
+        if counted is not None:
+            foreign_bytes = counted.read_after_exit()
     except BaseException:
         # Borg runs in a session of its own, out of the terminal's reach,
         # and must not run on unsupervised; nor must what it started.
@@ -1579,11 +1615,9 @@ def _execute_limited_output_repository_operation(
         raise
     finally:
         finished.set()
+        close_bounded_pipe(stdout, process.stdout, counted)
+        close_bounded_pipe(stderr_stream, process.stderr, _stderr_counted)
     # A listing cut at its line limit was not read to its end.
-    foreign_bytes = 0
-    if counted is not None:
-        foreign_bytes = counted.read_after_exit()
-        counted.close()
     if cancelled.is_set():
         client.cancel_job(job_id)
         return RepositoryOperationResult(
@@ -1615,6 +1649,12 @@ def _execute_limited_output_repository_operation(
         )
     if leftover_killed.is_set():
         log_leftover_killed(client, job_id, 2, payload.job_kind)
+
+    if any(
+        pipe is not None and pipe.output_incomplete
+        for pipe in (counted, _stderr_counted)
+    ):
+        return _fail_incomplete_output(client, job_id, payload.job_kind, return_code)
 
     result = {
         "return_code": return_code,
@@ -1744,10 +1784,20 @@ class _ActivityTrackingReader:
     def bytes_read(self) -> int:
         return self._bytes_read if self._pipe is None else self._pipe.bytes_read
 
-    def note_exit_of(self, process: subprocess.Popen) -> None:
+    @property
+    def stopped_early(self) -> bool:
+        return self._pipe is not None and self._pipe.stopped_early
+
+    @property
+    def output_incomplete(self) -> bool:
+        return self._pipe is not None and self._pipe.output_incomplete
+
+    def note_exit_of(
+        self, process: subprocess.Popen, *, give_up_after: Optional[float] = None
+    ) -> None:
         """`CountedPipe.note_exit_of`; nothing without a real pipe."""
         if self._pipe is not None:
-            self._pipe.note_exit_of(process)
+            self._pipe.note_exit_of(process, give_up_after=give_up_after)
 
     def read_after_exit(self) -> int:
         return 0 if self._pipe is None else self._pipe.read_after_exit()
@@ -1767,7 +1817,13 @@ class _ActivityTrackingReader:
             return b"".join(iter(lambda: self.read(65536), b""))
         size = args[0]
         while True:
+            if self._pipe.give_up_reading():
+                tail, self._pending = self._pending, b""
+                return tail
             if not self._pipe.wait_readable(self._pad_idle_seconds):
+                if self._pipe.give_up_reading():
+                    tail, self._pending = self._pending, b""
+                    return tail
                 return b"\n"
             data = self._pipe.read_ready(size)
             if not data:
@@ -1876,11 +1932,15 @@ def _execute_streaming_artifact_operation(
             job_id=job_id, status="failed", message=error_message
         )
 
+    read_grace = KILL_GROUP_AFTER_SECONDS + 2 * CANCEL_POLL_SECONDS
+    stderr_stream, _stderr_counted = bounded_binary_pipe(
+        process.stderr, process, give_up_after=read_grace
+    )
     stderr_chunks: list[bytes] = []
 
     def _drain_stderr() -> None:
-        if process.stderr is not None:
-            stderr_chunks.append(process.stderr.read())
+        if stderr_stream is not None:
+            stderr_chunks.append(stderr_stream.read())
 
     stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
     stderr_thread.start()
@@ -1946,8 +2006,9 @@ def _execute_streaming_artifact_operation(
     if keepalive_seconds is not None:
         threading.Thread(target=_keepalive, daemon=True).start()
     # All of them stop looking once borg has exited; these two start there.
-    reader.note_exit_of(process)
-    leftover_killed = start_leftover_watch(process, watchdog_done)
+    reader.note_exit_of(process, give_up_after=read_grace)
+    watch_ended = threading.Event()
+    leftover_killed = start_leftover_watch(process, watchdog_done, watch_ended)
 
     upload_error: Optional[BaseException] = None
     upload_response: Any = None
@@ -1982,7 +2043,15 @@ def _execute_streaming_artifact_operation(
     # exited, may still hold stderr; whoever ended Borg, or the leftover
     # watch, kills the group unless `watchdog_done` is set first.
     stderr_thread.join()
-    watchdog_done.set()
+    close_bounded_pipe(stderr_stream, process.stderr, _stderr_counted)
+    finish_pipe_reads(
+        process,
+        watchdog_done,
+        watch_ended,
+        leftover_killed,
+        stopped_early=reader.stopped_early
+        or (_stderr_counted is not None and _stderr_counted.stopped_early),
+    )
     watchdog.join(timeout=5)
     # The keepalive and cancel-poller threads are not joined: a request in
     # flight may be waiting out an unreachable server's retries, and the
@@ -2070,6 +2139,11 @@ def _execute_streaming_artifact_operation(
             return_code=return_code,
             message=error_message,
         )
+
+    if reader.output_incomplete or (
+        _stderr_counted is not None and _stderr_counted.output_incomplete
+    ):
+        return _fail_incomplete_output(client, job_id, payload.job_kind, return_code)
 
     if return_code == 0 or (warnings_ok and is_warning_return_code(return_code)):
         if return_code != 0 and stderr:
@@ -2278,10 +2352,16 @@ def _execute_streaming_repository_operation(
     start_keepalive(process, client, job_id, done)
     # A process Borg left behind may hold the output open after Borg's
     # exit; the loop below would read on for as long as it lives.
-    leftover_killed = start_leftover_watch(process, done)
+    watch_ended = threading.Event()
+    leftover_killed = start_leftover_watch(process, done, watch_ended)
+    output, _counted = bounded_text_pipe(
+        process.stdout,
+        process,
+        give_up_after=KILL_GROUP_AFTER_SECONDS + 2 * CANCEL_POLL_SECONDS,
+    )
     try:
-        if process.stdout is not None:
-            for line in process.stdout:
+        if output is not None:
+            for line in output:
                 message = line.rstrip("\n")
                 if compact_stats or report_output:
                     tail.append(message)
@@ -2307,7 +2387,14 @@ def _execute_streaming_repository_operation(
         _terminate_process(process)
         raise
     finally:
-        done.set()
+        finish_pipe_reads(
+            process,
+            done,
+            watch_ended,
+            leftover_killed,
+            stopped_early=_counted is not None and _counted.stopped_early,
+        )
+        close_bounded_pipe(output, process.stdout, _counted)
 
     if cancelled.is_set():
         client.cancel_job(job_id)
@@ -2320,6 +2407,9 @@ def _execute_streaming_repository_operation(
 
     if leftover_killed.is_set():
         log_leftover_killed(client, job_id, sequence, payload.job_kind)
+
+    if _counted is not None and _counted.output_incomplete:
+        return _fail_incomplete_output(client, job_id, payload.job_kind, return_code)
 
     if return_code == 0 or _warning_exit(payload, return_code):
         status = "completed" if return_code == 0 else "completed_with_warnings"
@@ -2646,10 +2736,16 @@ def _execute_restore_operation(
         cancelled = _start_cancel_poller(process, should_cancel, done)
         start_keepalive(process, client, job_id, done)
         # As in the streaming path: a process Borg left behind.
-        leftover_killed = start_leftover_watch(process, done)
+        watch_ended = threading.Event()
+        leftover_killed = start_leftover_watch(process, done, watch_ended)
+        output, _counted = bounded_text_pipe(
+            process.stdout,
+            process,
+            give_up_after=KILL_GROUP_AFTER_SECONDS + 2 * CANCEL_POLL_SECONDS,
+        )
         try:
-            if process.stdout is not None:
-                for line in process.stdout:
+            if output is not None:
+                for line in output:
                     message = line.rstrip("\n")
                     failure_tail.append(message)
                     progress = parse_borg_progress(message)
@@ -2675,7 +2771,14 @@ def _execute_restore_operation(
             _terminate_process(process)
             raise
         finally:
-            done.set()
+            finish_pipe_reads(
+                process,
+                done,
+                watch_ended,
+                leftover_killed,
+                stopped_early=_counted is not None and _counted.stopped_early,
+            )
+            close_bounded_pipe(output, process.stdout, _counted)
 
         if cancelled.is_set():
             client.cancel_job(job_id)
@@ -2706,6 +2809,11 @@ def _execute_restore_operation(
                 status="failed",
                 return_code=return_code,
                 message=error_message,
+            )
+
+        if _counted is not None and _counted.output_incomplete:
+            return _fail_incomplete_output(
+                client, job_id, payload.job_kind, return_code
             )
 
         result_payload: dict[str, Any] = {
