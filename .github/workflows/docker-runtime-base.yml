@@ -72,6 +72,9 @@ jobs:
           load: true
           tags: borg-ui-runtime-base:smoke-test
           cache-from: type=gha,scope=runtime-base
+          # The final stage runs apt-get upgrade: build it fresh every time so
+          # Debian's security updates land; the builder stages stay cached.
+          no-cache-filters: runtime-base
           build-args: |
             BORG1_VERSION=${{ steps.versions.outputs.borg1 }}
             BORG2_VERSION=${{ steps.versions.outputs.borg2 }}
@@ -149,6 +152,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=runtime-base
           cache-to: type=gha,scope=runtime-base,mode=max
+          # As in the smoke-test build: never reuse the final stage.
+          no-cache-filters: runtime-base
           sbom: true
           provenance: mode=max
           build-args: |
