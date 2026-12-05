@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from anyio import CancelScope, to_thread
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool
 
@@ -119,14 +120,24 @@ def _on_the_loop() -> bool:
 
 
 @contextmanager
-def _postgres_sessions():
-    """A schema of its own: the other PostgreSQL tests drop `public`."""
-    schema = f"agent_endpoints_{uuid.uuid4().hex}"
+def _postgres_sessions(prefix: str = "agent_endpoints"):
+    """A schema of its own: the other PostgreSQL tests drop `public`.
+
+    Its connections carry the schema's name as their application name, so
+    that the drop can find them: the app the test client started goes on
+    using them in the background (its operations runner reaches the patched
+    `SessionLocal`), and a drop beside a transaction of theirs can deadlock
+    with it."""
+    schema = f"{prefix}_{uuid.uuid4().hex}"
     admin = create_engine(POSTGRES_URL)
     with admin.begin() as conn:
         conn.execute(text(f"CREATE SCHEMA {schema}"))
     engine = create_engine(
-        POSTGRES_URL, connect_args={"options": f"-c search_path={schema}"}
+        POSTGRES_URL,
+        connect_args={
+            "options": f"-c search_path={schema}",
+            "application_name": schema,
+        },
     )
     register_utc_session_timezone(engine)
     try:
@@ -134,9 +145,32 @@ def _postgres_sessions():
         yield sessionmaker(autocommit=False, autoflush=False, bind=engine)
     finally:
         engine.dispose()
-        with admin.begin() as conn:
-            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        _drop_schema(admin, schema)
         admin.dispose()
+
+
+def _drop_schema(admin, schema: str, attempts: int = 5) -> None:
+    """Drop `schema` once no connection of its own is left. `dispose` closes
+    only the connections back in the pool; the ones still at work are ended
+    here, and the drop waits until they are gone. One that a background
+    task opens again meanwhile can still deadlock with the drop, which then
+    ends it and tries again."""
+    for attempt in range(attempts):
+        with admin.begin() as conn:
+            conn.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity"
+                    " WHERE application_name = :schema"
+                ),
+                {"schema": schema},
+            )
+        try:
+            with admin.begin() as conn:
+                conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+            return
+        except OperationalError:
+            if attempt == attempts - 1:
+                raise
 
 
 @pytest.fixture(
