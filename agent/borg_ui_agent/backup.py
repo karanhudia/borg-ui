@@ -21,7 +21,10 @@ from agent.borg_ui_agent.borg import is_warning_return_code
 from agent.borg_ui_agent.borg_flags import parse_borg_flags
 from agent.borg_ui_agent.children import track_child
 from agent.borg_ui_agent.cancel import (
+    CANCEL_POLL_SECONDS,
+    KILL_GROUP_AFTER_SECONDS,
     cancel_requested,
+    finish_pipe_reads,
     kill_group_after_grace,
     log_leftover_killed,
     start_cancel_poller,
@@ -31,6 +34,7 @@ from agent.borg_ui_agent.cancel import (
 from agent.borg_ui_agent.client import AgentClient
 from agent.borg_ui_agent.failure_report import FailureTail, failure_report
 from agent.borg_ui_agent.borg_arguments import validate_operand, validate_source
+from agent.borg_ui_agent.pipes import bounded_text_pipe, close_bounded_pipe
 
 
 # Borg 2.0.0b25 replaced rest:// by ssh:// (REST over ssh, same path rules)
@@ -734,11 +738,18 @@ def _run_backup_create(
     # name) to stdout only at the very end, while --progress/--log-json stream to
     # stderr throughout. Drain stdout in a background thread so borg never blocks
     # on a full stdout pipe while we stream stderr line by line.
+    read_grace = KILL_GROUP_AFTER_SECONDS + 2 * CANCEL_POLL_SECONDS
+    stdout, _stdout_counted = bounded_text_pipe(
+        process.stdout, process, give_up_after=read_grace
+    )
+    stderr, _stderr_counted = bounded_text_pipe(
+        process.stderr, process, give_up_after=read_grace
+    )
     stdout_chunks: list[str] = []
 
     def _drain_stdout() -> None:
-        if process.stdout is not None:
-            stdout_chunks.append(process.stdout.read())
+        if stdout is not None:
+            stdout_chunks.append(stdout.read())
 
     stdout_thread = threading.Thread(target=_drain_stdout, daemon=True)
     stdout_thread.start()
@@ -750,12 +761,13 @@ def _run_backup_create(
     start_keepalive(process, client, job_id, done)
     # A process borg left behind may hold stderr or stdout open after
     # borg's exit; the reads below would last for as long as it lives.
-    leftover_killed = start_leftover_watch(process, done)
+    watch_ended = threading.Event()
+    leftover_killed = start_leftover_watch(process, done, watch_ended)
     # The last plain lines borg wrote, for the failure report.
     failure_tail = FailureTail()
     try:
-        if process.stderr is not None:
-            for line in process.stderr:
+        if stderr is not None:
+            for line in stderr:
                 message = line.rstrip("\n")
                 failure_tail.append(message)
                 progress = parse_borg_progress(message)
@@ -789,7 +801,18 @@ def _run_backup_create(
         _terminate_process(process)
         raise
     finally:
-        done.set()
+        finish_pipe_reads(
+            process,
+            done,
+            watch_ended,
+            leftover_killed,
+            stopped_early=any(
+                pipe is not None and pipe.stopped_early
+                for pipe in (_stdout_counted, _stderr_counted)
+            ),
+        )
+        close_bounded_pipe(stdout, process.stdout, _stdout_counted)
+        close_bounded_pipe(stderr, process.stderr, _stderr_counted)
 
     if cancelled.is_set():
         client.send_log(
@@ -808,6 +831,23 @@ def _run_backup_create(
     if leftover_killed.is_set():
         log_leftover_killed(client, job_id, sequence, "backup.create")
     if return_code == 0 or is_warning_return_code(return_code):
+        if any(
+            pipe is not None and pipe.output_incomplete
+            for pipe in (_stdout_counted, _stderr_counted)
+        ):
+            error_message = (
+                "backup.create output may be incomplete: the pipe remained "
+                "readable after borg exited and its read deadline passed"
+            )
+            client.fail_job(
+                job_id, error_message=error_message, return_code=return_code
+            )
+            return BackupExecutionResult(
+                job_id=job_id,
+                status="failed",
+                return_code=return_code,
+                message=error_message,
+            )
         # Warnings (rc 1 / 100-127) still produced an archive: complete the
         # job and let the server record completed_with_warnings from the
         # return code, matching how server-side backups are classified.
