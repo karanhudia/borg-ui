@@ -4125,12 +4125,14 @@ def test_repository_diff_streams_through_a_padding_reader(monkeypatch):
             self._stream = stream
             self.last_activity = time.monotonic()
             self.bytes_read = 0
+            self.stopped_early = False
+            self.output_incomplete = False
 
         def read(self, *args):
             return self._stream.read(*args)
 
-        def note_exit_of(self, process):
-            pass
+        def note_exit_of(self, process, *, give_up_after=None):
+            seen["give_up_after"] = give_up_after
 
         def read_after_exit(self):
             return 0
@@ -4166,6 +4168,7 @@ def test_repository_diff_streams_through_a_padding_reader(monkeypatch):
         _ArtifactClient([]),
     )
     assert seen["pad"] == 30
+    assert seen["give_up_after"] > 0
 
     execute_repository_operation_job(
         {
