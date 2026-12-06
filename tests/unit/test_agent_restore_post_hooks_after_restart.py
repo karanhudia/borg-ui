@@ -33,6 +33,7 @@ from app.services.operations.executors.restore import (
     POST_HOOKS_ENDED,
     unfinished_agent_restores,
 )
+from app.services.operations.restore_facade import RestoreJobFacade
 from app.services.repository_executor import SCRIPT_AGENT_JOB_TYPE
 from app.services.script_library_executor import _INLINE_HOOK_COLUMNS
 from app.services.restore_hooks import (
@@ -487,6 +488,71 @@ async def test_a_hook_in_flight_whose_assignment_was_disabled_is_waited_for(
         (second, "completed"),
     ]
     assert _operation(session_factory, operation_id).status == "completed"
+
+
+async def _fails_in_flight_without_its_assignment(factory, monkeypatch, change):
+    """The strict post-restore hook is on the agent when the process dies;
+    `change` takes its assignment away before the restart, and the hook
+    then fails. Returns the restore's id once the task taken up ended."""
+    _, operation_id = _seed_with_hooks(factory, monkeypatch, strict=True)
+    runner = await _first_process(factory, monkeypatch)
+    hook = await _next_hook(factory, 2)
+    await _killed(factory, runner, operation_id)
+    db = factory()
+    change(
+        db.query(RepositoryScript).filter(RepositoryScript.agent_script_name == POST)
+    )
+    db.commit()
+    db.close()
+
+    replacement = await _restart(factory, monkeypatch)
+    _end_job(factory, hook.id, return_code=2)
+    await _ended(replacement, operation_id)
+    assert _records(factory, operation_id) == [(POST, "failed")]
+    assert len(_jobs(factory)) == 2
+    return operation_id
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_strict_hook_disabled_in_flight_that_fails_fails_the_restore(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    notified,
+):
+    operation_id = await _fails_in_flight_without_its_assignment(
+        session_factory,
+        monkeypatch,
+        lambda assignment: assignment.update({RepositoryScript.enabled: False}),
+    )
+
+    operation = _operation(session_factory, operation_id)
+    assert operation.status == "failed"
+    assert "postRestoreHooksFailed" in operation.error_message
+    assert operation.params[RESTORE_POST_HOOKS_REPORTED] is True
+    notified.assert_awaited_once()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_hook_removed_in_flight_that_fails_is_a_warning_in_the_log(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    notified,
+):
+    operation_id = await _fails_in_flight_without_its_assignment(
+        session_factory, monkeypatch, lambda assignment: assignment.delete()
+    )
+
+    operation = _operation(session_factory, operation_id)
+    assert operation.status == "completed"
+    assert operation.error_message is None
+    db = session_factory()
+    try:
+        assert POST in RestoreJobFacade(db, db.get(Operation, operation_id)).logs
+    finally:
+        db.close()
+    notified.assert_not_awaited()
 
 
 @pytest.mark.unit

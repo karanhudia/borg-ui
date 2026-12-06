@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.database.models import Operation, Repository, RepositoryScript
 from app.services.agent_repository_hooks import (
     HookResume,
+    outcomes_no_longer_assigned,
     run_agent_repository_hooks,
 )
 from app.services.repository_executor import is_agent_executor
@@ -95,9 +96,21 @@ async def run_restore_hooks(
                 extra_env=extra_env,
                 resume=resume,
             )
-            return RestoreHookResult(
-                agent.executed, agent.failed, agent.warnings + agent.failures
-            )
+            executed, failed = agent.executed, agent.failed
+            logs = agent.warnings + agent.failures
+            if resume is not None:
+                gone = outcomes_no_longer_assigned(
+                    db,
+                    repository,
+                    operation_id=operation_id,
+                    hook_type=hook_type,
+                    backup_result=restore_result,
+                    resume=resume,
+                )
+                executed += gone.executed
+                failed += gone.failed
+                logs += gone.warnings + gone.failures
+            return RestoreHookResult(executed, failed, logs)
 
         from app.services.backup_service import backup_service
 

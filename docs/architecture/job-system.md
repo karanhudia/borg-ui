@@ -336,7 +336,9 @@ post-restore hooks, and a restore the recovery itself failed because the
 restart came under its pre-restore hooks, before an extract was queued; a
 pre-restore hook still running on the agent is waited for first, for what is
 left of its timeout, and so is a post-restore hook whose assignment was
-disabled or removed since. While the hooks are owed the restore carries the line a
+disabled or removed since. What such a hook came to still counts: its failure
+fails the restore when the disabled assignment asks for that, and is a warning
+in the log otherwise. While the hooks are owed the restore carries the line a
 server-side restore gets from the sweep below. It goes when they ran without
 a failure; otherwise it stays, the failure is notified once, and the restore
 is not taken up again. A restore from before the mark is never taken up.
