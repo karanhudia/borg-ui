@@ -327,9 +327,9 @@ runs out during the hooks leaves the operation as the agent's report ended it. T
 own hooks have no such link; their rule is the sweep's below.
 
 A restore on an agent follows the same rule for its post-restore hooks. A
-restore whose repository has agent restore hooks is marked (`params`) when it
+restore on an agent is marked (`params`) when it
 starts, and its task marks it again once it is past them. Recovery takes up a
-restore that ended with the first mark and without the second (and a completed
+restore with hooks that ended with the first mark and without the second (and a completed
 one that has both but not the count the runner writes last). That covers
 a restart after the extract's verdict was recorded, a restart between two
 post-restore hooks, and a restore the recovery itself failed because the

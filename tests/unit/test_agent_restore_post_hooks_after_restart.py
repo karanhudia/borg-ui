@@ -845,6 +845,38 @@ async def test_a_restore_from_before_the_mark_is_not_taken_up(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_a_hook_enabled_after_the_restore_started_is_seen_through(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    notified,
+):
+    """The mark does not depend on the hooks assigned when the restore
+    starts: one enabled while it waits for its turn runs for it."""
+    _, operation_id = _seed_with_hooks(session_factory, monkeypatch)
+    _enable(session_factory, PRE, False)
+    _enable(session_factory, POST, False)
+    runner = _process(monkeypatch)
+    assert runner.acquire_lease(session_factory())
+    assert await runner.tick() == 1
+    extract = await _extract(session_factory)
+    assert _operation(session_factory, operation_id).params[AGENT_HOOKS_OWED] is True
+    _enable(session_factory, POST, True)
+    _end_job(session_factory, extract.id)
+    hook = await _next_hook(session_factory, 1)
+    await _killed(session_factory, runner, operation_id)
+
+    replacement = await _restart(session_factory, monkeypatch)
+    _end_job(session_factory, hook.id)
+    await _ended(replacement, operation_id)
+
+    operation = _operation(session_factory, operation_id)
+    assert (operation.status, operation.error_message) == ("completed", None)
+    assert operation.params[POST_HOOKS_ENDED] is True
+    assert len(_jobs(session_factory)) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_a_first_run_marks_and_ends_its_hooks(
     session_factory,  # noqa: F811
     monkeypatch,

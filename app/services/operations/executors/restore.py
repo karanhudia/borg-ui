@@ -96,6 +96,15 @@ def _has_agent_restore_hooks(db, repository: Repository) -> bool:
     )
 
 
+def _hooks_to_see_through(db, repository: Repository, operation: Operation) -> bool:
+    """Whether a restore that never got past its hooks has any: one of its
+    own on record, or one assigned to the repository."""
+    return bool(
+        hooks_on_record(db, operation.id, "pre-restore")
+        or hooks_on_record(db, operation.id, "post-restore")
+    ) or _has_agent_restore_hooks(db, repository)
+
+
 def _post_result(status: Optional[str]) -> str:
     """What a restore's post-restore hooks hear for the status it ended with."""
     return {
@@ -159,8 +168,9 @@ def unfinished_agent_restores(db) -> list[Operation]:
     at are the restores that carry `AGENT_HOOKS_OWED` and not the mark of a
     recovery that reported them:
 
-    - one whose task never marked it as past its hooks (`POST_HOOKS_ENDED`):
-      it is owed the hooks that have not ended and what they make of it;
+    - one whose task never marked it as past its hooks (`POST_HOOKS_ENDED`),
+      when it has hooks (`_hooks_to_see_through`): it is owed the hooks that
+      have not ended and what they make of it;
     - a completed one without the count the runner writes last, which is
       then all it is owed.
 
@@ -176,12 +186,13 @@ def unfinished_agent_restores(db) -> list[Operation]:
         if not params.get(AGENT_HOOKS_OWED) or params.get(RESTORE_POST_HOOKS_REPORTED):
             continue
         completed = operation.status in ("completed", "completed_with_warnings")
-        if params.get(POST_HOOKS_ENDED) and not (
-            completed and "nfiles" not in (operation.result or {})
-        ):
+        ended = bool(params.get(POST_HOOKS_ENDED))
+        if ended and not (completed and "nfiles" not in (operation.result or {})):
             continue
         repository = db.get(Repository, operation.repository_id)
-        if repository is not None and is_agent_executor(repository):
+        if repository is None or not is_agent_executor(repository):
+            continue
+        if ended or _hooks_to_see_through(db, repository, operation):
             unfinished.append(operation)
     return unfinished
 
@@ -265,11 +276,9 @@ async def run_restore(ctx) -> Outcome:
     agent_repository = is_agent_executor(repository)
     # ended before the restart, and taken up for its post-restore hooks
     taken_up = ctx.resumed and agent_repository and job.operation.status in _TERMINAL
-    if (
-        agent_repository
-        and not ctx.resumed
-        and _has_agent_restore_hooks(ctx.db, repository)
-    ):
+    if agent_repository and not ctx.resumed:
+        # also without a hook assigned now: one enabled while this restore
+        # waits for its turn runs for it
         job.operation.params = {**(job.operation.params or {}), AGENT_HOOKS_OWED: True}
         ctx.db.commit()
     # a hook still on the agent whose end an error kept this task from
