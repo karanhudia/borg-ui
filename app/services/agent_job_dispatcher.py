@@ -187,7 +187,7 @@ async def dispatch_agent_job_if_connected(
             )
             .update({AgentJob.payload: phase}, synchronize_session=False)
         )
-        if not changed:
+        if not changed or _restore_hook_deadline_passed(job, _now_utc()):
             db.rollback()
             return False
         db.commit()

@@ -145,6 +145,11 @@ def _post_result(status: str) -> str:
     }.get(status, "failure")
 
 
+def _extract_was_reopened(job: AgentJob) -> bool:
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    return payload.get("restore_extract_waiting_for_stop") is True
+
+
 def _post_hooks_left(db, repository: Repository, operation: Operation) -> bool:
     resume = _hook_resume(db, repository, operation)
     if recorded_agent_hook_jobs_left(db, operation.id, "post-restore", resume.since):
@@ -256,6 +261,47 @@ def _track_post_hooks_after_restart(operation_id: int, repository_id: int) -> No
     task.add_done_callback(remove)
 
 
+async def _apply_reopened_extract_verdict(ctx, agent_job_id: int) -> bool:
+    """Commit the original worker's verdict before choosing post hooks."""
+    from app.services.restore_service import restore_service
+
+    while True:
+        try:
+            ctx.db.expire_all()
+            agent_job = ctx.db.get(AgentJob, agent_job_id)
+            if agent_job is None or agent_job.status not in TERMINAL_AGENT_STATUSES:
+                return False
+            operation = ctx.db.get(Operation, ctx.operation_id)
+            if operation is None or operation.status == "cancelled":
+                return True
+            job = RestoreJobFacade(ctx.db, operation)
+            operation.error_message = None
+            restore_service._apply_agent_restore_terminal(ctx.db, job, agent_job)
+            payload = dict(agent_job.payload or {})
+            payload.pop("restore_extract_waiting_for_stop", None)
+            agent_job.payload = payload
+            ctx.db.commit()
+            break
+        except Exception as exc:
+            ctx.db.rollback()
+            logger.warning(
+                "Retrying recovered extract verdict write",
+                operation_id=ctx.operation_id,
+                agent_job_id=agent_job_id,
+                error=str(exc),
+            )
+            await asyncio.sleep(0.5)
+    try:
+        await restore_service._notify_agent_restore(ctx.db, job)
+    except Exception as exc:
+        logger.warning(
+            "Could not notify recovered extract verdict",
+            operation_id=ctx.operation_id,
+            error=str(exc),
+        )
+    return True
+
+
 async def _wait_for_terminal_extract(
     ctx, repository: Repository, *, reaped_before_wait: bool = False
 ) -> None:
@@ -265,7 +311,7 @@ async def _wait_for_terminal_extract(
     )
     if agent_job is None:
         return
-    reopened = reaped_before_wait
+    reopened = reaped_before_wait or _extract_was_reopened(agent_job)
     while True:
         ctx.db.expire_all()
         current = ctx.db.get(AgentJob, agent_job.id)
@@ -278,6 +324,7 @@ async def _wait_for_terminal_extract(
                     AgentJob.id == current.id,
                     AgentJob.status == "failed",
                     AgentJob.error_message == current.error_message,
+                    AgentJob.result.is_(None),
                 )
                 .update(
                     {
@@ -299,17 +346,8 @@ async def _wait_for_terminal_extract(
             continue
         if current is None or current.status in TERMINAL_AGENT_STATUSES:
             if reopened and current is not None:
-                # The old server's reap was a placeholder, not Borg's result.
-                # Apply the original worker's terminal report before choosing
-                # the post-restore hook result.
-                from app.services.restore_service import restore_service
-
-                operation = ctx.db.get(Operation, ctx.operation_id)
-                if operation is not None and operation.status != "cancelled":
-                    job = RestoreJobFacade(ctx.db, operation)
-                    restore_service._apply_agent_restore_terminal(ctx.db, job, current)
-                    ctx.db.commit()
-                    await restore_service._notify_agent_restore(ctx.db, job)
+                if not await _apply_reopened_extract_verdict(ctx, current.id):
+                    continue
             return
         ctx.db.rollback()
         await asyncio.sleep(0.5)
@@ -407,7 +445,9 @@ async def run_restore(ctx) -> Outcome:
             if agent_repository
             else None
         )
-        reaped_before_wait = extract is not None and _server_reaped_in_flight(extract)
+        reaped_before_wait = extract is not None and (
+            _server_reaped_in_flight(extract) or _extract_was_reopened(extract)
+        )
         if not reaped_before_wait:
             await _wait_on_kept_agent_restore(ctx, repository)
         if agent_repository:
@@ -470,14 +510,28 @@ async def run_restore(ctx) -> Outcome:
         _hooks_chosen(operation) if agent_repository else (None, None)
     )
     if resume is not None:
-        link_recorded_agent_hook_jobs(
-            ctx.db, operation.id, "post-restore", resume.since
-        )
-        post_result = (
-            result_hooks_heard(ctx.db, operation.id, "post-restore", resume.since)
-            or chosen_result
-            or post_result
-        )
+        while True:
+            try:
+                link_recorded_agent_hook_jobs(
+                    ctx.db, operation.id, "post-restore", resume.since
+                )
+                post_result = (
+                    result_hooks_heard(
+                        ctx.db, operation.id, "post-restore", resume.since
+                    )
+                    or chosen_result
+                    or post_result
+                )
+                break
+            except Exception as exc:
+                ctx.db.rollback()
+                logger.warning(
+                    "Retrying restore post-hook selection read",
+                    operation_id=ctx.operation_id,
+                    error=str(exc),
+                )
+                await asyncio.sleep(0.5)
+                ctx.db.expire_all()
     if agent_repository:
         if chosen_at is None:
             at = (resume.assigned_by if resume is not None else None) or utc_now()

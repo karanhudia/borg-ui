@@ -2774,25 +2774,37 @@ def claim_job(
         if not claimed:
             # If a cancel won, the agent is told the job is final.
             _reject_final_job(job)
-        if _is_restore_hook(job) and _restore_hook_deadline_passed(job, _now_utc()):
+        if (
+            claimed
+            and _is_restore_hook(job)
+            and _restore_hook_deadline_passed(job, _now_utc())
+        ):
             # The deadline may cross while the claim write waits for a DB
-            # lock. The response has not gone out yet, so the agent cannot
-            # have started this claim; cancel it before acknowledging claim.
+            # lock. This polling request has not acknowledged its own claim,
+            # so no worker can have started it. A waiter may have changed it
+            # to cancel_requested, but it still has no worker to report stop.
             now = _now_utc()
-            db.query(AgentJob).filter(
-                AgentJob.id == job.id,
-                AgentJob.status == "claimed",
-                AgentJob.claimed_at == job.claimed_at,
-            ).update(
-                {
-                    AgentJob.status: "canceled",
-                    AgentJob.completed_at: now,
-                    AgentJob.updated_at: now,
-                    AgentJob.error_message: "agent script timed out before delivery",
-                },
-                synchronize_session=False,
+            settled = (
+                db.query(AgentJob)
+                .filter(
+                    AgentJob.id == job.id,
+                    AgentJob.status.in_(("claimed", "cancel_requested")),
+                    AgentJob.claimed_at == job.claimed_at,
+                    AgentJob.started_at.is_(None),
+                )
+                .update(
+                    {
+                        AgentJob.status: "canceled",
+                        AgentJob.completed_at: now,
+                        AgentJob.updated_at: now,
+                        AgentJob.error_message: "agent script timed out before delivery",
+                    },
+                    synchronize_session=False,
+                )
             )
             db.commit()
+            if not settled:
+                db.refresh(job)
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={"key": "backend.errors.agents.jobNotStartable"},

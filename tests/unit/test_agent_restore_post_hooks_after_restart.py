@@ -771,6 +771,65 @@ async def test_disabled_in_flight_post_hook_still_blocks_cleanup(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_ended_chain_settles_legacy_post_hook_without_failing_restore(
+    session_factory,  # noqa: F811
+    monkeypatch,
+):
+    operation_id = _restore_with_owed_hook(session_factory, monkeypatch, "completed")
+    db = session_factory()
+    try:
+        operation = db.get(Operation, operation_id)
+        operation.params = {
+            **(operation.params or {}),
+            restore_executor.POST_HOOKS_ENDED: True,
+        }
+        job = AgentJob(
+            agent_machine_id=db.query(AgentMachine).one().id,
+            job_type=SCRIPT_AGENT_JOB_TYPE,
+            status="running",
+            payload={
+                "script": {"name": "start-service"},
+                "env": {"BORG_UI_RESTORE_STATUS": "success"},
+            },
+            created_at=datetime.utcnow(),
+            updated_at=datetime.utcnow(),
+        )
+        db.add(job)
+        db.flush()
+        db.add(
+            ScriptExecution(
+                repository_id=operation.repository_id,
+                operation_id=operation_id,
+                agent_script_name="start-service",
+                hook_type="post-restore",
+                status="running",
+                triggered_by="restore",
+                started_at=datetime.utcnow(),
+                agent_job_id=job.id,
+            )
+        )
+        db.commit()
+        job_id = job.id
+    finally:
+        db.close()
+
+    replacement = await _restart(session_factory, monkeypatch)
+    try:
+        assert list(replacement.running_tasks) == [operation_id]
+        _finish_job(session_factory, job_id)
+        await _end(replacement, operation_id)
+        db = session_factory()
+        try:
+            assert db.get(Operation, operation_id).status == "completed"
+        finally:
+            db.close()
+        assert len(_script_jobs(session_factory)) == 1
+    finally:
+        await _cancel_tasks(replacement)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_disabled_same_name_assignment_keeps_recorded_pre_hook_deadline(
     session_factory,  # noqa: F811
     monkeypatch,
@@ -1210,6 +1269,52 @@ def test_agent_failure_text_that_looks_like_reap_is_still_final(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_restore_recovery_does_not_reopen_agent_reported_failure(
+    session_factory,  # noqa: F811
+    monkeypatch,
+):
+    operation_id = _restore_with_owed_hook(session_factory, monkeypatch, "running")
+    db = session_factory()
+    try:
+        operation = db.get(Operation, operation_id)
+        repository = db.get(Repository, operation.repository_id)
+        job = queue_agent_repository_operation_job(
+            db,
+            repository,
+            job_kind="repository.restore",
+            operation={
+                "archive": "the-archive",
+                "paths": [],
+                "target": {"type": "temp"},
+            },
+            maintenance_job_kind="restore",
+            maintenance_job_id=operation_id,
+        )
+        job.status = "failed"
+        job.result = {"return_code": 2}
+        job.error_message = "Reaped by server: agent session lost"
+        db.commit()
+        job_id = job.id
+    finally:
+        db.close()
+
+    replacement = await _restart(session_factory, monkeypatch)
+    try:
+        post = await _queued_script(session_factory, 1)
+        db = session_factory()
+        try:
+            assert db.get(AgentJob, job_id).status == "failed"
+            assert post.payload["env"]["BORG_UI_RESTORE_STATUS"] == "failure"
+        finally:
+            db.close()
+        _finish_job(session_factory, post.id)
+        await _end(replacement, operation_id)
+    finally:
+        await _cancel_tasks(replacement)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_reaped_extract_report_just_before_wait_updates_restore_verdict(
     session_factory,  # noqa: F811
     monkeypatch,
@@ -1243,6 +1348,108 @@ async def test_reaped_extract_report_just_before_wait_updates_restore_verdict(
         assert db.get(Operation, operation_id).status == "completed"
     finally:
         db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_recovered_extract_verdict_write_retries_once(
+    session_factory,  # noqa: F811
+    monkeypatch,
+):
+    operation_id = _restore_with_owed_hook(session_factory, monkeypatch, "failed")
+    db = session_factory()
+    try:
+        operation = db.get(Operation, operation_id)
+        repository = db.get(Repository, operation.repository_id)
+        extract = queue_agent_repository_operation_job(
+            db,
+            repository,
+            job_kind="repository.restore",
+            operation={
+                "archive": "the-archive",
+                "paths": [],
+                "target": {"type": "temp"},
+            },
+            maintenance_job_kind="restore",
+            maintenance_job_id=operation_id,
+        )
+        extract.status = "completed"
+        extract.result = {"return_code": 0}
+        extract.payload = {
+            **extract.payload,
+            "restore_extract_waiting_for_stop": True,
+        }
+        db.commit()
+        real_commit = db.commit
+        calls = 0
+
+        def once_unavailable():
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError("temporary verdict write failure")
+            return real_commit()
+
+        monkeypatch.setattr(db, "commit", once_unavailable)
+        await restore_executor._wait_for_terminal_extract(
+            SimpleNamespace(db=db, operation_id=operation_id), repository
+        )
+        assert calls == 2
+        db.expire_all()
+        assert db.get(Operation, operation_id).status == "completed"
+    finally:
+        db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_second_restart_uses_persisted_reopened_extract_verdict(
+    session_factory,  # noqa: F811
+    monkeypatch,
+):
+    operation_id = _restore_with_owed_hook(session_factory, monkeypatch, "failed")
+    db = session_factory()
+    try:
+        operation = db.get(Operation, operation_id)
+        operation.error_message = "Reaped by server: agent session lost"
+        repository = db.get(Repository, operation.repository_id)
+        extract = queue_agent_repository_operation_job(
+            db,
+            repository,
+            job_kind="repository.restore",
+            operation={
+                "archive": "the-archive",
+                "paths": [],
+                "target": {"type": "temp"},
+            },
+            maintenance_job_kind="restore",
+            maintenance_job_id=operation_id,
+        )
+        extract.status = "completed"
+        extract.result = {"return_code": 0}
+        extract.payload = {
+            **extract.payload,
+            "restore_extract_waiting_for_stop": True,
+        }
+        db.commit()
+    finally:
+        db.close()
+
+    replacement = await _restart(session_factory, monkeypatch)
+    try:
+        post = await _queued_script(session_factory, 1)
+        assert post.payload["env"]["BORG_UI_RESTORE_STATUS"] == "success"
+        _finish_job(session_factory, post.id)
+        await _end(replacement, operation_id)
+        db = session_factory()
+        try:
+            operation = db.get(Operation, operation_id)
+            assert operation.status == "completed"
+            assert "Reaped by server:" not in (operation.error_message or "")
+        finally:
+            db.close()
+    finally:
+        await _cancel_tasks(replacement)
 
 
 @pytest.mark.unit
@@ -2338,6 +2545,41 @@ async def test_initial_recorded_post_hook_link_read_is_retried(
         assert calls == 2
     finally:
         db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_preselection_post_hook_link_read_is_retried_by_recovery(
+    session_factory,  # noqa: F811
+    monkeypatch,
+):
+    operation_id = _restore_with_owed_hook(session_factory, monkeypatch, "completed")
+    real_link = restore_executor.link_recorded_agent_hook_jobs
+    calls = 0
+
+    def once_unavailable(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("temporary preselection link read failure")
+        return real_link(*args, **kwargs)
+
+    monkeypatch.setattr(
+        restore_executor, "link_recorded_agent_hook_jobs", once_unavailable
+    )
+    replacement = await _restart(session_factory, monkeypatch)
+    try:
+        post = await _queued_script(session_factory, 1)
+        _finish_job(session_factory, post.id)
+        await _end(replacement, operation_id)
+        assert calls >= 2
+        db = session_factory()
+        try:
+            assert db.get(Operation, operation_id).status == "completed"
+        finally:
+            db.close()
+    finally:
+        await _cancel_tasks(replacement)
 
 
 @pytest.mark.unit

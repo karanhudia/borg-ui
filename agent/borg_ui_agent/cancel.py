@@ -248,6 +248,13 @@ def _process_group_alive(process: subprocess.Popen) -> bool:
         os.killpg(process.pid, 0)
     except OSError:
         return False
+    return True
+
+
+def _process_group_has_live_members(process: subprocess.Popen) -> bool:
+    """After SIGKILL, distinguish live group members from Linux zombies."""
+    if not _process_group_alive(process):
+        return False
     # Linux keeps a killed child as a zombie until its parent reaps it.
     # killpg(0) still sees that group, but the child cannot touch the
     # restored files any more. Inspect /proc so a zombie does not hold a
@@ -263,8 +270,8 @@ def _process_group_alive(process: subprocess.Popen) -> bool:
                 if not entry.name.isdigit():
                     continue
                 try:
-                    with open(f"/proc/{entry.name}/stat", encoding="ascii") as stat:
-                        fields = stat.read().rsplit(") ", 1)[1].split()
+                    with open(f"/proc/{entry.name}/stat", "rb") as stat:
+                        fields = stat.read().rsplit(b") ", 1)[1].split()
                 except FileNotFoundError:
                     continue
                 except (OSError, IndexError):
@@ -273,7 +280,11 @@ def _process_group_alive(process: subprocess.Popen) -> bool:
                 if len(fields) < 3:
                     uncertain = True
                     continue
-                if fields[2] == str(process.pid) and fields[0] not in ("Z", "X", "x"):
+                if fields[2] == str(process.pid).encode() and fields[0] not in (
+                    b"Z",
+                    b"X",
+                    b"x",
+                ):
                     return True
         return uncertain
     return True
@@ -284,12 +295,22 @@ def wait_for_process_group_stop(
 ) -> bool:
     """Wait a bounded time for every live member of this job's group to stop."""
     deadline = time.monotonic() + timeout_seconds
-    while _process_group_alive(process):
+    clear_scans = 0
+    while True:
+        if not _process_group_alive(process):
+            return True
+        if _process_group_has_live_members(process):
+            clear_scans = 0
+        else:
+            # A descendant can fork after scandir buffered its parent. A
+            # second scan catches a new member before a cancel is reported.
+            clear_scans += 1
+            if clear_scans >= 2:
+                return True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
         time.sleep(min(CANCEL_POLL_SECONDS, remaining))
-    return True
 
 
 def kill_process_group(

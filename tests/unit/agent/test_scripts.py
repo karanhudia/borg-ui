@@ -1,10 +1,13 @@
 from pathlib import Path
+from io import BytesIO
 import os
 import shlex
 import signal
+from types import SimpleNamespace
 
 import pytest
 
+import agent.borg_ui_agent.cancel as cancel
 from agent.borg_ui_agent.scripts import (
     ScriptNotAllowed,
     execute_script_run_job,
@@ -40,6 +43,50 @@ class RecordingClient:
 
     def cancel_job(self, job_id):
         self.calls.append(("cancel",))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups require POSIX")
+def test_leftover_watcher_uses_group_probe_even_if_proc_scan_misses_member(monkeypatch):
+    process = SimpleNamespace(pid=401)
+    monkeypatch.setattr(cancel.os, "killpg", lambda pgid, signal: None)
+    monkeypatch.setattr(
+        cancel.os, "scandir", lambda path: pytest.fail("watcher must not scan /proc")
+    )
+    monkeypatch.setattr(cancel.os.path, "isdir", lambda path: path == "/proc")
+
+    assert cancel._process_group_alive(process)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups require POSIX")
+def test_cancellation_proc_scan_ignores_non_ascii_process_name(monkeypatch):
+    process = SimpleNamespace(pid=401)
+    monkeypatch.setattr(cancel.os, "killpg", lambda pgid, signal: None)
+    monkeypatch.setattr(cancel.os.path, "isdir", lambda path: path == "/proc")
+
+    class ProcessEntries:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def __iter__(self):
+            return iter([SimpleNamespace(name="401"), SimpleNamespace(name="402")])
+
+    monkeypatch.setattr(
+        cancel.os,
+        "scandir",
+        lambda path: ProcessEntries(),
+    )
+
+    def stat_file(path, *args, **kwargs):
+        pid = path.split("/")[2]
+        if pid == "401":
+            return BytesIO(b"401 (dead) Z 1 401 401 0 0")
+        return BytesIO(b"402 (caf\xe9) S 1 999 999 0 0")
+
+    monkeypatch.setattr("builtins.open", stat_file)
+    assert not cancel._process_group_has_live_members(process)
 
 
 @pytest.fixture

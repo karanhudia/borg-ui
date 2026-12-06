@@ -225,7 +225,7 @@ def _hooks_with_records(
                 or record.agent_script_name not in selected_names
             ):
                 continue
-            if hook_type == "post-restore":
+            if hook_type == "post-restore" and not resume.ended:
                 # The current assignment table cannot prove who owned a
                 # pre-ID record: its original owner may have been deleted.
                 # Crediting a surviving same-name assignment could skip its
@@ -249,7 +249,11 @@ def _hooks_with_records(
                     or rs.created_at <= record.started_at + timedelta(seconds=1)
                 )
             ]
-            if len(candidates) > 1 and hook_type in RESTORE_HOOK_TYPES:
+            if (
+                len(candidates) > 1
+                and hook_type in RESTORE_HOOK_TYPES
+                and not (hook_type == "post-restore" and resume.ended)
+            ):
                 raise LegacyHookOwnerAmbiguous(
                     f"Ambiguous legacy {hook_type} hook owner for "
                     f"'{record.agent_script_name}' in operation {operation_id}; "
@@ -326,6 +330,7 @@ def _server_reaped_in_flight(job: AgentJob) -> bool:
         job.status == "failed"
         and message.startswith("Reaped by server:")
         and "never delivered" not in message
+        and job.result is None
     )
 
 
@@ -530,6 +535,7 @@ async def wait_for_recovered_agent_script_job(
                     AgentJob.id == job.id,
                     AgentJob.status == "failed",
                     AgentJob.error_message == job.error_message,
+                    AgentJob.result.is_(None),
                 )
                 .update(
                     {AgentJob.status: "cancel_requested", AgentJob.completed_at: None},

@@ -253,6 +253,49 @@ async def test_uncertain_restore_socket_write_keeps_sending_claim(test_db, monke
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_restore_send_rechecks_deadline_after_phase_write(test_db, monkeypatch):
+    from app.database.models import AgentJob
+    from app.services.agent_connection_manager import AgentConnectionUnavailable
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+    }
+    test_db.commit()
+    manager = agent_job_dispatcher.agent_connection_manager
+    connection = SimpleNamespace(metadata={"capabilities": ["script.run"]})
+    monkeypatch.setattr(manager, "is_connected", lambda agent_machine_id: True)
+    monkeypatch.setattr(manager, "get", lambda agent_machine_id: connection)
+    deadline_checks = 0
+
+    def deadline_after_phase_write(job, now):
+        nonlocal deadline_checks
+        deadline_checks += 1
+        return deadline_checks >= 3
+
+    monkeypatch.setattr(
+        agent_job_dispatcher,
+        "_restore_hook_deadline_passed",
+        deadline_after_phase_write,
+    )
+    sent = []
+
+    async def send_if_wanted(*args, **kwargs):
+        if not kwargs["still_wanted"]():
+            raise AgentConnectionUnavailable("deadline passed before socket write")
+        sent.append(kwargs["job_id"])
+
+    monkeypatch.setattr(manager, "send_command", send_if_wanted)
+    assert not await agent_job_dispatcher.dispatch_agent_job_if_connected(test_db, job)
+    assert not sent
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "queued"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_restore_send_withdrawn_before_write_requeues(test_db, monkeypatch):
     from unittest.mock import AsyncMock
 
@@ -593,6 +636,91 @@ def test_polling_claim_rechecks_deadline_after_claim_write(test_db, monkeypatch)
     with pytest.raises(HTTPException) as refusal:
         agents.claim_job(job.id, current_agent=agent, db=test_db)
 
+    assert refusal.value.status_code == 409
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "canceled"
+
+
+@pytest.mark.unit
+def test_polling_deadline_does_not_cancel_another_dispatchers_claim(
+    test_db, monkeypatch
+):
+    from app.api import agents
+    from app.database.models import AgentJob, AgentMachine
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_hook_deadline": (
+            datetime.now(timezone.utc) + timedelta(minutes=1)
+        ).isoformat(),
+    }
+    test_db.commit()
+    agent = test_db.get(AgentMachine, job.agent_machine_id)
+
+    def other_dispatcher_wins(row, db):
+        db.query(AgentJob).filter(AgentJob.id == row.id).update(
+            {
+                AgentJob.status: "claimed",
+                AgentJob.claimed_at: datetime.now(timezone.utc),
+            },
+            synchronize_session=False,
+        )
+        row.payload = {
+            **row.payload,
+            "restore_hook_deadline": (
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat(),
+        }
+        return False
+
+    monkeypatch.setattr(agents, "_mark_agent_job_claimed", other_dispatcher_wins)
+    response = agents.claim_job(job.id, current_agent=agent, db=test_db)
+    assert response.status == "claimed"
+    test_db.expire_all()
+    assert test_db.get(AgentJob, job.id).status == "claimed"
+
+
+@pytest.mark.unit
+def test_polling_deadline_settles_own_claim_when_waiter_cancels_first(
+    test_db, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from app.api import agents
+    from app.database.models import AgentJob, AgentMachine
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_hook_deadline": (
+            datetime.now(timezone.utc) + timedelta(minutes=1)
+        ).isoformat(),
+    }
+    test_db.commit()
+    agent = test_db.get(AgentMachine, job.agent_machine_id)
+    real_claim = agents._mark_agent_job_claimed
+
+    def waiter_cancels_after_claim(row, db):
+        claimed = real_claim(row, db)
+        db.query(AgentJob).filter(AgentJob.id == row.id).update(
+            {AgentJob.status: "cancel_requested"}, synchronize_session=False
+        )
+        row.payload = {
+            **row.payload,
+            "restore_hook_deadline": (
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat(),
+        }
+        return claimed
+
+    monkeypatch.setattr(agents, "_mark_agent_job_claimed", waiter_cancels_after_claim)
+    with pytest.raises(HTTPException) as refusal:
+        agents.claim_job(job.id, current_agent=agent, db=test_db)
     assert refusal.value.status_code == 409
     test_db.expire_all()
     assert test_db.get(AgentJob, job.id).status == "canceled"
