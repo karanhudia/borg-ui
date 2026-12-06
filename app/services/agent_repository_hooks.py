@@ -144,6 +144,9 @@ class HookResume:
     since: Optional[datetime] = None
     assigned_by: Optional[datetime] = None
     ended: bool = False
+    # also count the records no enabled assignment answers for
+    # (`_outcomes_no_longer_assigned`); the caller waited for their hooks
+    count_unassigned: bool = False
 
 
 def hooks_on_record(
@@ -293,42 +296,31 @@ async def wait_for_hooks_in_flight(
         )
 
 
-def outcomes_no_longer_assigned(
+def _outcomes_no_longer_assigned(
     db: Session,
     repository: Repository,
+    answered: list[tuple[RepositoryScript, Optional[ScriptExecution]]],
     *,
     operation_id: int,
     hook_type: str,
-    backup_result: Optional[str],
     resume: HookResume,
 ) -> AgentHookResult:
-    """What the hooks on record for a resumed operation came to that no
-    enabled assignment answers for: theirs was disabled or removed after
-    they were queued. A disabled assignment still says whether a failure
-    counts; without one it is a warning, the default."""
-    answered = {
-        record.id
-        for _, record in _hooks_with_records(
-            db,
-            agent_hooks(db, repository, hook_type, backup_result),
-            operation_id=operation_id,
-            hook_type=hook_type,
-            resume=resume,
-        )
-        if record is not None
-    }
+    """What the hooks on record for a resumed operation came to that none
+    of the `answered` assignments stands for: theirs was disabled or removed
+    after they were queued. An assignment of the script still says whether
+    a failure counts; without one it is a warning, the default."""
+    taken = {record.id for _, record in answered if record is not None}
     strict = {
         rs.agent_script_name
         for rs in db.query(RepositoryScript).filter(
             RepositoryScript.repository_id == repository.id,
             RepositoryScript.hook_type == hook_type,
-            RepositoryScript.enabled == False,  # noqa: E712
             RepositoryScript.continue_on_error == False,  # noqa: E712
         )
     }
     result = AgentHookResult()
     for record in hooks_on_record(db, operation_id, hook_type, resume.since):
-        if record.id in answered:
+        if record.id in taken:
             continue
         hook_ok, message = _recorded_outcome(record)
         result.executed += 1
@@ -589,7 +581,7 @@ async def run_agent_repository_hooks(
     """
     result = AgentHookResult()
     hooks = agent_hooks(db, repository, hook_type, backup_result)
-    if not hooks:
+    if not hooks and not (resume is not None and resume.count_unassigned):
         return result
     recorded: list[tuple[RepositoryScript, Optional[ScriptExecution]]] = (
         [(rs, None) for rs in hooks]
@@ -598,6 +590,16 @@ async def run_agent_repository_hooks(
             db, hooks, operation_id=operation_id, hook_type=hook_type, resume=resume
         )
     )
+    if resume is not None and resume.count_unassigned:
+        # from the records as they are now, before a hook below adds its own
+        result = _outcomes_no_longer_assigned(
+            db,
+            repository,
+            recorded,
+            operation_id=operation_id,
+            hook_type=hook_type,
+            resume=resume,
+        )
 
     agent = (
         db.get(AgentMachine, repository.agent_machine_id)

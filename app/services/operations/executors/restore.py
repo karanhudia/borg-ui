@@ -128,12 +128,16 @@ def _hook_resume(db, repository: Repository, operation: Operation) -> HookResume
     ended = bool((operation.params or {}).get(POST_HOOKS_ENDED))
     chosen_at = _hooks_chosen(operation)[1]
     if chosen_at is not None:
-        return HookResume(since=since, assigned_by=chosen_at, ended=ended)
+        return HookResume(
+            since=since, assigned_by=chosen_at, ended=ended, count_unassigned=True
+        )
     assigned_by = operation.completed_at
     first = hooks_on_record(db, operation.id, "post-restore", since)
     if first and first[0].started_at and assigned_by:
         assigned_by = min(assigned_by, first[0].started_at)
-    return HookResume(since=since, assigned_by=assigned_by, ended=ended)
+    return HookResume(
+        since=since, assigned_by=assigned_by, ended=ended, count_unassigned=True
+    )
 
 
 def _result_for_hooks(db, operation: Operation, resume: HookResume) -> str:
