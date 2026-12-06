@@ -32,6 +32,7 @@ ALLOWED = {
     "app/mcp/resolve.py",  # a user's "since" date typed into an MCP tool
     # the server's own naive-UTC time, kept in an operation's params
     "app/services/operations/executors/backup.py",
+    "app/services/operations/executors/restore.py",
 }
 
 
