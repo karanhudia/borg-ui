@@ -851,6 +851,19 @@ async def test_historical_completed_legacy_hook_does_not_create_owed_work(
                 completed_at=operation.completed_at + timedelta(seconds=1),
             )
         )
+        # A second hook can be eligible now even though it was disabled when
+        # this historical restore ran. No selection snapshot exists for it.
+        later_enabled = RepositoryScript(
+            repository_id=operation.repository_id,
+            agent_script_name="notify-service",
+            hook_type="post-restore",
+            execution_order=2,
+            enabled=False,
+            created_at=operation.started_at,
+        )
+        db.add(later_enabled)
+        db.commit()
+        later_enabled.enabled = True
         db.commit()
         assert not operation.params.get(restore_executor.POST_HOOKS_PENDING)
         assert not operation.params.get(restore_executor.POST_HOOKS_ENDED)
@@ -1578,6 +1591,69 @@ async def test_extract_report_before_recovery_replaces_reap_verdict(
             db.close()
     finally:
         await _cancel_tasks(replacement)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_extract_report_between_waiter_polls_replaces_reap_verdict(
+    session_factory,  # noqa: F811
+    monkeypatch,
+):
+    operation_id = _restore_with_owed_hook(session_factory, monkeypatch, "failed")
+    db = session_factory()
+    try:
+        operation = db.get(Operation, operation_id)
+        operation.error_message = "Reaped by server: agent session lost"
+        repository = db.get(Repository, operation.repository_id)
+        extract = queue_agent_repository_operation_job(
+            db,
+            repository,
+            job_kind="repository.restore",
+            operation={
+                "archive": "the-archive",
+                "paths": [],
+                "target": {"type": "temp"},
+            },
+            maintenance_job_kind="restore",
+            maintenance_job_id=operation_id,
+        )
+        extract.status = "running"
+        db.commit()
+        extract_id = extract.id
+        real_get = db.get
+        reads = 0
+
+        def report_between_polls(model, key, *args, **kwargs):
+            nonlocal reads
+            if model is AgentJob and key == extract_id:
+                reads += 1
+                if reads == 2:
+                    other = session_factory()
+                    try:
+                        current = other.get(AgentJob, extract_id)
+                        current.status = "completed"
+                        current.result = {"return_code": 0}
+                        current.payload = {
+                            **current.payload,
+                            "restore_extract_waiting_for_stop": True,
+                        }
+                        other.commit()
+                    finally:
+                        other.close()
+            return real_get(model, key, *args, **kwargs)
+
+        monkeypatch.setattr(db, "get", report_between_polls)
+        await restore_executor._wait_for_terminal_extract(
+            SimpleNamespace(db=db, operation_id=operation_id), repository
+        )
+        db.expire_all()
+        assert reads >= 2
+        assert db.get(Operation, operation_id).status == "completed"
+        assert not db.get(AgentJob, extract_id).payload.get(
+            "restore_extract_waiting_for_stop"
+        )
+    finally:
+        db.close()
 
 
 @pytest.mark.unit

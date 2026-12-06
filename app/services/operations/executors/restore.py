@@ -372,7 +372,7 @@ async def _wait_for_terminal_extract(
                 ctx.db.rollback()
             continue
         if current is None or current.status in TERMINAL_AGENT_STATUSES:
-            if reopened and current is not None:
+            if current is not None and (reopened or _extract_was_reopened(current)):
                 if not await _apply_reopened_extract_verdict(ctx, current.id):
                     continue
             return
