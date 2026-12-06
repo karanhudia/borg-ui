@@ -2,7 +2,6 @@ from pathlib import Path
 import os
 import shlex
 import signal
-import time
 
 import pytest
 
@@ -335,7 +334,30 @@ def test_cancel_waits_until_term_ignoring_script_descendant_stops(scripts_dir):
             "wait"
         ),
     )
-    client = RecordingClient()
+
+    def child_is_live(pid):
+        stat = Path(f"/proc/{pid}/stat")
+        try:
+            state = stat.read_text().rsplit(") ", 1)[1][0]
+        except FileNotFoundError:
+            if Path("/proc").exists():
+                return False
+        else:
+            return state not in ("Z", "X", "x")
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    class StopCheckingClient(RecordingClient):
+        def cancel_job(self, job_id):
+            assert not child_is_live(int(pid_file.read_text())), (
+                "script descendant still runs when cancellation is reported"
+            )
+            super().cancel_job(job_id)
+
+    client = StopCheckingClient()
     child_pid = None
     child_stopped = False
     try:
@@ -347,15 +369,8 @@ def test_cancel_waits_until_term_ignoring_script_descendant_stops(scripts_dir):
         child_pid = int(pid_file.read_text())
         assert result.status == "canceled"
         assert client.calls[-1][0] == "cancel"
-        for _ in range(20):
-            try:
-                os.kill(child_pid, 0)
-            except ProcessLookupError:
-                child_stopped = True
-                break
-            time.sleep(0.1)
-        else:
-            pytest.fail("script descendant still runs after cancellation was reported")
+        child_stopped = not child_is_live(child_pid)
+        assert child_stopped
     finally:
         if child_pid is None and pid_file.exists():
             child_pid = int(pid_file.read_text())

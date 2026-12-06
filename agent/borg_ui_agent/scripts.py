@@ -37,6 +37,7 @@ from agent.borg_ui_agent.cancel import (
     KEEPALIVE_SECONDS,
     cancel_requested,
     kill_process_group,
+    wait_for_process_group_stop,
 )
 from agent.borg_ui_agent.paths import default_config_dir, is_darwin
 from agent.borg_ui_agent.pipes import CountedPipe
@@ -615,6 +616,15 @@ def execute_script_run_job(
                 # Confirm that its whole process group is gone before the
                 # server may start restore cleanup.
                 kill_process_group(process)
+                while not wait_for_process_group_stop(process):
+                    # A process stuck in uninterruptible sleep still owns the
+                    # restore's side effects. Keep the verdict pending and
+                    # refresh the server's liveness until it actually stops.
+                    kill_process_group(process)
+                    try:
+                        client.send_progress(job_id, {})
+                    except Exception:  # noqa: BLE001 - liveness is best effort
+                        pass
                 # Bounded joins so a descendant holding the pipe open can't hang
                 # cancellation. The pipes are closed then: what survived the
                 # SIGTERM and still writes is not read any further.

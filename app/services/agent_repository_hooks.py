@@ -225,6 +225,16 @@ def _hooks_with_records(
                 or record.agent_script_name not in selected_names
             ):
                 continue
+            if hook_type == "post-restore":
+                # The current assignment table cannot prove who owned a
+                # pre-ID record: its original owner may have been deleted.
+                # Crediting a surviving same-name assignment could skip its
+                # hook, and replaying it could run the original hook twice.
+                raise LegacyHookOwnerAmbiguous(
+                    f"Ambiguous legacy {hook_type} hook owner for "
+                    f"'{record.agent_script_name}' in operation {operation_id}; "
+                    "manual review is required before replay."
+                )
             candidates = [
                 rs
                 for rs in assignments
@@ -239,7 +249,7 @@ def _hooks_with_records(
                     or rs.created_at <= record.started_at + timedelta(seconds=1)
                 )
             ]
-            if len(candidates) > 1:
+            if len(candidates) > 1 and hook_type in RESTORE_HOOK_TYPES:
                 raise LegacyHookOwnerAmbiguous(
                     f"Ambiguous legacy {hook_type} hook owner for "
                     f"'{record.agent_script_name}' in operation {operation_id}; "
@@ -856,26 +866,24 @@ async def finish_recorded_agent_hook_jobs(
     reads today's enabled assignments, so settle linked records first; it
     then reads the finished records and applies the enabled hooks' policy.
     """
-    agent = (
-        db.get(AgentMachine, repository.agent_machine_id)
-        if repository.agent_machine_id
-        else None
-    )
-    link_recorded_agent_hook_jobs(db, operation_id, hook_type, since)
-    for execution in hooks_on_record(db, operation_id, hook_type, since):
-        if not _in_flight(db, execution):
-            continue
-        if execution.agent_job_id is None:
-            continue
-        if not _in_flight(db, execution):
-            continue
-        assignment = RepositoryScript(
-            repository_id=repository.id,
-            hook_type=hook_type,
-            agent_script_name=execution.agent_script_name,
-        )
-        while _in_flight(db, execution):
-            try:
+    while True:
+        try:
+            agent = (
+                db.get(AgentMachine, repository.agent_machine_id)
+                if repository.agent_machine_id
+                else None
+            )
+            link_recorded_agent_hook_jobs(db, operation_id, hook_type, since)
+            for execution in hooks_on_record(db, operation_id, hook_type, since):
+                if not _in_flight(db, execution) or execution.agent_job_id is None:
+                    continue
+                assignment = RepositoryScript(
+                    repository_id=repository.id,
+                    hook_type=hook_type,
+                    agent_script_name=execution.agent_script_name,
+                )
+                if not _in_flight(db, execution):
+                    continue
                 await _run_one(
                     db,
                     repository,
@@ -887,17 +895,16 @@ async def finish_recorded_agent_hook_jobs(
                     is_cancelled=is_cancelled,
                     execution=execution,
                 )
-                break
-            except Exception as exc:
-                db.rollback()
-                logger.warning(
-                    "Retrying agent restore hook outcome after transient error",
-                    operation_id=operation_id,
-                    agent_job_id=execution.agent_job_id,
-                    error=str(exc),
-                )
-                await asyncio.sleep(0.5)
-                db.expire_all()
+            return
+        except Exception as exc:
+            db.rollback()
+            logger.warning(
+                "Retrying agent restore hook outcome after transient error",
+                operation_id=operation_id,
+                error=str(exc),
+            )
+            await asyncio.sleep(0.5)
+            db.expire_all()
 
 
 def link_recorded_agent_hook_jobs(

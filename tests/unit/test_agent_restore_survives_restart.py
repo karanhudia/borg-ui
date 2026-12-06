@@ -538,6 +538,10 @@ async def test_a_restore_cancelled_while_no_task_waited_stops_the_agent(
     db.commit()
     db.close()
 
+    await _until(
+        lambda: _state(session_factory, op_id, job_id)[1] == "cancel_requested",
+        timeout=5.0,
+    )
     await asyncio.sleep(0.1)
     assert not replacement.running_tasks[op_id].done()
     db = session_factory()

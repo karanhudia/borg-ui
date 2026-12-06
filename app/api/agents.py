@@ -704,6 +704,48 @@ def _requeue_stale_agent_jobs(
         )
         if (
             restore_hook
+            and payload.get("restore_dispatch_phase") == "claimed"
+            and job.started_at is None
+            and job.status in ("claimed", "cancel_requested")
+        ):
+            # The dispatcher commits "sending" under the socket lock before
+            # its first write. A claim left in "claimed" after a crash was
+            # never delivered, even when this replacement process cannot
+            # inventory the old worker. Match the phase and attempt so a
+            # concurrent writer cannot turn a possibly sent job into a retry.
+            queued_payload = dict(payload)
+            queued_payload.pop("restore_dispatch_phase", None)
+            queued_payload.pop("restore_session_attempt_required", None)
+            queued_payload.pop("restore_hook_keepalive", None)
+            values = (
+                {AgentJob.updated_at: now}
+                if job.status == "cancel_requested"
+                else {
+                    AgentJob.status: "queued",
+                    AgentJob.claimed_at: None,
+                    AgentJob.payload: queued_payload,
+                    AgentJob.updated_at: now,
+                }
+            )
+            unsent = (
+                db.query(AgentJob)
+                .filter(
+                    AgentJob.id == job.id,
+                    AgentJob.status == job.status,
+                    AgentJob.claimed_at == job.claimed_at,
+                    AgentJob.payload["restore_dispatch_phase"].as_string() == "claimed",
+                )
+                .update(values, synchronize_session=False)
+            )
+            if not unsent:
+                db.expire(job)
+                continue
+            db.refresh(job)
+            if job.status == "cancel_requested":
+                _cancel_agent_job(job, db, completed_at=now)
+            continue
+        if (
+            restore_hook
             or restore_extract
             or db.query(ScriptExecution.id)
             .filter(
@@ -1479,6 +1521,41 @@ def _reported_running_job_ids(message: dict[str, Any]) -> Optional[list[int]]:
     return running
 
 
+def _recoverable_reaped_restore(job: AgentJob, db: Session) -> bool:
+    """An old server's reap is not an agent verdict for a restore job."""
+    message = job.error_message or ""
+    if (
+        job.status != "failed"
+        or not message.startswith("Reaped by server:")
+        or "never delivered" in message
+        or job.result is not None
+    ):
+        return False
+    if _is_restore_hook(job):
+        return True
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    operation = payload.get("operation")
+    maintenance = (
+        operation.get("maintenance_job") if isinstance(operation, dict) else None
+    )
+    if (
+        job.job_type == "repository"
+        and payload.get("job_kind") == "repository.restore"
+        and isinstance(maintenance, dict)
+        and maintenance.get("kind") == "restore"
+        and maintenance.get("table") == Operation.__tablename__
+    ):
+        return True
+    return bool(
+        db.query(ScriptExecution.id)
+        .filter(
+            ScriptExecution.agent_job_id == job.id,
+            ScriptExecution.hook_type.in_(("pre-restore", "post-restore")),
+        )
+        .first()
+    )
+
+
 def _claim_terminal_transition(
     job: AgentJob, db: Session, values: dict[Any, Any]
 ) -> bool:
@@ -1491,21 +1568,32 @@ def _claim_terminal_transition(
     the winner's terminal state. On success the ORM object is refreshed so the
     caller works with the values it just claimed.
     """
-    claimed = (
-        db.query(AgentJob)
-        .filter(
-            AgentJob.id == job.id,
-            AgentJob.status.notin_(FINAL_AGENT_JOB_STATUSES),
+    for _ in range(2):
+        recoverable_reap = _recoverable_reaped_restore(job, db)
+        claimable = AgentJob.status.notin_(FINAL_AGENT_JOB_STATUSES)
+        if recoverable_reap:
+            # Match the exact server verdict this request read. A concurrent
+            # agent report (or recovery reopening) wins before linked writes.
+            claimable = or_(
+                claimable,
+                (AgentJob.status == "failed")
+                & (AgentJob.error_message == job.error_message)
+                & AgentJob.result.is_(None),
+            )
+        claimed = (
+            db.query(AgentJob)
+            .filter(AgentJob.id == job.id, claimable)
+            .update(values, synchronize_session=False)
         )
-        .update(values, synchronize_session=False)
-    )
-    if not claimed:
-        # Reload so the caller (and its response) sees the winner's state
-        # instead of the stale in-memory row.
+        if claimed:
+            db.refresh(job)
+            return True
+        # A reaper may have committed between the handler's read and this
+        # conditional write. In that one case, retry with its exact marker.
         db.expire(job)
-        return False
-    db.refresh(job)
-    return True
+        if recoverable_reap or not _recoverable_reaped_restore(job, db):
+            return False
+    return False
 
 
 def _complete_agent_job(
@@ -1517,7 +1605,9 @@ def _complete_agent_job(
 ) -> bool:
     """Returns True when this report moved the job into a terminal state, so
     the caller notifies exactly once even if the report is redelivered."""
-    if job.status in FINAL_AGENT_JOB_STATUSES:
+    if job.status in FINAL_AGENT_JOB_STATUSES and not _recoverable_reaped_restore(
+        job, db
+    ):
         return False
     return_code = result.get("return_code") if isinstance(result, dict) else None
     if return_code is not None and (
@@ -1622,7 +1712,9 @@ def _fail_agent_job(
         agent_failure_result,
     )
 
-    if job.status in FINAL_AGENT_JOB_STATUSES:
+    if job.status in FINAL_AGENT_JOB_STATUSES and not _recoverable_reaped_restore(
+        job, db
+    ):
         return False
     completed = _normalize_agent_timestamp(completed_at)
     result = agent_failure_result(
@@ -1785,17 +1877,22 @@ async def _notify_agent_job_started(db: Session, job: AgentJob) -> None:
 def _cancel_agent_job(
     job: AgentJob, db: Session, *, completed_at: Optional[datetime] = None
 ) -> None:
-    if job.status in FINAL_AGENT_JOB_STATUSES:
+    if job.status in FINAL_AGENT_JOB_STATUSES and not _recoverable_reaped_restore(
+        job, db
+    ):
         return
     completed = _normalize_agent_timestamp(completed_at)
+    values = {
+        AgentJob.status: "canceled",
+        AgentJob.completed_at: completed,
+        AgentJob.updated_at: _now_utc(),
+    }
+    if _recoverable_reaped_restore(job, db):
+        values[AgentJob.error_message] = None
     if not _claim_terminal_transition(
         job,
         db,
-        {
-            AgentJob.status: "canceled",
-            AgentJob.completed_at: completed,
-            AgentJob.updated_at: _now_utc(),
-        },
+        values,
     ):
         return
     _finish_linked_backup_job(
@@ -2631,7 +2728,13 @@ def poll_jobs(
     # before the limit, so one at the head does not hide the jobs behind it.
     # ponytail: filters in Python over the agent's queue (a handful of jobs);
     # move it into SQL if queues ever grow long.
-    jobs = [job for job in jobs if not _is_scoped_prune(job)][:limit]
+    now = _now_utc()
+    jobs = [
+        job
+        for job in jobs
+        if not _is_scoped_prune(job)
+        and not (_is_restore_hook(job) and _restore_hook_deadline_passed(job, now))
+    ][:limit]
     return AgentJobPollResponse(jobs=[_serialize_agent_job(job) for job in jobs])
 
 
@@ -2663,6 +2766,7 @@ def claim_job(
             ) in ("pre-restore", "post-restore"):
                 polling_payload = dict(payload)
                 polling_payload.pop("restore_session_attempt_required", None)
+                polling_payload.pop("restore_dispatch_phase", None)
                 polling_payload["restore_hook_keepalive"] = False
                 job.payload = polling_payload
         db.commit()
@@ -2670,6 +2774,29 @@ def claim_job(
         if not claimed:
             # If a cancel won, the agent is told the job is final.
             _reject_final_job(job)
+        if _is_restore_hook(job) and _restore_hook_deadline_passed(job, _now_utc()):
+            # The deadline may cross while the claim write waits for a DB
+            # lock. The response has not gone out yet, so the agent cannot
+            # have started this claim; cancel it before acknowledging claim.
+            now = _now_utc()
+            db.query(AgentJob).filter(
+                AgentJob.id == job.id,
+                AgentJob.status == "claimed",
+                AgentJob.claimed_at == job.claimed_at,
+            ).update(
+                {
+                    AgentJob.status: "canceled",
+                    AgentJob.completed_at: now,
+                    AgentJob.updated_at: now,
+                    AgentJob.error_message: "agent script timed out before delivery",
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"key": "backend.errors.agents.jobNotStartable"},
+            )
 
     return AgentJobStatusResponse(id=job.id, status=job.status)
 
@@ -2879,7 +3006,9 @@ def _record_job_completion(
     db = SessionLocal()
     try:
         job = _get_agent_job(job_id, db.get(AgentMachine, agent_id), db)
-        if job.status in FINAL_AGENT_JOB_STATUSES:
+        if job.status in FINAL_AGENT_JOB_STATUSES and not _recoverable_reaped_restore(
+            job, db
+        ):
             return False, job.status
 
         # Same path the WebSocket transport takes - one place decides how a
@@ -2983,7 +3112,9 @@ def _record_job_failure(
     db = SessionLocal()
     try:
         job = _get_agent_job(job_id, db.get(AgentMachine, agent_id), db)
-        if job.status in FINAL_AGENT_JOB_STATUSES:
+        if job.status in FINAL_AGENT_JOB_STATUSES and not _recoverable_reaped_restore(
+            job, db
+        ):
             return False, job.status
 
         # Same path the WebSocket transport takes - one place records the
@@ -3025,7 +3156,9 @@ def mark_job_canceled(
     db: Session = Depends(get_db),
 ):
     job = _get_agent_job(job_id, current_agent, db)
-    if job.status in FINAL_AGENT_JOB_STATUSES:
+    if job.status in FINAL_AGENT_JOB_STATUSES and not _recoverable_reaped_restore(
+        job, db
+    ):
         return AgentJobStatusResponse(id=job.id, status=job.status)
     if not _restore_cancel_attempt_matches(job, payload.attempt):
         return AgentJobStatusResponse(id=job.id, status=job.status)

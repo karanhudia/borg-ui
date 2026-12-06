@@ -127,6 +127,7 @@ async def dispatch_agent_job_if_connected(
         return False
 
     previous_claimed_at = job.claimed_at
+    previous_payload = dict(job.payload or {})
     now = _now_utc()
     # Conditional on `queued`: a cancel that took the job off the queue after
     # the caller loaded it wins, as does another pass's claim; nothing is sent.
@@ -143,6 +144,7 @@ async def dispatch_agent_job_if_connected(
             **(job.payload or {}),
             "restore_session_attempt_required": True,
             "restore_hook_keepalive": "script.run.keepalive" in (capabilities or []),
+            "restore_dispatch_phase": "claimed",
         }
     claimed = (
         db.query(AgentJob)
@@ -162,6 +164,36 @@ async def dispatch_agent_job_if_connected(
     if not claimed:
         return False
 
+    def still_wanted() -> bool:
+        if (
+            not agent_is_active(db, agent_machine_id)
+            or agent_connection_manager.get(agent_machine_id) is not connection
+            or _restore_hook_deadline_passed(job, _now_utc())
+        ):
+            return False
+        if not _is_restore_hook(job):
+            return True
+        # send_command calls this under its socket lock immediately before
+        # writing. Until this commit, a crashed server proves no frame was
+        # sent. After it, delivery is uncertain and recovery waits for the
+        # original worker's report.
+        phase = {**(job.payload or {}), "restore_dispatch_phase": "sending"}
+        changed = (
+            db.query(AgentJob)
+            .filter(
+                AgentJob.id == job.id,
+                AgentJob.status == "claimed",
+                AgentJob.claimed_at == now,
+            )
+            .update({AgentJob.payload: phase}, synchronize_session=False)
+        )
+        if not changed:
+            db.rollback()
+            return False
+        db.commit()
+        db.refresh(job)
+        return True
+
     try:
         await agent_connection_manager.send_command(
             agent_machine_id,
@@ -175,29 +207,25 @@ async def dispatch_agent_job_if_connected(
             # for the session: an agent revoked meanwhile is not sent the
             # job either. Read when the frame is next to go out, on the
             # connection this dispatch already holds.
-            still_wanted=lambda: (
-                agent_is_active(db, agent_machine_id)
-                and agent_connection_manager.get(agent_machine_id) is connection
-                and not _restore_hook_deadline_passed(job, _now_utc())
-            ),
+            still_wanted=still_wanted,
         )
     except Exception as exc:
         if not _is_restore_hook(job) or isinstance(exc, AgentConnectionUnavailable):
             # A restore send that failed after the socket write may have
             # reached its worker. Requeue only when delivery was ruled out;
             # otherwise keep this claim for its report or the orphan reaper.
+            requeue_values = {
+                AgentJob.status: "queued",
+                AgentJob.claimed_at: previous_claimed_at,
+                AgentJob.updated_at: _now_utc(),
+            }
+            if _is_restore_hook(job):
+                requeue_values[AgentJob.payload] = previous_payload
             db.query(AgentJob).filter(
                 AgentJob.id == job.id,
                 AgentJob.status == "claimed",
                 AgentJob.claimed_at == now,
-            ).update(
-                {
-                    AgentJob.status: "queued",
-                    AgentJob.claimed_at: previous_claimed_at,
-                    AgentJob.updated_at: _now_utc(),
-                },
-                synchronize_session=False,
-            )
+            ).update(requeue_values, synchronize_session=False)
             db.commit()
         if _is_restore_hook(job) and isinstance(exc, AgentConnectionUnavailable):
             # The connection rejected the frame before the socket write. If

@@ -1013,9 +1013,8 @@ def test_a_scripts_last_line_without_a_newline_is_reported(tmp_path, monkeypatch
     assert ("log", "stdout", "ready") in client.calls
 
 
-def test_a_cancelled_scripts_pipes_are_closed_on_what_survived(tmp_path, monkeypatch):
-    """A cancel is not a natural end: a child that ignored the SIGTERM and
-    writes on finds the pipe closed, as before."""
+def test_a_cancelled_scripts_descendants_stop_before_pipe_close(tmp_path, monkeypatch):
+    """A TERM-ignoring child must not outlive the script's cancel report."""
     monkeypatch.setenv("BORG_UI_AGENT_SCRIPTS_DIR", str(tmp_path))
     monkeypatch.setattr(scripts, "_CANCEL_JOIN_TIMEOUT", GRACE)
     writing = tmp_path / "writing"
@@ -1040,10 +1039,9 @@ def test_a_cancelled_scripts_pipes_are_closed_on_what_survived(tmp_path, monkeyp
 
     assert result.status == "canceled"
     assert client.calls[-1] == ("cancel", 44)
-    deadline = time.monotonic() + REPORT_WITHIN
-    while not refused.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert refused.exists()
+    assert writing.exists()
+    time.sleep(GRACE)
+    assert not refused.exists()
 
 
 def test_a_script_line_over_the_budget_in_bytes_is_logged_whole(tmp_path, monkeypatch):

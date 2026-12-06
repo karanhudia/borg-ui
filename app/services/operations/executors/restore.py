@@ -179,6 +179,10 @@ def _agent_hooks_owed(db, repository: Repository, operation: Operation) -> bool:
     ) and "nfiles" not in (operation.result or {})
     if result_missing:
         return True
+    if recorded_agent_hook_jobs_left(
+        db, operation.id, "pre-restore", operation.started_at
+    ):
+        return True
     if params.get(POST_HOOKS_ENDED):
         return recorded_agent_hook_jobs_left(
             db, operation.id, "post-restore", operation.started_at
@@ -252,13 +256,16 @@ def _track_post_hooks_after_restart(operation_id: int, repository_id: int) -> No
     task.add_done_callback(remove)
 
 
-async def _wait_for_terminal_extract(ctx, repository: Repository) -> None:
+async def _wait_for_terminal_extract(
+    ctx, repository: Repository, *, reaped_before_wait: bool = False
+) -> None:
     """Keep cleanup behind an agent extract that still runs on a terminal row."""
     agent_job = kept_agent_job(
         ctx.db, repository, ctx.db.get(Operation, ctx.operation_id)
     )
     if agent_job is None:
         return
+    reopened = reaped_before_wait
     while True:
         ctx.db.expire_all()
         current = ctx.db.get(AgentJob, agent_job.id)
@@ -286,10 +293,23 @@ async def _wait_for_terminal_extract(ctx, repository: Repository) -> None:
             )
             if changed:
                 ctx.db.commit()
+                reopened = True
             else:
                 ctx.db.rollback()
             continue
         if current is None or current.status in TERMINAL_AGENT_STATUSES:
+            if reopened and current is not None:
+                # The old server's reap was a placeholder, not Borg's result.
+                # Apply the original worker's terminal report before choosing
+                # the post-restore hook result.
+                from app.services.restore_service import restore_service
+
+                operation = ctx.db.get(Operation, ctx.operation_id)
+                if operation is not None and operation.status != "cancelled":
+                    job = RestoreJobFacade(ctx.db, operation)
+                    restore_service._apply_agent_restore_terminal(ctx.db, job, current)
+                    ctx.db.commit()
+                    await restore_service._notify_agent_restore(ctx.db, job)
             return
         ctx.db.rollback()
         await asyncio.sleep(0.5)
@@ -382,9 +402,26 @@ async def run_restore(ctx) -> Outcome:
             )
         # A cancelled row may still have a live extract to cancel; the
         # service's resume call handles that even when the row is terminal.
-        await _wait_on_kept_agent_restore(ctx, repository)
+        extract = (
+            kept_agent_job(ctx.db, repository, ctx.db.get(Operation, ctx.operation_id))
+            if agent_repository
+            else None
+        )
+        reaped_before_wait = extract is not None and _server_reaped_in_flight(extract)
+        if not reaped_before_wait:
+            await _wait_on_kept_agent_restore(ctx, repository)
         if agent_repository:
-            await _wait_for_terminal_extract(ctx, repository)
+            from app.services.restore_service import restore_service
+
+            watcher = asyncio.create_task(
+                cancel_watcher(ctx, restore_service.cancel_restore)
+            )
+            try:
+                await _wait_for_terminal_extract(
+                    ctx, repository, reaped_before_wait=reaped_before_wait
+                )
+            finally:
+                watcher.cancel()
     else:
         pre = await run_restore_hooks(
             ctx.db,
@@ -444,7 +481,11 @@ async def run_restore(ctx) -> Outcome:
     if agent_repository:
         if chosen_at is None:
             at = (resume.assigned_by if resume is not None else None) or utc_now()
-            assigned_by = operation.completed_at or at
+            assigned_by = (
+                resume.assigned_by
+                if resume is not None and resume.assigned_by is not None
+                else operation.completed_at or at
+            )
             selected = _select_post_hooks(
                 ctx.db, repository, post_result, assigned_by=assigned_by
             )

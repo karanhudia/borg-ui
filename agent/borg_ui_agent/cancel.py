@@ -248,6 +248,47 @@ def _process_group_alive(process: subprocess.Popen) -> bool:
         os.killpg(process.pid, 0)
     except OSError:
         return False
+    # Linux keeps a killed child as a zombie until its parent reaps it.
+    # killpg(0) still sees that group, but the child cannot touch the
+    # restored files any more. Inspect /proc so a zombie does not hold a
+    # restore hook's cancellation report forever.
+    if os.path.isdir("/proc"):
+        uncertain = False
+        try:
+            entries = os.scandir("/proc")
+        except OSError:
+            return True
+        with entries:
+            for entry in entries:
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    with open(f"/proc/{entry.name}/stat", encoding="ascii") as stat:
+                        fields = stat.read().rsplit(") ", 1)[1].split()
+                except FileNotFoundError:
+                    continue
+                except (OSError, IndexError):
+                    uncertain = True
+                    continue
+                if len(fields) < 3:
+                    uncertain = True
+                    continue
+                if fields[2] == str(process.pid) and fields[0] not in ("Z", "X", "x"):
+                    return True
+        return uncertain
+    return True
+
+
+def wait_for_process_group_stop(
+    process: subprocess.Popen, *, timeout_seconds: float = KILL_GROUP_AFTER_SECONDS
+) -> bool:
+    """Wait a bounded time for every live member of this job's group to stop."""
+    deadline = time.monotonic() + timeout_seconds
+    while _process_group_alive(process):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(CANCEL_POLL_SECONDS, remaining))
     return True
 
 
