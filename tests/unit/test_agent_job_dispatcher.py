@@ -645,6 +645,8 @@ def test_polling_claim_rechecks_deadline_after_claim_write(test_db, monkeypatch)
 def test_polling_deadline_does_not_cancel_another_dispatchers_claim(
     test_db, monkeypatch
 ):
+    from fastapi import HTTPException
+
     from app.api import agents
     from app.database.models import AgentJob, AgentMachine
 
@@ -677,10 +679,152 @@ def test_polling_deadline_does_not_cancel_another_dispatchers_claim(
         return False
 
     monkeypatch.setattr(agents, "_mark_agent_job_claimed", other_dispatcher_wins)
-    response = agents.claim_job(job.id, current_agent=agent, db=test_db)
-    assert response.status == "claimed"
+    with pytest.raises(HTTPException) as refusal:
+        agents.claim_job(
+            job.id,
+            current_agent=agent,
+            db=test_db,
+        )
+    assert refusal.value.status_code == 409
     test_db.expire_all()
     assert test_db.get(AgentJob, job.id).status == "claimed"
+
+
+@pytest.mark.unit
+def test_losing_poll_worker_does_not_start_session_claimed_restore_hook(
+    test_db, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from agent.borg_ui_agent.config import AgentConfig
+    from agent.borg_ui_agent.runtime import AgentRuntime
+    from app.api import agents
+    from app.database.models import AgentMachine
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_hook_deadline": (
+            datetime.now(timezone.utc) + timedelta(minutes=1)
+        ).isoformat(),
+    }
+    test_db.commit()
+    agent = test_db.get(AgentMachine, job.agent_machine_id)
+    polled_job = {"id": job.id, "type": "script", "payload": dict(job.payload)}
+    job.status = "claimed"
+    job.claimed_at = datetime.now(timezone.utc)
+    test_db.commit()
+
+    class PollingClient:
+        starts = 0
+
+        def heartbeat(self, **kwargs):
+            return {"cancel_job_ids": []}
+
+        def poll_jobs(self, *, limit=1):
+            return {"jobs": [polled_job]}
+
+        def claim_job(self, job_id):
+            return agents.claim_job(job_id, current_agent=agent, db=test_db)
+
+        def start_job(self, job_id):
+            self.starts += 1
+
+    client = PollingClient()
+    monkeypatch.setattr(
+        "agent.borg_ui_agent.runtime.detect_platform",
+        lambda: {"hostname": "host", "os": "linux", "arch": "amd64"},
+    )
+    monkeypatch.setattr("agent.borg_ui_agent.runtime.detect_borg_binaries", lambda: [])
+    runtime = AgentRuntime(
+        AgentConfig("https://borgui.example.com", "agt_dispatch", "secret"),
+        client=client,
+    )
+
+    with pytest.raises(HTTPException) as refusal:
+        runtime.run_once()
+    assert refusal.value.status_code == 409
+    assert client.starts == 0
+    test_db.expire_all()
+    assert job.status == "claimed"
+
+
+@pytest.mark.unit
+def test_restore_poll_claim_retry_requires_its_own_attempt(test_db):
+    from fastapi import HTTPException
+
+    from app.api import agents
+    from app.database.models import AgentMachine
+
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_hook_deadline": (
+            datetime.now(timezone.utc) + timedelta(minutes=1)
+        ).isoformat(),
+    }
+    test_db.commit()
+    agent = test_db.get(AgentMachine, job.agent_machine_id)
+
+    first = agents.claim_job(
+        job.id,
+        payload=SimpleNamespace(claim_attempt="first-poller"),
+        current_agent=agent,
+        db=test_db,
+    )
+    same = agents.claim_job(
+        job.id,
+        payload=SimpleNamespace(claim_attempt="first-poller"),
+        current_agent=agent,
+        db=test_db,
+    )
+    with pytest.raises(HTTPException) as loser:
+        agents.claim_job(
+            job.id,
+            payload=SimpleNamespace(claim_attempt="other-poller"),
+            current_agent=agent,
+            db=test_db,
+        )
+
+    assert first.status == same.status == "claimed"
+    assert loser.value.status_code == 409
+    test_db.expire_all()
+    assert test_db.get(type(job), job.id).status == "claimed"
+
+
+@pytest.mark.unit
+def test_restore_poll_claim_attempt_round_trips_through_http(test_db, test_client):
+    job = _queued_job(test_db)
+    job.job_type = "script"
+    job.payload = {
+        "job_kind": "script.run",
+        "env": {"BORG_UI_HOOK_TYPE": "post-restore"},
+        "restore_hook_deadline": (
+            datetime.now(timezone.utc) + timedelta(minutes=1)
+        ).isoformat(),
+    }
+    test_db.commit()
+    url = f"/api/agents/jobs/{job.id}/claim"
+    headers = {"X-Borg-Agent-Authorization": "Bearer secret"}
+
+    first = test_client.post(
+        url, headers=headers, json={"claim_attempt": "first-poller"}
+    )
+    retry = test_client.post(
+        url, headers=headers, json={"claim_attempt": "first-poller"}
+    )
+    loser = test_client.post(
+        url, headers=headers, json={"claim_attempt": "other-poller"}
+    )
+
+    assert first.status_code == retry.status_code == 200
+    assert loser.status_code == 409
+    test_db.expire_all()
+    assert job.payload["restore_poll_claim_attempt"] == "first-poller"
 
 
 @pytest.mark.unit

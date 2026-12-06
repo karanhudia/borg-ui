@@ -305,6 +305,10 @@ class AgentJobStatusResponse(BaseModel):
     status: str
 
 
+class AgentJobClaimRequest(BaseModel):
+    claim_attempt: Optional[str] = Field(default=None, min_length=8, max_length=64)
+
+
 class AgentJobStartRequest(BaseModel):
     started_at: Optional[datetime] = None
 
@@ -1521,6 +1525,21 @@ def _reported_running_job_ids(message: dict[str, Any]) -> Optional[list[int]]:
     return running
 
 
+def _is_restore_extract(job: AgentJob) -> bool:
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    operation = payload.get("operation")
+    maintenance = (
+        operation.get("maintenance_job") if isinstance(operation, dict) else None
+    )
+    return (
+        job.job_type == "repository"
+        and payload.get("job_kind") == "repository.restore"
+        and isinstance(maintenance, dict)
+        and maintenance.get("kind") == "restore"
+        and maintenance.get("table") == Operation.__tablename__
+    )
+
+
 def _recoverable_reaped_restore(job: AgentJob, db: Session) -> bool:
     """An old server's reap is not an agent verdict for a restore job."""
     message = job.error_message or ""
@@ -1531,20 +1550,7 @@ def _recoverable_reaped_restore(job: AgentJob, db: Session) -> bool:
         or job.result is not None
     ):
         return False
-    if _is_restore_hook(job):
-        return True
-    payload = job.payload if isinstance(job.payload, dict) else {}
-    operation = payload.get("operation")
-    maintenance = (
-        operation.get("maintenance_job") if isinstance(operation, dict) else None
-    )
-    if (
-        job.job_type == "repository"
-        and payload.get("job_kind") == "repository.restore"
-        and isinstance(maintenance, dict)
-        and maintenance.get("kind") == "restore"
-        and maintenance.get("table") == Operation.__tablename__
-    ):
+    if _is_restore_hook(job) or _is_restore_extract(job):
         return True
     return bool(
         db.query(ScriptExecution.id)
@@ -1587,6 +1593,14 @@ def _claim_terminal_transition(
         )
         if claimed:
             db.refresh(job)
+            if recoverable_reap and _is_restore_extract(job):
+                # The agent report can win before recovery sees the reap.
+                # Persist the outstanding operation verdict in this same
+                # transaction, so the next restart still applies it.
+                job.payload = {
+                    **(job.payload if isinstance(job.payload, dict) else {}),
+                    "restore_extract_waiting_for_stop": True,
+                }
             return True
         # A reaper may have committed between the handler's read and this
         # conditional write. In that one case, retry with its exact marker.
@@ -2744,13 +2758,17 @@ def claim_job(
     job_id: int,
     current_agent: AgentMachine = Depends(get_current_agent),
     db: Session = Depends(get_db),
+    payload: Optional[AgentJobClaimRequest] = None,
 ):
     job = _get_agent_job(job_id, current_agent, db)
     _reject_final_job(job)
+    requested_attempt = payload.claim_attempt if payload is not None else None
+    restore_hook = _is_restore_hook(job)
+    claimed = False
 
     if job.status == "queued":
         if _is_scoped_prune(job) or (
-            _is_restore_hook(job) and _restore_hook_deadline_passed(job, _now_utc())
+            restore_hook and _restore_hook_deadline_passed(job, _now_utc())
         ):
             # Left queued for a session (see `poll_jobs`).
             raise HTTPException(
@@ -2768,21 +2786,35 @@ def claim_job(
                 polling_payload.pop("restore_session_attempt_required", None)
                 polling_payload.pop("restore_dispatch_phase", None)
                 polling_payload["restore_hook_keepalive"] = False
+                if requested_attempt is not None:
+                    polling_payload["restore_poll_claim_attempt"] = requested_attempt
                 job.payload = polling_payload
         db.commit()
         db.refresh(job)
         if not claimed:
             # If a cancel won, the agent is told the job is final.
             _reject_final_job(job)
-        if (
-            claimed
-            and _is_restore_hook(job)
-            and _restore_hook_deadline_passed(job, _now_utc())
-        ):
+
+    if restore_hook:
+        saved = job.payload if isinstance(job.payload, dict) else {}
+        owns_poll_claim = (
+            job.status == "claimed"
+            and job.started_at is None
+            and requested_attempt is not None
+            and saved.get("restore_poll_claim_attempt") == requested_attempt
+        )
+        if not claimed and not owns_poll_claim:
+            # A different poller or the session transport won. Sharing the
+            # agent token does not make this caller the owner of its claim.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"key": "backend.errors.agents.jobNotStartable"},
+            )
+        if _restore_hook_deadline_passed(job, _now_utc()):
             # The deadline may cross while the claim write waits for a DB
-            # lock. This polling request has not acknowledged its own claim,
-            # so no worker can have started it. A waiter may have changed it
-            # to cancel_requested, but it still has no worker to report stop.
+            # lock. Neither this request nor a same-attempt retry has
+            # acknowledged a started worker. A waiter may have changed it to
+            # cancel_requested, but there is still no worker to report stop.
             now = _now_utc()
             settled = (
                 db.query(AgentJob)

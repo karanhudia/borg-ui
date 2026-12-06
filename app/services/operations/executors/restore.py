@@ -150,7 +150,13 @@ def _extract_was_reopened(job: AgentJob) -> bool:
     return payload.get("restore_extract_waiting_for_stop") is True
 
 
-def _post_hooks_left(db, repository: Repository, operation: Operation) -> bool:
+def _post_hooks_left(
+    db,
+    repository: Repository,
+    operation: Operation,
+    *,
+    ambiguous_is_owed: bool = True,
+) -> bool:
     resume = _hook_resume(db, repository, operation)
     if recorded_agent_hook_jobs_left(db, operation.id, "post-restore", resume.since):
         return True
@@ -171,7 +177,7 @@ def _post_hooks_left(db, repository: Repository, operation: Operation) -> bool:
             )
         )
     except LegacyHookOwnerAmbiguous:
-        return True
+        return ambiguous_is_owed
 
 
 def _agent_hooks_owed(db, repository: Repository, operation: Operation) -> bool:
@@ -197,6 +203,13 @@ def _agent_hooks_owed(db, repository: Repository, operation: Operation) -> bool:
     chosen = _hooks_chosen(operation)[0]
     if chosen:
         return True
+    extract = kept_agent_job(db, repository, operation)
+    if extract is not None and (
+        _server_reaped_in_flight(extract) or _extract_was_reopened(extract)
+    ):
+        # A server reap cannot release cleanup. If the agent already
+        # reported, its persisted marker still holds the operation verdict.
+        return True
     recorded = (
         db.query(ScriptExecution.id)
         .filter(
@@ -207,13 +220,17 @@ def _agent_hooks_owed(db, repository: Repository, operation: Operation) -> bool:
         .first()
     )
     if not recorded:
-        # A failed restore from an older server has no marker telling us
-        # whether its post-hooks were selected. Today's assignments alone
-        # cannot establish that cleanup was interrupted.
+        # Today's assignments alone cannot prove that cleanup of a
+        # historical terminal restore was interrupted.
         return False
-    return recorded_agent_hook_jobs_left(
+    if recorded_agent_hook_jobs_left(
         db, operation.id, "post-restore", operation.started_at
-    ) or _post_hooks_left(db, repository, operation)
+    ):
+        return True
+    # Without a selection marker, ambiguity alone is no evidence that a
+    # historical terminal restore owes a hook. A definite missing hook still
+    # needs recovery after an interrupted or cancelled restore.
+    return _post_hooks_left(db, repository, operation, ambiguous_is_owed=False)
 
 
 def _has_agent_restore_hook(db, repository: Repository) -> bool:
@@ -272,7 +289,17 @@ async def _apply_reopened_extract_verdict(ctx, agent_job_id: int) -> bool:
             if agent_job is None or agent_job.status not in TERMINAL_AGENT_STATUSES:
                 return False
             operation = ctx.db.get(Operation, ctx.operation_id)
-            if operation is None or operation.status == "cancelled":
+            if operation is None:
+                return True
+            if operation.status == "cancelled":
+                # Cancellation is explicit and must not be overwritten by
+                # the extract's later report. Clear the durable wait marker
+                # so the next restart does not schedule this verdict again.
+                if _extract_was_reopened(agent_job):
+                    payload = dict(agent_job.payload)
+                    payload.pop("restore_extract_waiting_for_stop", None)
+                    agent_job.payload = payload
+                    ctx.db.commit()
                 return True
             job = RestoreJobFacade(ctx.db, operation)
             operation.error_message = None

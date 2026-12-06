@@ -232,6 +232,29 @@ def test_agent_client_register_and_authenticated_request_headers():
 
 
 @pytest.mark.unit
+def test_agent_client_reuses_poll_claim_attempt_until_start():
+    session = FakeSession(
+        [
+            FakeResponse({"id": 7, "status": "claimed"}),
+            FakeResponse({"id": 7, "status": "claimed"}),
+            FakeResponse({"id": 7, "status": "running"}),
+        ]
+    )
+    client = AgentClient(
+        "https://borgui.example.com", agent_token="secret", session=session
+    )
+
+    client.claim_job(7)
+    client.claim_job(7)
+    client.start_job(7)
+
+    first = session.requests[0]["json"]["claim_attempt"]
+    assert len(first) == 32
+    assert session.requests[1]["json"]["claim_attempt"] == first
+    assert 7 not in client._claim_attempts
+
+
+@pytest.mark.unit
 def test_agent_client_retries_transient_report_failure():
     session = FakeSession(
         [

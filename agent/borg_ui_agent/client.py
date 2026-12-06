@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from typing import Any, Optional
 
 import requests
@@ -81,6 +82,9 @@ class AgentClient:
         self.timeout_seconds = timeout_seconds
         self.max_report_attempts = max(1, max_report_attempts)
         self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
+        # A retry of a lost claim response must identify the same polling
+        # attempt. Separate agent processes never share this nonce.
+        self._claim_attempts: dict[int, str] = {}
 
     @classmethod
     def from_config(
@@ -169,10 +173,15 @@ class AgentClient:
         return self._request("GET", f"/api/agents/jobs/poll?limit={limit}")
 
     def claim_job(self, job_id: int) -> dict[str, Any]:
-        return self._request("POST", f"/api/agents/jobs/{job_id}/claim")
+        attempt = self._claim_attempts.setdefault(job_id, uuid.uuid4().hex)
+        return self._request(
+            "POST", f"/api/agents/jobs/{job_id}/claim", json={"claim_attempt": attempt}
+        )
 
     def start_job(self, job_id: int) -> dict[str, Any]:
-        return self._request("POST", f"/api/agents/jobs/{job_id}/start", json={})
+        started = self._request("POST", f"/api/agents/jobs/{job_id}/start", json={})
+        self._claim_attempts.pop(job_id, None)
+        return started
 
     def send_log(
         self,

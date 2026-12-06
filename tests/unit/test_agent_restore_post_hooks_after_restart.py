@@ -830,6 +830,48 @@ async def test_ended_chain_settles_legacy_post_hook_without_failing_restore(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_historical_completed_legacy_hook_does_not_create_owed_work(
+    session_factory,  # noqa: F811
+    monkeypatch,
+):
+    operation_id = _restore_with_owed_hook(session_factory, monkeypatch, "completed")
+    db = session_factory()
+    try:
+        operation = db.get(Operation, operation_id)
+        operation.result = {"nfiles": 1}
+        db.add(
+            ScriptExecution(
+                repository_id=operation.repository_id,
+                operation_id=operation_id,
+                agent_script_name="start-service",
+                hook_type="post-restore",
+                status="completed",
+                triggered_by="restore",
+                started_at=operation.completed_at,
+                completed_at=operation.completed_at + timedelta(seconds=1),
+            )
+        )
+        db.commit()
+        assert not operation.params.get(restore_executor.POST_HOOKS_PENDING)
+        assert not operation.params.get(restore_executor.POST_HOOKS_ENDED)
+    finally:
+        db.close()
+
+    replacement = await _restart(session_factory, monkeypatch)
+    try:
+        assert not replacement.running_tasks
+        assert len(_script_jobs(session_factory)) == 0
+        db = session_factory()
+        try:
+            assert db.get(Operation, operation_id).status == "completed"
+        finally:
+            db.close()
+    finally:
+        await _cancel_tasks(replacement)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_disabled_same_name_assignment_keeps_recorded_pre_hook_deadline(
     session_factory,  # noqa: F811
     monkeypatch,
@@ -1446,6 +1488,92 @@ async def test_second_restart_uses_persisted_reopened_extract_verdict(
             operation = db.get(Operation, operation_id)
             assert operation.status == "completed"
             assert "Reaped by server:" not in (operation.error_message or "")
+        finally:
+            db.close()
+    finally:
+        await _cancel_tasks(replacement)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operation_status", "expected_hook_result", "final_status"),
+    [
+        ("failed", "success", "completed"),
+        ("cancelled", "failure", "cancelled"),
+    ],
+)
+async def test_extract_report_before_recovery_replaces_reap_verdict(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    operation_status,
+    expected_hook_result,
+    final_status,
+):
+    operation_id = _restore_with_owed_hook(
+        session_factory, monkeypatch, operation_status
+    )
+    db = session_factory()
+    try:
+        operation = db.get(Operation, operation_id)
+        operation.error_message = (
+            "Reaped by server: agent session lost"
+            if operation_status == "failed"
+            else CANCELLED_BY_USER
+        )
+        repository = db.get(Repository, operation.repository_id)
+        extract = queue_agent_repository_operation_job(
+            db,
+            repository,
+            job_kind="repository.restore",
+            operation={
+                "archive": "the-archive",
+                "paths": [],
+                "target": {"type": "temp"},
+            },
+            maintenance_job_kind="restore",
+            maintenance_job_id=operation_id,
+        )
+        extract.status = "failed"
+        extract.error_message = "Reaped by server: agent session lost"
+        db.commit()
+        extract_id = extract.id
+        agent_id = extract.agent_machine_id
+    finally:
+        db.close()
+
+    from app.database import database
+
+    monkeypatch.setattr(database, "SessionLocal", session_factory)
+    assert _record_job_completion(
+        extract_id,
+        AgentJobCompleteRequest(result={"return_code": 0}),
+        agent_id,
+    ) == (True, "completed")
+    db = session_factory()
+    try:
+        assert db.get(Operation, operation_id).status == operation_status
+        assert db.get(AgentJob, extract_id).payload["restore_extract_waiting_for_stop"]
+    finally:
+        db.close()
+
+    replacement = await _restart(session_factory, monkeypatch)
+    try:
+        post = await _queued_script(session_factory, 1)
+        assert post.payload["env"]["BORG_UI_RESTORE_STATUS"] == expected_hook_result
+        _finish_job(session_factory, post.id)
+        await _end(replacement, operation_id)
+        db = session_factory()
+        try:
+            operation = db.get(Operation, operation_id)
+            assert operation.status == final_status
+            if operation_status == "failed":
+                assert "Reaped by server:" not in (operation.error_message or "")
+            else:
+                assert operation.error_message == CANCELLED_BY_USER
+            assert not db.get(AgentJob, extract_id).payload.get(
+                "restore_extract_waiting_for_stop"
+            )
         finally:
             db.close()
     finally:
