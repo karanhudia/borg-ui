@@ -10,6 +10,7 @@ by ending its jobs.
 """
 
 import asyncio
+import json
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
 
@@ -553,6 +554,76 @@ async def test_a_hook_removed_in_flight_that_fails_is_a_warning_in_the_log(
     finally:
         db.close()
     notified.assert_not_awaited()
+
+
+def _enable(factory, name, enabled):
+    db = factory()
+    try:
+        db.query(RepositoryScript).filter(
+            RepositoryScript.agent_script_name == name
+        ).update({RepositoryScript.enabled: enabled})
+        db.commit()
+    finally:
+        db.close()
+
+
+def _hooks_counted(factory, operation_id):
+    """(failed, total) of the post-restore hooks, as the restore says it."""
+    message = _operation(factory, operation_id).error_message.split("\n")[0]
+    assert "postRestoreHooksFailed" in message
+    params = json.loads(message)["params"]
+    return params["failed"], params["total"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_hook_enabled_again_while_it_is_waited_for_counts_once(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    notified,
+):
+    _, operation_id = _seed_with_hooks(session_factory, monkeypatch, strict=True)
+    runner = await _first_process(session_factory, monkeypatch)
+    hook = await _next_hook(session_factory, 2)
+    await _killed(session_factory, runner, operation_id)
+    _enable(session_factory, POST, False)
+
+    replacement = await _restart(session_factory, monkeypatch)
+    await asyncio.sleep(0.6)
+    _enable(session_factory, POST, True)
+    _end_job(session_factory, hook.id, return_code=2)
+    await _ended(replacement, operation_id)
+
+    assert _hooks_counted(session_factory, operation_id) == (1, 1)
+    assert len(_jobs(session_factory)) == 2
+    notified.assert_awaited_once()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_hook_disabled_after_it_was_counted_is_not_counted_again(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    notified,
+):
+    second = "warm-cache"
+    _, operation_id = _seed_with_hooks(
+        session_factory, monkeypatch, post=(POST, second), strict=True
+    )
+    runner = await _first_process(session_factory, monkeypatch)
+    first = await _next_hook(session_factory, 2)
+    await _killed(session_factory, runner, operation_id)
+
+    replacement = await _restart(session_factory, monkeypatch)
+    _end_job(session_factory, first.id, return_code=2)
+    last = await _next_hook(session_factory, 3)
+    # the resumed pass has counted the first hook and waits for the second
+    _enable(session_factory, POST, False)
+    _end_job(session_factory, last.id)
+    await _ended(replacement, operation_id)
+
+    assert _hooks_counted(session_factory, operation_id) == (1, 2)
+    notified.assert_awaited_once()
 
 
 @pytest.mark.unit
