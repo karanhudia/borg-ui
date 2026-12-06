@@ -245,6 +245,54 @@ def hooks_left_to_finish(
     ]
 
 
+async def wait_for_hooks_in_flight(
+    db: Session, repository: Repository, *, operation_id: int, hook_type: str
+) -> None:
+    """Wait out the `hook_type` hooks of this operation that a server restart
+    found queued, each for what is left of its timeout, and close their
+    records. Nothing is queued here: a hook that never reached its agent
+    stays unrun. A record does not name its assignment, so the timeout is
+    the longest one an assignment of the script has, enabled or not: no hook
+    is given up on early."""
+    assigned: dict[str, RepositoryScript] = {}
+    for rs in db.query(RepositoryScript).filter(
+        RepositoryScript.repository_id == repository.id,
+        RepositoryScript.hook_type == hook_type,
+        RepositoryScript.agent_script_name.isnot(None),
+    ):
+        longest = assigned.get(rs.agent_script_name)
+        default = hook_timeout(repository, hook_type)
+        if longest is None or (rs.custom_timeout or default) > (
+            longest.custom_timeout or default
+        ):
+            assigned[rs.agent_script_name] = rs
+    agent = (
+        db.get(AgentMachine, repository.agent_machine_id)
+        if repository.agent_machine_id
+        else None
+    )
+    for record in hooks_on_record(db, operation_id, hook_type):
+        if record.agent_job_id is None or not _in_flight(db, record):
+            continue
+        # a script no longer assigned has the repository's timeout
+        rs = assigned.get(record.agent_script_name) or RepositoryScript(
+            repository_id=repository.id,
+            hook_type=hook_type,
+            agent_script_name=record.agent_script_name,
+        )
+        await _run_one(
+            db,
+            repository,
+            agent,
+            rs,
+            operation_id=operation_id,
+            hook_type=hook_type,
+            backup_result=None,
+            is_cancelled=None,
+            execution=record,
+        )
+
+
 def result_hooks_heard(
     db: Session, operation_id: int, hook_type: str, since: Optional[datetime] = None
 ) -> Optional[str]:
