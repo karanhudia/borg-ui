@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 import hashlib
 import io
 import json
@@ -1112,14 +1113,17 @@ def _execute_short_repository_operation(
     if run.leftover_killed:
         # after the output's lines (1 and 2)
         log_leftover_killed(client, job_id, 3, payload.job_kind)
-    if (
-        run.foreign_bytes
-        and payload.job_kind in _STDOUT_IS_THE_ANSWER
-        and (process.returncode == 0 or is_warning_return_code(process.returncode))
+    if payload.job_kind in _STDOUT_IS_THE_ANSWER and (
+        process.returncode == 0 or is_warning_return_code(process.returncode)
     ):
-        return _fail_grown_output(
-            client, job_id, payload.job_kind, process.returncode, run.foreign_bytes
-        )
+        if run.output_incomplete:
+            return _fail_incomplete_output(
+                client, job_id, payload.job_kind, process.returncode
+            )
+        if run.foreign_bytes:
+            return _fail_grown_output(
+                client, job_id, payload.job_kind, process.returncode, run.foreign_bytes
+            )
 
     if payload.job_kind == "repository.disk_usage":
         from agent.borg_ui_agent import storage_usage
@@ -1268,6 +1272,8 @@ class _CapturedRun:
     foreign_bytes: int = 0
     # `start_leftover_watch` ended what the command left running
     leftover_killed: bool = False
+    # a read stopped with bytes still waiting (`CountedPipe.output_incomplete`)
+    output_incomplete: bool = False
 
 
 def _run_captured(
@@ -1286,14 +1292,16 @@ def _run_captured(
     still holds stdout or stderr is given `KILL_GROUP_AFTER_SECONDS` and then
     killed with what is left of its group (`start_leftover_watch`): the
     command's output and return code stand. What reached stdout after the
-    exit is counted, not taken for the command's (`foreign_bytes`).
+    exit is counted, not taken for the command's (`foreign_bytes`). A
+    holder outside the group, which no group kill reaches, is not waited
+    for: the reads end once the command's own bytes are read and the same
+    grace has passed (`CountedPipe.give_up_reading`).
 
     `timeout` bounds the whole run, as for `subprocess.run`: once it passes
     with the command still running, the command is ended and
     `subprocess.TimeoutExpired` raised; the same once it passes while a
-    pipe is still held after the exit (a holder outside the group, which
-    no group kill reaches). The reads stop then and the pipes are closed;
-    the leftover watch goes on to the end of its grace."""
+    pipe is still read after the exit. The reads stop then and the pipes
+    are closed; the leftover watch goes on to the end of its grace."""
     deadline = time.monotonic() + timeout
     popen_kwargs: dict[str, Any] = {
         "stdout": subprocess.PIPE,
@@ -1310,9 +1318,11 @@ def _run_captured(
         "stdout": CountedPipe.of(process.stdout) if process.stdout else None,
         "stderr": CountedPipe.of(process.stderr) if process.stderr else None,
     }
+    read_grace = KILL_GROUP_AFTER_SECONDS + 2 * CANCEL_POLL_SECONDS
+    for pipe in pipes.values():
+        if pipe is not None:
+            pipe.note_exit_of(process, give_up_after=read_grace)
     counted = pipes["stdout"]
-    if counted is not None:
-        counted.note_exit_of(process)
     chunks: dict[str, list[Any]] = {"stdout": [], "stderr": []}
     stop_reading = threading.Event()
     # A read that failed (text the locale cannot decode) fails the run, as
@@ -1333,6 +1343,8 @@ def _run_captured(
             return
         while not stop_reading.is_set():
             if not pipe.wait_readable(CANCEL_POLL_SECONDS):
+                if pipe.stopped_early:
+                    return
                 continue
             data = pipe.read_ready(65536)
             if not data:
@@ -1421,6 +1433,24 @@ def _run_captured(
             reads_done.set()
             _give_up_reading()
             raise subprocess.TimeoutExpired(cmd, timeout)
+        try:
+            # `reads_done` is set here, not by `finish_pipe_reads`: an
+            # interrupt must find the watch as it was.
+            finish_pipe_reads(
+                process,
+                threading.Event(),
+                watch_ended,
+                leftover_killed,
+                stopped_early=any(
+                    pipe is not None and pipe.stopped_early for pipe in pipes.values()
+                ),
+            )
+        except BaseException:
+            # Interrupted while the watch may still owe its kill.
+            _end_the_rest_of_the_group()
+            reads_done.set()
+            _give_up_reading()
+            raise
         reads_done.set()
     finally:
         done.set()
@@ -1436,8 +1466,14 @@ def _run_captured(
             text,
             own_bytes=counted.written_at_exit if foreign_bytes else None,
         )
+        stderr_pipe = pipes["stderr"]
+        stderr_foreign = stderr_pipe.read_after_exit() if stderr_pipe else 0
         stderr = _captured_output(
-            chunks["stderr"], process.stderr, pipes["stderr"], text
+            chunks["stderr"],
+            process.stderr,
+            stderr_pipe,
+            text,
+            own_bytes=stderr_pipe.written_at_exit if stderr_foreign else None,
         )
     finally:
         _close_pipes()
@@ -1446,6 +1482,9 @@ def _run_captured(
         cancelled=cancelled.is_set(),
         foreign_bytes=foreign_bytes,
         leftover_killed=leftover_killed.is_set(),
+        output_incomplete=any(
+            pipe is not None and pipe.output_incomplete for pipe in pipes.values()
+        ),
     )
 
 
@@ -1479,8 +1518,14 @@ def _captured_output(
 
     if own_bytes is None or own_bytes >= len(data):
         return _decode(data, stream.errors)
-    return _decode(data[:own_bytes], stream.errors) + _decode(
-        data[own_bytes:], "replace"
+    own = data[:own_bytes]
+    # A character cut at the exit's count was not the command's to end:
+    # it goes with what followed.
+    decoder = codecs.getincrementaldecoder(stream.encoding)(stream.errors)
+    decoder.decode(own, final=False)
+    cut = len(decoder.getstate()[0])
+    return _decode(own[: len(own) - cut], stream.errors) + _decode(
+        data[len(own) - cut :], "replace"
     )
 
 
@@ -2265,6 +2310,11 @@ def _execute_binary_output_repository_operation(
     if run.leftover_killed:
         # after the stderr line (1)
         log_leftover_killed(client, job_id, 2, payload.job_kind)
+    if process.returncode == 0 and run.output_incomplete:
+        # The file may lack Borg's own bytes.
+        return _fail_incomplete_output(
+            client, job_id, payload.job_kind, process.returncode
+        )
     if process.returncode == 0 and run.foreign_bytes:
         # The file would carry them: not Borg's content.
         return _fail_grown_output(

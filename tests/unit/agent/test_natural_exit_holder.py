@@ -749,6 +749,90 @@ def test_a_short_job_keeps_borgs_success(monkeypatch, job_kind, operation, keeps
     assert client.was_told_of_the_kill(job_kind)
 
 
+@pytest.mark.parametrize("job_kind,operation", _SHORT_JOBS)
+@pytest.mark.parametrize("keeps", ["stdout", "stderr"])
+def test_a_short_job_finishes_with_a_detached_pipe_holder(
+    monkeypatch, tmp_path, job_kind, operation, keeps
+):
+    """A holder outside Borg's group is out of the kill's reach: the reads
+    end after Borg's own bytes and the grace, not at the run's timeout."""
+    monkeypatch.setattr(repository_ops, "KILL_GROUP_AFTER_SECONDS", GRACE)
+    pid_file = tmp_path / "holder.pid"
+    client = RecordingClient()
+    started = time.monotonic()
+    try:
+        result = _run_repository_job(
+            monkeypatch,
+            client,
+            job_kind,
+            operation,
+            _borg_leaving_detached_holder(pid_file, keeps),
+        )
+    finally:
+        _end_detached_holder(pid_file)
+
+    assert time.monotonic() - started < 3
+    assert result.status == "completed"
+    assert _short_job_output(client, job_kind) == b"ready\n"
+
+
+def test_a_multi_archive_delete_finishes_with_a_detached_pipe_holder(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(repository_ops, "KILL_GROUP_AFTER_SECONDS", GRACE)
+    pid_files = [tmp_path / "holder-1.pid", tmp_path / "holder-2.pid"]
+    monkeypatch.setattr(
+        RepositoryOperationPayload,
+        "delete_archives_commands",
+        lambda self: [
+            (f"daily-{n}", _borg_leaving_detached_holder(pid_file, "stdout"))
+            for n, pid_file in enumerate(pid_files, start=1)
+        ],
+    )
+    client = RecordingClient()
+    started = time.monotonic()
+    try:
+        result = _run_repository_job(
+            monkeypatch,
+            client,
+            "repository.delete_archives",
+            {"archives": ["daily-1", "daily-2"]},
+            None,
+        )
+    finally:
+        for pid_file in pid_files:
+            _end_detached_holder(pid_file)
+
+    assert time.monotonic() - started < 5
+    assert result.status == "completed"
+
+
+@pytest.mark.parametrize(
+    "job_kind,operation",
+    [("repository.list_archives", {}), _BASE64_EXTRACT],
+)
+def test_a_short_answer_cut_with_unread_bytes_fails(monkeypatch, job_kind, operation):
+    """The pipe stopped with bytes still waiting (no byte count, a writer
+    that kept it full): the answer may lack Borg's own bytes."""
+    succeeded = types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
+    if job_kind == "repository.extract_archive_file":
+        succeeded.stdout, succeeded.stderr = b"x", b""
+    monkeypatch.setattr(
+        repository_ops,
+        "_run_captured",
+        lambda *args, **kwargs: repository_ops._CapturedRun(
+            process=succeeded, output_incomplete=True
+        ),
+    )
+    client = RecordingClient()
+
+    result = _run_repository_job(monkeypatch, client, job_kind, operation, ["borg"])
+
+    assert result.status == "failed"
+    assert "output may be incomplete" in result.message
+    assert client.kinds()[-1] == "fail"
+
+
 def test_a_short_job_keeps_borgs_failure(monkeypatch):
     client = RecordingClient()
 
@@ -768,6 +852,7 @@ def test_a_short_answer_that_grew_after_borgs_exit_fails(
 ):
     """What the server reads as the answer (JSON, a file's bytes) carries
     bytes Borg did not write."""
+    go_after_exit_is_noted.expect(2)  # both pipes note Borg's exit
     client = RecordingClient()
 
     result = _run_repository_job(
@@ -787,6 +872,7 @@ def test_a_delete_whose_output_grew_after_borgs_exit_still_completes(
     monkeypatch, go_after_exit_is_noted
 ):
     """A delete's output is only logged: the archive is gone either way."""
+    go_after_exit_is_noted.expect(2)  # both pipes note Borg's exit
     client = RecordingClient()
 
     result = _run_repository_job(
@@ -804,6 +890,7 @@ def test_undecodable_bytes_after_a_deletes_exit_do_not_fail_it(
 ):
     """What Borg wrote is decoded as before; what a process it left behind
     wrote after its exit is not Borg's to fail on."""
+    go_after_exit_is_noted.expect(2)  # both pipes note Borg's exit
     client = RecordingClient()
     late = _wait_for(go_after_exit_is_noted) + "printf '\\377\\n'"
 
@@ -814,6 +901,26 @@ def test_undecodable_bytes_after_a_deletes_exit_do_not_fail_it(
     assert result.status == "completed"
     assert any(
         call[:2] == ("log", "stdout") and call[2].startswith("ready\n\ufffd")
+        for call in client.calls
+    )
+
+
+def test_undecodable_stderr_after_borgs_exit_does_not_fail_the_job(
+    monkeypatch, go_after_exit_is_noted
+):
+    """The same on stderr, where a cut after the grace can also split a
+    character: neither is Borg's to fail on."""
+    go_after_exit_is_noted.expect(2)  # both pipes note Borg's exit
+    client = RecordingClient()
+    late = _wait_for(go_after_exit_is_noted) + "printf '\\377\\n' >&2"
+
+    result = _run_repository_job(
+        monkeypatch, client, *_INFO, _borg_leaving_a_process("stderr", late)
+    )
+
+    assert result.status == "completed"
+    assert any(
+        call[:2] == ("log", "stderr") and call[2] == "borg said so\n\ufffd"
         for call in client.calls
     )
 
@@ -840,29 +947,34 @@ def test_a_multi_archive_delete_keeps_borgs_success(monkeypatch):
     assert client.was_told_of_the_kill("repository.delete_archives")
 
 
-def test_a_holder_outside_the_group_still_ends_at_the_timeout(monkeypatch):
+def test_a_holder_outside_the_group_ends_the_reads_after_the_grace(
+    monkeypatch, tmp_path
+):
     """A process that left Borg's group is out of the kill's reach: the
-    run's own timeout still bounds the wait for its pipe, as before. The
-    group, empty since the grace, is not signalled at the timeout: its id
-    may be another group's by then."""
+    reads end after Borg's own bytes and the grace, well before the run's
+    timeout, and the run keeps Borg's output. The group, empty since Borg's
+    exit, is not signalled: its id may be another group's by then."""
     monkeypatch.setattr(repository_ops, "KILL_GROUP_AFTER_SECONDS", GRACE)
     signalled = []
-    monkeypatch.setattr(
-        repository_ops, "kill_process_group", lambda *args: signalled.append(args)
-    )
-    command = [
-        sys.executable,
-        "-c",
-        "import subprocess, sys; "
-        f"subprocess.Popen(['sleep', '{LEFTOVER_SECONDS}'], start_new_session=True); "
-        "print('ready', flush=True)",
-    ]
+    for module in (repository_ops, cancel):
+        monkeypatch.setattr(
+            module, "kill_process_group", lambda *args: signalled.append(args)
+        )
+    pid_file = tmp_path / "holder.pid"
     started = time.monotonic()
+    try:
+        run = _run_captured(
+            _borg_leaving_detached_holder(pid_file, "stdout"),
+            dict(os.environ),
+            timeout=REPORT_WITHIN,
+        )
+    finally:
+        _end_detached_holder(pid_file)
 
-    with pytest.raises(subprocess.TimeoutExpired):
-        _run_captured(command, dict(os.environ), timeout=2)
-
-    assert time.monotonic() - started < REPORT_WITHIN
+    assert time.monotonic() - started < 3
+    assert run.process.returncode == 0
+    assert run.process.stdout == "ready\n"
+    assert not run.output_incomplete
     assert signalled == []
 
 
@@ -1016,6 +1128,14 @@ def test_output_the_locale_cannot_decode_fails_the_run():
 
     assert (
         repository_ops._captured_output([b"a\r\nb"], stream, object(), True) == "a\nb"
+    )
+    # a character a leftover process began before the exit's count and
+    # ended after it
+    assert (
+        repository_ops._captured_output(
+            [b"ok \xc3", b"\xa9\n"], stream, object(), True, own_bytes=4
+        )
+        == "ok \u00e9\n"
     )
 
 
