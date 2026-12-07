@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
+from starlette.requests import ClientDisconnect
 
 from tests.unit.test_agent_repository_server_borg import (
     ARCHIVE_ID,
@@ -165,6 +166,39 @@ async def _download(db, kind, borg_version, rest_of_the_job):
 @pytest.mark.parametrize("kind", [FILE, TAR])
 @pytest.mark.parametrize("borg_version", [1, 2])
 class TestStreamedDownloadVerdict:
+    async def test_a_response_ended_before_its_body_starts_takes_the_job_back(
+        self, test_db, kind, borg_version
+    ):
+        from app.services.agent_artifact_relay import agent_artifact_relay
+
+        async def rest(_relay, _job_id, _job, _db):
+            pass
+
+        async def send(message):
+            assert message["type"] == "http.response.start"
+            raise OSError("client gone")
+
+        async def receive():
+            await asyncio.Event().wait()
+
+        with _agent_runs(rest) as send_cancel:
+            response = await _start(test_db, kind, borg_version)
+            try:
+                with pytest.raises(ClientDisconnect):
+                    await response(
+                        {**SCOPE, "asgi": {"version": "3.0", "spec_version": "2.4"}},
+                        receive,
+                        send,
+                    )
+
+                (job,) = _agent_jobs(test_db, JOB_KINDS[kind])
+                assert job.status == "cancel_requested"
+                assert not agent_artifact_relay.is_registered(job.id)
+                assert send_cancel.await_args.args[0].id == job.id
+            finally:
+                (job,) = _agent_jobs(test_db, JOB_KINDS[kind])
+                agent_artifact_relay.unregister(job.id)
+
     async def test_a_job_that_fails_after_its_upload_does_not_end_the_body(
         self, test_db, kind, borg_version
     ):
@@ -187,12 +221,18 @@ class TestStreamedDownloadVerdict:
     async def test_a_job_that_completes_ends_the_body(
         self, test_db, kind, borg_version
     ):
+        from app.api.archives import _take_back_streamed_agent_job
+
         async def rest(relay, job_id, job, db):
             await _uploads_and_reports(relay, job_id, job, db, _completes)
 
-        response, sent, raised, job, send_cancel = await _download(
-            test_db, kind, borg_version, rest
-        )
+        with patch(
+            "app.api.archives._take_back_streamed_agent_job",
+            wraps=_take_back_streamed_agent_job,
+        ) as take_back:
+            response, sent, raised, job, send_cancel = await _download(
+                test_db, kind, borg_version, rest
+            )
 
         assert raised is None
         assert response.status_code == 200
@@ -200,6 +240,7 @@ class TestStreamedDownloadVerdict:
         assert job.status == "completed"
         assert _ended_cleanly(sent)
         send_cancel.assert_not_awaited()
+        take_back.assert_not_awaited()
 
     async def test_a_verdict_that_does_not_come_does_not_end_the_body(
         self, test_db, kind, borg_version
@@ -222,18 +263,25 @@ class TestStreamedDownloadVerdict:
     async def test_an_upload_that_breaks_off_does_not_end_the_body(
         self, test_db, kind, borg_version
     ):
+        from app.api.archives import _take_back_streamed_agent_job
+
         async def rest(relay, job_id, job, db):
             await relay.close(job_id, error="connection reset")
 
-        response, sent, raised, job, send_cancel = await _download(
-            test_db, kind, borg_version, rest
-        )
+        with patch(
+            "app.api.archives._take_back_streamed_agent_job",
+            wraps=_take_back_streamed_agent_job,
+        ) as take_back:
+            response, sent, raised, job, send_cancel = await _download(
+                test_db, kind, borg_version, rest
+            )
 
         assert raised is None
         assert _body(sent) == b"part one"
         assert not _ended_cleanly(sent)
         assert job.status == "cancel_requested"
         assert send_cancel.await_args.args[0].id == job.id
+        take_back.assert_awaited_once_with(test_db, job.id)
 
     async def test_a_stalled_upload_does_not_end_the_body(
         self, test_db, kind, borg_version
