@@ -58,6 +58,7 @@ from app.database.models import (
 from app.services.operations.backup_facade import (
     BackupJobFacade,
     is_backup_operation,
+    record_agent_outcome_applied,
 )
 from app.services.operations.job_facade import resolve_agent_maintenance_job
 from app.services.repository_executor import (
@@ -988,6 +989,7 @@ def _finish_linked_backup_job(
     if not backup_job:
         return
 
+    record_agent_outcome_applied(backup_job.operation, _now_utc())
     backup_job.status = status_value
     backup_job.completed_at = completed_at
     backup_job.error_message = error_message

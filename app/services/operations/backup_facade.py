@@ -61,6 +61,20 @@ CANCELLED_PROCESS_NOT_FOUND = json.dumps(
 )
 CANCEL_MESSAGES = (CANCELLED_BY_USER, CANCELLED_PROCESS_NOT_FOUND)
 
+# Server time at which a backup's agent job ended, as the backup recorded it.
+AGENT_OUTCOME_APPLIED_AT = "agentOutcomeAppliedAt"
+
+
+def record_agent_outcome_applied(operation: Operation, at: datetime) -> None:
+    """Keep the server time at which the backup's agent job ended; the first
+    one written stands. The job's own updated_at moves again with every log
+    line the agent sends late, so it cannot bound the backup's post-backup
+    hooks after a restart."""
+    params = operation.params or {}
+    if AGENT_OUTCOME_APPLIED_AT not in params:
+        operation.params = {**params, AGENT_OUTCOME_APPLIED_AT: at.isoformat()}
+
+
 # A backup whose `borg create` succeeded and whose row still ended `failed`
 # because a post-backup hook failed. The archive exists, so the executor
 # enqueues the index chain itself (Appendix B, phase 6 precedent for a

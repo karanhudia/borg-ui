@@ -9,13 +9,16 @@ outlasts the hooks leaves the backup as its agent reported it.
 
 import asyncio
 import contextlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 import app.services.agent_repository_hooks as agent_repository_hooks
+import app.api.agents as agents_api
 from app.api.agents import (
     AgentJobFailRequest,
+    _append_agent_job_log,
+    _finish_linked_backup_job,
     _record_job_completion,
     _record_job_failure,
 )
@@ -603,6 +606,109 @@ async def test_a_hook_assigned_after_a_failed_backup_is_not_one_it_lacks(
 
         assert not replacement.running_tasks
         assert agent.ran == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_late_log_line_does_not_make_a_hook_assigned_since_due(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    chains,  # noqa: F811
+):
+    """A log line the agent sends after its backup ended moves the job's
+    last write. A hook assigned before that line, but after the end, was
+    still never due for the backup and is not run at the next restart."""
+    async with _agent(session_factory) as agent:
+        agent_id, op_id = _seed(session_factory(), skip_hooks=False)
+        _assign(session_factory, op_id, "start-db")
+        runner = _process(monkeypatch)
+        job_id = await _start_agent_backup(session_factory, runner)
+        _record(
+            session_factory,
+            op_id,
+            "stop-db",
+            status="completed",
+            hook_type="pre-backup",
+        )
+        await _shut_down(runner)
+        _process(monkeypatch)
+        _record_job_failure(job_id, BORG_FAILED, agent_id)
+        _assign(session_factory, op_id, "report")
+
+        db = session_factory()
+        try:
+            job = db.get(AgentJob, job_id)
+            ended_at = job.updated_at
+            added = (
+                db.query(RepositoryScript).filter_by(agent_script_name="report").one()
+            )
+            added.created_at = ended_at + timedelta(minutes=5)
+            db.commit()
+            assert added.created_at > job.completed_at
+            assert (
+                backup_executor.POST_HOOKS_CHOSEN not in db.get(Operation, op_id).params
+            )
+            with monkeypatch.context() as late_clock:
+                late_clock.setattr(
+                    agents_api,
+                    "_now_utc",
+                    lambda: (ended_at + timedelta(minutes=10)).replace(
+                        tzinfo=timezone.utc
+                    ),
+                )
+                assert _append_agent_job_log(
+                    job, db, sequence=0, stream="stdout", message="late line"
+                )
+                db.commit()
+            assert job.updated_at > added.created_at
+        finally:
+            db.close()
+
+        replacement = await _next_process(session_factory, monkeypatch, runner)
+        await _ended(replacement, op_id)
+
+        assert agent.ran == [("start-db", "failure")]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_server_time_of_the_agents_outcome_is_kept_once(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    chains,  # noqa: F811
+):
+    """The backup keeps the server's time of the agent's outcome, not the
+    time the agent reported, and a second pass does not move it."""
+    agent_id, op_id = _seed(session_factory(), skip_hooks=False)
+    runner = _process(monkeypatch)
+    job_id = await _start_agent_backup(session_factory, runner)
+    await _shut_down(runner)
+    _process(monkeypatch)
+    outcome_time = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    reported_time = datetime(2029, 1, 1, tzinfo=timezone.utc)
+    payload = COMPLETED.model_copy(update={"completed_at": reported_time})
+    with monkeypatch.context() as outcome_clock:
+        outcome_clock.setattr(agents_api, "_now_utc", lambda: outcome_time)
+        assert _record_job_completion(job_id, payload, agent_id)[0]
+
+    db = session_factory()
+    try:
+        operation = db.get(Operation, op_id)
+        marker = backup_executor.AGENT_OUTCOME_APPLIED_AT
+        assert operation.params[marker] == outcome_time.isoformat()
+        job = db.get(AgentJob, job_id)
+        with monkeypatch.context() as later_clock:
+            later_clock.setattr(
+                agents_api, "_now_utc", lambda: outcome_time + timedelta(hours=1)
+            )
+            _finish_linked_backup_job(
+                job, db, status_value="completed", completed_at=reported_time
+            )
+            db.commit()
+        db.refresh(operation)
+        assert operation.params[marker] == outcome_time.isoformat()
+    finally:
+        db.close()
 
 
 @pytest.mark.unit

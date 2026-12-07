@@ -25,7 +25,10 @@ from app.api.agents import AgentJobCompleteRequest, _record_job_completion
 from app.core.security import get_password_hash
 import app.database.database as database
 from app.database.models import AgentJob, AgentMachine, Operation
-from app.services.operations.backup_facade import resolve_backup_job
+from app.services.operations.backup_facade import (
+    AGENT_OUTCOME_APPLIED_AT,
+    resolve_backup_job,
+)
 from app.services.repository_executor import (
     cancel_agent_backup_job,
     get_agent_job_for_backup,
@@ -121,6 +124,23 @@ def test_a_cancel_after_a_claim_asks_the_agent_to_stop(test_db):
     assert agent_job.status == "cancel_requested"
     assert _status(test_db, AgentJob, job.id) == "cancel_requested"
     assert _status(test_db, Operation, operation.id) == "running"
+
+
+@pytest.mark.unit
+def test_a_queued_agent_backup_cancel_records_the_supplied_time(test_db):
+    """The queued cancel stamps its backup with the same supplied time."""
+    _, operation, _ = _setup(test_db, status="queued")
+    backup = resolve_backup_job(test_db, operation.id)
+    now = datetime.now(timezone.utc)
+
+    agent_job, _ = cancel_agent_backup_job(test_db, backup, now=now)
+    test_db.commit()
+    test_db.refresh(operation)
+
+    assert agent_job.status == "canceled"
+    assert operation.status == "cancelled"
+    assert operation.params[AGENT_OUTCOME_APPLIED_AT] == now.isoformat()
+    assert agent_job.completed_at.replace(tzinfo=timezone.utc) == now
 
 
 @pytest.mark.unit

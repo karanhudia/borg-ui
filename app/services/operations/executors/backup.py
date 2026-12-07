@@ -18,7 +18,7 @@ transport has notified is notified from here.
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import structlog
@@ -35,6 +35,7 @@ from app.services.operations.backup_facade import (
     AGENT_PARAMS,
     CANCEL_MESSAGES,
     CANCELLED_BY_USER,
+    AGENT_OUTCOME_APPLIED_AT,
     SERVICE_PARAMS,
     BackupJobFacade,
     admission_ignore_for,
@@ -238,12 +239,9 @@ def _hook_resume(db, operation_id: int) -> HookResume:
     """The bounds of a backup's post-backup hooks when a resumed task
     finishes them: they belong to the attempt its agent job ran, and are
     the ones assigned when the backup's task chose them. A backup whose
-    task never got that far has no such moment. Its hooks were due when
-    the agent job ended, taken from the server's last write of the job,
-    not from the time the agent reported, and not from the row, whose end
-    time moves once more when the task writes its outcome. A log line the
-    agent sends late moves that write too, so the start of the first hook
-    bounds it."""
+    task never got that far uses when the server applied its agent outcome.
+    Older rows fall back to the job's last write, which late logs can move;
+    the first recorded hook still bounds that fallback."""
     operation = db.get(Operation, operation_id)
     agent_job = get_agent_job_for_backup(db, operation)
     ended = bool((operation.params or {}).get(POST_HOOKS_ENDED))
@@ -251,9 +249,16 @@ def _hook_resume(db, operation_id: int) -> HookResume:
     chosen_at = _hooks_chosen(operation)[1]
     if chosen_at is not None:
         return HookResume(since=since, assigned_by=chosen_at, ended=ended)
+    marker = (operation.params or {}).get(AGENT_OUTCOME_APPLIED_AT)
+    try:
+        applied_at = datetime.fromisoformat(marker)
+    except (TypeError, ValueError):
+        applied_at = None
+    if applied_at is not None and applied_at.tzinfo is not None:
+        applied_at = applied_at.astimezone(timezone.utc).replace(tzinfo=None)
     if agent_job is None:
-        return HookResume(assigned_by=operation.completed_at, ended=ended)
-    assigned_by = agent_job.updated_at or operation.completed_at
+        return HookResume(assigned_by=applied_at or operation.completed_at, ended=ended)
+    assigned_by = applied_at or agent_job.updated_at or operation.completed_at
     first = hooks_on_record(db, operation_id, "post-backup", since)
     if first and first[0].started_at and assigned_by:
         assigned_by = min(assigned_by, first[0].started_at)

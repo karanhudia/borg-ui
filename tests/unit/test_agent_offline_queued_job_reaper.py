@@ -21,6 +21,7 @@ from app.services.agent_job_reaper import (
     reap_stale_agent_jobs,
 )
 from app.services.job_admission import OPERATION_BACKUP, ensure_repository_admission
+from app.services.operations.backup_facade import AGENT_OUTCOME_APPLIED_AT
 from tests.utils.operations import seed_job_operation
 
 
@@ -213,6 +214,28 @@ def test_linked_backup_operation_is_failed_and_reported(db_session):
     db_session.refresh(backup)
     assert backup.status == "failed"
     assert failed_backup_job_ids == [backup.id]
+
+
+@pytest.mark.unit
+def test_a_reaped_backup_keeps_the_server_time_it_ended(db_session):
+    """The reaper records the backup's end as an agent outcome does, so a
+    log line the agent sends later does not move the bound of its hooks."""
+    agent, repo = _agent_with_repository(
+        db_session, status="offline", last_seen_ago=timedelta(hours=25)
+    )
+    backup = seed_job_operation(
+        db_session, "backup", repository=repo.path, status="pending"
+    )
+    db_session.commit()
+    job = _queued_job(db_session, agent, repo)
+    job.operation_id = backup.id
+    db_session.commit()
+    now = datetime.now(timezone.utc)
+
+    assert reap_queued_jobs_of_offline_agents(db_session, now=now) == 1
+
+    db_session.refresh(backup)
+    assert backup.params[AGENT_OUTCOME_APPLIED_AT] == now.isoformat()
 
 
 @pytest.mark.unit
