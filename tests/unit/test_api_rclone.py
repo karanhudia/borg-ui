@@ -4522,7 +4522,7 @@ def test_import_rclone_repository_flushes_storage_before_hydrate(
 
 @pytest.mark.unit
 def test_update_rclone_repository_storage_fields(
-    test_client: TestClient, admin_headers, test_db
+    test_client: TestClient, admin_headers, test_db, monkeypatch
 ):
     old_remote = RcloneRemote(name="prod-s3", provider="s3", config_source="managed")
     new_remote = RcloneRemote(name="archive-s3", provider="s3", config_source="managed")
@@ -4544,6 +4544,10 @@ def test_update_rclone_repository_storage_fields(
     )
     test_db.add(storage)
     test_db.commit()
+    lsjson = AsyncMock(return_value=[])
+    monkeypatch.setattr(
+        "app.services.rclone_repository_service.rclone_service.lsjson", lsjson
+    )
 
     response = test_client.put(
         f"/api/repositories/{repository.id}",
@@ -4557,6 +4561,9 @@ def test_update_rclone_repository_storage_fields(
     )
 
     assert response.status_code == 200
+    lsjson.assert_awaited_once_with(
+        "archive-s3:borg-ui/repositories/archive", timeout=60
+    )
     test_db.refresh(storage)
     assert storage.rclone_remote_id == new_remote.id
     assert storage.rclone_remote_path == "borg-ui/repositories/archive"
