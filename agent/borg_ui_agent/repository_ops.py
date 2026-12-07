@@ -1465,6 +1465,7 @@ def _run_captured(
             pipes["stdout"],
             text,
             own_bytes=counted.written_at_exit if foreign_bytes else None,
+            cut_short=counted is not None and counted.stopped_early,
         )
         stderr_pipe = pipes["stderr"]
         stderr_foreign = stderr_pipe.read_after_exit() if stderr_pipe else 0
@@ -1474,6 +1475,7 @@ def _run_captured(
             stderr_pipe,
             text,
             own_bytes=stderr_pipe.written_at_exit if stderr_foreign else None,
+            cut_short=stderr_pipe is not None and stderr_pipe.stopped_early,
         )
     finally:
         _close_pipes()
@@ -1495,6 +1497,7 @@ def _captured_output(
     text: bool,
     *,
     own_bytes: Optional[int] = None,
+    cut_short: bool = False,
 ) -> Any:
     """One stream's captured output as `subprocess.run` gives it. Bytes read
     by the descriptor are decoded as the text stream would have (its
@@ -1504,7 +1507,11 @@ def _captured_output(
     `own_bytes`: how much of the output is the command's; what follows came
     from a process it left behind, after its exit. That part is decoded
     with replacement: it is not the command's to fail on (a caller that
-    takes stdout as its answer fails on it anyway, `foreign_bytes`)."""
+    takes stdout as its answer fails on it anyway, `foreign_bytes`).
+
+    `cut_short`: the reads stopped after the grace (`CountedPipe.stopped_early`)
+    rather than at the pipe's end; a character the output ends inside of
+    was cut there, not written so."""
     if pipe is None:
         return chunks[0] if chunks else ("" if text else b"")
     data = b"".join(chunks)
@@ -1517,10 +1524,12 @@ def _captured_output(
         ).read()
 
     if own_bytes is None or own_bytes >= len(data):
-        return _decode(data, stream.errors)
+        if not cut_short:
+            return _decode(data, stream.errors)
+        own_bytes = len(data)
     own = data[:own_bytes]
-    # A character cut at the exit's count was not the command's to end:
-    # it goes with what followed.
+    # A character cut at the exit's count or at the cutoff was not the
+    # command's to end: it goes with what followed.
     decoder = codecs.getincrementaldecoder(stream.encoding)(stream.errors)
     decoder.decode(own, final=False)
     cut = len(decoder.getstate()[0])

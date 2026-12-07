@@ -1137,6 +1137,18 @@ def test_output_the_locale_cannot_decode_fails_the_run():
         )
         == "ok \u00e9\n"
     )
+    # the reads stopped after the grace inside a character a leftover
+    # process began before the exit; bytes before the cut stay strict
+    assert (
+        repository_ops._captured_output(
+            [b"ok \xc3"], stream, object(), True, cut_short=True
+        )
+        == "ok \ufffd"
+    )
+    with pytest.raises(UnicodeDecodeError):
+        repository_ops._captured_output(
+            [b"\xff ok \xc3"], stream, object(), True, cut_short=True
+        )
 
 
 def test_the_kill_line_does_not_take_an_output_lines_place(monkeypatch):
