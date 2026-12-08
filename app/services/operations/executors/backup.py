@@ -699,21 +699,27 @@ async def _enter_plan_slot(ctx) -> Optional[Outcome]:
         backup_plan_execution_service,
     )
 
+    def write_cancelled() -> None:
+        ctx.db.expire_all()
+        operation = ctx.db.get(Operation, ctx.operation_id)
+        operation.status = "cancelled"
+        operation.error_message = CANCELLED_BY_USER
+        ctx.db.commit()
+
+    async def stand_down() -> Outcome:
+        await run_transaction_off_loop(ctx.db, write_cancelled, keep=(ctx.operation,))
+        return Outcome(status="failed", error_message=CANCELLED_BY_USER)
+
+    if ctx.cancelled():
+        # cancelled before its slot: the scripts stop nothing for it
+        return await stand_down()
     # no transaction held open while the scripts run: the read has ended
     verdict = await backup_plan_execution_service.enter_backup_slot(
         ctx.operation.backup_plan_run_id
     )
     if ctx.cancelled():
         # cancelled while the scripts ran: a cancel, whatever they decided
-        def write_cancelled() -> None:
-            ctx.db.expire_all()
-            operation = ctx.db.get(Operation, ctx.operation_id)
-            operation.status = "cancelled"
-            operation.error_message = CANCELLED_BY_USER
-            ctx.db.commit()
-
-        await run_transaction_off_loop(ctx.db, write_cancelled, keep=(ctx.operation,))
-        return Outcome(status="failed", error_message=CANCELLED_BY_USER)
+        return await stand_down()
     if verdict.status == "skipped":
         return Outcome(
             status="skipped",
