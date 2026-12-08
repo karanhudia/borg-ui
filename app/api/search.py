@@ -4,20 +4,20 @@ source-guard, 6.4). The index tables do not depend on the Borg version, so
 Borg 1 and Borg 2 repositories are searched alike."""
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.api.archive_index import (
     TEASER_SEARCH_COUNT_CAP,
     TEASER_SEARCH_ROWS,
     group_search_rows,
-    path_match_clauses,
+    path_matches,
 )
 from app.core.security import get_current_user
 from app.database.database import get_db
 from app.database.models import Archive, ArchiveChange, Repository, User
 from app.services.operations.followups import history_enabled
-from app.services.path_search_index import fts_table, index_serves
+from app.services.path_search_index import index_serves
 
 router = APIRouter()
 
@@ -50,26 +50,7 @@ def _stream_matches(db: Session, q: str, visible, use_index: bool):
         Archive.start,
         Archive.series,
     )
-    if use_index and db.get_bind().dialect.name == "sqlite":
-        # Driven from the FTS5 table, so matches stream out of the index
-        # instead of a subquery that collects every id first.
-        fts = fts_table()
-        query = (
-            db.query(*cols)
-            .select_from(fts)
-            .join(ArchiveChange, ArchiveChange.id == fts.c.rowid)
-            .join(Archive, Archive.id == ArchiveChange.archive_id)
-            .filter(
-                fts.c.path.like(f"%{q.lower()}%"), ArchiveChange.change != "summary"
-            )
-        )
-    else:
-        query = (
-            db.query(*cols)
-            .select_from(ArchiveChange)
-            .join(Archive, Archive.id == ArchiveChange.archive_id)
-            .filter(*path_match_clauses(q, db, use_index))
-        )
+    query = path_matches(db, cols, q, use_index)
     query = _scoped(query, visible)
     keep = TEASER_SEARCH_COUNT_CAP + 1
     found: dict[int, dict[str, list]] = {}
@@ -92,69 +73,57 @@ def _stream_matches(db: Session, q: str, visible, use_index: bool):
 
 def _page_rows(db: Session, pages: dict[int, list[str]]) -> dict[int, list[dict]]:
     """The entries of every repository's page of paths, summed in the
-    database: a path changed in 10,000 archives costs one row here, not
-    10,000. Two queries: count and first/last time per path, then the rows
-    at those times, for the archive ids, series and last change."""
+    database: per path, the row count and its first and last rows by
+    (start, archive id), so a path changed in 10,000 archives returns two
+    rows here, not 10,000."""
     wanted = {(rid, path) for rid, paths in pages.items() for path in paths}
     if not wanted:
         return {rid: [] for rid in pages}
-
-    def scoped(query):
-        return query.join(Archive, Archive.id == ArchiveChange.archive_id).filter(
+    part = (Archive.repository_id, ArchiveChange.path)
+    ranked = (
+        db.query(
+            Archive.repository_id.label("rid"),
+            ArchiveChange.path.label("path"),
+            ArchiveChange.change.label("change"),
+            Archive.id.label("aid"),
+            Archive.start.label("start"),
+            Archive.series.label("series"),
+            func.count().over(partition_by=part).label("n"),
+            func.row_number()
+            .over(partition_by=part, order_by=(Archive.start.asc(), Archive.id.asc()))
+            .label("first"),
+            func.row_number()
+            .over(partition_by=part, order_by=(Archive.start.desc(), Archive.id.desc()))
+            .label("last"),
+        )
+        .join(Archive, Archive.id == ArchiveChange.archive_id)
+        .filter(
             Archive.repository_id.in_(pages),
             ArchiveChange.change != "summary",
             ArchiveChange.path.in_({path for _, path in wanted}),
         )
-
-    spans = {
-        (rid, path): (count, first, last)
-        for rid, path, count, first, last in scoped(
-            db.query(
-                Archive.repository_id,
-                ArchiveChange.path,
-                func.count(),
-                func.min(Archive.start),
-                func.max(Archive.start),
+        .subquery()
+    )
+    ends: dict[tuple, dict] = {}
+    for row in db.query(ranked).filter(or_(ranked.c.first == 1, ranked.c.last == 1)):
+        key = (row.rid, row.path)
+        if key not in wanted:
+            continue
+        entry = ends.setdefault(key, {"path": row.path, "archive_count": row.n})
+        if row.first == 1:
+            entry.update(
+                first_seen_archive_id=row.aid, first_seen=row.start, series=row.series
             )
-        ).group_by(Archive.repository_id, ArchiveChange.path)
-        if (rid, path) in wanted
+        if row.last == 1:
+            entry.update(
+                last_seen_archive_id=row.aid,
+                last_seen=row.start,
+                present_in_latest=row.change != "removed",
+            )
+    return {
+        rid: [ends[(rid, path)] for path in paths if (rid, path) in ends]
+        for rid, paths in pages.items()
     }
-    times = {t for _, first, last in spans.values() for t in (first, last)}
-    ends: dict[tuple, list] = {}
-    for rid, path, change, aid, start, series in scoped(
-        db.query(
-            Archive.repository_id,
-            ArchiveChange.path,
-            ArchiveChange.change,
-            Archive.id,
-            Archive.start,
-            Archive.series,
-        )
-    ).filter(Archive.start.in_(times)):
-        span = spans.get((rid, path))
-        if span and start in (span[1], span[2]):
-            ends.setdefault((rid, path), []).append((start, aid, change, series))
-
-    by_repo: dict[int, list[dict]] = {rid: [] for rid in pages}
-    for rid, paths in pages.items():
-        for path in paths:
-            if (rid, path) not in spans:
-                continue
-            count = spans[(rid, path)][0]
-            first, last = min(ends[(rid, path)]), max(ends[(rid, path)])
-            by_repo[rid].append(
-                {
-                    "path": path,
-                    "first_seen_archive_id": first[1],
-                    "first_seen": first[0],
-                    "last_seen_archive_id": last[1],
-                    "last_seen": last[0],
-                    "archive_count": count,
-                    "series": first[3],
-                    "present_in_latest": last[2] != "removed",
-                }
-            )
-    return by_repo
 
 
 @router.get("")

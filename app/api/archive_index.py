@@ -1119,18 +1119,25 @@ def search_pattern(q: str) -> str:
     return f"%{_like_escape(q)}%".lower()
 
 
-def path_match_clauses(
-    q: str, db: Optional[Session] = None, use_index: bool = False
-) -> tuple:
+def path_match_clauses(q: str) -> tuple:
     """The path filter of a filename search, without the repository: the
     universal search (app/api/search.py) applies it to many at once.
 
-    With `use_index` (from `index_serves`), SQLite reads the matching ids
-    from the FTS5 trigram table; PostgreSQL's GIN trigram index serves the
-    plain `lower(path) LIKE` by itself (spec 6.4a)."""
-    if use_index and db is not None and db.get_bind().dialect.name == "sqlite":
-        from sqlalchemy import select
+    PostgreSQL's GIN trigram index serves this plain `lower(path) LIKE` by
+    itself; SQLite's FTS5 index is read through `path_matches` instead
+    (spec 6.4a)."""
+    return (
+        ArchiveChange.change != "summary",
+        func.lower(ArchiveChange.path).like(search_pattern(q), escape="\\"),
+    )
 
+
+def path_matches(db: Session, cols, q: str, use_index: bool = False):
+    """A query of `cols` over the change rows matching `q`, joined to their
+    archives; the caller scopes it to repositories. With the SQLite index it
+    is driven from the FTS5 table, so matches stream out of the index
+    instead of a subquery that collects every repository's matching ids."""
+    if use_index and db.get_bind().dialect.name == "sqlite":
         from app.services.path_search_index import fts_table
 
         fts = fts_table()
@@ -1138,23 +1145,19 @@ def path_match_clauses(
         # pattern needs no ESCAPE (which would make FTS5 scan everything).
         # Lowercased like the plain path: FTS5 folds only ASCII case.
         return (
-            ArchiveChange.change != "summary",
-            ArchiveChange.id.in_(
-                select(fts.c.rowid).where(fts.c.path.like(f"%{q.lower()}%"))
-            ),
+            db.query(*cols)
+            .select_from(fts)
+            .join(ArchiveChange, ArchiveChange.id == fts.c.rowid)
+            .join(Archive, Archive.id == ArchiveChange.archive_id)
+            .filter(
+                fts.c.path.like(f"%{q.lower()}%"), ArchiveChange.change != "summary"
+            )
         )
     return (
-        ArchiveChange.change != "summary",
-        func.lower(ArchiveChange.path).like(search_pattern(q), escape="\\"),
-    )
-
-
-def _search_filter(
-    repository: Repository, q: str, db: Optional[Session] = None, use_index=False
-):
-    return (
-        Archive.repository_id == repository.id,
-        *path_match_clauses(q, db, use_index),
+        db.query(*cols)
+        .select_from(ArchiveChange)
+        .join(Archive, Archive.id == ArchiveChange.archive_id)
+        .filter(*path_match_clauses(q))
     )
 
 
@@ -1165,9 +1168,8 @@ def matching_paths(
     every matching change row first meant a broad query loaded the whole table
     before the limit was applied."""
     rows = (
-        db.query(ArchiveChange.path)
-        .join(Archive, Archive.id == ArchiveChange.archive_id)
-        .filter(*_search_filter(repository, q, db, use_index))
+        path_matches(db, (ArchiveChange.path,), q, use_index)
+        .filter(Archive.repository_id == repository.id)
         .distinct()
         .order_by(ArchiveChange.path.asc())
         .limit(limit + 1)
@@ -1187,9 +1189,8 @@ def search_match_count(
     """Distinct paths a search matches, stopped at `cap`. The second value
     says the count is a floor, which the UI renders as "500+"."""
     inner = (
-        db.query(ArchiveChange.path)
-        .join(Archive, Archive.id == ArchiveChange.archive_id)
-        .filter(*_search_filter(repository, q, db, use_index))
+        path_matches(db, (ArchiveChange.path,), q, use_index)
+        .filter(Archive.repository_id == repository.id)
         .distinct()
         .limit(cap + 1)
         .subquery()

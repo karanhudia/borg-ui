@@ -433,6 +433,52 @@ class TestIndexedSearch:
             x for x in exact if x["path"] in {r["path"] for r in shown}
         ]
 
+    def test_per_repo_search_reads_the_index_without_collecting_every_match(
+        self, test_client, test_db, admin_headers
+    ):
+        """The per-repository route streams matches out of the FTS table
+        joined to its repository, rather than collecting every repository's
+        matching ids into an IN list first."""
+        kitchen = _seed_two_repos(test_db)
+        _index_ready(test_db)
+
+        seen, _ = _fts_statements(
+            test_client,
+            test_db,
+            (f"/api/repositories/{kitchen.id}/search", {"q": "invoice"}, admin_headers),
+        )
+
+        assert seen
+        assert not [s for s in seen if "IN (SELECT archive_changes_path_fts.rowid" in s]
+
+    def test_rows_past_the_budget_pick_ends_by_time_then_archive(
+        self, test_client, test_db, admin_headers, monkeypatch
+    ):
+        """Archives can share a start time: first and last seen break the tie
+        by archive id, as the per-repository route does."""
+        from app.api import search
+
+        _pro(test_db)
+        repo = _repo(test_db, "kitchen")
+        same = [_archive(test_db, repo, f"k{i}", 3) for i in range(3)]
+        for i, a in enumerate(same):
+            _change(test_db, a, "logs/app.log", "added" if i == 0 else "modified")
+        _change(test_db, same[-1], "logs/zz.log")
+        monkeypatch.setattr(search, "READ_BUDGET", 3)
+
+        body = _search(test_client, admin_headers, "log")
+        exact = test_client.get(
+            f"/api/repositories/{repo.id}/search",
+            params={"q": "log"},
+            headers=admin_headers,
+        ).json()["results"]
+
+        shown = body["repositories"][0]["results"]
+        assert body["total_capped"] is True
+        assert shown[0]["first_seen_archive_id"] == same[0].id
+        assert shown[0]["last_seen_archive_id"] == same[-1].id
+        assert shown == [x for x in exact if x["path"] in {r["path"] for r in shown}]
+
     def test_budget_lists_repositories_it_never_reached(
         self, test_client, test_db, admin_headers, monkeypatch
     ):
