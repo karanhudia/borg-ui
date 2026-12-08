@@ -30,6 +30,9 @@ describe('McpConnectedDialog', () => {
     const onClose = vi.fn()
     renderWithProviders(<McpConnectedDialog open {...props} onClose={onClose} />)
     await userEvent.click(screen.getByRole('button', { name: 'Copy token' }))
+    // Screen readers hear the copy succeed: the button's name changes too.
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    expect(screen.getByText('Copied', { selector: '[role="status"]' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(onClose).toHaveBeenCalled()
   })

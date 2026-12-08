@@ -39,7 +39,9 @@ export function buildClientSnippets(url: string, token: string): ClientSnippet[]
       label: 'Claude Code',
       where: null,
       language: 'bash',
-      code: `claude mcp add --transport http borg-ui ${url} --header "Authorization: ${bearer}"`,
+      // User scope: the default (local) ties it to the folder the command
+      // runs in, so it silently goes missing everywhere else.
+      code: `claude mcp add --scope user --transport http borg-ui ${url} --header "Authorization: ${bearer}"`,
     },
     {
       id: 'claude-desktop',
