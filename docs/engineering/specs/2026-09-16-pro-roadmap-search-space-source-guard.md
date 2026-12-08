@@ -535,11 +535,12 @@ without branching.
     repositories: [{id, name, borg_version, match_count, match_count_capped,
                     results: [...per-path fields...]}],
     not_indexed: [{id, name}], indexing: [{id, name}],
-    not_searched: [{id, name}]}
+    not_searched: [{id, name}], indexed_repositories}
    ```
    `not_searched` (added in 1b): indexed repositories the read budget never
    reached, so a match there is unknown rather than absent. Empty unless the
-   budget ran out.
+   budget ran out. `indexed_repositories` (added in phase 2): how many
+   repositories were searched, for the "no matches in N" empty state.
    Repositories ordered by match count, descending.
 6. Only visible repositories ever appear in any list or count (test this
    with a non-admin user and a repository they have no permission on).

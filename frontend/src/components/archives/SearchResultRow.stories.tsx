@@ -14,7 +14,7 @@ const result = {
 }
 
 const meta: Meta<typeof SearchResultRow> = {
-  title: 'Archives/SearchResultRow',
+  title: 'Components/Archives/SearchResultRow',
   component: SearchResultRow,
   args: { result, present: true, selected: false, onSelect: () => {} },
   decorators: [

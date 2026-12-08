@@ -147,6 +147,19 @@ class TestUniversalSearch:
         assert body["repositories"] == []
         assert body["not_indexed"] == [{"id": repo.id, "name": "attic"}]
 
+    def test_counts_indexed_repositories_for_the_empty_state(
+        self, test_client, test_db, admin_headers
+    ):
+        """The page says "no matches in N indexed repositories", never a bare
+        empty state: N counts every searched repository, matches or not."""
+        for name in ("a", "b"):
+            _archive(test_db, _repo(test_db, name), f"{name}1", 1)
+        _archive(test_db, _repo(test_db, "c"), "c1", 1, state="pending")
+
+        body = _search(test_client, admin_headers, "nothing-matches")
+
+        assert body["indexed_repositories"] == 2
+
     def test_indexing_listed(self, test_client, test_db, admin_headers):
         _pro(test_db)
         repo = _repo(test_db, "nas")

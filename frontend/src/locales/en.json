@@ -7375,5 +7375,32 @@
       "quickStart": "Back up something else",
       "finish": "Done"
     }
+  },
+  "search": {
+    "title": "Search all backups",
+    "placeholder": "Search all backups",
+    "openSearch": "Search all backups",
+    "shortcutHint": "Press {{shortcut}} to search",
+    "hint": "Search every backup for a file or folder by its name. Only repositories with indexed archives can be searched.",
+    "summary": "{{matches}} in {{repositories}}",
+    "matches_one": "{{shown}} match",
+    "matches_other": "{{shown}} matches",
+    "repositories_one": "{{count}} repository",
+    "repositories_other": "{{count}} repositories",
+    "showAll": "Show all {{count}}",
+    "showAllTruncated": "Showing the first {{count}}. Search for a more specific name to see the rest.",
+    "noMatches_zero": "Nothing is indexed yet, so there is nothing to search",
+    "noMatches_one": "No matches in {{count}} indexed repository",
+    "noMatches_other": "No matches in {{count}} indexed repositories",
+    "noMatchesTip": "Try a shorter part of the name, such as one word or the file extension.",
+    "locked": "Pro shows every match in every repository, with each file's history.",
+    "selectPrompt": "Pick a file to see its versions and restore one.",
+    "historyTitle": "File history",
+    "failed": "The search failed. Try again in a moment.",
+    "state": {
+      "notSearched": "Not reached before the search stopped: {{names}}. A more specific name searches them too.",
+      "notIndexed": "Not indexed yet, so search cannot see them: {{names}}.",
+      "indexing": "Still indexing, so their newest archives may be missing: {{names}}."
+    }
   }
 }

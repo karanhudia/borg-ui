@@ -249,6 +249,8 @@ export interface UniversalSearchResponse {
   indexing: RepositoryRef[]
   /** Indexed, but the read budget ran out before reaching them. */
   not_searched: RepositoryRef[]
+  /** Repositories searched, matches or not, for the empty state. */
+  indexed_repositories: number
 }
 
 // Mirrors POST /repositories/{id}/prune/preview and the retention fields

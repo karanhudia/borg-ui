@@ -223,6 +223,12 @@ def universal_search(
         "detail_locked": not pro,
         "total_matches": sum(shown(r.id) for r in matched),
         "total_capped": any(capped(r.id) for r in matched),
+        # Searched, matches or not: the empty state names how many.
+        "indexed_repositories": sum(
+            1
+            for rid, (indexed, _) in state_by_repo.items()
+            if indexed > 0 and rid in repos and not (exhausted and rid not in counts)
+        ),
         "repositories": [
             {
                 **ref(r),
