@@ -7,6 +7,7 @@ import os
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 from app.api.ssh_keys import (
+    _ssh_server_banner,
     deploy_ssh_key_with_copy_id,
     test_ssh_key_connection as run_ssh_key_connection_test,
 )
@@ -568,3 +569,35 @@ class TestSSHKeyConnectionTest:
         assert "PreferredAuthentications=publickey" in captured_cmd
         assert "PasswordAuthentication=no" in captured_cmd
         assert "NumberOfPasswordPrompts=0" in captured_cmd
+
+
+@pytest.mark.unit
+class TestSSHServerBanner:
+    """Uses the real function: the module import above predates the patch."""
+
+    @pytest.mark.asyncio
+    async def test_reads_identification_line(self):
+        import asyncio
+
+        async def handle(reader, writer):
+            writer.write(b"SSH-2.0-OpenSSH_for_Windows_9.5\r\n")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            assert (
+                await _ssh_server_banner("127.0.0.1", port)
+                == "SSH-2.0-OpenSSH_for_Windows_9.5"
+            )
+
+    @pytest.mark.asyncio
+    async def test_unreachable_host_returns_empty(self):
+        import socket
+
+        # Bind then close to get a port with nothing listening.
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        assert await _ssh_server_banner("127.0.0.1", port) == ""
