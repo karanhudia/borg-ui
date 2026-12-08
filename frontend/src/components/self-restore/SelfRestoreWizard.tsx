@@ -113,7 +113,10 @@ export function SelfRestoreWizardView(props: SelfRestoreWizardViewProps) {
       stepContentSx={{
         minHeight: { md: 0 },
         flex: { md: '0 1 auto' },
-        px: { xs: 0, sm: 0 },
+        // 4px each side keeps the cards' focus outline inside the scroll box; the
+        // negative margin keeps the content on the title's inset.
+        px: { xs: 0.5, sm: 0.5 },
+        mx: -0.5,
         pt: { xs: 0, sm: 0 },
         pb: { xs: 1, sm: 1 },
       }}
