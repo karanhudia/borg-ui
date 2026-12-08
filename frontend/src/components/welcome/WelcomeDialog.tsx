@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   Alert,
+  Box,
   Button,
   DialogActions,
   DialogContent,
@@ -9,7 +10,7 @@ import {
   Stack,
   Typography,
 } from '@mui/material'
-import { History, ShieldCheck } from 'lucide-react'
+import { CircleCheck, History, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import ResponsiveDialog from '../shared/ResponsiveDialog'
 import QuickStartChoiceCard from '../quick-start/QuickStartChoiceCard'
@@ -24,15 +25,20 @@ export interface WelcomeDialogProps {
   estimateLoading?: boolean
   starting?: boolean
   error?: string | null
+  /** Set once This machine is set up: whether its first snapshot started. */
+  done?: 'started' | 'notStarted'
   onStartFresh: () => void
   onRestore: () => void
   onClose: () => void
+  /** From the done step: open Quick Start for something else. */
+  onQuickStart?: () => void
 }
 
 /** First start on an empty install: protect this machine, or bring a Borg UI back. */
 export function WelcomeDialog(props: WelcomeDialogProps) {
   const { t } = useTranslation()
   const [choice, setChoice] = useState<Choice>('fresh')
+  if (props.done) return <WelcomeDone {...props} done={props.done} />
   const size = props.estimate
     ? t(props.estimate.complete ? 'welcome.fresh.size' : 'welcome.fresh.sizePartial', {
         size: formatBytes(props.estimate.bytes),
@@ -109,6 +115,55 @@ export function WelcomeDialog(props: WelcomeDialogProps) {
               ? t('welcome.fresh.starting')
               : t('welcome.fresh.start')
             : t('welcome.restore.start')}
+        </Button>
+      </DialogActions>
+    </ResponsiveDialog>
+  )
+}
+
+/** After setup: say it worked, then let the user choose whether to back up more. */
+function WelcomeDone(props: WelcomeDialogProps & { done: 'started' | 'notStarted' }) {
+  const { t } = useTranslation()
+  return (
+    <ResponsiveDialog open={props.open} onClose={props.onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Box component="span" sx={{ display: 'flex', color: 'success.main' }}>
+          <CircleCheck size={22} aria-hidden />
+        </Box>
+        {t('welcome.done.title')}
+      </DialogTitle>
+      <DialogContent>
+        <Stack spacing={1.5}>
+          <Typography role="status" variant="body2" sx={{ color: 'text.secondary' }}>
+            {t(props.done === 'started' ? 'welcome.done.started' : 'welcome.done.notStarted')}
+          </Typography>
+          {props.estimate?.in_data_volume && (
+            <Alert severity="info" variant="outlined">
+              {t('welcome.fresh.dataVolume')}
+            </Alert>
+          )}
+          <Box
+            sx={{
+              p: 2,
+              borderRadius: 2,
+              border: 1,
+              borderColor: 'divider',
+              bgcolor: 'action.hover',
+            }}
+          >
+            <Typography variant="subtitle2">{t('welcome.done.nextTitle')}</Typography>
+            <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
+              {t('welcome.done.nextBody')}
+            </Typography>
+          </Box>
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        <Button onClick={props.onClose} sx={{ minHeight: 40 }}>
+          {t('welcome.done.finish')}
+        </Button>
+        <Button variant="contained" onClick={props.onQuickStart} sx={{ minHeight: 40 }}>
+          {t('welcome.done.quickStart')}
         </Button>
       </DialogActions>
     </ResponsiveDialog>

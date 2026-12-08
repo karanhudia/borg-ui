@@ -11,6 +11,7 @@ const meta = {
     onStartFresh: fn(),
     onRestore: fn(),
     onClose: fn(),
+    onQuickStart: fn(),
   },
 } satisfies Meta<typeof WelcomeDialog>
 
@@ -25,4 +26,12 @@ export const DataVolumeWarning: Story = {
 export const Starting: Story = { args: { starting: true } }
 export const SetupFailed: Story = {
   args: { error: 'A plan or repository named "This machine" already exists.' },
+}
+export const Done: Story = { args: { done: 'started' } }
+export const DoneFirstRunNotStarted: Story = { args: { done: 'notStarted' } }
+export const DoneOnDataVolume: Story = {
+  args: {
+    done: 'started',
+    estimate: { bytes: 2_100_000_000, complete: false, in_data_volume: true },
+  },
 }

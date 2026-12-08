@@ -5,6 +5,14 @@ import { thisMachineAPI } from '../../services/api'
 import SelfRestoreWizard from './SelfRestoreWizard'
 import type { RestorableArchive } from './types'
 
+const { trackEventMock } = vi.hoisted(() => ({ trackEventMock: vi.fn() }))
+vi.mock('../../utils/analytics', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/analytics')>()),
+  trackEvent: trackEventMock,
+}))
+const tracked = (category: string, action: string) =>
+  trackEventMock.mock.calls.filter(([c, a]) => c === category && a === action).map(([, , p]) => p)
+
 vi.mock('./waitForRestart', () => ({ waitForRestart: vi.fn(() => new Promise(() => {})) }))
 
 const archive = (over: Partial<RestorableArchive>): RestorableArchive => ({
@@ -25,7 +33,10 @@ function chooseKit() {
 }
 
 describe('SelfRestoreWizard', () => {
-  beforeEach(() => vi.restoreAllMocks())
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    trackEventMock.mockClear()
+  })
 
   it('needs a kit and its code before Next', () => {
     renderWithProviders(<SelfRestoreWizard open onClose={vi.fn()} />)
@@ -46,6 +57,34 @@ describe('SelfRestoreWizard', () => {
     fireEvent.change(screen.getByLabelText('Recovery code'), { target: { value: 'ABCD' } })
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(await screen.findByRole('alert')).toHaveTextContent("That code doesn't open")
+    expect(tracked('This Machine', 'Fail')).toEqual([
+      {
+        operation: 'restore_inspect',
+        source: 'kit',
+        error_class: 'unknown',
+        error_key: 'thisMachine.kitCodeMismatch',
+      },
+    ])
+  })
+
+  it('counts a restore that was accepted, and a cancel as an abandon on its step', async () => {
+    vi.spyOn(thisMachineAPI, 'inspectRestore').mockResolvedValue({ data: [archive({})] } as never)
+    vi.spyOn(thisMachineAPI, 'restore').mockResolvedValue({} as never)
+    const { unmount } = renderWithProviders(<SelfRestoreWizard open onClose={vi.fn()} />)
+    await waitFor(() => expect(tracked('Wizard', 'View')).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(tracked('Wizard', 'Cancel')).toEqual([
+      { wizard: 'self_restore', source: 'kit', step: 'kit' },
+    ])
+    unmount()
+    renderWithProviders(<SelfRestoreWizard open thisMachine onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore and restart' }))
+    await waitFor(() =>
+      expect(tracked('This Machine', 'Complete')).toEqual([
+        { operation: 'restore', source: 'this_machine' },
+      ])
+    )
   })
 
   it('cannot pick a snapshot from a newer Borg UI, and restores a compatible one', async () => {

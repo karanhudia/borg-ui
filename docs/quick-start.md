@@ -20,8 +20,12 @@ opens **Welcome to Borg UI** once:
 
 - **Start fresh** protects the machine Borg UI runs on straight away: its
   config, home folders, app data and databases, every hour, with an estimate
-  of the size first. It takes the first snapshot and then opens Quick Start
-  for anything else you want to back up.
+  of the size first. It takes the first snapshot and then tells you the
+  machine is protected. From there, **Back up something else** opens Quick
+  Start for another folder, server, NAS or computer, and **Done** takes you to
+  the Dashboard, where the This machine card shows the snapshot's progress. If
+  the first snapshot can't start right away, the done step says so and it runs
+  at the next scheduled time instead.
 - **Restore from a Borg UI backup** brings back a previous Borg UI from its
   recovery kit. See
   [Restore Borg UI from a recovery kit](disaster-recovery#restore-borg-ui-from-a-recovery-kit).

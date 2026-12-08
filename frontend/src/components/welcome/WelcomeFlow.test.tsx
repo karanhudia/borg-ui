@@ -6,6 +6,13 @@ import { QuickStartProvider } from '../quick-start/QuickStartProvider'
 import { WelcomeFlow } from './WelcomeFlow'
 
 const perms = vi.hoisted(() => ({ system: true }))
+const { trackEventMock } = vi.hoisted(() => ({ trackEventMock: vi.fn() }))
+vi.mock('../../utils/analytics', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/analytics')>()),
+  trackEvent: trackEventMock,
+}))
+const tracked = (category: string, action: string) =>
+  trackEventMock.mock.calls.filter(([c, a]) => c === category && a === action).map(([, , p]) => p)
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({
     hasGlobalPermission: (p: string) => (p === 'settings.system.manage' ? perms.system : true),
@@ -19,12 +26,14 @@ vi.mock('../quick-start/useQuickStartAutoOpen', () => ({
   },
 }))
 vi.mock('../quick-start/QuickStartDialog', () => ({
-  default: ({ open }: { open: boolean }) => (open ? <div>quick-start-open</div> : null),
+  default: ({ open, trigger }: { open: boolean; trigger: string }) =>
+    open ? <div>quick-start-open:{trigger}</div> : null,
 }))
 
 describe('first start', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    trackEventMock.mockClear()
     perms.system = true
     vi.spyOn(thisMachineAPI, 'estimate').mockResolvedValue({
       data: { bytes: 4_500_000_000, complete: true, in_data_volume: false },
@@ -38,7 +47,7 @@ describe('first start', () => {
       </QuickStartProvider>
     )
     expect(await screen.findByText('Welcome to Borg UI')).toBeInTheDocument()
-    expect(screen.queryByText('quick-start-open')).not.toBeInTheDocument()
+    expect(screen.queryByText(/quick-start-open/)).not.toBeInTheDocument()
   })
 
   it('opens Quick Start directly for people who cannot set up This machine', async () => {
@@ -48,24 +57,126 @@ describe('first start', () => {
         <div />
       </QuickStartProvider>
     )
-    expect(await screen.findByText('quick-start-open')).toBeInTheDocument()
+    expect(await screen.findByText('quick-start-open:auto')).toBeInTheDocument()
     expect(screen.queryByText('Welcome to Borg UI')).not.toBeInTheDocument()
   })
 
-  it('Start fresh sets up, takes the first snapshot, then opens Quick Start', async () => {
+  const mockSetup = () => {
     const setup = vi
       .spyOn(thisMachineAPI, 'setup')
       .mockResolvedValue({ data: { plan_id: 7, repository_id: 3 } } as never)
     const run = vi.spyOn(backupPlansAPI, 'run').mockResolvedValue({} as never)
+    return { setup, run }
+  }
+
+  it('Start fresh sets up, takes the first snapshot, then says it is done', async () => {
+    const { setup, run } = mockSetup()
     const onQuickStart = vi.fn()
     const onClose = vi.fn()
     renderWithProviders(<WelcomeFlow open onClose={onClose} onQuickStart={onQuickStart} />)
     expect(await screen.findByText(/About 4\.\d+ GB to start/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Protect this machine' }))
-    await waitFor(() => expect(onQuickStart).toHaveBeenCalled())
+    expect(await screen.findByText('This machine is protected')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('The first snapshot is running')
     expect(setup).toHaveBeenCalled()
     expect(run).toHaveBeenCalledWith(7)
+    // Quick Start is the user's choice now, not the next screen.
+    expect(onQuickStart).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(tracked('This Machine', 'Complete')).toEqual([
+      { operation: 'setup', surface: 'welcome', first_run: 'started' },
+    ])
+  })
+
+  it('opens Quick Start only when asked, from the done step', async () => {
+    mockSetup()
+    const onQuickStart = vi.fn()
+    const onClose = vi.fn()
+    renderWithProviders(<WelcomeFlow open onClose={onClose} onQuickStart={onQuickStart} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Protect this machine' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Back up something else' }))
+    expect(onQuickStart).toHaveBeenCalled()
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('Done closes without Quick Start and is not counted as an abandon', async () => {
+    mockSetup()
+    const onQuickStart = vi.fn()
+    const onClose = vi.fn()
+    renderWithProviders(<WelcomeFlow open onClose={onClose} onQuickStart={onQuickStart} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Protect this machine' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(onQuickStart).not.toHaveBeenCalled()
+    expect(tracked('Wizard', 'Cancel')).toEqual([])
+    await waitFor(() =>
+      expect(tracked('Wizard', 'View')).toContainEqual({ wizard: 'welcome', step: 'done' })
+    )
+  })
+
+  it('still finishes when the first snapshot cannot start', async () => {
+    vi.spyOn(thisMachineAPI, 'setup').mockResolvedValue({
+      data: { plan_id: 7, repository_id: 3 },
+    } as never)
+    vi.spyOn(backupPlansAPI, 'run').mockRejectedValue(new Error('busy'))
+    renderWithProviders(<WelcomeFlow open onClose={vi.fn()} onQuickStart={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Protect this machine' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('could not start right now')
+    expect(tracked('This Machine', 'Complete')).toEqual([
+      { operation: 'setup', surface: 'welcome', first_run: 'not_started' },
+    ])
+  })
+
+  it('counts a run that was already under way as started', async () => {
+    vi.spyOn(thisMachineAPI, 'setup').mockResolvedValue({
+      data: { plan_id: 7, repository_id: 3 },
+    } as never)
+    vi.spyOn(backupPlansAPI, 'run').mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 409,
+        data: { detail: { key: 'backend.errors.backupPlans.runAlreadyActive' } },
+      },
+    })
+    renderWithProviders(<WelcomeFlow open onClose={vi.fn()} onQuickStart={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Protect this machine' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('The first snapshot is running')
+  })
+
+  it('reports a failed setup with its class and stays on the choice', async () => {
+    vi.spyOn(thisMachineAPI, 'setup').mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 409, data: { detail: { key: 'backend.errors.thisMachine.nameTaken' } } },
+    })
+    renderWithProviders(<WelcomeFlow open onClose={vi.fn()} onQuickStart={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Protect this machine' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(tracked('This Machine', 'Fail')).toEqual([
+      {
+        operation: 'setup',
+        surface: 'welcome',
+        error_class: 'conflict',
+        error_key: 'thisMachine.nameTaken',
+      },
+    ])
+  })
+
+  it('Not now is an abandon of the welcome on the choice step', async () => {
+    renderWithProviders(<WelcomeFlow open onClose={vi.fn()} onQuickStart={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+    expect(tracked('Wizard', 'Cancel')).toEqual([{ wizard: 'welcome', step: 'choose' }])
+  })
+
+  it('tells Quick Start it was opened from the welcome', async () => {
+    mockSetup()
+    renderWithProviders(
+      <QuickStartProvider allowAutoOpen>
+        <div />
+      </QuickStartProvider>
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Protect this machine' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Back up something else' }))
+    expect(await screen.findByText('quick-start-open:welcome')).toBeInTheDocument()
   })
 
   it('Restore opens the Borg UI restore wizard', async () => {

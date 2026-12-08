@@ -33,7 +33,8 @@ import QuickStartScheduleStep from './steps/QuickStartScheduleStep'
 import QuickStartWhatStep from './steps/QuickStartWhatStep'
 import { useQuickStartRunner } from './useQuickStartRunner'
 
-export type QuickStartTrigger = 'auto' | 'manual'
+/** auto: an empty install's first start; welcome: chosen after setting up This machine. */
+export type QuickStartTrigger = 'auto' | 'manual' | 'welcome'
 
 const ANALYTICS_PATH: Record<QuickStartSourceKind, string> = {
   server: 'local',

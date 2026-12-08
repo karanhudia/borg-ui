@@ -220,6 +220,20 @@ export const testResult = (success: boolean, error?: unknown): Record<string, un
     ? { success: true }
     : { success: false, error_class: error === undefined ? 'check_failed' : errorClass(error) }
 
+/** A backend translation key without its `backend.errors.` prefix; never its params. */
+const backendErrorKey = (key: unknown): string | undefined =>
+  typeof key === 'string' &&
+  key.length <= 160 &&
+  /^backend\.errors\.[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*$/.test(key)
+    ? key.slice('backend.errors.'.length)
+    : undefined
+
+/** Props for a failed journey step: its class and, when the backend named one, its key. */
+export const failureProps = (error: unknown): Record<string, unknown> => {
+  const key = backendErrorKey(planDetail((error as ErrorLike | null)?.response?.data?.detail)?.key)
+  return { error_class: errorClass(error), ...(key ? { error_key: key } : {}) }
+}
+
 // The API area a request belongs to: its first path segment after any version
 // prefix, which is a fixed route name. Never the rest, which can hold names.
 const apiArea = (url?: string): string => {
@@ -621,13 +635,7 @@ export const trackApiError = (error: unknown): void => {
   const diagnostic = apiErrorDiagnostics(err ?? {})
   const status = err?.response?.status
   // Backend translation keys identify a failure without copying private params.
-  const key = detail?.key
-  const errorKey =
-    typeof key === 'string' &&
-    key.length <= 160 &&
-    /^backend\.errors\.[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*$/.test(key)
-      ? key.slice('backend.errors.'.length)
-      : undefined
+  const errorKey = backendErrorKey(detail?.key)
   // Keep client-visible 5xx failures: a proxy may fail before the backend sees them.
   if (method) {
     reportError(error, {
@@ -738,6 +746,7 @@ export const EventCategory = {
   ANNOUNCEMENT: 'Announcement',
   REMOTE_CLIENT: 'Remote Client',
   QUICK_START: 'Quick Start',
+  THIS_MACHINE: 'This Machine',
   WIZARD: 'Wizard',
   API: 'API',
 } as const

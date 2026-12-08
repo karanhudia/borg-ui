@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { thisMachineAPI } from '../../services/api'
+import { EventAction, EventCategory, failureProps, trackEvent } from '../../utils/analytics'
 
 export type ThisMachineState = 'protected' | 'running' | 'warning' | 'failed' | 'not_set_up'
 
@@ -65,7 +66,22 @@ export function useThisMachine({ canManage }: { canManage: boolean }) {
     staleTime: 5 * 60_000,
   })
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEY })
-  const setup = useMutation({ mutationFn: thisMachineAPI.setup, onSuccess: refresh })
+  const setup = useMutation({
+    mutationFn: thisMachineAPI.setup,
+    onSuccess: () => {
+      trackEvent(EventCategory.THIS_MACHINE, EventAction.COMPLETE, {
+        operation: 'setup',
+        surface: 'dashboard',
+      })
+      return refresh()
+    },
+    onError: (error) =>
+      trackEvent(EventCategory.THIS_MACHINE, EventAction.FAIL, {
+        operation: 'setup',
+        surface: 'dashboard',
+        ...failureProps(error),
+      }),
+  })
   const dismissNudge = useMutation({
     mutationFn: thisMachineAPI.dismissNudge,
     onSuccess: refresh,

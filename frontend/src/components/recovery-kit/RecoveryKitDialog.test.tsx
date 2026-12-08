@@ -5,6 +5,16 @@ import RecoveryKitDialog, { RecoveryKitDialogView } from './RecoveryKitDialog'
 import { thisMachineAPI } from '../../services/api'
 import { toast } from 'react-hot-toast'
 
+const { trackEventMock } = vi.hoisted(() => ({ trackEventMock: vi.fn() }))
+vi.mock('../../utils/analytics', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/analytics')>()),
+  trackEvent: trackEventMock,
+}))
+const tracked = (action: string) =>
+  trackEventMock.mock.calls
+    .filter(([c, a]) => c === 'This Machine' && a === action)
+    .map(([, , p]) => p)
+
 const kit = {
   code: 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01',
   filename: 'borg-ui-recovery-kit-box-2026-12-01.borgkit',
@@ -53,6 +63,7 @@ describe('RecoveryKitDialogView', () => {
 describe('RecoveryKitDialog', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    trackEventMock.mockClear()
     URL.createObjectURL = vi.fn(() => 'blob:kit')
     URL.revokeObjectURL = vi.fn()
   })
@@ -75,6 +86,7 @@ describe('RecoveryKitDialog', () => {
     expect(click).toHaveBeenCalled()
     expect(names).toEqual([kit.filename])
     await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(tracked('Complete')).toEqual([{ operation: 'recovery_kit' }])
   })
 
   it('records nothing when closed without downloading', async () => {
@@ -101,6 +113,9 @@ describe('RecoveryKitDialog', () => {
     await waitFor(() =>
       expect(error).toHaveBeenCalledWith(expect.stringContaining("couldn't record"))
     )
+    expect(tracked('Fail')).toEqual([
+      { operation: 'recovery_kit', stage: 'record', error_class: 'unknown' },
+    ])
     expect(onClose).not.toHaveBeenCalled()
   })
 
@@ -117,6 +132,9 @@ describe('RecoveryKitDialog', () => {
     await waitFor(() =>
       expect(error).toHaveBeenCalledWith("Couldn't save the kit file. Try again.")
     )
+    expect(tracked('Fail')).toEqual([
+      { operation: 'recovery_kit', stage: 'download', error_class: 'unknown' },
+    ])
     expect(saved).not.toHaveBeenCalled()
   })
 })

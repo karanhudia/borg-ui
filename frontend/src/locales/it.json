@@ -7361,6 +7361,15 @@
       "title": "Ripristina da un backup di Borg UI",
       "body": "Passi a una nuova macchina o reinstalli? Recupera repository, piani, pianificazioni, chiavi SSH e cronologia.",
       "start": "Continua"
+    },
+    "done": {
+      "title": "Questa macchina è protetta",
+      "started": "Il primo snapshot è in corso. Dopo, Borg UI esegue il backup di questa macchina ogni ora. Puoi seguirlo nella dashboard.",
+      "notStarted": "Il primo snapshot non è potuto partire adesso. Partirà al prossimo orario pianificato, oppure puoi avviarlo dalla dashboard.",
+      "nextTitle": "Vuoi fare il backup di qualcos'altro?",
+      "nextBody": "L'avvio rapido ti guida per un'altra cartella, un server o NAS via SSH, o un computer con l'agente di Borg UI.",
+      "quickStart": "Backup di qualcos'altro",
+      "finish": "Fatto"
     }
   }
 }

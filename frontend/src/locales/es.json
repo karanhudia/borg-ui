@@ -7361,6 +7361,15 @@
       "title": "Restaurar desde una copia de Borg UI",
       "body": "¿Cambias de equipo o reinstalas? Recupera tus repositorios, planes, programaciones, claves SSH e historial.",
       "start": "Continuar"
+    },
+    "done": {
+      "title": "Este equipo está protegido",
+      "started": "La primera instantánea está en marcha. Después, Borg UI hace una copia de este equipo cada hora. Puedes seguirla en el panel.",
+      "notStarted": "La primera instantánea no ha podido empezar ahora. Se ejecutará a la siguiente hora programada, o puedes iniciarla desde el panel.",
+      "nextTitle": "¿Quieres copiar algo más?",
+      "nextBody": "El inicio rápido te guía para otra carpeta, un servidor o NAS por SSH, o un equipo con el agente de Borg UI.",
+      "quickStart": "Copiar algo más",
+      "finish": "Listo"
     }
   }
 }

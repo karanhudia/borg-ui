@@ -40,7 +40,7 @@ export function QuickStartProvider({
     eligible: canQuickStart && openedBy === null && !welcomeOpen,
     onOpen: autoOpen,
   })
-  const busy = pending || welcomeOpen || openedBy === 'auto'
+  const busy = pending || welcomeOpen || (openedBy !== null && openedBy !== 'manual')
   useEffect(() => onFirstStartBusy?.(busy), [busy, onFirstStartBusy])
 
   const value = useMemo(
@@ -55,7 +55,7 @@ export function QuickStartProvider({
         <WelcomeFlow
           open={welcomeOpen}
           onClose={() => setWelcomeOpen(false)}
-          onQuickStart={() => setOpenedBy('auto')}
+          onQuickStart={() => setOpenedBy('welcome')}
         />
       )}
       {canQuickStart && (
