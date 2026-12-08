@@ -51,6 +51,13 @@ export default defineConfig({
         target: proxyTarget,
         changeOrigin: true,
       },
+      // The MCP endpoint also lives at the backend root. Settings > MCP builds
+      // the client URL from the browser's origin, which in dev is this server,
+      // so without this every client the dialog configures gets a 404.
+      '/mcp': {
+        target: proxyTarget,
+        changeOrigin: true,
+      },
     },
   },
   build: {

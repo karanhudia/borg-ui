@@ -92,9 +92,9 @@ describe('McpTab', () => {
     expect(screen.getAllByRole('button', { name: 'Revoke' })[0]).toBeEnabled()
   })
 
-  it("admin can switch to everyone's connections", async () => {
+  it("admin can show all users' connections", async () => {
     renderWithProviders(<McpTab />)
-    await userEvent.click(await screen.findByLabelText("Everyone's connections"))
+    await userEvent.click(await screen.findByLabelText("Show all users' connections"))
     await waitFor(() => expect(mcpAPI.list).toHaveBeenLastCalledWith(true))
   })
 
@@ -102,7 +102,7 @@ describe('McpTab', () => {
     auth.user = { role: 'viewer' }
     renderWithProviders(<McpTab />)
     await screen.findByText('Claude on my laptop')
-    expect(screen.queryByLabelText("Everyone's connections")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Show all users' connections")).not.toBeInTheDocument()
   })
 
   it('create then shows the token once', async () => {

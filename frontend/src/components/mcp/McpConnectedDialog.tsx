@@ -6,9 +6,11 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  IconButton,
   Stack,
   Tab,
   Tabs,
+  Tooltip,
   Typography,
 } from '@mui/material'
 import { Check, Copy } from 'lucide-react'
@@ -38,6 +40,40 @@ const codeSx = {
   wordBreak: 'break-all',
   overflowX: 'auto',
 } as const
+
+interface CopyableCodeProps {
+  code: string
+  copied: boolean
+  /** Accessible name and tooltip before copying. */
+  label: string
+  copiedLabel: string
+  onCopy: () => void
+  block?: boolean
+}
+
+/** Code with its copy button inside the box, top right. */
+function CopyableCode({ code, copied, label, copiedLabel, onCopy, block }: CopyableCodeProps) {
+  return (
+    <Box sx={{ position: 'relative' }}>
+      <Box
+        component={block ? 'pre' : 'code'}
+        sx={{ ...codeSx, display: 'block', pr: 7, minHeight: 44 }}
+      >
+        {code}
+      </Box>
+      <Tooltip title={copied ? copiedLabel : label}>
+        <IconButton
+          aria-label={label}
+          onClick={onCopy}
+          size="small"
+          sx={{ position: 'absolute', top: 4, right: 4, width: 36, height: 36 }}
+        >
+          {copied ? <Check size={16} /> : <Copy size={16} />}
+        </IconButton>
+      </Tooltip>
+    </Box>
+  )
+}
 
 /** The token, once, and how to connect each client. */
 export default function McpConnectedDialog({
@@ -88,19 +124,13 @@ export default function McpConnectedDialog({
             <Alert severity="warning">{t('mcp.connected.once')}</Alert>
             <Stack spacing={1}>
               <Typography variant="subtitle2">{t('mcp.connected.tokenLabel')}</Typography>
-              <Box sx={{ display: 'flex', gap: 1, alignItems: 'stretch', flexWrap: 'wrap' }}>
-                <Box component="code" sx={{ ...codeSx, flex: 1, minWidth: 0 }}>
-                  {token}
-                </Box>
-                <Button
-                  variant="outlined"
-                  onClick={() => copy('token', token)}
-                  startIcon={copied === 'token' ? <Check size={16} /> : <Copy size={16} />}
-                  sx={{ minHeight: 44 }}
-                >
-                  {copied === 'token' ? t('mcp.connected.copied') : t('mcp.connected.copyToken')}
-                </Button>
-              </Box>
+              <CopyableCode
+                code={token}
+                copied={copied === 'token'}
+                label={t('mcp.connected.copyToken')}
+                copiedLabel={t('mcp.connected.copied')}
+                onCopy={() => copy('token', token)}
+              />
             </Stack>
             <Stack spacing={1}>
               <Typography variant="subtitle2">{t('mcp.connected.connectTitle')}</Typography>
@@ -121,21 +151,14 @@ export default function McpConnectedDialog({
                     ? t('mcp.connected.pasteInto', { file: snippet.where })
                     : t('mcp.connected.runInTerminal')}
               </Typography>
-              <Box component="pre" sx={codeSx}>
-                {snippet.code}
-              </Box>
-              <Box>
-                <Button
-                  size="small"
-                  onClick={() => copy(snippet.id, snippet.code)}
-                  startIcon={copied === snippet.id ? <Check size={16} /> : <Copy size={16} />}
-                  sx={{ minHeight: 44 }}
-                >
-                  {copied === snippet.id
-                    ? t('mcp.connected.copied')
-                    : t('mcp.connected.copySnippet')}
-                </Button>
-              </Box>
+              <CopyableCode
+                block
+                code={snippet.code}
+                copied={copied === snippet.id}
+                label={t('mcp.connected.copySnippet')}
+                copiedLabel={t('mcp.connected.copied')}
+                onCopy={() => copy(snippet.id, snippet.code)}
+              />
             </Stack>
           </Stack>
         </DialogContent>

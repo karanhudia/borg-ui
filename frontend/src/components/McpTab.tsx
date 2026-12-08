@@ -9,6 +9,7 @@ import {
   FormControlLabel,
   Stack,
   Switch,
+  Tooltip,
   Typography,
 } from '@mui/material'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -122,12 +123,14 @@ function McpConnections() {
         </Box>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexShrink: 0 }}>
           {isAdmin && (
-            <FormControlLabel
-              control={
-                <Switch checked={everyone} onChange={(e) => setEveryone(e.target.checked)} />
-              }
-              label={t('mcp.tab.everyone')}
-            />
+            <Tooltip title={t('mcp.tab.everyoneHelp')}>
+              <FormControlLabel
+                control={
+                  <Switch checked={everyone} onChange={(e) => setEveryone(e.target.checked)} />
+                }
+                label={t('mcp.tab.everyone')}
+              />
+            </Tooltip>
           )}
           <Button
             variant="contained"

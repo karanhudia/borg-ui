@@ -57,7 +57,7 @@ describe('buildClientSnippets', () => {
 
   it('claude code is one command', () => {
     expect(snippets[0].code).toBe(
-      `claude mcp add --transport http borg-ui ${URL} --header "Authorization: Bearer ${TOKEN}"`
+      `claude mcp add --scope user --transport http borg-ui ${URL} --header "Authorization: Bearer ${TOKEN}"`
     )
   })
 
