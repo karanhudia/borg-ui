@@ -7390,6 +7390,7 @@
     "showAllTruncated": "Se muestran las primeras {{count}}. Busca un nombre más concreto para ver el resto.",
     "showAllFailed": "No se pudieron cargar todas las coincidencias.",
     "showAllRetry": "Reintentar",
+    "restoreNewest": "Restaurar la versión más reciente",
     "noMatches_zero": "Todavía no hay nada indexado, así que no hay nada que buscar",
     "noMatches_one": "Sin coincidencias en {{count}} repositorio indexado",
     "noMatches_other": "Sin coincidencias en {{count}} repositorios indexados",

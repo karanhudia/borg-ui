@@ -7390,6 +7390,7 @@
     "showAllTruncated": "Showing the first {{count}}. Search for a more specific name to see the rest.",
     "showAllFailed": "Could not load every match.",
     "showAllRetry": "Try again",
+    "restoreNewest": "Restore newest version",
     "noMatches_zero": "Nothing is indexed yet, so there is nothing to search",
     "noMatches_one": "No matches in {{count}} indexed repository",
     "noMatches_other": "No matches in {{count}} indexed repositories",

@@ -47,8 +47,12 @@ export default function RepositoryResultSection({
   })
   const rows = showAll && all ? all.results : repository.results
   const count = formatCount(repository.match_count, repository.match_count_capped)
-  // Stays up until the full list arrives, so a failed load can be retried.
-  const more = !locked && !all && repository.match_count > repository.results.length
+  // Stays up until the full list is on screen, so a failed load can be
+  // retried and a cached one revealed. A capped count is a lower bound.
+  const more =
+    !locked &&
+    !(showAll && all) &&
+    (repository.match_count > repository.results.length || repository.match_count_capped)
   const listId = `search-section-${repository.id}`
 
   return (
@@ -98,7 +102,7 @@ export default function RepositoryResultSection({
         {more && (
           <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
             {isError && !isFetching && (
-              <Typography variant="caption" role="alert" sx={{ color: 'error.main' }}>
+              <Typography variant="caption" role="status" sx={{ color: 'error.main' }}>
                 {t('search.showAllFailed')}
               </Typography>
             )}

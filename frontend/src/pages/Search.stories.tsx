@@ -16,33 +16,51 @@ function Mocks({ body, children }: { body: UniversalSearchResponse; children: Re
     mock.onGet('/search').reply(200, body)
     mock.onGet(/\/history/).reply((config) => [
       200,
-      {
-        path: config.params?.path ?? '',
-        entries: [
-          {
-            archive_id: 12,
-            archive_name: 'nightly-2026-09-13',
-            series: 'nightly',
-            start: '2026-09-13T02:00:00Z',
-            change: 'modified',
-            size_before: 1_180_000,
-            size_after: 1_240_000,
+      body.detail_locked
+        ? {
+            // Community: the counts and window, no versions.
+            path: config.params?.path ?? '',
+            entries: [],
+            present: [],
+            versions: 2,
+            first_seen: '2026-04-30T02:00:00Z',
+            last_seen: '2026-09-13T02:00:00Z',
+            detail_locked: true,
+            coverage: { indexed: 12, total: 12, exhausted: 0, capability: 'available' },
+          }
+        : {
+            path: config.params?.path ?? '',
+            entries: [
+              {
+                archive_id: 12,
+                archive_name: 'nightly-2026-09-13',
+                series: 'nightly',
+                start: '2026-09-13T02:00:00Z',
+                change: 'modified',
+                size_before: 1_180_000,
+                size_after: 1_240_000,
+              },
+              {
+                archive_id: 3,
+                archive_name: 'nightly-2026-04-30',
+                series: 'nightly',
+                start: '2026-04-30T02:00:00Z',
+                change: 'added',
+                size_before: null,
+                size_after: 1_180_000,
+              },
+            ],
+            present: [{ series: 'nightly', from_archive_id: 3, to_archive_id: 12 }],
+            coverage: { indexed: 12, total: 12, exhausted: 0, capability: 'available' },
           },
-          {
-            archive_id: 3,
-            archive_name: 'nightly-2026-04-30',
-            series: 'nightly',
-            start: '2026-04-30T02:00:00Z',
-            change: 'added',
-            size_before: null,
-            size_after: 1_180_000,
-          },
-        ],
-        present: [{ series: 'nightly', from_archive_id: 3, to_archive_id: 12 }],
-        coverage: { indexed: 12, total: 12, exhausted: 0, capability: 'available' },
-      },
     ])
     mock.onGet(/\/archives(\?|$)/).reply(200, { archives: [], series: [] })
+    // Show all: the repository's own search route.
+    mock.onGet(/\/repositories\/\d+\/search/).reply(200, {
+      query: body.query,
+      results: body.repositories.flatMap((repo) => repo.results),
+      truncated: false,
+    })
     return mock
   })
   useEffect(() => () => mock.restore(), [mock])

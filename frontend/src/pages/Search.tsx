@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Box, DialogContent, DialogTitle, Skeleton, Stack, Typography } from '@mui/material'
+import {
+  Alert,
+  Box,
+  Button,
+  DialogContent,
+  DialogTitle,
+  Skeleton,
+  Stack,
+  Typography,
+} from '@mui/material'
 import { useMediaQuery, useTheme } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
@@ -27,12 +36,21 @@ interface Selection {
   repositoryId: number
   repositoryName: string
   path: string
+  /** Community: the history lists no versions to restore from, so the
+   *  newest archive holding the path is offered directly. */
+  newestArchiveId?: number
 }
 
 type CanRestore = (repositoryId: number) => boolean
 
 function HistoryPane({ selection, canRestore }: { selection: Selection; canRestore: CanRestore }) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
+  const newest = selection.newestArchiveId
+  const restore = canRestore(selection.repositoryId)
+    ? (archiveId: number) =>
+        navigate(restoreSearchHitUrl(selection.repositoryId, archiveId, selection.path))
+    : undefined
   return (
     <>
       <Typography
@@ -52,15 +70,14 @@ function HistoryPane({ selection, canRestore }: { selection: Selection; canResto
         path={selection.path}
         // The Archives page owns the restore wizard: hand the version over
         // rather than building a second restore flow here.
-        onRestoreEntry={
-          canRestore(selection.repositoryId)
-            ? (entry) =>
-                navigate(
-                  restoreSearchHitUrl(selection.repositoryId, entry.archive_id, selection.path)
-                )
-            : undefined
-        }
+        onRestoreEntry={restore && ((entry) => restore(entry.archive_id))}
       />
+      {/* Restore is never gated (spec 6.6), even where the history is. */}
+      {restore && newest !== undefined && (
+        <Button variant="outlined" size="small" sx={{ mt: 1.5 }} onClick={() => restore(newest)}>
+          {t('search.restoreNewest')}
+        </Button>
+      )}
     </>
   )
 }
@@ -130,7 +147,14 @@ function Results({
             }
             selectedPath={selection?.repositoryId === repo.id ? selection.path : null}
             onSelect={(path) =>
-              onSelect({ repositoryId: repo.id, repositoryName: repo.name, path })
+              onSelect({
+                repositoryId: repo.id,
+                repositoryName: repo.name,
+                path,
+                newestArchiveId: locked
+                  ? repo.results.find((r) => r.path === path)?.last_seen_archive_id
+                  : undefined,
+              })
             }
           />
         ))}

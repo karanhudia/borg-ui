@@ -150,6 +150,20 @@ describe('Search page', () => {
     expect(apiModule.archivesAPI.search).toHaveBeenCalledWith(1, 'invoice', 200)
   })
 
+  it('offers Show all when a capped count equals the rows shown', async () => {
+    const base = response()
+    serve({
+      ...base,
+      repositories: [
+        { ...base.repositories[0], match_count: 2, match_count_capped: true },
+        ...base.repositories.slice(1),
+      ],
+    })
+    renderWithProviders(<Search />, { initialRoute: '/search?q=invoice' })
+
+    expect(await screen.findByRole('button', { name: 'Show all 2+' })).toBeInTheDocument()
+  })
+
   it('offers a retry when Show all fails, keeping the first rows', async () => {
     serve(response())
     vi.mocked(apiModule.archivesAPI.search)
@@ -166,6 +180,32 @@ describe('Search page', () => {
     expect(screen.getByTestId('search-result-docs/invoice-2024.pdf')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByTestId('search-result-docs/a-invoice.pdf')).toBeInTheDocument()
+  })
+
+  it('lets Community restore the newest version of a teaser row', async () => {
+    serve(response({ detail_locked: true }))
+    const user = userEvent.setup()
+    renderWithProviders(<Search />, { initialRoute: '/search?q=invoice' })
+
+    await user.click(await screen.findByTestId('search-result-docs/invoice-2024.pdf'))
+    await user.click(await screen.findByRole('button', { name: 'Restore newest version' }))
+
+    await waitFor(() => {
+      const params = new URLSearchParams(window.location.search)
+      expect(window.location.pathname).toBe('/archives')
+      expect(params.get('restore_archive')).toBe('3')
+      expect(params.get('restore_path')).toBe('docs/invoice-2024.pdf')
+    })
+  })
+
+  it('offers Pro no extra restore button beside the history', async () => {
+    serve(response())
+    const user = userEvent.setup()
+    renderWithProviders(<Search />, { initialRoute: '/search?q=invoice' })
+
+    await user.click(await screen.findByTestId('search-result-docs/invoice-2024.pdf'))
+    expect(await screen.findByTestId('history')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Restore newest version' })).not.toBeInTheDocument()
   })
 
   it('lets Community fold a repository section', async () => {
