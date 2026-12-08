@@ -76,6 +76,18 @@ def test_first_call_previews_and_changes_nothing(make_ctx, test_db):
 
 
 @pytest.mark.unit
+def test_preview_structured_data_carries_the_summary(make_ctx):
+    # Clients that show only structuredContent must still see what would change.
+    result = gate(make_ctx(), Args(repository="Photos"))
+
+    assert result.data["needs_confirmation"] is True
+    preview = result.data["preview"]
+    assert "Pruning *Photos* would delete 3 archives." in preview
+    assert "Nothing was changed yet." in preview
+    assert code_of(result) in preview
+
+
+@pytest.mark.unit
 def test_matching_code_runs_once(make_ctx, test_db):
     ctx = make_ctx()
     code = code_of(gate(ctx, Args(repository="Photos")))

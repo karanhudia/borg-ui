@@ -158,9 +158,12 @@ def _preview(tool: str, summary: str, code: str, lead: Optional[str]) -> ToolRes
         f"To go ahead, call {tool} again with the same arguments and "
         f'confirmation_code "{code}" (valid {minutes} minutes).',
     ]
+    text = "\n".join(text)
+    # Some clients show only structured_content when both are set, so the
+    # preview has to be there too or the user sees a bare code.
     return ToolResult(
-        "\n".join(text),
-        {"needs_confirmation": True, "confirmation_code": code},
+        text,
+        {"needs_confirmation": True, "confirmation_code": code, "preview": text},
         outcome="needs_confirmation",
     )
 
