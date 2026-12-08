@@ -1,0 +1,246 @@
+"""Universal search: one filename search across every repository the user
+can view (spec 2026-09-16-pro-roadmap-search-space-source-guard, 6.4)."""
+
+from datetime import datetime
+
+import pytest
+
+from app.database.models import (
+    Archive,
+    ArchiveChange,
+    LicensingState,
+    Repository,
+    SystemSettings,
+    UserRepositoryPermission,
+)
+
+
+def _repo(test_db, name, **kw):
+    repo = Repository(
+        name=name, path=f"/tmp/{name}", encryption="none", compression="lz4", **kw
+    )
+    test_db.add(repo)
+    if test_db.query(SystemSettings).first() is None:
+        test_db.add(SystemSettings())
+    test_db.commit()
+    test_db.refresh(repo)
+    return repo
+
+
+def _archive(test_db, repo, name, day, state="indexed"):
+    a = Archive(
+        repository_id=repo.id,
+        borg_id=f"id-{repo.id}-{name}",
+        name=name,
+        series="daily",
+        start=datetime(2026, 9, day, 2),
+        history_state=state,
+    )
+    test_db.add(a)
+    test_db.commit()
+    test_db.refresh(a)
+    return a
+
+
+def _change(test_db, archive, path, change="added"):
+    test_db.add(ArchiveChange(archive_id=archive.id, path=path, change=change))
+    test_db.commit()
+
+
+def _pro(test_db):
+    state = test_db.query(LicensingState).first()
+    if state is None:
+        test_db.add(LicensingState(instance_id="t-search", plan="pro", status="active"))
+    else:
+        state.plan = "pro"
+        state.status = "active"
+    test_db.commit()
+
+
+def _grant(test_db, user, repo):
+    test_db.add(
+        UserRepositoryPermission(user_id=user.id, repository_id=repo.id, role="viewer")
+    )
+    test_db.commit()
+
+
+def _search(client, headers, q, **params):
+    r = client.get("/api/search", params={"q": q, **params}, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _names(body):
+    return (
+        [r["name"] for r in body["repositories"]]
+        + [r["name"] for r in body["not_indexed"]]
+        + [r["name"] for r in body["indexing"]]
+    )
+
+
+@pytest.mark.unit
+class TestUniversalSearch:
+    def test_groups_by_repository(self, test_client, test_db, admin_headers):
+        _pro(test_db)
+        kitchen = _repo(test_db, "kitchen")
+        garage = _repo(test_db, "garage")
+        k1 = _archive(test_db, kitchen, "k1", 1)
+        _change(test_db, k1, "docs/invoice-2024.pdf")
+        _change(test_db, k1, "docs/invoice-2023.pdf")
+        _change(test_db, k1, "photo.jpg")
+        g1 = _archive(test_db, garage, "g1", 1)
+        _change(test_db, g1, "notes/invoice.txt")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        assert [r["name"] for r in body["repositories"]] == ["kitchen", "garage"]
+        kitchen_row = body["repositories"][0]
+        assert kitchen_row["match_count"] == 2
+        assert body["total_matches"] == 3
+        assert body["detail_locked"] is False
+        per_repo = test_client.get(
+            f"/api/repositories/{kitchen.id}/search?q=invoice", headers=admin_headers
+        ).json()["results"]
+        assert set(kitchen_row["results"][0]) == set(per_repo[0])
+
+    def test_per_repo_limits_rows_not_counts(self, test_client, test_db, admin_headers):
+        _pro(test_db)
+        repo = _repo(test_db, "nas")
+        a = _archive(test_db, repo, "a1", 1)
+        for i in range(7):
+            _change(test_db, a, f"docs/invoice-{i}.pdf")
+
+        body = _search(test_client, admin_headers, "invoice", per_repo=5)
+
+        row = body["repositories"][0]
+        assert len(row["results"]) == 5
+        assert row["match_count"] == 7
+
+    def test_count_is_capped(self, test_client, test_db, admin_headers, monkeypatch):
+        from app.api import search
+
+        monkeypatch.setattr(search, "TEASER_SEARCH_COUNT_CAP", 2)
+        _pro(test_db)
+        repo = _repo(test_db, "nas")
+        a = _archive(test_db, repo, "a1", 1)
+        for i in range(3):
+            _change(test_db, a, f"docs/invoice-{i}.pdf")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        row = body["repositories"][0]
+        assert row["match_count"] == 2
+        assert row["match_count_capped"] is True
+        assert body["total_capped"] is True
+
+    def test_not_indexed_listed_without_matches(
+        self, test_client, test_db, admin_headers
+    ):
+        _pro(test_db)
+        repo = _repo(test_db, "attic")
+        _archive(test_db, repo, "a1", 1, state="pending")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        assert body["repositories"] == []
+        assert body["not_indexed"] == [{"id": repo.id, "name": "attic"}]
+
+    def test_indexing_listed(self, test_client, test_db, admin_headers):
+        _pro(test_db)
+        repo = _repo(test_db, "nas")
+        _archive(test_db, repo, "a1", 1)
+        _archive(test_db, repo, "a2", 2, state="pending")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        assert body["indexing"] == [{"id": repo.id, "name": "nas"}]
+        assert body["not_indexed"] == []
+
+    def test_empty_repository_is_not_reported(
+        self, test_client, test_db, admin_headers
+    ):
+        _pro(test_db)
+        _repo(test_db, "fresh")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        assert "fresh" not in _names(body)
+
+    def test_hidden_repository_never_appears(
+        self, test_client, test_db, auth_headers, test_user
+    ):
+        _pro(test_db)
+        mine = _repo(test_db, "mine")
+        hidden = _repo(test_db, "hidden")
+        hidden2 = _repo(test_db, "hidden2")
+        _change(test_db, _archive(test_db, mine, "m1", 1), "docs/invoice.pdf")
+        _change(test_db, _archive(test_db, hidden, "h1", 1), "docs/invoice.pdf")
+        _archive(test_db, hidden2, "x1", 1, state="pending")
+        _grant(test_db, test_user, mine)
+
+        body = _search(test_client, auth_headers, "invoice")
+
+        assert _names(body) == ["mine"]
+        assert body["total_matches"] == 1
+
+    def test_admin_sees_every_repository(self, test_client, test_db, admin_headers):
+        _pro(test_db)
+        mine = _repo(test_db, "mine")
+        hidden = _repo(test_db, "hidden")
+        _change(test_db, _archive(test_db, mine, "m1", 1), "docs/invoice.pdf")
+        _change(test_db, _archive(test_db, hidden, "h1", 1), "docs/invoice.pdf")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        assert sorted(r["name"] for r in body["repositories"]) == ["hidden", "mine"]
+
+    def test_borg2_repository_included(self, test_client, test_db, admin_headers):
+        _pro(test_db)
+        v1 = _repo(test_db, "v1", borg_version=1)
+        v2 = _repo(test_db, "v2", borg_version=2)
+        _change(test_db, _archive(test_db, v1, "a1", 1), "docs/invoice.pdf")
+        _change(test_db, _archive(test_db, v2, "b1", 1), "docs/invoice.pdf")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        versions = {r["name"]: r["borg_version"] for r in body["repositories"]}
+        assert versions == {"v1": 1, "v2": 2}
+
+    def test_like_wildcards_match_literally(self, test_client, test_db, admin_headers):
+        _pro(test_db)
+        repo = _repo(test_db, "nas")
+        a = _archive(test_db, repo, "a1", 1)
+        for path in ("a%b.txt", "axb.txt", "a_c.txt", "abc.txt"):
+            _change(test_db, a, path)
+
+        def paths(q):
+            body = _search(test_client, admin_headers, q)
+            return [x["path"] for r in body["repositories"] for x in r["results"]]
+
+        assert paths("a%b") == ["a%b.txt"]
+        assert paths("a_c") == ["a_c.txt"]
+
+    def test_community_gets_three_rows_overall(
+        self, test_client, test_db, admin_headers
+    ):
+        for i, name in enumerate(("one", "two", "three")):
+            repo = _repo(test_db, name)
+            a = _archive(test_db, repo, f"{name}-a", 1 + i * 2)
+            b = _archive(test_db, repo, f"{name}-b", 2 + i * 2)
+            _change(test_db, a, f"{name}/invoice-old.pdf")
+            _change(test_db, b, f"{name}/invoice-new.pdf")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        assert body["detail_locked"] is True
+        rows = [x for r in body["repositories"] for x in r["results"]]
+        assert sorted(x["path"] for x in rows) == [
+            "three/invoice-new.pdf",
+            "three/invoice-old.pdf",
+            "two/invoice-new.pdf",
+        ]
+        assert all(r["match_count"] == 2 for r in body["repositories"])
+
+    def test_query_required(self, test_client, admin_headers):
+        r = test_client.get("/api/search?q=", headers=admin_headers)
+        assert r.status_code == 422

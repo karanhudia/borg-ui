@@ -22,6 +22,7 @@ from app.api import (
     backup_plans,
     archives,
     archive_index,
+    search,
     restore,
     schedule,
     settings as settings_api,
@@ -351,6 +352,7 @@ app.include_router(
 app.include_router(
     archive_index.router, prefix="/api/repositories", tags=["Archive index"]
 )
+app.include_router(search.router, prefix="/api/search", tags=["Search"])
 app.include_router(rclone.public_router, prefix="/api/rclone", tags=["Rclone"])
 app.include_router(rclone.router, prefix="/api/rclone", tags=["Rclone"])
 app.include_router(ssh_keys.router, prefix="/api/ssh-keys", tags=["SSH Keys"])
