@@ -63,7 +63,7 @@ function CopyableCode({ code, copied, label, copiedLabel, onCopy, block }: Copya
       </Box>
       <Tooltip title={copied ? copiedLabel : label}>
         <IconButton
-          aria-label={label}
+          aria-label={copied ? copiedLabel : label}
           onClick={onCopy}
           size="small"
           sx={{ position: 'absolute', top: 4, right: 4, width: 36, height: 36 }}
