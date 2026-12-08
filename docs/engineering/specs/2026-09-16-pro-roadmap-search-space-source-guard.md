@@ -515,7 +515,7 @@ without branching.
    `TEASER_SEARCH_COUNT_CAP` = 500, flag when capped) and the first
    `per_repo` paths with the same per-path fields as
    `GET /api/repositories/{id}/search` (first/last seen archive and date,
-   `archive_count`, `series`, `present_in_latest`). Share the grouping code
+   `archive_count`, `series`, `present_in_latest`), in `matching_paths` order. Share the grouping code
    with `search_paths` rather than duplicating it (`rows_for_paths` and the
    grouping loop move to a helper both routes call).
 3. Index state per visible repository, from `Archive.history_state`:
