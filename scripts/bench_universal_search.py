@@ -26,6 +26,9 @@ def main() -> None:
     parser.add_argument("--archives", type=int, default=30)
     parser.add_argument("--rows", type=int, default=2_000_000)
     parser.add_argument("--runs", type=int, default=20)
+    parser.add_argument(
+        "--no-index", action="store_true", help="time without the trigram index"
+    )
     args = parser.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="bench-search-")
@@ -34,17 +37,26 @@ def main() -> None:
     os.environ["DATABASE_URL"] = args.database_url or f"sqlite:///{tmp}/bench.db"
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+    from sqlalchemy import text
+
     from app.api.search import universal_search
-    from app.database.database import Base, SessionLocal, engine
+    from app.database.database import SessionLocal, engine
+    from app.database.db_upgrade import _upgrade_to_head
     from app.database.models import (
         Archive,
         ArchiveChange,
         LicensingState,
+        PathSearchIndex,
         Repository,
     )
+    from app.services import path_search_index
 
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            conn.execute(text("DROP SCHEMA public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
+    # The real migrations, so the trigram index objects and triggers exist.
+    _upgrade_to_head(os.environ["DATABASE_URL"])
     db = SessionLocal()
     db.add(LicensingState(instance_id="bench", plan="pro", status="active"))
     archive_ids = []
@@ -97,11 +109,36 @@ def main() -> None:
         conn.execute(table.insert(), batch)
     print(
         f"{args.rows:,} rows across {args.repos} repositories inserted in "
-        f"{time.monotonic() - started:.0f}s ({engine.dialect.name})"
+        f"{time.monotonic() - started:.0f}s ({engine.dialect.name}; on SQLite"
+        " this includes the FTS triggers)"
     )
 
+    state = db.get(PathSearchIndex, 1)
+    if args.no_index:
+        state.ready = False
+        db.commit()
+    else:
+        if engine.dialect.name == "sqlite":
+            # Time the upgrade path: an existing table filled in batches.
+            fts = path_search_index.FTS_TABLE
+            db.execute(text(f"INSERT INTO {fts}({fts}) VALUES ('delete-all')"))
+            state.backfill_to = 0
+            state.target_id = db.execute(
+                text("SELECT MAX(id) FROM archive_changes")
+            ).scalar()
+            state.ready = False
+            db.commit()
+        started = time.monotonic()
+        steps = 0
+        while not path_search_index.build_step(db):
+            steps += 1
+        if engine.dialect.name == "postgresql":
+            with engine.begin() as conn:
+                conn.execute(text("ANALYZE archive_changes"))
+        print(f"index built in {time.monotonic() - started:.0f}s ({steps} steps)")
+
     admin = SimpleNamespace(role="admin", id=0)
-    for term in ("file-1", "quarterly-report-unique"):
+    for term in ("file-1", "txt", "quarterly-report-unique"):
         times = []
         for _ in range(args.runs):
             t = time.monotonic()

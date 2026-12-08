@@ -562,6 +562,8 @@ repositories (p95 unless noted):
 | 2M | one windowed scan (tried, not kept) | 1.76 s / 0.34 s | 4.32 s / 0.67 s |
 | 10M | one windowed scan | 9.89 s / 1.99 s | 16.47 s / 2.40 s |
 | 10M | windowed scan + `pg_trgm` GIN | n/a | 14.8 s / 0.07 s (p50) |
+| 10M | phase 1b: trigram index + one streaming pass with a read budget | 0.51 s / 0.001 s | 1.26 s / 0.01 s |
+| 2M | phase 1b | 0.48 s / 0.001 s | 0.97 s / 0.005 s |
 
 "Common" is `file-1`, matching about a third of all rows; "rare" is one
 file name. A real common term is `jpg` in a photo repository.
@@ -598,6 +600,19 @@ Decision:
 
 Target, re-measured before phase 2: p95 under 1 s for a specific term and
 under 2 s for a common term at 10M rows, on both databases.
+
+Measured 2026-12-08 (phase 1b rows above): met on both databases. A broad
+term such as `txt` takes 0.49 s (SQLite) and 0.70 s (PostgreSQL) at 10M
+rows. Costs paid for it: on SQLite each inserted change row is tokenized by
+the trigger, about 18 us per row (a 1M-file first listing indexes about
+18 s slower, once); filling the index for an existing 10M-row table takes
+77 s in 199 short batches (SQLite) or a 97 s concurrent build (PostgreSQL),
+after startup, without blocking writers. One deviation from item 2: counts
+stop at a read budget of 200,000 matching rows for the whole search, not at
+501 paths per repository through one query each, because on PostgreSQL a
+broad term made every per-repository query read the index entries of all
+matches. Past the budget every count is a floor ("N+") and the rows shown
+are fetched exactly.
 
 Planned as phase 1b on the same branch, before phase 2. Phase 1 tasks 1 to
 3 stand; 1b replaces the query inside `universal_search` and keeps its
