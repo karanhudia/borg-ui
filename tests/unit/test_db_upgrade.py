@@ -1073,3 +1073,49 @@ def test_a_database_from_a_newer_release_is_refused_with_a_clear_message(tmp_pat
 
     with pytest.raises(SchemaFromNewerRelease, match="newer Borg UI release"):
         alembic_init(db)
+
+
+@requires_postgres
+@pytest.mark.unit
+def test_the_path_search_index_is_rebuilt_not_copied_to_postgres(tmp_path, caplog):
+    """The SQLite FTS5 tables and the index state belong to the database that
+    built them: Postgres gets its own state (pg_trgm, built in the
+    background), never the source's fts5 row or its shadow tables."""
+    db = tmp_path / "borg.db"
+    alembic_init(db)
+    session = sessionmaker(bind=create_engine(f"sqlite:///{db}"))()
+    repo = Repository(name="r", path="/srv/r")
+    session.add(repo)
+    session.flush()
+    archive = Archive(
+        repository_id=repo.id,
+        borg_id="b",
+        name="a",
+        series="s",
+        start=datetime(2026, 9, 4),
+    )
+    session.add(archive)
+    session.flush()
+    session.add(ArchiveChange(archive_id=archive.id, path="docs/a.txt", change="added"))
+    session.commit()
+    session.close()
+    _reset_postgres()
+
+    assert alembic_init(db, POSTGRES_URL).action == "transferred"
+
+    # Derived index data has no counterpart on purpose: not a lost-rows warning.
+    assert not [r for r in caplog.records if "path_search_index" in r.getMessage()]
+    assert not [
+        r for r in caplog.records if "archive_changes_path_fts" in r.getMessage()
+    ]
+    engine = create_engine(POSTGRES_URL)
+    with engine.connect() as conn:
+        state = conn.execute(text("SELECT engine, ready FROM path_search_index")).all()
+        assert [tuple(r) for r in state] == [("pg_trgm", False)]
+        assert conn.execute(text("SELECT count(*) FROM archive_changes")).scalar() == 1
+    assert not [
+        t
+        for t in inspect(engine).get_table_names()
+        if t.startswith("archive_changes_path_fts")
+    ]
+    engine.dispose()
