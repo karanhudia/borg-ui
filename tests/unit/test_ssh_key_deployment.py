@@ -15,6 +15,95 @@ from cryptography.fernet import Fernet
 import base64
 
 
+@pytest.fixture(autouse=True)
+def _posix_ssh_server():
+    """Report a Linux OpenSSH banner so no test opens a real socket."""
+    with patch(
+        "app.api.ssh_keys._ssh_server_banner",
+        AsyncMock(return_value="SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13"),
+    ):
+        yield
+
+
+def _fake_key():
+    from app.core.security import encrypt_secret
+
+    key = MagicMock(spec=SSHKey)
+    key.id = 1
+    key.public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test@test"
+    key.private_key = encrypt_secret(
+        "-----BEGIN OPENSSH PRIVATE KEY-----\ntest\n-----END OPENSSH PRIVATE KEY-----\n"
+    )
+    return key
+
+
+@pytest.mark.unit
+class TestWindowsKeyDeployment:
+    """Windows OpenSSH has no POSIX shell, and admins read a different file."""
+
+    @pytest.mark.asyncio
+    async def test_windows_host_installs_key_with_powershell(self):
+        captured = []
+
+        async def fake_exec(*cmd, **kwargs):
+            captured.append(cmd)
+            proc = AsyncMock()
+            proc.communicate = AsyncMock(return_value=(b"", b""))
+            proc.returncode = 0
+            return proc
+
+        with (
+            patch(
+                "app.api.ssh_keys._ssh_server_banner",
+                AsyncMock(return_value="SSH-2.0-OpenSSH_for_Windows_9.5"),
+            ),
+            patch(
+                "app.api.ssh_keys.asyncio.create_subprocess_exec",
+                side_effect=fake_exec,
+            ),
+        ):
+            result = await deploy_ssh_key_with_copy_id(
+                _fake_key(), "host.lan", "Micro", "pw", 22, use_sftp_mode=True
+            )
+
+        assert result["success"] is True
+        assert len(captured) == 1
+        cmd = captured[0]
+        assert "ssh-copy-id" not in cmd
+        assert cmd[:3] == ("sshpass", "-e", "ssh")
+        assert "Micro@host.lan" in cmd
+        assert "powershell" in cmd
+        script = base64.b64decode(cmd[-1]).decode("utf-16-le")
+        assert "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test@test" in script
+        assert "administrators_authorized_keys" in script
+        assert "S-1-5-32-544" in script
+
+    @pytest.mark.asyncio
+    async def test_windows_failure_reports_stderr(self):
+        async def fake_exec(*cmd, **kwargs):
+            proc = AsyncMock()
+            proc.communicate = AsyncMock(return_value=(b"", b"Permission denied"))
+            proc.returncode = 255
+            return proc
+
+        with (
+            patch(
+                "app.api.ssh_keys._ssh_server_banner",
+                AsyncMock(return_value="SSH-2.0-OpenSSH_for_Windows_9.5"),
+            ),
+            patch(
+                "app.api.ssh_keys.asyncio.create_subprocess_exec",
+                side_effect=fake_exec,
+            ),
+        ):
+            result = await deploy_ssh_key_with_copy_id(
+                _fake_key(), "host.lan", "Micro", "bad", 22
+            )
+
+        assert result["success"] is False
+        assert "incorrect password" in result["error"]
+
+
 @pytest.mark.unit
 class TestSSHKeyDeployment:
     """Test SSH key deployment with ssh-copy-id"""

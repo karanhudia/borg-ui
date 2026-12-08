@@ -48,6 +48,7 @@ from app.utils.ssh_host_validation import (
     ssh_destination,
 )
 from app.utils.ssh_utils import ssh_key_auth_args, write_ssh_key_to_tempfile
+import base64
 import hashlib
 
 # Located relative to this package rather than a fixed /app/... path so the
@@ -2840,6 +2841,56 @@ async def generate_ssh_key_pair(key_type: str) -> Dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
+async def _ssh_server_banner(host: str, port: int) -> str:
+    """Return the identification line the SSH server sends first, or ""."""
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout=5
+        )
+        try:
+            line = await asyncio.wait_for(reader.readline(), timeout=5)
+        finally:
+            writer.close()
+        return line.decode(errors="replace").strip()
+    except (OSError, asyncio.TimeoutError):
+        return ""
+
+
+# Appends the key to the user's authorized_keys and, for members of the local
+# Administrators group (S-1-5-32-544), to administrators_authorized_keys too:
+# the stock sshd_config reads only that file for admins, and only while it is
+# restricted to Administrators and SYSTEM. SIDs keep this locale independent.
+_WINDOWS_INSTALL_KEY_PS = r"""
+$ErrorActionPreference = 'Stop'
+$key = '__KEY__'
+$files = @("$env:USERPROFILE\.ssh\authorized_keys")
+$admin = [bool](whoami /groups | Select-String 'S-1-5-32-544')
+$adminFile = "$env:ProgramData\ssh\administrators_authorized_keys"
+if ($admin) { $files += $adminFile }
+foreach ($f in $files) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+  $lines = @()
+  if (Test-Path -LiteralPath $f -PathType Leaf) { $lines = @(Get-Content -LiteralPath $f) }
+  if ($lines -notcontains $key) { [IO.File]::AppendAllText($f, "`n$key`n") }
+}
+if ($admin) {
+  icacls.exe $adminFile /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls failed on $adminFile" }
+}
+"""
+
+
+def _windows_install_key_command(public_key: str) -> str:
+    """Base64 UTF-16LE script for ``powershell -EncodedCommand``.
+
+    Encoded so it survives either default shell (cmd or PowerShell) untouched.
+    """
+    script = _WINDOWS_INSTALL_KEY_PS.replace(
+        "__KEY__", public_key.strip().replace("'", "''")
+    )
+    return base64.b64encode(script.encode("utf-16-le")).decode()
+
+
 async def deploy_ssh_key_with_copy_id(
     ssh_key: SSHKey,
     host: str,
@@ -2889,26 +2940,45 @@ async def deploy_ssh_key_with_copy_id(
 
         # sshpass -e reads the password from SSHPASS in this subprocess's env,
         # keeping it out of argv (visible to anyone via ps or /proc/<pid>/cmdline)
-        # Build command with optional -s flag for SFTP mode
-        cmd = ["sshpass", "-e", "ssh-copy-id"]
-
-        # Add -s flag only if use_sftp_mode is enabled
-        # SFTP mode is required by some servers (Hetzner Storage Box) but breaks others (Synology NAS)
-        if use_sftp_mode:
-            cmd.append("-s")
-
-        cmd.extend(
-            [
-                "-i",
-                key_file_path,
+        if "windows" in (await _ssh_server_banner(host, port)).lower():
+            # ssh-copy-id needs a POSIX shell (or SFTP chmod) and writes
+            # ~/.ssh/authorized_keys, which Windows sshd ignores for admins.
+            cmd = [
+                "sshpass",
+                "-e",
+                "ssh",
                 *host_key_ssh_opts(None),
                 "-o",
                 "ConnectTimeout=10",
                 "-p",
                 str(port),
                 destination,
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-EncodedCommand",
+                _windows_install_key_command(ssh_key.public_key),
             ]
-        )
+        else:
+            cmd = ["sshpass", "-e", "ssh-copy-id"]
+
+            # SFTP mode is required by some servers (Hetzner Storage Box) but
+            # breaks others (Synology NAS)
+            if use_sftp_mode:
+                cmd.append("-s")
+
+            cmd.extend(
+                [
+                    "-i",
+                    key_file_path,
+                    *host_key_ssh_opts(None),
+                    "-o",
+                    "ConnectTimeout=10",
+                    "-p",
+                    str(port),
+                    destination,
+                ]
+            )
 
         command_line = " ".join(cmd)
         logger.info(
