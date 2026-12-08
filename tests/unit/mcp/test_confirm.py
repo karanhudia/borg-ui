@@ -11,6 +11,7 @@ from app.mcp import confirm
 from app.mcp.confirm import Confirmable
 from app.mcp.context import ConnectionContext, ToolContext
 from app.mcp.levels import Level
+from app.mcp.render import SHORTENED, finish
 
 
 class Args(Confirmable):
@@ -73,6 +74,18 @@ def test_first_call_previews_and_changes_nothing(make_ctx, test_db):
     assert "confirm-" in result.text and "ask" in result.text
     assert "Nothing was changed yet." in result.text
     assert len(rows(test_db)) == 1
+
+
+@pytest.mark.unit
+def test_preview_structured_data_carries_the_summary(make_ctx):
+    # Clients that show only structuredContent must still see what would change.
+    result = gate(make_ctx(), Args(repository="Photos"))
+
+    assert result.data["needs_confirmation"] is True
+    preview = result.data["preview"]
+    assert "Pruning *Photos* would delete 3 archives." in preview
+    assert "Nothing was changed yet." in preview
+    assert code_of(result) in preview
 
 
 @pytest.mark.unit
@@ -290,3 +303,46 @@ def test_gate_sends_confirmation_steps(make_ctx, test_db, events):
     assert gate(make_ctx(skip=True), Args(repository="Photos")) is None
     assert steps() == ["skipped_by_setting"]
     assert all(p["tool"] == "prune_repository" for n, p in events)
+
+
+@pytest.mark.unit
+def test_long_preview_keeps_the_code_in_structured_data(make_ctx):
+    # CJK escapes to six chars each in JSON; the data cap would drop it all.
+    summary = "\n".join("- /照片/" + "写真" * 10 for _ in range(2000))
+    result = asyncio.run(
+        confirm.gate(
+            make_ctx(),
+            tool="restore_files",
+            args=Args(repository="Photos"),
+            binding={"repository": 1},
+            summary=summary,
+            routine=False,
+        )
+    )
+    data = finish(result).structured_content
+
+    assert data["needs_confirmation"] is True
+    assert data["confirmation_code"] == code_of(result)
+    assert data["preview"].endswith(f'"{code_of(result)}" (valid 5 minutes).')
+    assert SHORTENED in data["preview"]
+
+
+@pytest.mark.unit
+def test_long_preview_is_redacted_before_it_is_cut(make_ctx):
+    # Redaction grows "password=a" to "password=***"; measured after, it fits.
+    line = "- /data/" + ",".join(["password=a"] * 12)
+    summary = "\n".join([line] * 450)
+    result = asyncio.run(
+        confirm.gate(
+            make_ctx(),
+            tool="restore_files",
+            args=Args(repository="Photos"),
+            binding={"repository": 1},
+            summary=summary,
+            routine=False,
+        )
+    )
+    data = finish(result).structured_content
+
+    assert data["confirmation_code"] == code_of(result)
+    assert "password=a" not in data["preview"]

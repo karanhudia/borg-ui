@@ -24,7 +24,7 @@ from app.database.models import McpConfirmation
 from app.mcp import usage
 from app.mcp.context import ToolContext
 from app.mcp.db import session_scope
-from app.mcp.render import ToolResult
+from app.mcp.render import RESULT_CAP, SHORTENED, ToolResult
 from app.utils.redaction import redact_secrets
 
 CODE_TTL = timedelta(minutes=5)
@@ -148,19 +148,36 @@ def _take(db, row_id: int, now: datetime) -> bool:
     return claimed == 1
 
 
+def _fit(text: str, budget: int) -> str:
+    """Shorten text until its JSON form fits budget (escapes count)."""
+    while len(json.dumps(text)) > budget:
+        text = text[: len(text) * budget // len(json.dumps(text)) - 1]
+    return text
+
+
 def _preview(tool: str, summary: str, code: str, lead: Optional[str]) -> ToolResult:
     minutes = int(CODE_TTL.total_seconds() // 60)
-    text = [lead, ""] if lead else []
-    text += [
-        summary,
-        "",
+    body = "\n\n".join([lead, summary]) if lead else summary
+    ask = (
         "Nothing was changed yet. Show this to the user and ask before going on. "
         f"To go ahead, call {tool} again with the same arguments and "
-        f'confirmation_code "{code}" (valid {minutes} minutes).',
-    ]
+        f'confirmation_code "{code}" (valid {minutes} minutes).'
+    )
+    text = f"{body}\n\n{ask}"
+    # Some clients show only structured_content when both are set, so the
+    # preview has to be there too or the user sees a bare code. A string is
+    # not trimmed by the data cap, so keep it under the cap here.
+    # Redact before cutting: a cut can split a secret past recognition, and
+    # redaction can grow the text past the budget.
+    body = redact_secrets(body) or ""
+    budget = RESULT_CAP - len(json.dumps(ask)) - 1000
+    short = _fit(body, budget)
+    if short != body:
+        short = f"{short}\n\n{SHORTENED}"
+    preview = f"{short}\n\n{ask}"
     return ToolResult(
-        "\n".join(text),
-        {"needs_confirmation": True, "confirmation_code": code},
+        text,
+        {"needs_confirmation": True, "confirmation_code": code, "preview": preview},
         outcome="needs_confirmation",
     )
 
