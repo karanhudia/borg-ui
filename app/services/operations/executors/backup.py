@@ -690,6 +690,21 @@ def _sources_refusal(repository, params) -> Optional[str]:
     return json.dumps({"key": route.reason_key, "params": route.display_params})
 
 
+async def _stand_down(ctx) -> Outcome:
+    """A backup cancelled before its Borg started: the row says so and
+    nothing runs."""
+
+    def write_cancelled() -> None:
+        ctx.db.expire_all()
+        operation = ctx.db.get(Operation, ctx.operation_id)
+        operation.status = "cancelled"
+        operation.error_message = CANCELLED_BY_USER
+        ctx.db.commit()
+
+    await run_transaction_off_loop(ctx.db, write_cancelled, keep=(ctx.operation,))
+    return Outcome(status="failed", error_message=CANCELLED_BY_USER)
+
+
 async def _enter_plan_slot(ctx) -> Optional[Outcome]:
     """A plan's backup runs its plan's pre-backup scripts now that it holds
     its slot, not when the plan run started, so a run waiting in the queue
@@ -699,27 +714,16 @@ async def _enter_plan_slot(ctx) -> Optional[Outcome]:
         backup_plan_execution_service,
     )
 
-    def write_cancelled() -> None:
-        ctx.db.expire_all()
-        operation = ctx.db.get(Operation, ctx.operation_id)
-        operation.status = "cancelled"
-        operation.error_message = CANCELLED_BY_USER
-        ctx.db.commit()
-
-    async def stand_down() -> Outcome:
-        await run_transaction_off_loop(ctx.db, write_cancelled, keep=(ctx.operation,))
-        return Outcome(status="failed", error_message=CANCELLED_BY_USER)
-
     if ctx.cancelled():
         # cancelled before its slot: the scripts stop nothing for it
-        return await stand_down()
+        return await _stand_down(ctx)
     # no transaction held open while the scripts run: the read has ended
     verdict = await backup_plan_execution_service.enter_backup_slot(
         ctx.operation.backup_plan_run_id
     )
     if ctx.cancelled():
         # cancelled while the scripts ran: a cancel, whatever they decided
-        return await stand_down()
+        return await _stand_down(ctx)
     if verdict.status == "skipped":
         return Outcome(
             status="skipped",
@@ -791,6 +795,10 @@ async def run_backup(ctx) -> Outcome:
         await check_out_off_loop(ctx.db)
         await _run_agent_backup(ctx, job, repository, params)
     else:
+        if ctx.cancelled():
+            # cancelled while the rows were read: there was no process to
+            # stop then, so none is started now
+            return await _stand_down(ctx)
         watcher = asyncio.create_task(cancel_watcher(ctx, _cancel_server_backup))
         try:
             await backup_service.execute_backup(
