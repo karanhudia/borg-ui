@@ -1,6 +1,7 @@
 import { Box, InputBase, alpha, useTheme } from '@mui/material'
 import SearchIcon from '@mui/icons-material/Search'
 import type { SxProps, Theme } from '@mui/material'
+import type { ReactNode, Ref } from 'react'
 
 interface SearchBoxProps {
   value: string
@@ -8,11 +9,25 @@ interface SearchBoxProps {
   placeholder?: string
   disabled?: boolean
   sx?: SxProps<Theme>
+  /** To focus the input from outside, as the header's ⌘K does. */
+  inputRef?: Ref<HTMLInputElement>
+  /** Trailing content inside the box, such as a shortcut hint. */
+  endAdornment?: ReactNode
+  onBlur?: () => void
 }
 
 /** The list pages' search bar: a bordered row with a quiet icon and a
  * plain input. One look for every search on the product. */
-export default function SearchBox({ value, onChange, placeholder, disabled, sx }: SearchBoxProps) {
+export default function SearchBox({
+  value,
+  onChange,
+  placeholder,
+  disabled,
+  sx,
+  inputRef,
+  endAdornment,
+  onBlur,
+}: SearchBoxProps) {
   const theme = useTheme()
   const isDark = theme.palette.mode === 'dark'
   return (
@@ -39,9 +54,12 @@ export default function SearchBox({ value, onChange, placeholder, disabled, sx }
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+        inputRef={inputRef}
         sx={{ flex: 1, fontSize: '0.875rem', minWidth: 0 }}
         inputProps={{ 'aria-label': placeholder }}
       />
+      {endAdornment}
     </Box>
   )
 }

@@ -34,7 +34,7 @@ backend translation `error_key`, never a message or error parameters.
 |---|---|
 | `feature` | Stable key (`unknown` if a backend refusal names none): `borg_v2`, `backup_plan_multi_repository`, `backup_plan_mixed_sources`, `rclone`, `remote_clients`, `database_discovery`, `container_backups`, `backup_reports`, `alerting_monitoring`, `archive_history`, `extra_users`, `rbac`. |
 | `current_plan`, `required_plan`, `allowed` (false) | |
-| `surface` | Where: `plan_gate` (default), `repository_wizard`, `source_selection_dialog`, `backup_plan_card`, `archive_search`, `archive_changes`, `archive_file_history`, `prune_lost_files`, `api`, and the surfaces callers pass to PlanGate. |
+| `surface` | Where: `plan_gate` (default), `repository_wizard`, `source_selection_dialog`, `backup_plan_card`, `archive_search`, `universal_search`, `archive_changes`, `archive_file_history`, `prune_lost_files`, `api`, and the surfaces callers pass to PlanGate. |
 | `operation` | What the user was doing (`render_gate`, `run_plan`, `source_kind_pivot`, `teaser`, or for `surface=api` the API area such as `repositories`). |
 | `gate_mode` | `upgrade_prompt`, `preview`, `fallback`, `disabled`, `teaser` (prompt that is its own gate), `api_error` (backend refused with `backend.errors.plan.*`). |
 
@@ -143,6 +143,7 @@ event each:
 | Backup run | `Backup - Start` (`descriptor` manual, backup_plan, quick_start, legacy_repository; `entity` backup_plan/schedule) |
 | Restore | `Archive - Start` with `operation: restore` (no surface on the Archives page, `archive_detail` on the archive page) and `Archive - Complete\|Fail` from the Archives page |
 | Browse archive | `Archive - View` with `operation: open_archive` (`surface: archive_contents` or `archive_detail`) |
+| Search all backups | `Archive - Search` with `surface: universal_search`, `plan`, and `result_bucket` (`0`, `1-10`, `11-100`, `100+`); one per submitted term, never the query text |
 | Mount | `Archive - Mount` (`operation: mount_archive`), `Mount - Unmount\|Delete` |
 | Prune, check, compact | `Maintenance - Start` with `operation_type` Prune, Check, Compact |
 | Schedules | `Backup - Create\|Edit\|Delete\|Start` with `entity: schedule` |

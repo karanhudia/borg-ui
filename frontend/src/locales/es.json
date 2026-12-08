@@ -7375,5 +7375,31 @@
       "quickStart": "Copiar algo más",
       "finish": "Listo"
     }
+  },
+  "search": {
+    "title": "Buscar en todas las copias",
+    "placeholder": "Buscar en todas las copias",
+    "openSearch": "Buscar en todas las copias",
+    "hint": "Busca un archivo o una carpeta por su nombre en todas las copias. Solo se pueden buscar los repositorios con archivos indexados.",
+    "summary": "{{matches}} en {{repositories}}",
+    "matches_one": "{{shown}} coincidencia",
+    "matches_other": "{{shown}} coincidencias",
+    "repositories_one": "{{count}} repositorio",
+    "repositories_other": "{{count}} repositorios",
+    "showAll": "Mostrar las {{count}}",
+    "showAllTruncated": "Se muestran las primeras {{count}}. Busca un nombre más concreto para ver el resto.",
+    "noMatches_zero": "Todavía no hay nada indexado, así que no hay nada que buscar",
+    "noMatches_one": "Sin coincidencias en {{count}} repositorio indexado",
+    "noMatches_other": "Sin coincidencias en {{count}} repositorios indexados",
+    "noMatchesTip": "Prueba con una parte más corta del nombre, como una palabra o la extensión del archivo.",
+    "locked": "Pro muestra todas las coincidencias de todos los repositorios, con el historial de cada archivo.",
+    "selectPrompt": "Elige un archivo para ver sus versiones y restaurar una.",
+    "historyTitle": "Historial del archivo",
+    "failed": "La búsqueda ha fallado. Vuelve a intentarlo en un momento.",
+    "state": {
+      "notSearched": "No alcanzados antes de que la búsqueda se detuviera: {{names}}. Un nombre más concreto también los busca.",
+      "notIndexed": "Aún no indexados, así que la búsqueda no los ve: {{names}}.",
+      "indexing": "Aún indexándose, puede que falten sus archivos más recientes: {{names}}."
+    }
   }
 }

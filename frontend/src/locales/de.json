@@ -7375,5 +7375,31 @@
       "quickStart": "Etwas anderes sichern",
       "finish": "Fertig"
     }
+  },
+  "search": {
+    "title": "Alle Backups durchsuchen",
+    "placeholder": "Alle Backups durchsuchen",
+    "openSearch": "Alle Backups durchsuchen",
+    "hint": "Durchsuche jedes Backup nach einer Datei oder einem Ordner anhand des Namens. Durchsuchbar sind nur Repositories mit indexierten Archiven.",
+    "summary": "{{matches}} in {{repositories}}",
+    "matches_one": "{{shown}} Treffer",
+    "matches_other": "{{shown}} Treffer",
+    "repositories_one": "{{count}} Repository",
+    "repositories_other": "{{count}} Repositories",
+    "showAll": "Alle {{count}} anzeigen",
+    "showAllTruncated": "Die ersten {{count}} werden angezeigt. Suche nach einem genaueren Namen, um den Rest zu sehen.",
+    "noMatches_zero": "Noch ist nichts indexiert, also gibt es nichts zu durchsuchen",
+    "noMatches_one": "Keine Treffer in {{count}} indexierten Repository",
+    "noMatches_other": "Keine Treffer in {{count}} indexierten Repositories",
+    "noMatchesTip": "Versuche einen kürzeren Teil des Namens, etwa ein Wort oder die Dateiendung.",
+    "locked": "Pro zeigt jeden Treffer in jedem Repository, mit dem Verlauf jeder Datei.",
+    "selectPrompt": "Wähle eine Datei, um ihre Versionen zu sehen und eine wiederherzustellen.",
+    "historyTitle": "Dateiverlauf",
+    "failed": "Die Suche ist fehlgeschlagen. Versuche es gleich noch einmal.",
+    "state": {
+      "notSearched": "Nicht erreicht, bevor die Suche stoppte: {{names}}. Ein genauerer Name durchsucht auch diese.",
+      "notIndexed": "Noch nicht indexiert, daher für die Suche unsichtbar: {{names}}.",
+      "indexing": "Wird noch indexiert, die neuesten Archive fehlen eventuell: {{names}}."
+    }
   }
 }
