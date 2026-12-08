@@ -1,15 +1,17 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import MockAdapter from 'axios-mock-adapter'
 import { Box } from '@mui/material'
-import Search from './Search'
+import { SearchContent } from './Search'
 import api from '../services/api'
 import type { UniversalSearchResponse } from '../types/archives'
 import { storyResponse } from '../components/search/storyFixtures'
 import { communitySystemInfo, proSystemInfo } from '../services/remoteBackends/planStoryFixtures'
 
 function Mocks({ body, children }: { body: UniversalSearchResponse; children: ReactNode }) {
-  useEffect(() => {
+  // Installed during the first render, not in an effect: the page's own
+  // query starts in a child effect, which runs before this component's.
+  const [mock] = useState(() => {
     const mock = new MockAdapter(api, { onNoMatch: 'passthrough' })
     mock.onGet('/search').reply(200, body)
     mock.onGet(/\/history/).reply((config) => [
@@ -41,14 +43,16 @@ function Mocks({ body, children }: { body: UniversalSearchResponse; children: Re
       },
     ])
     mock.onGet(/\/archives(\?|$)/).reply(200, { archives: [], series: [] })
-    return () => mock.restore()
-  }, [body])
+    return mock
+  })
+  useEffect(() => () => mock.restore(), [mock])
   return <Box sx={{ p: { xs: 1.5, md: 3 } }}>{children}</Box>
 }
 
 const meta = {
   title: 'Pages/Search',
-  component: Search,
+  component: SearchContent,
+  args: { canRestore: () => true },
   parameters: {
     layout: 'fullscreen',
     systemInfo: proSystemInfo,
@@ -56,10 +60,10 @@ const meta = {
   },
   render: () => (
     <Mocks body={storyResponse}>
-      <Search />
+      <SearchContent canRestore={() => true} />
     </Mocks>
   ),
-} satisfies Meta<typeof Search>
+} satisfies Meta<typeof SearchContent>
 
 export default meta
 type Story = StoryObj<typeof meta>
@@ -79,7 +83,7 @@ export const Community: Story = {
         })),
       }}
     >
-      <Search />
+      <SearchContent canRestore={() => true} />
     </Mocks>
   ),
 }
@@ -99,7 +103,7 @@ export const Capped: Story = {
         not_searched: [{ id: 6, name: 'photos' }],
       }}
     >
-      <Search />
+      <SearchContent canRestore={() => true} />
     </Mocks>
   ),
 }
@@ -107,7 +111,7 @@ export const Capped: Story = {
 export const NoMatches: Story = {
   render: () => (
     <Mocks body={{ ...storyResponse, total_matches: 0, repositories: [] }}>
-      <Search />
+      <SearchContent canRestore={() => true} />
     </Mocks>
   ),
 }

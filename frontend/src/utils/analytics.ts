@@ -127,6 +127,7 @@ export const KNOWN_ROUTE_ROOTS: ReadonlySet<string> = new Set([
   'restore',
   'schedule',
   'scripts',
+  'search',
   'settings',
   'ssh-connections',
   'ssh-keys',

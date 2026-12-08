@@ -29,10 +29,10 @@ interface Selection {
   path: string
 }
 
-function HistoryPane({ selection }: { selection: Selection }) {
+type CanRestore = (repositoryId: number) => boolean
+
+function HistoryPane({ selection, canRestore }: { selection: Selection; canRestore: CanRestore }) {
   const navigate = useNavigate()
-  const permissions = usePermissions()
-  const canRestore = permissions.canDo(selection.repositoryId, 'restore')
   return (
     <>
       <Typography
@@ -53,7 +53,7 @@ function HistoryPane({ selection }: { selection: Selection }) {
         // The Archives page owns the restore wizard: hand the version over
         // rather than building a second restore flow here.
         onRestoreEntry={
-          canRestore
+          canRestore(selection.repositoryId)
             ? (entry) =>
                 navigate(
                   restoreSearchHitUrl(selection.repositoryId, entry.archive_id, selection.path)
@@ -139,7 +139,7 @@ function Results({
 /** Universal search (spec 2026-09-16, section 6.5): one filename search
  *  across every repository the user can view, grouped by repository, with
  *  the picked file's history and restore beside the list. */
-export default function Search() {
+export function SearchContent({ canRestore }: { canRestore: CanRestore }) {
   const { t } = useTranslation()
   const theme = useTheme()
   const isMobile = useMediaQuery(theme.breakpoints.down('md'))
@@ -194,7 +194,12 @@ export default function Search() {
             : undefined
         }
         actions={
-          <Box component="form" role="search" onSubmit={submit} sx={{ minWidth: { md: 320 } }}>
+          <Box
+            component="form"
+            role="search"
+            onSubmit={submit}
+            sx={{ width: { xs: '100%', md: 320 } }}
+          >
             <SearchBox value={draft} onChange={setDraft} placeholder={t('search.placeholder')} />
           </Box>
         }
@@ -236,7 +241,7 @@ export default function Search() {
           {!isMobile && (
             <Box sx={{ flex: 1, minWidth: 0, px: 2.5, py: 2 }}>
               {selection ? (
-                <HistoryPane selection={selection} />
+                <HistoryPane selection={selection} canRestore={canRestore} />
               ) : (
                 <Typography variant="body2" sx={{ color: 'text.secondary' }}>
                   {t('search.selectPrompt')}
@@ -253,9 +258,16 @@ export default function Search() {
           mobilePaperSx={{ height: '100dvh', maxHeight: '100dvh', borderRadius: 0 }}
         >
           <DialogTitle sx={{ pb: 1 }}>{t('search.historyTitle')}</DialogTitle>
-          <DialogContent>{selection && <HistoryPane selection={selection} />}</DialogContent>
+          <DialogContent>
+            {selection && <HistoryPane selection={selection} canRestore={canRestore} />}
+          </DialogContent>
         </ResponsiveDialog>
       )}
     </Box>
   )
+}
+
+export default function Search() {
+  const permissions = usePermissions()
+  return <SearchContent canRestore={(id) => permissions.canDo(id, 'restore')} />
 }
