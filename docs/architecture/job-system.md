@@ -326,6 +326,23 @@ them, although its row already says the hooks failed it. A shutdown whose wait
 runs out during the hooks leaves the operation as the agent's report ended it. The server's
 own hooks have no such link; their rule is the sweep's below.
 
+A restore on an agent follows the same rule for its post-restore hooks. A
+restore on an agent is marked (`params`) when it
+starts, and its task marks it again once it is past them. Recovery takes up a
+restore with hooks that ended with the first mark and without the second (and a completed
+one that has both but not the count the runner writes last). That covers
+a restart after the extract's verdict was recorded, a restart between two
+post-restore hooks, and a restore the recovery itself failed because the
+restart came under its pre-restore hooks, before an extract was queued; a
+pre-restore hook still running on the agent is waited for first, for what is
+left of its timeout, and so is a post-restore hook whose assignment was
+disabled or removed since. What such a hook came to still counts: its failure
+fails the restore when the disabled assignment asks for that, and is a warning
+in the log otherwise. While the hooks are owed the restore carries the line a
+server-side restore gets from the sweep below. It goes when they ran without
+a failure; otherwise it stays, the failure is notified once, and the restore
+is not taken up again. A restore from before the mark is never taken up.
+
 Two sweeps run beside it, for state that is not an operation:
 
 - a backup left in a `running_prune`, `running_compact` or `running_check`
