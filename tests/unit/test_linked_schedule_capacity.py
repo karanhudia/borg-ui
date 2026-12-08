@@ -297,14 +297,13 @@ def _run_of_this_process(run_key: str, operation_id=None):
 
 
 @pytest.mark.unit
-async def test_a_run_whose_backup_waits_for_an_agent_away_keeps_its_slot(
+async def test_a_run_whose_backup_waits_for_an_agent_away_takes_no_slot_beside_a_running_backup(
     database, launches
 ):
     """Two scheduled backups may run. One runs, started by hand. A backup
-    this process started waits for an agent that is away. Its backup holds
-    no slot (#1331), but its run keeps one, as it did before: the agent may
-    come back and run it at any time. Both slots are taken: the next pass
-    starts nothing."""
+    this process started waits for an agent that is away: neither it nor
+    its run holds a slot (#1331). One slot is free: the next pass starts the
+    schedule that is due."""
     _seed(database, SystemSettings(max_concurrent_scheduled_backups=2))
     now = datetime.utcnow()
     [away] = _seed(
@@ -351,14 +350,14 @@ async def test_a_run_whose_backup_waits_for_an_agent_away_keeps_its_slot(
         ),
     )
     _running_backup(database, running_repo, running_job)
-    _single_schedule(database, single, now - PAST)
+    due_job = _single_schedule(database, single, now - PAST)
 
     with _run_of_this_process(f"backup:{waiting}", waiting):
         with database() as session:
-            assert schedule_api._count_active_scheduled_backup_runs(session) == 2
+            assert schedule_api._count_active_scheduled_backup_runs(session) == 1
         await _pass(database, now)
 
-    assert launches == []
+    assert launches == [("backup", due_job)]
 
 
 @pytest.mark.unit
@@ -422,3 +421,113 @@ async def test_a_run_that_moves_on_while_it_is_counted_is_counted_once(
     with _run_of_this_process(run_key, first):
         with database() as session:
             assert schedule_api._count_active_scheduled_backup_runs(session) == 1
+
+
+@pytest.mark.unit
+async def test_a_run_whose_backup_waits_for_an_agent_away_frees_its_slot(
+    database, launches
+):
+    """One scheduled backup may run. A backup this process started waits for
+    an agent that is away: its run takes no slot, so a schedule that is due
+    starts."""
+    _seed(database, SystemSettings(max_concurrent_scheduled_backups=1))
+    now = datetime.utcnow()
+    [away] = _seed(
+        database,
+        AgentMachine(
+            name="laptop",
+            agent_id="agt_laptop",
+            token_hash=get_password_hash("agent-secret"),
+            token_prefix="secret-laptop",
+            status="offline",
+            last_seen_at=now - timedelta(minutes=50),
+            created_at=now - timedelta(days=30),
+        ),
+    )
+    agent_repo, due_repo = _seed(
+        database,
+        _repository("laptop", executor_type="agent", agent_machine_id=away),
+        _repository("due"),
+    )
+    agent_job = _single_schedule(database, agent_repo, now + timedelta(hours=1))
+    [waiting] = _seed(
+        database,
+        Operation(
+            kind="backup",
+            category=category_for("backup"),
+            run_id=str(uuid.uuid4()),
+            repository_id=agent_repo,
+            status="running",
+            trigger="schedule",
+            scheduled_job_id=agent_job,
+            params={"executor": "agent"},
+        ),
+    )
+    _seed(
+        database,
+        AgentJob(
+            agent_machine_id=away,
+            operation_id=waiting,
+            job_type="backup",
+            status="queued",
+            payload={"job_kind": "backup.create"},
+        ),
+    )
+    due_job = _single_schedule(database, due_repo, now - PAST)
+
+    with _run_of_this_process(f"backup:{waiting}", waiting):
+        with database() as session:
+            assert schedule_api._count_active_scheduled_backup_runs(session) == 0
+        await _pass(database, now)
+
+    assert launches == [("backup", due_job)]
+
+
+@pytest.mark.unit
+async def test_a_run_whose_backup_has_ended_keeps_its_slot_with_its_agent_away(
+    database, launches
+):
+    """One scheduled backup may run. The agent backup of a run has ended and
+    the run is in the steps after it when the agent goes away: the run does
+    not wait for the agent, so it keeps its slot and nothing else starts."""
+    _seed(database, SystemSettings(max_concurrent_scheduled_backups=1))
+    now = datetime.utcnow()
+    [away] = _seed(
+        database,
+        AgentMachine(
+            name="laptop",
+            agent_id="agt_laptop",
+            token_hash=get_password_hash("agent-secret"),
+            token_prefix="secret-laptop",
+            status="offline",
+            last_seen_at=now - timedelta(minutes=50),
+            created_at=now - timedelta(days=30),
+        ),
+    )
+    agent_repo, due_repo = _seed(
+        database,
+        _repository("laptop", executor_type="agent", agent_machine_id=away),
+        _repository("due"),
+    )
+    agent_job = _single_schedule(database, agent_repo, now + timedelta(hours=1))
+    [ended] = _seed(
+        database,
+        Operation(
+            kind="backup",
+            category=category_for("backup"),
+            run_id=str(uuid.uuid4()),
+            repository_id=agent_repo,
+            status="completed",
+            trigger="schedule",
+            scheduled_job_id=agent_job,
+            params={"executor": "agent"},
+        ),
+    )
+    _single_schedule(database, due_repo, now - PAST)
+
+    with _run_of_this_process(f"backup:{ended}", ended):
+        with database() as session:
+            assert schedule_api._count_active_scheduled_backup_runs(session) == 1
+        await _pass(database, now)
+
+    assert launches == []
