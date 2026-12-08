@@ -8,6 +8,8 @@ import SelfRestoreWizard from '../self-restore/SelfRestoreWizard'
 import type { ThisMachineEstimate } from '../../pages/dashboard-v3/useThisMachine'
 import { WelcomeDialog } from './WelcomeDialog'
 
+const RUN_ALREADY_ACTIVE = 'backend.errors.backupPlans.runAlreadyActive'
+
 /**
  * Start fresh: set up This machine, take the first snapshot, then say it is done
  * and offer Quick Start for anything else. Restore: the Borg UI restore wizard.
@@ -68,8 +70,10 @@ export function WelcomeFlow({
     let started = true
     try {
       await backupPlansAPI.run(planId)
-    } catch {
-      started = false
+    } catch (caught) {
+      // A run already under way (the schedule got there first) is a started snapshot.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      started = (caught as any)?.response?.data?.detail?.key === RUN_ALREADY_ACTIVE
     }
     trackEvent(EventCategory.THIS_MACHINE, EventAction.COMPLETE, {
       operation: 'setup',

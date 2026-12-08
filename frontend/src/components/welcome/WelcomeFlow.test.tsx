@@ -127,6 +127,22 @@ describe('first start', () => {
     ])
   })
 
+  it('counts a run that was already under way as started', async () => {
+    vi.spyOn(thisMachineAPI, 'setup').mockResolvedValue({
+      data: { plan_id: 7, repository_id: 3 },
+    } as never)
+    vi.spyOn(backupPlansAPI, 'run').mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 409,
+        data: { detail: { key: 'backend.errors.backupPlans.runAlreadyActive' } },
+      },
+    })
+    renderWithProviders(<WelcomeFlow open onClose={vi.fn()} onQuickStart={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Protect this machine' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('The first snapshot is running')
+  })
+
   it('reports a failed setup with its class and stays on the choice', async () => {
     vi.spyOn(thisMachineAPI, 'setup').mockRejectedValue({
       isAxiosError: true,
