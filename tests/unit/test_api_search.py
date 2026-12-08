@@ -255,7 +255,7 @@ class TestUniversalSearch:
         body = _search(test_client, admin_headers, "invoice")
 
         paths = [x["path"] for r in body["repositories"] for x in r["results"]]
-        assert "z-invoice.pdf" in paths and len(paths) == 3
+        assert paths[0] == "z-invoice.pdf" and len(paths) == 3
 
     def test_query_required(self, test_client, admin_headers):
         r = test_client.get("/api/search?q=", headers=admin_headers)

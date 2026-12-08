@@ -10,7 +10,9 @@ Prints p50 and p95 per search term. Paths are generated, not real.
 """
 
 import argparse
+import atexit
 import os
+import shutil
 import statistics
 import sys
 import tempfile
@@ -45,6 +47,7 @@ def main() -> None:
         )
 
     tmp = tempfile.mkdtemp(prefix="bench-search-")
+    atexit.register(shutil.rmtree, tmp, True)  # the SQLite index runs to gigabytes
     # Set before any app import: the app reads its database at import time.
     os.environ["DATA_DIR"] = tmp
     os.environ["DATABASE_URL"] = args.database_url or f"sqlite:///{tmp}/bench.db"

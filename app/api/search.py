@@ -197,7 +197,11 @@ def universal_search(
         )[:TEASER_SEARCH_ROWS]
         kept = {(rid, i) for _, rid, i in keep}
         rows_by_repo = {
-            rid: [row for i, row in enumerate(rows) if (rid, i) in kept]
+            rid: sorted(
+                (row for i, row in enumerate(rows) if (rid, i) in kept),
+                key=lambda row: row["last_seen"],
+                reverse=True,
+            )
             for rid, rows in rows_by_repo.items()
         }
 
