@@ -218,6 +218,30 @@ def start_leftover_watch(
     return killed
 
 
+def finish_pipe_reads(
+    process: subprocess.Popen,
+    done: threading.Event,
+    watch_ended: threading.Event,
+    killed: threading.Event,
+    *,
+    stopped_early: bool,
+) -> None:
+    """Let the leftover watcher finish before reporting a bounded pipe EOF.
+
+    A descriptor cutoff can precede a watcher that observed Borg's exit late.
+    Setting `done` first would cancel its process-group kill and leave the
+    holder running. A stuck watcher has one more grace before we kill the
+    group ourselves, so the worker remains bounded.
+    """
+    try:
+        if stopped_early and not watch_ended.wait(
+            KILL_GROUP_AFTER_SECONDS + 2 * CANCEL_POLL_SECONDS
+        ):
+            kill_process_group(process, killed)
+    finally:
+        done.set()
+
+
 def leftover_killed_line(job_kind: str) -> str:
     """The log line of a job whose worker `start_leftover_watch` released."""
     return (
