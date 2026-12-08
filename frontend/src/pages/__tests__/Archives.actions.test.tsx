@@ -114,15 +114,17 @@ vi.mock('../../components/RestoreWizard', () => ({
     ) : null,
 }))
 
-const permissionState = vi.hoisted(() => ({ canRestore: true }))
+const permissionState = vi.hoisted(() => ({ canRestore: true, loading: false }))
 
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     canAccess: (repoId: number) => repoId === 1,
     roleFor: (repoId: number) => (repoId === 1 ? 'operator' : null),
     canDo: (_repoId: number, action: string) =>
-      action === 'restore' ? permissionState.canRestore : true,
-    isLoading: false,
+      action === 'restore' ? permissionState.canRestore && !permissionState.loading : true,
+    get isLoading() {
+      return permissionState.loading
+    },
   }),
 }))
 
@@ -210,6 +212,7 @@ describe('Archives page actions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     permissionState.canRestore = true
+    permissionState.loading = false
     vi.stubGlobal('open', vi.fn())
     // The list actions this suite drives come from the (mocked) list view;
     // force it so the heatmap, which defaults on, doesn't hide them.
@@ -281,6 +284,19 @@ describe('Archives page actions', () => {
       expect(params.get('restore_path')).toBeNull()
       expect(params.get('repo')).toBe('1')
     })
+  })
+
+  it('keeps a handed-over search hit until permissions have loaded', async () => {
+    permissionState.loading = true
+    renderWithProviders(<Archives />, {
+      initialRoute: '/archives?repo=1&restore_archive=1&restore_path=home%2Falex%2Fnotes.md',
+    })
+
+    await waitFor(() => expect(listStoredMock).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get('restore_archive')).toBe('1')
+    expect(params.get('restore_path')).toBe('home/alex/notes.md')
   })
 
   it('says the archive is gone when a handed-over search hit no longer exists', async () => {

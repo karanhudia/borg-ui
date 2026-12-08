@@ -7388,6 +7388,8 @@
     "repositories_other": "{{count}} repository",
     "showAll": "Mostra tutti i {{count}}",
     "showAllTruncated": "Vengono mostrati i primi {{count}}. Cerca un nome più preciso per vedere il resto.",
+    "showAllFailed": "Impossibile caricare tutte le corrispondenze.",
+    "showAllRetry": "Riprova",
     "noMatches_zero": "Non c'è ancora nulla di indicizzato, quindi non c'è nulla da cercare",
     "noMatches_one": "Nessun risultato in {{count}} repository indicizzato",
     "noMatches_other": "Nessun risultato in {{count}} repository indicizzati",

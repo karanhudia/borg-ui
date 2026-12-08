@@ -150,6 +150,35 @@ describe('Search page', () => {
     expect(apiModule.archivesAPI.search).toHaveBeenCalledWith(1, 'invoice', 200)
   })
 
+  it('offers a retry when Show all fails, keeping the first rows', async () => {
+    serve(response())
+    vi.mocked(apiModule.archivesAPI.search)
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({
+        data: { query: 'invoice', results: [row('docs/a-invoice.pdf')], truncated: false },
+      } as never)
+    const user = userEvent.setup()
+    renderWithProviders(<Search />, { initialRoute: '/search?q=invoice' })
+
+    await user.click(await screen.findByRole('button', { name: 'Show all 6' }))
+
+    expect(await screen.findByText('Could not load every match.')).toBeInTheDocument()
+    expect(screen.getByTestId('search-result-docs/invoice-2024.pdf')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('search-result-docs/a-invoice.pdf')).toBeInTheDocument()
+  })
+
+  it('lets Community fold a repository section', async () => {
+    serve(response({ detail_locked: true }))
+    const user = userEvent.setup()
+    renderWithProviders(<Search />, { initialRoute: '/search?q=invoice' })
+
+    const header = await screen.findByRole('button', { name: /Kitchen/, expanded: true })
+    await user.click(header)
+
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('shows Community the teaser: counts, rows, one prompt, no Show all', async () => {
     serve(response({ detail_locked: true }))
     renderWithProviders(<Search />, { initialRoute: '/search?q=invoice' })

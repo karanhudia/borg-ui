@@ -320,7 +320,7 @@ To find a file without knowing which repository or archive holds it, type part o
 
 The results page groups matches by repository, busiest first. Pick a file to see every version of it on the right, and restore any version from there: Borg UI opens the restore wizard on that archive with the file already selected. On a phone the history opens full screen.
 
-Search reads the file history index, so it only sees repositories whose archives are indexed. Repositories that are not indexed yet, or still indexing, are listed under the results. A very broad term, such as a file extension in a large photo library, stops counting early: counts then read as "500+" and any repository it did not reach is named. Search for a more specific name to see everything.
+Search reads the file history index, so it only sees repositories whose archives are indexed. Repositories that are not indexed yet, or still indexing, are listed under the results. A very broad term, such as a file extension in a large photo library, stops counting early: counts then read as lower bounds with a plus, such as "1,240+", and any repository it did not reach is named. Community also caps each repository's count at "500+". Search for a more specific name to see everything.
 
 Community shows how many matches each repository holds and the three most recent files. Pro lists every match. Restore works on both.
 

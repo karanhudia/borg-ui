@@ -22,7 +22,7 @@
 ## Review Focus
 
 1. A Community user: 3 rows overall, counts per repository, one upgrade prompt, restore still works on the 3 rows, "Show all" never shown.
-2. Capped counts render as `500+` and `not_searched` repositories are named, never silently missing.
+2. Capped counts render as lower bounds (`N+`) and `not_searched` repositories are named, never silently missing.
 3. No matches anywhere: "No matches in N indexed repositories" plus the not-indexed list, never a bare empty state.
 4. Restore from `/search` lands in the Archives wizard with that archive and path selected, and the parameters are cleared so a refresh does not reopen it.
 5. 400px: the list fills the screen and a file's history opens full screen with a working back.
@@ -39,7 +39,7 @@
 - Test: `frontend/src/pages/__tests__/Archives.searchRestore.test.tsx`
 
 **Interfaces (produces):**
-- `UniversalSearchResponse { query, detail_locked, total_matches, total_capped, repositories: UniversalSearchRepository[], not_indexed, indexing, not_searched: RepositoryRef[] }`, `UniversalSearchRepository { id, name, borg_version, match_count, match_count_capped, results: SearchResult[] }`; `SearchResult.present_in_latest?: boolean`.
+- `UniversalSearchResponse { query, detail_locked, total_matches, total_capped, repositories: UniversalSearchRepository[], not_indexed, indexing, not_searched: RepositoryRef[], indexed_repositories: number }`, `UniversalSearchRepository { id, name, borg_version, match_count, match_count_capped, results: SearchResult[] }`; `SearchResult.present_in_latest?: boolean`.
 - `searchAPI.all(q: string, perRepo?: number)` → `GET /search`.
 - `SearchResultRow({ result, present, selected, onSelect })`, unchanged look.
 - `restoreSearchHitUrl(repositoryId, archiveId, path)` → `/archives?repo=<id>&restore_archive=<aid>&restore_path=<path>` in `frontend/src/utils/restorePaths.ts`.
@@ -61,7 +61,7 @@
 - Sections: header button (name, count chip, `aria-expanded`), first expanded. Rows via `SearchResultRow` with `present = result.present_in_latest !== false`. Pro and `match_count > results.length`: "Show all N" loads `archivesAPI.search(repoId, q, 200)` into that section.
 - Right pane (md and up): path, then `FileHistoryPanel` with `onRestoreEntry` navigating to `restoreSearchHitUrl` when `permissions.canDo(repoId, 'restore')`. Below md: the same pane inside `ResponsiveDialog` (full screen), closing returns to the list.
 - `SearchIndexStateNotes`: not indexed, still indexing, not searched (budget), one line of explanation each.
-- No matches: "No matches in N indexed repositories" (N = repositories neither not-indexed nor not-searched... counted from the state lists the page has) plus a tip to try part of the name, plus the notes.
+- No matches: "No matches in N indexed repositories" (N = the response's `indexed_repositories`, which leaves out repositories the read budget never reached) plus a tip to try part of the name, plus the notes.
 - Community (`detail_locked`): `SearchTeaserCounts` strip of per-repository counts, the 3 rows, one `UpgradePrompt` (`feature="archive_history"`, `surface="universal_search"`, compact). No "Show all".
 - Analytics: one `Archive - Search` event per distinct submitted term once its response arrives.
 

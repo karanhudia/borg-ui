@@ -35,14 +35,20 @@ export default function RepositoryResultSection({
 }: RepositoryResultSectionProps) {
   const { t } = useTranslation()
   const [showAll, setShowAll] = useState(false)
-  const { data: all, isFetching } = useQuery({
+  const {
+    data: all,
+    isFetching,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ['archive-search', repository.id, query, SHOW_ALL_LIMIT],
     queryFn: () => archivesAPI.search(repository.id, query, SHOW_ALL_LIMIT).then((res) => res.data),
     enabled: showAll,
   })
   const rows = showAll && all ? all.results : repository.results
   const count = formatCount(repository.match_count, repository.match_count_capped)
-  const more = !locked && !showAll && repository.match_count > repository.results.length
+  // Stays up until the full list arrives, so a failed load can be retried.
+  const more = !locked && !all && repository.match_count > repository.results.length
   const listId = `search-section-${repository.id}`
 
   return (
@@ -90,9 +96,18 @@ export default function RepositoryResultSection({
           ))}
         </List>
         {more && (
-          <Box sx={{ px: 2, py: 1 }}>
-            <Button size="small" onClick={() => setShowAll(true)} disabled={isFetching}>
-              {t('search.showAll', { count })}
+          <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+            {isError && !isFetching && (
+              <Typography variant="caption" role="alert" sx={{ color: 'error.main' }}>
+                {t('search.showAllFailed')}
+              </Typography>
+            )}
+            <Button
+              size="small"
+              onClick={() => (showAll ? refetch() : setShowAll(true))}
+              disabled={isFetching}
+            >
+              {isError ? t('search.showAllRetry') : t('search.showAll', { count })}
             </Button>
           </Box>
         )}

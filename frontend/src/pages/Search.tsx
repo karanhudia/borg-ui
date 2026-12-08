@@ -121,9 +121,12 @@ function Results({
             repository={repo}
             query={data.query}
             locked={locked}
-            expanded={locked || !(collapsed[repo.id] ?? index > 0)}
+            expanded={!(collapsed[repo.id] ?? (!locked && index > 0))}
             onToggle={() =>
-              setCollapsed((prev) => ({ ...prev, [repo.id]: !(prev[repo.id] ?? index > 0) }))
+              setCollapsed((prev) => ({
+                ...prev,
+                [repo.id]: !(prev[repo.id] ?? (!locked && index > 0)),
+              }))
             }
             selectedPath={selection?.repositoryId === repo.id ? selection.path : null}
             onSelect={(path) =>

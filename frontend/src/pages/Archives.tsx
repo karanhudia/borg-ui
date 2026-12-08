@@ -609,7 +609,9 @@ const Archives: React.FC = () => {
   // refresh does not open it again.
   const handoffArchive = searchParams.get('restore_archive')
   const handoffPath = searchParams.get('restore_path')
-  const handoffReady = !!archives?.data
+  // Wait for permissions too: before they load, canRestore reads false and
+  // the hand-off would be dropped.
+  const handoffReady = !!archives?.data && !permissions.isLoading
   useEffect(() => {
     if (!handoffArchive || !handoffPath || !handoffReady) return
     if (canRestore) handleRestoreSearchHit(Number(handoffArchive), handoffPath)
