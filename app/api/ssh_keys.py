@@ -48,6 +48,7 @@ from app.utils.ssh_host_validation import (
     ssh_destination,
 )
 from app.utils.ssh_utils import ssh_key_auth_args, write_ssh_key_to_tempfile
+import base64
 import hashlib
 
 # Located relative to this package rather than a fixed /app/... path so the
@@ -2840,6 +2841,82 @@ async def generate_ssh_key_pair(key_type: str) -> Dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
+async def _ssh_server_banner(host: str, port: int) -> str:
+    """Return the server's ``SSH-`` identification line, or "".
+
+    RFC 4253 lets a server send other lines first, so skip up to 20 of them.
+    readline() is capped by the stream's 64 KiB limit; wait_for bounds time.
+    """
+
+    async def read_identification(reader: asyncio.StreamReader) -> bytes:
+        for _ in range(21):  # 20 skipped lines, then the identification line
+            line = await reader.readline()
+            if not line or line.startswith(b"SSH-"):
+                return line
+        return b""
+
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout=5
+        )
+        try:
+            line = await asyncio.wait_for(read_identification(reader), timeout=5)
+        finally:
+            writer.close()
+        return line.decode(errors="replace").strip()
+    except (OSError, ValueError, asyncio.TimeoutError):
+        return ""
+
+
+def _is_windows_ssh_banner(banner: str) -> bool:
+    """True for Win32-OpenSSH. Only the software id counts, not the comment."""
+    software = banner.split(" ", 1)[0]
+    return "OpenSSH_for_Windows" in software
+
+
+# Appends the key to the user's authorized_keys and, for members of the local
+# Administrators group (S-1-5-32-544), to administrators_authorized_keys too:
+# the stock sshd_config reads only that file for admins, and only while it is
+# restricted to Administrators and SYSTEM. SIDs keep this locale independent.
+_WINDOWS_INSTALL_KEY_PS = r"""
+$ErrorActionPreference = 'Stop'
+$key = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()))
+$files = @("$env:USERPROFILE\.ssh\authorized_keys")
+$admin = [bool](whoami /groups | Select-String 'S-1-5-32-544')
+$adminFile = "$env:ProgramData\ssh\administrators_authorized_keys"
+if ($admin) { $files += $adminFile }
+foreach ($f in $files) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+  $lines = @()
+  if (Test-Path -LiteralPath $f -PathType Leaf) { $lines = @(Get-Content -LiteralPath $f) }
+  if ($lines -notcontains $key) { [IO.File]::AppendAllText($f, "`n$key`n") }
+}
+if ($admin) {
+  $allowed = 'S-1-5-32-544', 'S-1-5-18'
+  icacls.exe $adminFile /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "icacls failed on $adminFile" }
+  # /grant leaves other principals' explicit entries; sshd refuses the file then.
+  $others = (Get-Acl -LiteralPath $adminFile).Access |
+    ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } |
+    Where-Object { $allowed -notcontains $_ } | Sort-Object -Unique
+  foreach ($sid in $others) {
+    icacls.exe $adminFile /remove "*$sid" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not remove $sid from $adminFile" }
+  }
+}
+"""
+
+
+# Base64 UTF-16LE for ``powershell -EncodedCommand``, so it survives either
+# default shell (cmd or PowerShell) untouched. The key is not in it: it goes
+# over stdin as base64, which keeps the command a fixed size under cmd.exe's
+# 8191-character limit (an RSA-8192 key would push it past) and keeps every
+# character of the key comment out of PowerShell source.
+_WINDOWS_INSTALL_KEY_COMMAND = base64.b64encode(
+    _WINDOWS_INSTALL_KEY_PS.encode("utf-16-le")
+).decode()
+
+
 async def deploy_ssh_key_with_copy_id(
     ssh_key: SSHKey,
     host: str,
@@ -2889,26 +2966,47 @@ async def deploy_ssh_key_with_copy_id(
 
         # sshpass -e reads the password from SSHPASS in this subprocess's env,
         # keeping it out of argv (visible to anyone via ps or /proc/<pid>/cmdline)
-        # Build command with optional -s flag for SFTP mode
-        cmd = ["sshpass", "-e", "ssh-copy-id"]
-
-        # Add -s flag only if use_sftp_mode is enabled
-        # SFTP mode is required by some servers (Hetzner Storage Box) but breaks others (Synology NAS)
-        if use_sftp_mode:
-            cmd.append("-s")
-
-        cmd.extend(
-            [
-                "-i",
-                key_file_path,
+        stdin_data = None
+        if _is_windows_ssh_banner(await _ssh_server_banner(host, port)):
+            stdin_data = base64.b64encode(ssh_key.public_key.strip().encode()) + b"\n"
+            # ssh-copy-id needs a POSIX shell (or SFTP chmod) and writes
+            # ~/.ssh/authorized_keys, which Windows sshd ignores for admins.
+            cmd = [
+                "sshpass",
+                "-e",
+                "ssh",
                 *host_key_ssh_opts(None),
                 "-o",
                 "ConnectTimeout=10",
                 "-p",
                 str(port),
                 destination,
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-EncodedCommand",
+                _WINDOWS_INSTALL_KEY_COMMAND,
             ]
-        )
+        else:
+            cmd = ["sshpass", "-e", "ssh-copy-id"]
+
+            # SFTP mode is required by some servers (Hetzner Storage Box) but
+            # breaks others (Synology NAS)
+            if use_sftp_mode:
+                cmd.append("-s")
+
+            cmd.extend(
+                [
+                    "-i",
+                    key_file_path,
+                    *host_key_ssh_opts(None),
+                    "-o",
+                    "ConnectTimeout=10",
+                    "-p",
+                    str(port),
+                    destination,
+                ]
+            )
 
         command_line = " ".join(cmd)
         logger.info(
@@ -2921,12 +3019,15 @@ async def deploy_ssh_key_with_copy_id(
 
         process = await asyncio.create_subprocess_exec(
             *cmd,
+            stdin=asyncio.subprocess.PIPE if stdin_data else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env={**os.environ, "SSHPASS": password},
         )
 
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(stdin_data), timeout=30
+        )
 
         if process.returncode == 0:
             logger.info(

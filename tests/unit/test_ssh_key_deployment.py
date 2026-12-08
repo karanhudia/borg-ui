@@ -7,12 +7,109 @@ import os
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 from app.api.ssh_keys import (
+    _is_windows_ssh_banner,
+    _ssh_server_banner,
+    _WINDOWS_INSTALL_KEY_COMMAND,
     deploy_ssh_key_with_copy_id,
     test_ssh_key_connection as run_ssh_key_connection_test,
 )
 from app.database.models import SSHKey
 from cryptography.fernet import Fernet
 import base64
+
+
+@pytest.fixture(autouse=True)
+def _posix_ssh_server():
+    """Report a Linux OpenSSH banner so no test opens a real socket."""
+    with patch(
+        "app.api.ssh_keys._ssh_server_banner",
+        AsyncMock(return_value="SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13"),
+    ):
+        yield
+
+
+def _fake_key():
+    from app.core.security import encrypt_secret
+
+    key = MagicMock(spec=SSHKey)
+    key.id = 1
+    key.public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test@test"
+    key.private_key = encrypt_secret(
+        "-----BEGIN OPENSSH PRIVATE KEY-----\ntest\n-----END OPENSSH PRIVATE KEY-----\n"
+    )
+    return key
+
+
+@pytest.mark.unit
+class TestWindowsKeyDeployment:
+    """Windows OpenSSH has no POSIX shell, and admins read a different file."""
+
+    @pytest.mark.asyncio
+    async def test_windows_host_installs_key_with_powershell(self):
+        captured = []
+
+        proc = AsyncMock()
+        proc.communicate = AsyncMock(return_value=(b"", b""))
+        proc.returncode = 0
+
+        async def fake_exec(*cmd, **kwargs):
+            captured.append(cmd)
+            return proc
+
+        with (
+            patch(
+                "app.api.ssh_keys._ssh_server_banner",
+                AsyncMock(return_value="SSH-2.0-OpenSSH_for_Windows_9.5"),
+            ),
+            patch(
+                "app.api.ssh_keys.asyncio.create_subprocess_exec",
+                side_effect=fake_exec,
+            ),
+        ):
+            result = await deploy_ssh_key_with_copy_id(
+                _fake_key(), "host.lan", "Micro", "pw", 22, use_sftp_mode=True
+            )
+
+        assert result["success"] is True
+        assert len(captured) == 1
+        cmd = captured[0]
+        assert "ssh-copy-id" not in cmd
+        assert cmd[:3] == ("sshpass", "-e", "ssh")
+        assert "Micro@host.lan" in cmd
+        assert "powershell" in cmd
+        assert cmd[-1] == _WINDOWS_INSTALL_KEY_COMMAND
+        script = base64.b64decode(cmd[-1]).decode("utf-16-le")
+        sent = proc.communicate.await_args.args[0]
+        assert base64.b64decode(sent.strip()) == (
+            b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test@test"
+        )
+        assert "administrators_authorized_keys" in script
+        assert "S-1-5-32-544" in script
+
+    @pytest.mark.asyncio
+    async def test_windows_failure_reports_stderr(self):
+        async def fake_exec(*cmd, **kwargs):
+            proc = AsyncMock()
+            proc.communicate = AsyncMock(return_value=(b"", b"Permission denied"))
+            proc.returncode = 255
+            return proc
+
+        with (
+            patch(
+                "app.api.ssh_keys._ssh_server_banner",
+                AsyncMock(return_value="SSH-2.0-OpenSSH_for_Windows_9.5"),
+            ),
+            patch(
+                "app.api.ssh_keys.asyncio.create_subprocess_exec",
+                side_effect=fake_exec,
+            ),
+        ):
+            result = await deploy_ssh_key_with_copy_id(
+                _fake_key(), "host.lan", "Micro", "bad", 22
+            )
+
+        assert result["success"] is False
+        assert "incorrect password" in result["error"]
 
 
 @pytest.mark.unit
@@ -479,3 +576,100 @@ class TestSSHKeyConnectionTest:
         assert "PreferredAuthentications=publickey" in captured_cmd
         assert "PasswordAuthentication=no" in captured_cmd
         assert "NumberOfPasswordPrompts=0" in captured_cmd
+
+
+@pytest.mark.unit
+class TestSSHServerBanner:
+    """Uses the real function: the module import above predates the patch."""
+
+    @pytest.mark.asyncio
+    async def test_reads_identification_line(self):
+        import asyncio
+
+        async def handle(reader, writer):
+            writer.write(b"SSH-2.0-OpenSSH_for_Windows_9.5\r\n")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            assert (
+                await _ssh_server_banner("127.0.0.1", port)
+                == "SSH-2.0-OpenSSH_for_Windows_9.5"
+            )
+
+    @pytest.mark.asyncio
+    async def test_unreachable_host_returns_empty(self):
+        import socket
+
+        # Bind then close to get a port with nothing listening.
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        assert await _ssh_server_banner("127.0.0.1", port) == ""
+
+    @pytest.mark.asyncio
+    async def test_skips_text_before_identification_line(self):
+        import asyncio
+
+        async def handle(reader, writer):
+            writer.write(
+                b"Welcome\r\nAuthorized use only\r\nSSH-2.0-OpenSSH_for_Windows_9.5\r\n"
+            )
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            assert (
+                await _ssh_server_banner("127.0.0.1", port)
+                == "SSH-2.0-OpenSSH_for_Windows_9.5"
+            )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "banner, expected",
+    [
+        ("SSH-2.0-OpenSSH_for_Windows_9.5", True),
+        ("SSH-2.0-OpenSSH_for_Windows_8.1 comment", True),
+        ("SSH-2.0-OpenSSH_9.6 windows-backup", False),
+        ("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13", False),
+        ("", False),
+    ],
+)
+def test_windows_detection_uses_software_identifier(banner, expected):
+    assert _is_windows_ssh_banner(banner) is expected
+
+
+@pytest.mark.unit
+def test_windows_script_removes_other_acl_entries():
+    script = base64.b64decode(_WINDOWS_INSTALL_KEY_COMMAND).decode("utf-16-le")
+    assert "/remove" in script
+
+
+@pytest.mark.unit
+def test_windows_command_fits_cmd_line_limit():
+    # The key is sent over stdin, so the remote command never grows with it.
+    assert len(_WINDOWS_INSTALL_KEY_COMMAND) < 8191 - 200
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_banner_after_twenty_preamble_lines():
+    import asyncio
+
+    async def handle(reader, writer):
+        writer.write(b"motd\r\n" * 20 + b"SSH-2.0-OpenSSH_for_Windows_9.5\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        assert (
+            await _ssh_server_banner("127.0.0.1", port)
+            == "SSH-2.0-OpenSSH_for_Windows_9.5"
+        )
