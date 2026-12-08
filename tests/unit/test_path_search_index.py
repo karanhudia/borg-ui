@@ -135,6 +135,33 @@ class TestBuildStep:
 
         assert _found(test_db, "docs/") == [r.id for r in old] + [new.id]
 
+    def test_a_builder_with_stale_progress_indexes_nothing_twice(self, test_db):
+        """Two builders (a rolling deploy): one that read the progress before
+        the other advanced it indexes a batch again. FTS5 replaces an existing
+        rowid, so that costs a batch of work and leaves the index whole."""
+        from sqlalchemy.orm import Session
+
+        archive = _archive(test_db)
+        rows = [_change(test_db, archive, f"docs/f-{i}.txt") for i in range(4)]
+        _state(test_db, target_id=rows[-1].id, ready=False)
+        stale = Session(bind=test_db.get_bind())
+        held = stale.get(PathSearchIndex, 1)  # a reference keeps it cached
+        assert held.backfill_to == 0
+        try:
+            build_step(test_db, batch=2)
+            build_step(stale, batch=2)
+        finally:
+            stale.close()
+        while not build_step(test_db, batch=2):
+            pass
+
+        assert _found(test_db, "docs/") == [r.id for r in rows]
+        docs = test_db.execute(text(f"SELECT count(*) FROM {FTS_TABLE}_docsize"))
+        assert docs.scalar() == len(rows)
+        test_db.execute(
+            text(f"INSERT INTO {FTS_TABLE}({FTS_TABLE}) VALUES ('integrity-check')")
+        )
+
     def test_build_step_none_engine_is_noop(self, test_db):
         test_db.add(PathSearchIndex(id=1, engine="none", ready=False))
         test_db.commit()
