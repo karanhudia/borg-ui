@@ -7216,7 +7216,7 @@
       "copyToken": "Token kopieren",
       "copied": "Kopiert",
       "connectTitle": "Client verbinden",
-      "runInTerminal": "Führen Sie dies in einem Terminal aus. Damit steht Borg UI in allen Projekten zur Verfügung. Ohne --scope user gilt es nur für den Ordner, in dem Sie den Befehl ausführen. Wenn Sie borg-ui schon früher hinzugefügt haben, führen Sie claude mcp remove borg-ui in jedem Ordner aus, in dem Sie es hinzugefügt haben, sonst bleibt dort der ältere Eintrag aktiv.",
+      "runInTerminal": "Führen Sie dies in einem Terminal aus. Damit steht Borg UI in allen Projekten zur Verfügung. Ohne --scope user gilt es nur für den Ordner, in dem Sie den Befehl ausführen. Wenn Sie borg-ui schon früher hinzugefügt haben, entfernen Sie zuerst den alten Eintrag: claude mcp remove borg-ui --scope local in jedem Ordner, in dem Sie es hinzugefügt haben, oder claude mcp remove borg-ui --scope user, wenn Sie es für alle Projekte hinzugefügt haben. Ein alter Ordnereintrag bleibt in diesem Ordner sonst aktiv.",
       "pasteInto": "Fügen Sie dies in {{file}} ein.",
       "generic": "Andere Clients",
       "genericHint": "Jeder MCP-Client, der Streamable HTTP mit einem eigenen Header unterstützt.",
