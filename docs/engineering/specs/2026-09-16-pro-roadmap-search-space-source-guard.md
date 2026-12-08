@@ -645,7 +645,7 @@ Protocol and gates as 5.2 and 5.4, review against 6.2 to 6.6 and Appendix B.
 
 | Phase | Status | Plan file | Branch | Notes |
 | --- | --- | --- | --- | --- |
-| 1 Backend | plan drafted | `docs/engineering/plans/2026-12-08-universal-search-phase-1-backend.md` | `feat/universal-search-phase-1` | Design approved by Karan 2026-12-08. Plan drafted 2026-12-08 on Opus 5.5 (not the Fable 5.2 named above), four tasks. Finding while planning: `search_files` never looped over repositories, it takes one; the plan makes `repository` optional and calls `/api/search` when it is left out. |
+| 1 Backend | blocked | `docs/engineering/plans/2026-12-08-universal-search-phase-1-backend.md` | `feat/universal-search-phase-1` | Design approved by Karan 2026-12-08. Plan drafted 2026-12-08 on Opus 5.5 (not the Fable 5.2 named above), four tasks. Finding while planning: `search_files` never looped over repositories, it takes one; the plan makes `repository` optional and calls `/api/search` when it is left out. Implemented 2026-12-08 on Opus 5.5 (native execution, Karan's choice): tasks 1 to 3 done, TDD (a811452, f0f0bb5, fa5faad). Timing (2M rows, 10 repositories, 300 archives, `scripts/bench_universal_search.py`): SQLite common term p95 1.10 s, rare 0.31 s; PostgreSQL 16 common term p95 5.98 s, rare 0.43 s. Over the 2 s threshold on PostgreSQL, so stopped at G5. Breakdown for the common term (matches about a third of all rows): grouped count 1.84 s, per-repository page queries about 0.26 s each, ten of them. |
 | 2 Frontend | not started | | | |
 | 3 Content peek | not started | | | Needs its own design pass. |
 
