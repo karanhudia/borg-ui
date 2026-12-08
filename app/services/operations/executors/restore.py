@@ -33,6 +33,7 @@ from typing import Optional
 
 import structlog
 
+from app.database.database import check_out_off_loop, run_transaction_off_loop
 from app.database.models import Operation, Repository, RepositoryScript
 from app.services.agent_repository_hooks import (
     HookResume,
@@ -51,7 +52,7 @@ from app.services.operations.restore_facade import (
     CANCELLED_BY_USER,
     RestoreJobFacade,
 )
-from app.services.operations.runner import Outcome
+from app.services.operations.runner import Outcome, ends_its_reads
 from app.services.repository_executor import is_agent_executor
 from app.services.restore_hooks import (
     RestoreHookResult,
@@ -259,16 +260,41 @@ async def _take_up_post_hooks(ctx, repository: Repository) -> bool:
     return await _hooks_in_flight_ended(ctx, repository, "pre-restore")
 
 
+@ends_its_reads
 async def run_restore(ctx) -> Outcome:
-    repository = (
-        ctx.db.get(Repository, ctx.repository_id)
-        if ctx.repository_id is not None
-        else None
-    )
-    if repository is None:
-        return Outcome(status="skipped", skip_reason="repository_missing")
+    """The shell's own reads and writes of `ctx.db` are turns in a thread,
+    and the session holds no connection while the restore service runs. The
+    hook service and the agent paths query through `ctx.db` on the event
+    loop, as before: the session gets its connection in a thread before
+    each of them (`check_out_off_loop`)."""
+    kept = [ctx.operation]
 
-    job = RestoreJobFacade(ctx.db, ctx.db.get(Operation, ctx.operation_id))
+    def load() -> Optional[tuple[Repository, RestoreJobFacade]]:
+        repository = (
+            ctx.db.get(Repository, ctx.repository_id)
+            if ctx.repository_id is not None
+            else None
+        )
+        if repository is None:
+            return None
+        job = RestoreJobFacade(ctx.db, ctx.db.get(Operation, ctx.operation_id))
+        kept.extend((repository, job._details))
+        if is_agent_executor(repository) and not ctx.resumed:
+            # also without a hook assigned now: one enabled while this
+            # restore waits for its turn runs for it
+            job.operation.params = {
+                **(job.operation.params or {}),
+                AGENT_HOOKS_OWED: True,
+            }
+        # also a details row the facade had to create
+        ctx.db.commit()
+        return repository, job
+
+    loaded = await run_transaction_off_loop(ctx.db, load, keep=kept)
+    if loaded is None:
+        return Outcome(status="skipped", skip_reason="repository_missing")
+    repository, job = loaded
+
     params = ctx.params
     hook_context = dict(
         operation_id=ctx.operation_id, archive=job.archive, destination=job.destination
@@ -276,11 +302,7 @@ async def run_restore(ctx) -> Outcome:
     agent_repository = is_agent_executor(repository)
     # ended before the restart, and taken up for its post-restore hooks
     taken_up = ctx.resumed and agent_repository and job.operation.status in _TERMINAL
-    if agent_repository and not ctx.resumed:
-        # also without a hook assigned now: one enabled while this restore
-        # waits for its turn runs for it
-        job.operation.params = {**(job.operation.params or {}), AGENT_HOOKS_OWED: True}
-        ctx.db.commit()
+    await check_out_off_loop(ctx.db)
     # a hook still on the agent whose end an error kept this task from
     hooks_unsettled = False
     if taken_up:
@@ -300,6 +322,8 @@ async def run_restore(ctx) -> Outcome:
             is_cancelled=ctx.cancelled,
             **hook_context,
         )
+        # The hooks' read ends here, with the rows loaded for what follows.
+        await run_transaction_off_loop(ctx.db, lambda: None, keep=kept)
         # a cancel that arrived while the pre-restore hooks ran stops the
         # restore before it writes anything; the post-restore hooks still run
         # below
@@ -308,41 +332,25 @@ async def run_restore(ctx) -> Outcome:
         ) and not ctx.cancelled():
             await _execute_restore(ctx, repository, job, params)
 
-    # The service ran in its own session and committed there. Expire this one
-    # so the verdict it wrote is read back rather than assumed.
-    ctx.db.expire_all()
-    operation = ctx.db.get(Operation, ctx.operation_id)
-    job = RestoreJobFacade(ctx.db, operation)
-    hooks_failed = False
-    if not (pre.success or repository.continue_on_restore_hook_failure):
-        hooks_failed = True
-        operation.status = "failed"
-        operation.error_message = pre.error("preRestoreHooksFailed")
-        operation.completed_at = datetime.now(timezone.utc)
-        # kept even if a post-restore hook raises and rolls the session back
-        ctx.db.commit()
-
-    status = "cancelled" if ctx.cancelled() else operation.status
-    post_result = _post_result(status)
-    owed = agent_repository and bool((operation.params or {}).get(AGENT_HOOKS_OWED))
-    resume = None
-    if owed:
-        if ctx.resumed:
-            # hooks the last process queued were told a result, and the rest
-            # hear the same one
-            resume = _hook_resume(ctx.db, repository, operation)
-            post_result = _result_for_hooks(ctx.db, operation, resume)
-        if _hooks_chosen(operation)[1] is None:
-            # Kept before the first hook is queued: what the hooks are told,
-            # and the moment that bounds which ones are due. A task that
-            # takes up a restore whose own task never chose keeps the bound
-            # it found.
-            at = (resume.assigned_by if resume is not None else None) or utc_now()
-            operation.params = {
-                **(operation.params or {}),
-                POST_HOOKS_CHOSEN: {"result": post_result, "at": at.isoformat()},
-            }
-            ctx.db.commit()
+    cancelled_by_now = ctx.cancelled()
+    (
+        job,
+        hooks_failed,
+        status,
+        post_result,
+        owed,
+        resume,
+    ) = await run_transaction_off_loop(
+        ctx.db,
+        _after_service,
+        ctx,
+        repository,
+        pre,
+        agent_repository,
+        cancelled_by_now,
+        keep=kept,
+    )
+    await check_out_off_loop(ctx.db)
     if resume is not None and not hooks_unsettled:
         hooks_unsettled = not await _hooks_in_flight_ended(
             ctx, repository, "post-restore"
@@ -363,6 +371,89 @@ async def run_restore(ctx) -> Outcome:
             resume=resume,
             **hook_context,
         )
+    job, hooks_failed, unsettled = await run_transaction_off_loop(
+        ctx.db,
+        _after_post_hooks,
+        ctx,
+        pre,
+        post,
+        status,
+        hooks_failed,
+        owed,
+        taken_up,
+        keep=kept,
+    )
+    if hooks_failed or unsettled:
+        # the service notified its own verdict, if it ran; the hooks changed it
+        await check_out_off_loop(ctx.db)
+        await _notify_hook_failure(ctx.db, job)
+
+    # the last look at the flag: the verdict turn goes by it
+    cancel_requested = ctx.cancel_decided()
+    return await run_transaction_off_loop(
+        ctx.db, _verdict, ctx, job, cancel_requested, keep=(ctx.operation,)
+    )
+
+
+def _after_service(
+    ctx,
+    repository: Repository,
+    pre: RestoreHookResult,
+    agent_repository: bool,
+    cancelled_by_now: bool,
+) -> tuple:
+    """One turn after the restore service: the row it left, what a failed
+    pre-restore hook makes of it, and what the post-restore hooks are told."""
+    # The service ran in its own session and committed there. Expire this one
+    # so the verdict it wrote is read back rather than assumed.
+    ctx.db.expire_all()
+    operation = ctx.db.get(Operation, ctx.operation_id)
+    job = RestoreJobFacade(ctx.db, operation)
+    hooks_failed = False
+    if not (pre.success or repository.continue_on_restore_hook_failure):
+        hooks_failed = True
+        operation.status = "failed"
+        operation.error_message = pre.error("preRestoreHooksFailed")
+        operation.completed_at = datetime.now(timezone.utc)
+        # kept even if a post-restore hook raises and rolls the session back
+        ctx.db.commit()
+
+    status = "cancelled" if cancelled_by_now else operation.status
+    post_result = _post_result(status)
+    owed = agent_repository and bool((operation.params or {}).get(AGENT_HOOKS_OWED))
+    resume = None
+    if owed:
+        if ctx.resumed:
+            # hooks the last process queued were told a result, and the rest
+            # hear the same one
+            resume = _hook_resume(ctx.db, repository, operation)
+            post_result = _result_for_hooks(ctx.db, operation, resume)
+        if _hooks_chosen(operation)[1] is None:
+            # Kept before the first hook is queued: what the hooks are told,
+            # and the moment that bounds which ones are due. A task that
+            # takes up a restore whose own task never chose keeps the bound
+            # it found.
+            at = (resume.assigned_by if resume is not None else None) or utc_now()
+            operation.params = {
+                **(operation.params or {}),
+                POST_HOOKS_CHOSEN: {"result": post_result, "at": at.isoformat()},
+            }
+            ctx.db.commit()
+    return job, hooks_failed, status, post_result, owed, resume
+
+
+def _after_post_hooks(
+    ctx,
+    pre: RestoreHookResult,
+    post: RestoreHookResult,
+    status: str,
+    hooks_failed: bool,
+    owed: bool,
+    taken_up: bool,
+) -> tuple[RestoreJobFacade, bool, bool]:
+    """One turn after the post-restore hooks: what they make of the restore.
+    Returns the job, whether hooks failed it, and whether a restore taken
+    up for its hooks is left unsettled."""
     ctx.db.expire_all()
     operation = ctx.db.get(Operation, ctx.operation_id)
     job = RestoreJobFacade(ctx.db, operation)
@@ -399,11 +490,14 @@ async def run_restore(ctx) -> Outcome:
             }
         operation.error_message = "\n".join(lines) or None
     ctx.db.commit()
-    if hooks_failed or unsettled:
-        # the service notified its own verdict, if it ran; the hooks changed it
-        await _notify_hook_failure(ctx.db, job)
+    return job, hooks_failed, unsettled
 
-    if ctx.cancelled():
+
+def _verdict(ctx, job: RestoreJobFacade, cancel_requested: bool) -> Outcome:
+    """What the restore came to, read from its row and finished on it: one
+    turn."""
+    operation = job.operation
+    if cancel_requested:
         # The cancel route killed the process and wrote `cancelled`; the
         # service's read loop may have written `failed` for the killed process
         # after that. The flag is the truth (spec 7.7): restore the verdict

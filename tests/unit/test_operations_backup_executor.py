@@ -59,6 +59,9 @@ class FakeContext:
     def cancelled(self):
         return self._cancelled
 
+    def cancel_decided(self):
+        return self.cancelled()
+
     def log(self, line):
         self.lines.append(line)
 

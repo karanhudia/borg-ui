@@ -15,14 +15,15 @@ from typing import Awaitable, Callable, Optional
 import structlog
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.core.borg_major import is_borg2
 from app.core.borg_router import BorgRouter
+from app.database.database import check_out_off_loop, run_transaction_off_loop
 from app.database.models import AgentJob, AgentMachine, Operation, Repository, utc_now
 from app.services.operations import executors
 from app.services.operations.job_facade import MaintenanceJobFacade
-from app.services.operations.runner import Outcome
-from app.utils.db_retries import commit_with_retry
+from app.services.operations.runner import Outcome, ends_its_reads
 
 logger = structlog.get_logger()
 
@@ -503,7 +504,9 @@ def _hands_over(ctx, repository: Repository) -> bool:
     return ctx.kind in _CLAIMING_KINDS and _borg2_server_service(repository)
 
 
-async def _hand_over_to_service(ctx, claimed_at: Optional[datetime]) -> None:
+async def _hand_over_to_service(
+    ctx, claimed_at: Optional[datetime], repository: Repository
+) -> None:
     """Give the row the service the shape it claims. The runner's claim wrote
     `running` with a `started_at`; the Borg 2 server services claim the row
     again through `claim_running`, which takes a `running` row only without
@@ -516,15 +519,12 @@ async def _hand_over_to_service(ctx, claimed_at: Optional[datetime]) -> None:
     in between keeps its start and a row another claim has since stamped
     is left alone. A row this dispatch did not claim with a start (the
     inline shape) is not touched either: a start it carries is not this
-    dispatch's to clear. Committed with the retry every write on this path
-    uses; the service runs in its own session."""
+    dispatch's to clear. One turn in a thread, which waits for the
+    database's lock there; the service runs in its own session."""
     if claimed_at is None:
         return
 
-    cleared = 0
-
-    def clear_start():
-        nonlocal cleared
+    def clear_start() -> int:
         cleared = (
             ctx.db.query(Operation)
             .filter(
@@ -534,13 +534,11 @@ async def _hand_over_to_service(ctx, claimed_at: Optional[datetime]) -> None:
             )
             .update({Operation.started_at: None}, synchronize_session=False)
         )
+        ctx.db.commit()
+        return cleared
 
-    await commit_with_retry(
-        ctx.db,
-        prepare=clear_start,
-        logger=logger,
-        action="maintenance_hand_over",
-        operation_id=ctx.operation_id,
+    cleared = await run_transaction_off_loop(
+        ctx.db, clear_start, keep=(ctx.operation, repository)
     )
     if not cleared:
         # A cancel landed since the claim, or the row is not this claim's:
@@ -568,8 +566,20 @@ async def _run(
 
     `wait_on_kept` is the wait of a resumed run for a kind whose verdict
     the agent's report does not write on the row (the restore check, which
-    maps it itself)."""
-    repository = _load_repository(ctx)
+    maps it itself).
+
+    The shell's reads and writes of `ctx.db` are turns in a thread, and the
+    session holds no connection while the service runs. The agent path asks
+    through `ctx.db` on the event loop and keeps its connection, as before."""
+    kept = [ctx.operation]
+
+    def load() -> Optional[Repository]:
+        repository = _load_repository(ctx)
+        if repository is not None:
+            kept.append(repository)
+        return repository
+
+    repository = await run_transaction_off_loop(ctx.db, load, keep=kept)
     if repository is None:
         return Outcome(status="skipped", skip_reason="repository_missing")
 
@@ -579,6 +589,7 @@ async def _run(
     # is by now.
     on_agent = _agent_executed(repository) or ctx.resumed
     if on_agent:
+        await check_out_off_loop(ctx.db)
         # The Borg process runs on the agent: the server has none to kill.
 
         async def agent_canceller(operation_id: int) -> bool:
@@ -607,7 +618,7 @@ async def _run(
         # gave up on, a raise) leaves it that way, and the runner puts the
         # dispatch's start back when it writes the terminal state, so the
         # run keeps its place in the history and its duration.
-        await _hand_over_to_service(ctx, ctx.operation.started_at)
+        await _hand_over_to_service(ctx, ctx.operation.started_at, repository)
     watcher = asyncio.create_task(cancel_watcher(ctx, canceller))
     try:
         # The kinds below pass `raise_busy`: an agent job the admission
@@ -635,6 +646,29 @@ async def _run(
     finally:
         watcher.cancel()
 
+    # the last look at the flag: the verdict turn goes by it
+    cancel_requested = ctx.cancel_decided()
+    return await run_transaction_off_loop(
+        ctx.db,
+        _verdict,
+        ctx,
+        repository,
+        on_agent,
+        ran_on,
+        cancel_requested,
+        keep=(ctx.operation,),
+    )
+
+
+def _verdict(
+    ctx,
+    repository: Repository,
+    on_agent: bool,
+    ran_on: Optional[int],
+    cancel_requested: bool,
+) -> Outcome:
+    """What the run came to, read from the row the service left and
+    finished on it: one turn."""
     # The service ran in its own session and committed there. Expire this
     # one so the verdict it wrote is read back rather than assumed.
     ctx.db.expire_all()
@@ -644,7 +678,7 @@ async def _run(
     cancelled = False
     if status not in _TERMINAL or status == "failed":
         # Asked only where the answer decides the verdict.
-        cancelled = ctx.cancelled() or (
+        cancelled = cancel_requested or (
             on_agent and _agent_cancel_took_effect(ctx.db, repository, operation)
         )
     if status not in _TERMINAL and cancelled:
@@ -679,7 +713,7 @@ async def _run(
             # the agent's report ended the row and stamped the repository
             # with it: a cancel accepted while it ran does not unsay that
             settled=(
-                ctx.cancelled()
+                cancel_requested
                 and ran_on is not None
                 and repository is not None
                 and _agent_finished(ctx.db, repository, operation, ran_on)
@@ -709,6 +743,7 @@ async def _run(
     return Outcome(status="failed", error_message=job.error_message)
 
 
+@ends_its_reads
 async def run_check(ctx) -> Outcome:
     from app.services.check_service import check_service
     from app.services.v2.check_service import check_v2_service
@@ -734,6 +769,7 @@ _PRUNE_DEFAULTS = {
 }
 
 
+@ends_its_reads
 async def run_prune(ctx) -> Outcome:
     from app.services.prune_service import prune_service
     from app.services.v2.prune_service import prune_v2_service
@@ -761,6 +797,7 @@ async def run_prune(ctx) -> Outcome:
 executors.register("prune", run_prune, agent_work=agent_runs_maintenance)
 
 
+@ends_its_reads
 async def run_compact(ctx) -> Outcome:
     from app.services.compact_service import compact_service
     from app.services.v2.compact_service import compact_v2_service
@@ -776,7 +813,9 @@ async def run_compact(ctx) -> Outcome:
 executors.register("compact", run_compact, agent_work=agent_runs_maintenance)
 
 
+@ends_its_reads
 async def run_delete_archive(ctx) -> Outcome:
+    from app.database.database import SessionLocal
     from app.services.delete_archive_service import delete_archive_service
     from app.services.v2.delete_archive_service import delete_archive_v2_service
 
@@ -787,7 +826,17 @@ async def run_delete_archive(ctx) -> Outcome:
         )
 
     async def cancel(operation_id):
-        return await delete_archive_service.cancel_delete(operation_id, ctx.db)
+        # A session of its own: the shell's holds no connection while Borg
+        # runs, and its next turn must not find this write under way.
+        db = SessionLocal()
+        try:
+            try:
+                await check_out_off_loop(db)
+            except PoolTimeoutError:
+                return False  # the watcher asks again
+            return await delete_archive_service.cancel_delete(operation_id, db)
+        finally:
+            db.close()
 
     return await _run(
         ctx,
@@ -804,6 +853,7 @@ executors.register(
 )
 
 
+@ends_its_reads
 async def run_restore_check(ctx) -> Outcome:
     from app.services.restore_check_service import restore_check_service
 

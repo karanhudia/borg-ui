@@ -326,6 +326,16 @@ async def run_transaction_off_loop(db: Session, work, *args, keep=()):
     return ended()
 
 
+async def check_out_off_loop(db: Session) -> None:
+    """Give `db` its connection in a thread of `run_off_loop`, for code that
+    goes on to query through `db` on the event loop: the loop does not wait
+    for the checkout. The session then holds the connection until that
+    code's first commit or rollback, as a session does whose first query ran
+    on the loop; a query after that checks out where it runs."""
+    if checkout_can_wait(db.get_bind()):
+        await run_off_loop(db.connection)
+
+
 # What running jobs report while their processes run must not take every
 # thread of `run_off_loop` from the rest (the runner's tick, requests), each
 # turn waiting for a lock of the database. So many job turns are in threads

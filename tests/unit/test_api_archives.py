@@ -145,6 +145,7 @@ class TestArchivesResourceValidation:
             kind="delete_archive",
             params=dict(op.params or {}),
             cancelled=lambda: False,
+            cancel_decided=lambda: False,
             resumed=False,
             log=lambda line: None,
         )
@@ -207,6 +208,7 @@ class TestArchivesResourceValidation:
             kind="delete_archive",
             params=dict(op.params or {}),
             cancelled=lambda: False,
+            cancel_decided=lambda: False,
             resumed=False,
             log=lambda line: None,
         )
@@ -1044,6 +1046,26 @@ class TestDeleteJobCancel:
             "message": "backend.success.archives.deletionCancelled"
         }
         request_cancel.assert_awaited_once_with(job.id)
+
+    def test_cancel_refused_for_a_running_delete_job_is_a_conflict(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """The deletion is finishing: the runner refuses the cancel and the
+        caller is not told the job was cancelled."""
+        job = self._create_delete_job(test_db, "running")
+
+        with patch(
+            "app.services.operations.runner.operation_runner.request_cancel",
+            new=AsyncMock(return_value=False),
+        ):
+            response = test_client.post(
+                f"/api/archives/delete-jobs/{job.id}/cancel", headers=admin_headers
+            )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == {
+            "key": "backend.errors.operations.alreadyFinished"
+        }
 
     def test_cancel_finished_delete_job_leaves_it_alone(
         self, test_client: TestClient, admin_headers, test_db

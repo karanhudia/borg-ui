@@ -24,6 +24,7 @@ from typing import Optional
 import structlog
 
 from app.utils.datetime_utils import utc_now
+from app.database.database import check_out_off_loop, run_transaction_off_loop
 
 from app.database.models import Operation, Repository, ScriptExecution
 from app.services.agent_job_dispatcher import (
@@ -44,7 +45,7 @@ from app.services.operations.backup_facade import (
     resolve_backup_job,
 )
 from app.services.operations.executors.maintenance import cancel_watcher
-from app.services.operations.runner import Outcome
+from app.services.operations.runner import Outcome, ends_its_reads
 from app.services.operations.vocab import TERMINAL_STATUSES
 from app.services.agent_job_notifications import notify_backup_job_finished
 from app.services.agent_presence import AGENT_OFFLINE_SKIP_REASON
@@ -698,17 +699,20 @@ async def _enter_plan_slot(ctx) -> Optional[Outcome]:
         backup_plan_execution_service,
     )
 
-    run_id = ctx.db.get(Operation, ctx.operation_id).backup_plan_run_id
-    # no transaction held open while the scripts run
-    ctx.db.rollback()
-    verdict = await backup_plan_execution_service.enter_backup_slot(run_id)
+    # no transaction held open while the scripts run: the read has ended
+    verdict = await backup_plan_execution_service.enter_backup_slot(
+        ctx.operation.backup_plan_run_id
+    )
     if ctx.cancelled():
         # cancelled while the scripts ran: a cancel, whatever they decided
-        ctx.db.expire_all()
-        operation = ctx.db.get(Operation, ctx.operation_id)
-        operation.status = "cancelled"
-        operation.error_message = CANCELLED_BY_USER
-        ctx.db.commit()
+        def write_cancelled() -> None:
+            ctx.db.expire_all()
+            operation = ctx.db.get(Operation, ctx.operation_id)
+            operation.status = "cancelled"
+            operation.error_message = CANCELLED_BY_USER
+            ctx.db.commit()
+
+        await run_transaction_off_loop(ctx.db, write_cancelled, keep=(ctx.operation,))
         return Outcome(status="failed", error_message=CANCELLED_BY_USER)
     if verdict.status == "skipped":
         return Outcome(
@@ -721,38 +725,64 @@ async def _enter_plan_slot(ctx) -> Optional[Outcome]:
     return None
 
 
+@ends_its_reads
 async def run_backup(ctx) -> Outcome:
+    """The shell's reads and writes of `ctx.db` are turns in a thread, and
+    the session holds no connection while the service runs. The agent path
+    queries through `ctx.db` on the event loop and keeps its connection, as
+    before."""
     from app.services.backup_service import backup_service
 
-    repository = (
-        ctx.db.get(Repository, ctx.repository_id)
-        if ctx.repository_id is not None
-        else None
-    )
+    kept = [ctx.operation]
+
+    def load() -> Optional[Repository]:
+        repository = (
+            ctx.db.get(Repository, ctx.repository_id)
+            if ctx.repository_id is not None
+            else None
+        )
+        if repository is not None:
+            kept.append(repository)
+        return repository
+
+    repository = await run_transaction_off_loop(ctx.db, load, keep=kept)
     if repository is None:
         return Outcome(status="skipped", skip_reason="repository_missing")
 
     params = ctx.params
-    operation = ctx.db.get(Operation, ctx.operation_id)
     # A backup the agent kept running through a restart entered its plan's
     # slot before it: the plan's pre-backup scripts are not run again.
-    if operation.backup_plan_run_id is not None and not ctx.resumed:
+    if ctx.operation.backup_plan_run_id is not None and not ctx.resumed:
         stood_down = await _enter_plan_slot(ctx)
         if stood_down is not None:
             return stood_down
-    job = BackupJobFacade(ctx.db, ctx.db.get(Operation, ctx.operation_id))
 
-    executor = _backup_executor(ctx, job, repository)
-    if executor != (params.get("executor") or "server"):
-        refusal = _sources_refusal(repository, params)
-        if refusal is not None:
-            job.status = "failed"
-            job.error_message = refusal
-            job.completed_at = datetime.utcnow()
-            ctx.db.commit()
-            return Outcome(status="failed", error_message=refusal)
-        _record_backup_executor(ctx, job, repository, executor)
+    def prepare() -> tuple[BackupJobFacade, str, Optional[str]]:
+        """The job, where it runs, and the refusal of a backup that cannot
+        run there."""
+        # the plan's scripts may have run since the rows were read
+        ctx.db.expire_all()
+        job = BackupJobFacade(ctx.db, ctx.db.get(Operation, ctx.operation_id))
+        kept.append(job.details)
+        executor = _backup_executor(ctx, job, repository)
+        refusal = None
+        if executor != (params.get("executor") or "server"):
+            refusal = _sources_refusal(repository, params)
+            if refusal is not None:
+                job.status = "failed"
+                job.error_message = refusal
+                job.completed_at = datetime.utcnow()
+            else:
+                _record_backup_executor(ctx, job, repository, executor)
+        # also a details row the facade had to create
+        ctx.db.commit()
+        return job, executor, refusal
+
+    job, executor, refusal = await run_transaction_off_loop(ctx.db, prepare, keep=kept)
+    if refusal is not None:
+        return Outcome(status="failed", error_message=refusal)
     if executor == EXECUTOR_AGENT:
+        await check_out_off_loop(ctx.db)
         await _run_agent_backup(ctx, job, repository, params)
     else:
         watcher = asyncio.create_task(cancel_watcher(ctx, _cancel_server_backup))
@@ -766,6 +796,16 @@ async def run_backup(ctx) -> Outcome:
         finally:
             watcher.cancel()
 
+    # the last look at the flag: the verdict turn goes by it
+    cancel_requested = ctx.cancel_decided()
+    return await run_transaction_off_loop(
+        ctx.db, _verdict, ctx, executor, cancel_requested, keep=(ctx.operation,)
+    )
+
+
+def _verdict(ctx, executor: str, cancel_requested: bool) -> Outcome:
+    """What the backup came to, read from the row the service left and
+    finished on it: one turn."""
     # The service ran in its own session and committed there. Expire this one
     # so the verdict it wrote is read back rather than assumed.
     ctx.db.expire_all()
@@ -784,7 +824,7 @@ async def run_backup(ctx) -> Outcome:
         )
         and _agent_finished_backup(ctx.db, job)
     )
-    if ctx.cancelled() and not settled:
+    if cancel_requested and not settled:
         operation.status = "cancelled"
         if operation.error_message not in CANCEL_MESSAGES:
             operation.error_message = CANCELLED_BY_USER

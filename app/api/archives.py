@@ -36,6 +36,7 @@ from app.services.agent_job_dispatcher import (
 from app.services.log_policy import get_log_save_policy, job_has_logs_by_policy
 from app.services.operations.job_facade import resolve_maintenance_job
 from app.services.operations.maintenance_start import start_archive_delete
+from app.services.operations.vocab import TERMINAL_STATUSES
 from app.services.repository_executor import (
     abandon_agent_repository_operation_job,
     agent_operation_failed_detail,
@@ -1160,7 +1161,14 @@ async def cancel_delete_job(
         # The runner owns the kill and writes the terminal status (spec 7.7).
         from app.services.operations.runner import operation_runner
 
-        await operation_runner.request_cancel(job_id)
+        was_finished = job.status in TERMINAL_STATUSES
+        accepted = await operation_runner.request_cancel(job_id)
+        if not accepted and not was_finished:
+            # refused for a job that still runs: it is finishing
+            raise HTTPException(
+                status_code=409,
+                detail={"key": "backend.errors.operations.alreadyFinished"},
+            )
         return {"message": "backend.success.archives.deletionCancelled"}
     except HTTPException:
         raise

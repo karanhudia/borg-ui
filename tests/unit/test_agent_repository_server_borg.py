@@ -318,10 +318,12 @@ class TestBackupExecutor:
         operation = test_db.get(Operation, job.id)
         ctx = SimpleNamespace(
             db=test_db,
+            operation=operation,
             operation_id=operation.id,
             repository_id=repo.id,
             params=dict(operation.params),
             cancelled=lambda: False,
+            cancel_decided=lambda: False,
             resumed=False,
         )
 
@@ -382,10 +384,12 @@ class TestBackupExecutor:
         operation = test_db.get(Operation, job.id)
         ctx = SimpleNamespace(
             db=test_db,
+            operation=operation,
             operation_id=operation.id,
             repository_id=repo.id,
             params=dict(operation.params),
             cancelled=lambda: False,
+            cancel_decided=lambda: False,
             resumed=False,
         )
         with (
