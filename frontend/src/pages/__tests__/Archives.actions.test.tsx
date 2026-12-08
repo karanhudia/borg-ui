@@ -76,8 +76,10 @@ vi.mock('../../components/RestoreWizard', () => ({
   default: ({
     open,
     onRestore,
+    initialSelectedPaths,
   }: {
     open: boolean
+    initialSelectedPaths?: string[]
     onRestore: (data: {
       restore_strategy: string
       custom_path?: string
@@ -90,22 +92,25 @@ vi.mock('../../components/RestoreWizard', () => ({
     }) => void
   }) =>
     open ? (
-      <button
-        onClick={() =>
-          onRestore({
-            restore_strategy: 'custom',
-            custom_path: '/restore/here',
-            selected_paths: ['/var/lib/app'],
-            destination_type: 'local',
-            destination_connection_id: null,
-            restore_layout: 'contents_only',
-            path_metadata: [{ path: '/var/lib/app', type: 'directory' }],
-            existing_files: 'continue',
-          })
-        }
-      >
-        Confirm Restore
-      </button>
+      <>
+        <span data-testid="wizard-preselected">{(initialSelectedPaths ?? []).join(',')}</span>
+        <button
+          onClick={() =>
+            onRestore({
+              restore_strategy: 'custom',
+              custom_path: '/restore/here',
+              selected_paths: ['/var/lib/app'],
+              destination_type: 'local',
+              destination_connection_id: null,
+              restore_layout: 'contents_only',
+              path_metadata: [{ path: '/var/lib/app', type: 'directory' }],
+              existing_files: 'continue',
+            })
+          }
+        >
+          Confirm Restore
+        </button>
+      </>
     ) : null,
 }))
 
@@ -262,6 +267,29 @@ describe('Archives page actions', () => {
 
   afterEach(() => {
     localStorage.clear()
+  })
+
+  it('opens the restore wizard for a search hit handed over in the URL', async () => {
+    renderWithProviders(<Archives />, {
+      initialRoute: '/archives?repo=1&restore_archive=1&restore_path=home%2Falex%2Fnotes.md',
+    })
+
+    expect(await screen.findByTestId('wizard-preselected')).toHaveTextContent('home/alex/notes.md')
+    await waitFor(() => {
+      const params = new URLSearchParams(window.location.search)
+      expect(params.get('restore_archive')).toBeNull()
+      expect(params.get('restore_path')).toBeNull()
+      expect(params.get('repo')).toBe('1')
+    })
+  })
+
+  it('says the archive is gone when a handed-over search hit no longer exists', async () => {
+    renderWithProviders(<Archives />, {
+      initialRoute: '/archives?repo=1&restore_archive=99&restore_path=home%2Falex%2Fnotes.md',
+    })
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(screen.queryByTestId('wizard-preselected')).not.toBeInTheDocument()
   })
 
   it('hides the archive restore action from a user who cannot restore', async () => {

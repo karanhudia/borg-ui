@@ -208,7 +208,9 @@ export interface SearchResult {
   last_seen: string
   archive_count: number
   series: string
-  last_change: ChangeType
+  last_change?: ChangeType
+  /** False when the file's last recorded change removed it. */
+  present_in_latest?: boolean
 }
 
 export interface SearchResponse {
@@ -220,6 +222,33 @@ export interface SearchResponse {
   match_count?: number
   /** The count stopped at its cap, so it reads as "500+". */
   match_count_capped?: boolean
+}
+
+export interface RepositoryRef {
+  id: number
+  name: string
+}
+
+// Mirrors GET /search, universal search across visible repositories
+// (spec 2026-09-16 section 6.4).
+export interface UniversalSearchRepository extends RepositoryRef {
+  borg_version: number | null
+  match_count: number
+  /** The count stopped at its cap or the read budget: show "N+". */
+  match_count_capped: boolean
+  results: SearchResult[]
+}
+
+export interface UniversalSearchResponse {
+  query: string
+  detail_locked: boolean
+  total_matches: number
+  total_capped: boolean
+  repositories: UniversalSearchRepository[]
+  not_indexed: RepositoryRef[]
+  indexing: RepositoryRef[]
+  /** Indexed, but the read budget ran out before reaching them. */
+  not_searched: RepositoryRef[]
 }
 
 // Mirrors POST /repositories/{id}/prune/preview and the retention fields

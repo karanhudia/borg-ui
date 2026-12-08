@@ -131,3 +131,14 @@ export function getRestorePreviewDestination(
   const absolutePath = ensureAbsolutePath(destinationPath)
   return sshPrefix ? `${sshPrefix}${absolutePath}` : absolutePath
 }
+
+/** Where a search hit's restore continues: the Archives page opens its
+ *  restore wizard on that archive with the path selected (spec 6.5). */
+export function restoreSearchHitUrl(repositoryId: number, archiveId: number, path: string) {
+  const params = new URLSearchParams({
+    repo: String(repositoryId),
+    restore_archive: String(archiveId),
+    restore_path: path,
+  })
+  return `/archives?${params.toString()}`
+}
