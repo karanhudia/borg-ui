@@ -77,7 +77,10 @@ class TestWindowsKeyDeployment:
         assert "Micro@host.lan" in cmd
         assert "powershell" in cmd
         script = base64.b64decode(cmd[-1]).decode("utf-16-le")
-        assert "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test@test" in script
+        key_b64 = base64.b64encode(
+            b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test@test"
+        ).decode()
+        assert key_b64 in script
         assert "administrators_authorized_keys" in script
         assert "S-1-5-32-544" in script
 
@@ -645,3 +648,30 @@ def test_windows_script_removes_other_acl_entries():
         _windows_install_key_command("ssh-ed25519 AAAA k")
     ).decode("utf-16-le")
     assert "/remove" in script
+
+
+@pytest.mark.unit
+def test_windows_script_carries_key_as_base64():
+    key = "ssh-ed25519 AAAA O\u2019Neil's key"
+    script = base64.b64decode(_windows_install_key_command(key)).decode("utf-16-le")
+    assert "Neil" not in script
+    assert base64.b64encode(key.encode()).decode() in script
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_banner_after_twenty_preamble_lines():
+    import asyncio
+
+    async def handle(reader, writer):
+        writer.write(b"motd\r\n" * 20 + b"SSH-2.0-OpenSSH_for_Windows_9.5\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        assert (
+            await _ssh_server_banner("127.0.0.1", port)
+            == "SSH-2.0-OpenSSH_for_Windows_9.5"
+        )

@@ -2849,7 +2849,7 @@ async def _ssh_server_banner(host: str, port: int) -> str:
     """
 
     async def read_identification(reader: asyncio.StreamReader) -> bytes:
-        for _ in range(20):
+        for _ in range(21):  # 20 skipped lines, then the identification line
             line = await reader.readline()
             if not line or line.startswith(b"SSH-"):
                 return line
@@ -2880,7 +2880,7 @@ def _is_windows_ssh_banner(banner: str) -> bool:
 # restricted to Administrators and SYSTEM. SIDs keep this locale independent.
 _WINDOWS_INSTALL_KEY_PS = r"""
 $ErrorActionPreference = 'Stop'
-$key = '__KEY__'
+$key = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__KEY__'))
 $files = @("$env:USERPROFILE\.ssh\authorized_keys")
 $admin = [bool](whoami /groups | Select-String 'S-1-5-32-544')
 $adminFile = "$env:ProgramData\ssh\administrators_authorized_keys"
@@ -2912,9 +2912,10 @@ def _windows_install_key_command(public_key: str) -> str:
 
     Encoded so it survives either default shell (cmd or PowerShell) untouched.
     """
-    script = _WINDOWS_INSTALL_KEY_PS.replace(
-        "__KEY__", public_key.strip().replace("'", "''")
-    )
+    # The key travels as base64 so no character in its comment (a curly
+    # apostrophe ends a PowerShell string too) can break the script.
+    key_b64 = base64.b64encode(public_key.strip().encode()).decode()
+    script = _WINDOWS_INSTALL_KEY_PS.replace("__KEY__", key_b64)
     return base64.b64encode(script.encode("utf-16-le")).decode()
 
 
