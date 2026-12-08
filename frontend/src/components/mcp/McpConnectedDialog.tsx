@@ -41,6 +41,16 @@ const codeSx = {
   overflowX: 'auto',
 } as const
 
+/** Read by screen readers, not drawn. */
+const visuallyHidden = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+} as const
+
 interface CopyableCodeProps {
   code: string
   copied: boolean
@@ -71,6 +81,11 @@ function CopyableCode({ code, copied, label, copiedLabel, onCopy, block }: Copya
           {copied ? <Check size={16} /> : <Copy size={16} />}
         </IconButton>
       </Tooltip>
+      {/* The copy fallback on plain HTTP moves focus off the button, so its
+          new name alone may go unannounced. */}
+      <Box role="status" sx={visuallyHidden}>
+        {copied ? copiedLabel : ''}
+      </Box>
     </Box>
   )
 }
