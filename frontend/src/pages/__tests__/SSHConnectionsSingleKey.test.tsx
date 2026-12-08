@@ -507,6 +507,27 @@ describe('SSHConnectionsSingleKey', () => {
     expect(within(dialog).getByLabelText(/mount point/i)).toHaveValue('rsync-net')
   }, 30000)
 
+  it('selects the Windows preset for its defaults', async () => {
+    renderWithProviders(
+      <DeployDialogHarness
+        initialForm={{
+          ...createConnectionForm(),
+          port: 22,
+          use_sftp_mode: true,
+          default_path: '/C:/Users',
+          ssh_path_prefix: '',
+          mount_point: 'windows-pc',
+        }}
+      />
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: /deploy ssh key to server/i })
+    expect(within(dialog).getByRole('combobox', { name: /setup preset/i })).toHaveTextContent(
+      /windows pc/i
+    )
+    expect(within(dialog).getByRole('textbox', { name: /^default path/i })).toHaveValue('/C:/Users')
+  }, 30000)
+
   it('selects the matching setup preset for corrected Hetzner and reset defaults', async () => {
     const { unmount } = renderWithProviders(
       <DeployDialogHarness
