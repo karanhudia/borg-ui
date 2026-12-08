@@ -159,7 +159,17 @@ def universal_search(
     )
 
     page = per_repo if pro else TEASER_SEARCH_ROWS
-    pages = {r.id: sorted(found[r.id])[:page] for r in matched}
+
+    def candidates(rid):
+        if pro:
+            return sorted(found[rid])
+        # The teaser keeps the newest rows overall, so offer each
+        # repository's most recently seen paths, not its first ones.
+        return sorted(
+            found[rid], key=lambda p: max(row[3] for row in found[rid][p]), reverse=True
+        )
+
+    pages = {r.id: candidates(r.id)[:page] for r in matched}
     if exhausted:
         # The stream stopped early, so a path's rows may be incomplete:
         # fetch the shown paths' rows exactly, in one query.

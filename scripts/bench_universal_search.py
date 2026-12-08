@@ -29,7 +29,20 @@ def main() -> None:
     parser.add_argument(
         "--no-index", action="store_true", help="time without the trigram index"
     )
+    parser.add_argument(
+        "--wipe-database",
+        action="store_true",
+        help="allow dropping schema public of the PostgreSQL --database-url",
+    )
     args = parser.parse_args()
+    if (
+        args.database_url
+        and args.database_url.startswith("postgresql")
+        and not args.wipe_database
+    ):
+        parser.error(
+            "the benchmark drops schema public; use a throwaway database and pass --wipe-database"
+        )
 
     tmp = tempfile.mkdtemp(prefix="bench-search-")
     # Set before any app import: the app reads its database at import time.

@@ -289,7 +289,7 @@ def test_search_files_all_repositories_capped(admin_mcp, history, monkeypatch):
     text = admin_mcp.call("search_files", query="notes")["text"]
 
     assert text.splitlines()[0] == 'At least 1 path in 1 repository matches "notes":'
-    assert "counts are lower bounds" in text
+    assert "Counts with a + are lower bounds" in text
 
 
 @pytest.mark.unit

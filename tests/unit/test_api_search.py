@@ -243,6 +243,20 @@ class TestUniversalSearch:
         ]
         assert all(r["match_count"] == 2 for r in body["repositories"])
 
+    def test_community_rows_are_the_newest_not_the_first_alphabetically(
+        self, test_client, test_db, admin_headers
+    ):
+        repo = _repo(test_db, "one")
+        old = _archive(test_db, repo, "old", 1)
+        for name in ("a", "b", "c", "d"):
+            _change(test_db, old, f"{name}-invoice.pdf")
+        _change(test_db, _archive(test_db, repo, "new", 2), "z-invoice.pdf")
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        paths = [x["path"] for r in body["repositories"] for x in r["results"]]
+        assert "z-invoice.pdf" in paths and len(paths) == 3
+
     def test_query_required(self, test_client, admin_headers):
         r = test_client.get("/api/search?q=", headers=admin_headers)
         assert r.status_code == 422

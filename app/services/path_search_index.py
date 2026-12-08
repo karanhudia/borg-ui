@@ -61,8 +61,11 @@ def _trigram_available(connection) -> bool:
         )
         connection.exec_driver_sql("DROP TABLE temp.trigram_probe")
         return True
-    except Exception:
-        return False
+    except Exception as exc:
+        message = str(exc).lower()
+        if "no such tokenizer" in message or "no such module" in message:
+            return False
+        raise
 
 
 def disable_if_unsupported(db) -> bool:

@@ -168,6 +168,21 @@ class TestEngineCheck:
         assert test_db.get(PathSearchIndex, 1).engine == "none"
         assert not path_search_index.index_serves(test_db, "notes")
 
+    def test_probe_errors_other_than_a_missing_tokenizer_change_nothing(
+        self, test_db, monkeypatch
+    ):
+        """A locked database is not a missing tokenizer: raise, so the loop
+        logs and retries, and keep the index."""
+        _state(test_db)
+        connection = test_db.connection()
+
+        def locked(*_a, **_k):
+            raise RuntimeError("database is locked")
+
+        monkeypatch.setattr(connection, "exec_driver_sql", locked)
+        with pytest.raises(RuntimeError):
+            path_search_index._trigram_available(connection)
+
     def test_supported_engine_is_left_alone(self, test_db):
         _state(test_db)
 

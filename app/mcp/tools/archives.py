@@ -371,7 +371,7 @@ async def _search_all(ctx, args: SearchArgs) -> ToolResult:
     if capped:
         tail += [
             "",
-            "The search stopped early on this broad term, so counts are lower bounds. A narrower name gives exact ones.",
+            "Counts with a + are lower bounds; a narrower name gives exact ones.",
         ]
     if not_searched:
         tail += [
