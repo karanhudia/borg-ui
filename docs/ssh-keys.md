@@ -76,12 +76,18 @@ Default path: /backups
 
 ## Setup Presets
 
-The deploy dialog includes setup presets for Linux servers, BorgBase, Hetzner
-Storage Box, and NAS targets such as Synology and Unraid. Presets prefill
-provider-aware placeholders and editable defaults like port, deployment mode,
-default path, SSH path prefix, and mount point. They do not fill passwords or
-private account IDs. Review provider-specific path details in
-[Provider Guides](provider-guides) before saving.
+The deploy dialog includes setup presets for Linux servers, Windows PCs,
+BorgBase, Hetzner Storage Box, rsync.net, and NAS targets such as Synology and
+Unraid. Presets prefill provider-aware placeholders and editable defaults like
+port, deployment mode, default path, SSH path prefix, and mount point. They do
+not fill passwords or private account IDs. Review provider-specific path
+details in [Provider Guides](provider-guides) before saving.
+
+Windows hosts need the built-in OpenSSH Server enabled. Borg UI detects Windows
+from the SSH server's banner and installs the key with PowerShell. For
+administrator accounts it also writes
+`C:\ProgramData\ssh\administrators_authorized_keys`, the only file Windows
+reads for admins by default. Drives appear as `/C:/`, `/D:/` when browsing.
 
 ## Connection Options
 

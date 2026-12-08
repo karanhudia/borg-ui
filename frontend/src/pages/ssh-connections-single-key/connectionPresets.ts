@@ -1,10 +1,10 @@
 import type { ComponentType } from 'react'
-import { Server, Settings2 } from 'lucide-react'
+import { Monitor, Server, Settings2 } from 'lucide-react'
 import { SiBorgbackup, SiHetzner, SiLinux, SiSynology } from 'react-icons/si'
 import type { DeployConnectionPayload } from './types'
 
 export type RemoteMachineSetupPresetId =
-  'custom' | 'linux' | 'borgbase' | 'hetzner' | 'rsyncnet' | 'nas'
+  'custom' | 'linux' | 'windows' | 'borgbase' | 'hetzner' | 'rsyncnet' | 'nas'
 
 export interface RemoteMachineSetupPreset {
   id: RemoteMachineSetupPresetId
@@ -36,6 +36,21 @@ export const remoteMachineSetupPresets: RemoteMachineSetupPreset[] = [
       default_path: '/home/backup',
       ssh_path_prefix: '',
       mount_point: 'linux-server',
+    },
+  },
+  {
+    id: 'windows',
+    icon: Monitor,
+    brandColor: '#0078D4',
+    hostPlaceholder: 'desktop.lan',
+    usernamePlaceholder: 'username',
+    defaults: {
+      port: 22,
+      use_sftp_mode: true,
+      // Windows OpenSSH shows drives as /C:/, /D:/ over SFTP.
+      default_path: '/C:/Users',
+      ssh_path_prefix: '',
+      mount_point: 'windows-pc',
     },
   },
   {

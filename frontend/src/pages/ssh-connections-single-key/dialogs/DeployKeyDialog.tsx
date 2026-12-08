@@ -102,6 +102,11 @@ export function DeployKeyDialog({
       description: t('sshConnections.deployDialog.presetLinuxDescription'),
       defaults: t('sshConnections.deployDialog.presetLinuxDefaults'),
     },
+    windows: {
+      title: t('sshConnections.deployDialog.presetWindows'),
+      description: t('sshConnections.deployDialog.presetWindowsDescription'),
+      defaults: t('sshConnections.deployDialog.presetWindowsDefaults'),
+    },
     borgbase: {
       title: t('sshConnections.deployDialog.presetBorgBase'),
       description: t('sshConnections.deployDialog.presetBorgBaseDescription'),

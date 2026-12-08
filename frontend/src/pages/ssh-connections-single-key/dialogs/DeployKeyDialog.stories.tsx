@@ -147,3 +147,17 @@ export const RsyncNetDefaults: Story = {
     },
   },
 }
+
+/** Windows OpenSSH shows drives as /C:/, /D:/ over SFTP. */
+export const WindowsDefaults: Story = {
+  args: {
+    initialForm: {
+      ...createConnectionForm(),
+      port: 22,
+      use_sftp_mode: true,
+      default_path: '/C:/Users',
+      ssh_path_prefix: '',
+      mount_point: 'windows-pc',
+    },
+  },
+}
