@@ -13,7 +13,7 @@ Use the dev script for normal local development. It runs the backend in Docker a
 
 - Docker
 - Docker Compose
-- Node.js 20.19+
+- Node.js 22.22.2+ (22.x), 24.15+ (24.x) or 26+
 - Python 3.11+ for local test tooling
 
 ## Start
