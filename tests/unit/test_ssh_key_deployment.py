@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from app.api.ssh_keys import (
     _is_windows_ssh_banner,
     _ssh_server_banner,
-    _windows_install_key_command,
+    _WINDOWS_INSTALL_KEY_COMMAND,
     deploy_ssh_key_with_copy_id,
     test_ssh_key_connection as run_ssh_key_connection_test,
 )
@@ -48,11 +48,12 @@ class TestWindowsKeyDeployment:
     async def test_windows_host_installs_key_with_powershell(self):
         captured = []
 
+        proc = AsyncMock()
+        proc.communicate = AsyncMock(return_value=(b"", b""))
+        proc.returncode = 0
+
         async def fake_exec(*cmd, **kwargs):
             captured.append(cmd)
-            proc = AsyncMock()
-            proc.communicate = AsyncMock(return_value=(b"", b""))
-            proc.returncode = 0
             return proc
 
         with (
@@ -76,11 +77,12 @@ class TestWindowsKeyDeployment:
         assert cmd[:3] == ("sshpass", "-e", "ssh")
         assert "Micro@host.lan" in cmd
         assert "powershell" in cmd
+        assert cmd[-1] == _WINDOWS_INSTALL_KEY_COMMAND
         script = base64.b64decode(cmd[-1]).decode("utf-16-le")
-        key_b64 = base64.b64encode(
+        sent = proc.communicate.await_args.args[0]
+        assert base64.b64decode(sent.strip()) == (
             b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test@test"
-        ).decode()
-        assert key_b64 in script
+        )
         assert "administrators_authorized_keys" in script
         assert "S-1-5-32-544" in script
 
@@ -644,18 +646,14 @@ def test_windows_detection_uses_software_identifier(banner, expected):
 
 @pytest.mark.unit
 def test_windows_script_removes_other_acl_entries():
-    script = base64.b64decode(
-        _windows_install_key_command("ssh-ed25519 AAAA k")
-    ).decode("utf-16-le")
+    script = base64.b64decode(_WINDOWS_INSTALL_KEY_COMMAND).decode("utf-16-le")
     assert "/remove" in script
 
 
 @pytest.mark.unit
-def test_windows_script_carries_key_as_base64():
-    key = "ssh-ed25519 AAAA O\u2019Neil's key"
-    script = base64.b64decode(_windows_install_key_command(key)).decode("utf-16-le")
-    assert "Neil" not in script
-    assert base64.b64encode(key.encode()).decode() in script
+def test_windows_command_fits_cmd_line_limit():
+    # The key is sent over stdin, so the remote command never grows with it.
+    assert len(_WINDOWS_INSTALL_KEY_COMMAND) < 8191 - 200
 
 
 @pytest.mark.unit

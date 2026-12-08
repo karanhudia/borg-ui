@@ -2880,7 +2880,7 @@ def _is_windows_ssh_banner(banner: str) -> bool:
 # restricted to Administrators and SYSTEM. SIDs keep this locale independent.
 _WINDOWS_INSTALL_KEY_PS = r"""
 $ErrorActionPreference = 'Stop'
-$key = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__KEY__'))
+$key = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()))
 $files = @("$env:USERPROFILE\.ssh\authorized_keys")
 $admin = [bool](whoami /groups | Select-String 'S-1-5-32-544')
 $adminFile = "$env:ProgramData\ssh\administrators_authorized_keys"
@@ -2907,16 +2907,14 @@ if ($admin) {
 """
 
 
-def _windows_install_key_command(public_key: str) -> str:
-    """Base64 UTF-16LE script for ``powershell -EncodedCommand``.
-
-    Encoded so it survives either default shell (cmd or PowerShell) untouched.
-    """
-    # The key travels as base64 so no character in its comment (a curly
-    # apostrophe ends a PowerShell string too) can break the script.
-    key_b64 = base64.b64encode(public_key.strip().encode()).decode()
-    script = _WINDOWS_INSTALL_KEY_PS.replace("__KEY__", key_b64)
-    return base64.b64encode(script.encode("utf-16-le")).decode()
+# Base64 UTF-16LE for ``powershell -EncodedCommand``, so it survives either
+# default shell (cmd or PowerShell) untouched. The key is not in it: it goes
+# over stdin as base64, which keeps the command a fixed size under cmd.exe's
+# 8191-character limit (an RSA-8192 key would push it past) and keeps every
+# character of the key comment out of PowerShell source.
+_WINDOWS_INSTALL_KEY_COMMAND = base64.b64encode(
+    _WINDOWS_INSTALL_KEY_PS.encode("utf-16-le")
+).decode()
 
 
 async def deploy_ssh_key_with_copy_id(
@@ -2968,7 +2966,9 @@ async def deploy_ssh_key_with_copy_id(
 
         # sshpass -e reads the password from SSHPASS in this subprocess's env,
         # keeping it out of argv (visible to anyone via ps or /proc/<pid>/cmdline)
+        stdin_data = None
         if _is_windows_ssh_banner(await _ssh_server_banner(host, port)):
+            stdin_data = base64.b64encode(ssh_key.public_key.strip().encode()) + b"\n"
             # ssh-copy-id needs a POSIX shell (or SFTP chmod) and writes
             # ~/.ssh/authorized_keys, which Windows sshd ignores for admins.
             cmd = [
@@ -2985,7 +2985,7 @@ async def deploy_ssh_key_with_copy_id(
                 "-NoProfile",
                 "-NonInteractive",
                 "-EncodedCommand",
-                _windows_install_key_command(ssh_key.public_key),
+                _WINDOWS_INSTALL_KEY_COMMAND,
             ]
         else:
             cmd = ["sshpass", "-e", "ssh-copy-id"]
@@ -3019,12 +3019,15 @@ async def deploy_ssh_key_with_copy_id(
 
         process = await asyncio.create_subprocess_exec(
             *cmd,
+            stdin=asyncio.subprocess.PIPE if stdin_data else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env={**os.environ, "SSHPASS": password},
         )
 
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(stdin_data), timeout=30
+        )
 
         if process.returncode == 0:
             logger.info(
