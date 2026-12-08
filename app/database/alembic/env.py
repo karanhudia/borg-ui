@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from app.config import settings  # noqa: E402
 from app.database.database import (  # noqa: E402
     Base,
+    declare_sqlite_autoincrement,
     register_failing_row_withholding,
     register_utc_session_timezone,
 )
@@ -46,6 +47,9 @@ class ResumableSQLiteImpl(SQLiteImpl):
         return inspect(self.connection)
 
     def create_table(self, table, **kw):
+        # Here rather than in each revision: this is also where a batch
+        # rebuild creates its copy of a reflected table.
+        declare_sqlite_autoincrement(table)
         if self._inspector().has_table(table.name):
             if not table.name.startswith("_alembic_tmp_"):
                 for index in table.indexes:

@@ -12,6 +12,7 @@
   "tests/migrations/test_repository_restore_hooks_upgrade.py": 51,
   "tests/migrations/test_revisions_have_tests.py": 1,
   "tests/migrations/test_schedule_repository_scripts_after_upgrade.py": 125,
+  "tests/migrations/test_sqlite_autoincrement_upgrade.py": 150,
   "tests/migrations/test_system_role_upgrade.py": 51,
   "tests/migrations/test_this_machine_nudge_upgrade.py": 51,
   "tests/migrations/test_upgrade_paths.py": 195,
