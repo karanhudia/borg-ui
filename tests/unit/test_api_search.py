@@ -287,10 +287,12 @@ def _fts_statements(test_client, test_db, url):
     from sqlalchemy import event
 
     seen = []
+    params = []
 
-    def spy(conn, cursor, statement, *args):
+    def spy(conn, cursor, statement, parameters, *args):
         if "archive_changes_path_fts" in statement:
             seen.append(statement)
+            params.append(parameters)
 
     engine = test_db.get_bind()
     event.listen(engine, "before_cursor_execute", spy)
@@ -298,6 +300,7 @@ def _fts_statements(test_client, test_db, url):
         body = test_client.get(url[0], params=url[1], headers=url[2]).json()
     finally:
         event.remove(engine, "before_cursor_execute", spy)
+    _fts_statements.params = params
     return seen, body
 
 
@@ -450,6 +453,37 @@ class TestIndexedSearch:
 
         assert seen
         assert not [s for s in seen if "IN (SELECT archive_changes_path_fts.rowid" in s]
+
+    @pytest.mark.parametrize("route", ["universal", "per_repo"])
+    def test_the_index_drives_the_plan(
+        self, test_client, test_db, admin_headers, route
+    ):
+        """SQLite must read the FTS matches first. Planned from the
+        repository's archives instead, it probes the FTS table once per
+        change row: 23 s for a rare name in 100k rows on SQLite 3.46."""
+        kitchen = _seed_two_repos(test_db)
+        _index_ready(test_db)
+        url = (
+            ("/api/search", {"q": "invoice"}, admin_headers)
+            if route == "universal"
+            else (
+                f"/api/repositories/{kitchen.id}/search",
+                {"q": "invoice"},
+                admin_headers,
+            )
+        )
+
+        seen, _ = _fts_statements(test_client, test_db, url)
+
+        assert seen
+        for statement, args in zip(seen, _fts_statements.params):
+            plan = (
+                test_db.connection()
+                .exec_driver_sql("EXPLAIN QUERY PLAN " + statement, args)
+                .fetchall()
+            )
+            assert plan[0][-1].startswith("SCAN archive_changes_path_fts"), plan
+            assert "ix_archive_changes_archive_id" not in str(plan), plan
 
     def test_rows_past_the_budget_pick_ends_by_time_then_archive(
         self, test_client, test_db, admin_headers, monkeypatch

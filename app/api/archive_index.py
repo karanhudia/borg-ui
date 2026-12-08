@@ -9,7 +9,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import UUID4, BaseModel, Field
-from sqlalchemy import and_, case, func
+from sqlalchemy import and_, case, func, literal_column
 from sqlalchemy.orm import Session
 
 from app.api.dashboard import resolve_timezone
@@ -1148,7 +1148,11 @@ def path_matches(db: Session, cols, q: str, use_index: bool = False):
             db.query(*cols)
             .select_from(fts)
             .join(ArchiveChange, ArchiveChange.id == fts.c.rowid)
-            .join(Archive, Archive.id == ArchiveChange.archive_id)
+            # Unary + keeps the archive_id index out of the plan. With it,
+            # SQLite (3.40 to 3.46 at least) starts from the repository's
+            # archives and probes FTS once per change row: 23 s for a rare
+            # name in 100k rows, against 80 ms reading the matches first.
+            .join(Archive, Archive.id == literal_column("+archive_changes.archive_id"))
             .filter(
                 fts.c.path.like(f"%{q.lower()}%"), ArchiveChange.change != "summary"
             )
