@@ -285,27 +285,46 @@ async def browse_archive(ctx, args: BrowseArgs) -> ToolResult:
 
 
 class SearchArgs(BaseModel):
-    repository: str = _REPO
+    repository: Optional[str] = Field(
+        None,
+        description="Repository name or id. Leave out to search every repository.",
+        examples=["Photos"],
+    )
     query: str = Field(
         description="Part of a file or folder name.", examples=["invoice", ".psd"]
     )
     limit: Optional[int] = Field(
-        None, description="How many paths to show (default 25, max 200)."
+        None,
+        description=(
+            "How many paths to show (default 25, max 200; max 50 per "
+            "repository when searching every repository)."
+        ),
     )
+
+
+# GET /api/search caps its per-repository page at 50.
+_SEARCH_ALL_PER_REPO_MAX = 50
 
 
 @tool(
     name="search_files",
     title="Search backed-up files",
     description=(
-        "Finds files and folders by name across all indexed archives of a "
-        "repository, with when each was first and last seen. Use it for 'which "
-        "backup has my file X?'. Then use get_file_history for one path."
+        "Finds files and folders by name across all indexed archives of one "
+        "repository, or of every repository when none is named, with when each "
+        "was first and last seen. Use it for 'which backup has my file X?'. "
+        "Then use get_file_history for one path."
     ),
     level=Level.READ,
-    routes=("GET /api/repositories/", "GET /api/repositories/{repo_id}/search"),
+    routes=(
+        "GET /api/repositories/",
+        "GET /api/repositories/{repo_id}/search",
+        "GET /api/search",
+    ),
 )
 async def search_files(ctx, args: SearchArgs) -> ToolResult:
+    if args.repository is None:
+        return await _search_all(ctx, args)
     repo = await resolve.repository(ctx, args.repository)
     limit = clamp_limit(args.limit)
     found = await ctx.api.get(
@@ -338,6 +357,47 @@ async def search_files(ctx, args: SearchArgs) -> ToolResult:
     return ToolResult(
         "\n".join(lines), {"results": results, "truncated": found.get("truncated")}
     )
+
+
+async def _search_all(ctx, args: SearchArgs) -> ToolResult:
+    per_repo = min(clamp_limit(args.limit), _SEARCH_ALL_PER_REPO_MAX)
+    found = await ctx.api.get("/api/search", q=args.query, per_repo=per_repo)
+    repos = found.get("repositories") or []
+    total = found.get("total_matches") or 0
+    not_indexed = [r["name"] for r in found.get("not_indexed") or []]
+    tail = (
+        ["", f"Not indexed yet, so not searched: {', '.join(not_indexed)}."]
+        if not_indexed
+        else []
+    )
+    if not repos:
+        return ToolResult(
+            "\n".join(
+                [f'Nothing in the indexed repositories matches "{args.query}".'] + tail
+            ),
+            found,
+        )
+    head = f'{plural(total, "path")} in {plural(len(repos), "repository", "repositories")} {_match(total)} "{args.query}"'
+    if found.get("detail_locked"):
+        lines = [f"{head}:"]
+        lines += [f"*{r['name']}*: {r['match_count']}" for r in repos]
+        lines += [
+            "",
+            "Seeing which ones, and where they are, is part of Borg UI Pro.",
+        ]
+        return ToolResult("\n".join(lines + tail), found)
+    lines = [f"{head}:"]
+    for r in repos:
+        lines += ["", f"*{r['name']}*:"]
+        lines += [
+            f"{x['path']}: first seen {ago(x.get('first_seen'))}, last seen {ago(x.get('last_seen'))}"
+            for x in r["results"]
+        ]
+        if r["match_count"] > len(r["results"]):
+            lines.append(
+                f"and {r['match_count'] - len(r['results'])} more; name this repository to see them."
+            )
+    return ToolResult("\n".join(lines + tail), found)
 
 
 class HistoryArgs(BaseModel):
