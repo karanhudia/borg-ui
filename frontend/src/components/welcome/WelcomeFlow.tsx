@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { backupPlansAPI, thisMachineAPI } from '../../services/api'
+import { useWizardFunnel } from '../../hooks/useWizardFunnel'
+import { EventAction, EventCategory, failureProps, trackEvent } from '../../utils/analytics'
 import { translateBackendKey } from '../../utils/translateBackendKey'
 import SelfRestoreWizard from '../self-restore/SelfRestoreWizard'
 import type { ThisMachineEstimate } from '../../pages/dashboard-v3/useThisMachine'
 import { WelcomeDialog } from './WelcomeDialog'
 
 /**
- * Start fresh: set up This machine, take the first snapshot, then Quick Start.
- * Restore: the Borg UI restore wizard.
+ * Start fresh: set up This machine, take the first snapshot, then say it is done
+ * and offer Quick Start for anything else. Restore: the Borg UI restore wizard.
  */
 export function WelcomeFlow({
   open,
@@ -22,6 +24,7 @@ export function WelcomeFlow({
   const queryClient = useQueryClient()
   const [restoring, setRestoring] = useState(false)
   const [starting, setStarting] = useState(false)
+  const [done, setDone] = useState<'started' | 'notStarted' | undefined>()
   const [error, setError] = useState<string | null>(null)
   const estimate = useQuery<ThisMachineEstimate>({
     queryKey: ['this-machine', 'estimate'],
@@ -29,22 +32,53 @@ export function WelcomeFlow({
     enabled: open,
     staleTime: 5 * 60_000,
   })
+  // Picking Restore hands over to the restore wizard's own funnel.
+  const funnel = useWizardFunnel({
+    category: EventCategory.WIZARD,
+    open: open && !restoring,
+    step: done ? 'done' : 'choose',
+    props: { wizard: 'welcome' },
+  })
+
+  useEffect(() => {
+    if (open) return
+    setRestoring(false)
+    setDone(undefined)
+    setError(null)
+  }, [open])
 
   const startFresh = async () => {
     setStarting(true)
     setError(null)
+    let planId: number
     try {
-      const { data } = await thisMachineAPI.setup()
-      await backupPlansAPI.run(data.plan_id)
-      queryClient.invalidateQueries({ queryKey: ['this-machine'] })
-      onClose()
-      onQuickStart()
+      planId = (await thisMachineAPI.setup()).data.plan_id
+    } catch (caught) {
+      trackEvent(EventCategory.THIS_MACHINE, EventAction.FAIL, {
+        operation: 'setup',
+        surface: 'welcome',
+        ...failureProps(caught),
+      })
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (caught: any) {
-      setError(translateBackendKey(caught?.response?.data?.detail))
-    } finally {
+      setError(translateBackendKey((caught as any)?.response?.data?.detail))
       setStarting(false)
+      return
     }
+    // It is set up either way: a first snapshot that cannot start now runs on schedule.
+    let started = true
+    try {
+      await backupPlansAPI.run(planId)
+    } catch {
+      started = false
+    }
+    trackEvent(EventCategory.THIS_MACHINE, EventAction.COMPLETE, {
+      operation: 'setup',
+      surface: 'welcome',
+      first_run: started ? 'started' : 'not_started',
+    })
+    queryClient.invalidateQueries({ queryKey: ['this-machine'] })
+    setDone(started ? 'started' : 'notStarted')
+    setStarting(false)
   }
 
   return (
@@ -54,10 +88,19 @@ export function WelcomeFlow({
         estimate={estimate.data}
         estimateLoading={estimate.isLoading}
         starting={starting}
+        done={done}
         error={error}
         onStartFresh={() => void startFresh()}
         onRestore={() => setRestoring(true)}
-        onClose={onClose}
+        onClose={() => {
+          // Closing the done step is the finish, not an abandon.
+          if (!done) funnel.cancel()
+          onClose()
+        }}
+        onQuickStart={() => {
+          onClose()
+          onQuickStart()
+        }}
       />
       <SelfRestoreWizard
         open={open && restoring}

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
 import { thisMachineAPI } from '../../services/api'
+import { EventAction, EventCategory, failureProps, trackEvent } from '../../utils/analytics'
 import { translateBackendKey } from '../../utils/translateBackendKey'
 import i18n from '../../i18n'
 
@@ -36,7 +37,14 @@ export function useRecoveryKit() {
       thisMachineAPI
         .createRecoveryKit()
         .then((r) => r.data)
-        .catch((error) => Promise.reject(message(error))),
+        .catch((error) => {
+          trackEvent(EventCategory.THIS_MACHINE, EventAction.FAIL, {
+            operation: 'recovery_kit',
+            stage: 'create',
+            ...failureProps(error),
+          })
+          return Promise.reject(message(error))
+        }),
   })
   const save = useMutation({
     mutationFn: async (kit: RecoveryKit) => {
@@ -47,15 +55,24 @@ export function useRecoveryKit() {
       }
       await thisMachineAPI.recoveryKitSaved(kit.fingerprint)
     },
+    onSuccess: () =>
+      trackEvent(EventCategory.THIS_MACHINE, EventAction.COMPLETE, { operation: 'recovery_kit' }),
     // After the file is saved, only the record can fail; say which.
-    onError: (error) =>
+    onError: (error) => {
+      const download = error.message === DOWNLOAD_FAILED
+      trackEvent(EventCategory.THIS_MACHINE, EventAction.FAIL, {
+        operation: 'recovery_kit',
+        stage: download ? 'download' : 'record',
+        ...(download ? { error_class: 'unknown' } : failureProps(error)),
+      })
       toast.error(
         i18n.t(
           error.message === DOWNLOAD_FAILED
             ? 'recoveryKit.downloadFailed'
             : 'recoveryKit.saveFailed'
         )
-      ),
+      )
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['this-machine'] }),
   })
   return { create, save }

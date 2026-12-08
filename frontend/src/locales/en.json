@@ -7361,6 +7361,15 @@
       "title": "Restore from a Borg UI backup",
       "body": "Moving to a new machine or reinstalling? Bring back your repositories, plans, schedules, SSH keys and history.",
       "start": "Continue"
+    },
+    "done": {
+      "title": "This machine is protected",
+      "started": "The first snapshot is running. After that, Borg UI backs up this machine every hour. You can follow it on the dashboard.",
+      "notStarted": "The first snapshot could not start right now. It runs at the next scheduled time, or you can start it from the dashboard.",
+      "nextTitle": "Back up something else?",
+      "nextBody": "Quick start walks you through another folder, a server or NAS over SSH, or a computer with the Borg UI agent.",
+      "quickStart": "Back up something else",
+      "finish": "Done"
     }
   }
 }

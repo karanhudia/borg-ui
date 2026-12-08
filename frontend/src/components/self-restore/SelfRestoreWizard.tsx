@@ -4,6 +4,8 @@ import { CheckCircle2, History, KeyRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import WizardDialog, { type WizardStep } from '../shared/WizardDialog'
 import { thisMachineAPI } from '../../services/api'
+import { useWizardFunnel } from '../../hooks/useWizardFunnel'
+import { EventAction, EventCategory, failureProps, trackEvent } from '../../utils/analytics'
 import { translateBackendKey } from '../../utils/translateBackendKey'
 import { SelfRestoreConfirmStep } from './SelfRestoreConfirmStep'
 import { SelfRestoreKitStep } from './SelfRestoreKitStep'
@@ -166,6 +168,14 @@ export default function SelfRestoreWizard({
   const [error, setError] = useState<string | null>(null)
   const [restarting, setRestarting] = useState(false)
   const [stuck, setStuck] = useState(false)
+  // Kit: a new install bringing its Borg UI back. This machine: rolling back here.
+  const analytics = { source: thisMachine ? 'this_machine' : 'kit' }
+  const funnel = useWizardFunnel({
+    category: EventCategory.WIZARD,
+    open,
+    step,
+    props: { wizard: 'self_restore', ...analytics },
+  })
 
   const inspect = async () => {
     setBusy(true)
@@ -179,6 +189,12 @@ export default function SelfRestoreWizard({
       setSelected(found.find((a) => a.compatible)?.archive ?? null)
       setStep('snapshot')
     } catch (caught) {
+      // A wrong code or an unreachable repository: where restores stall.
+      trackEvent(EventCategory.THIS_MACHINE, EventAction.FAIL, {
+        operation: 'restore_inspect',
+        ...analytics,
+        ...failureProps(caught),
+      })
       setError(errorText(caught))
     } finally {
       setBusy(false)
@@ -204,9 +220,18 @@ export default function SelfRestoreWizard({
           ...(chosen.repository_path ? { repository_path: chosen.repository_path } : {}),
         })
       )
+      trackEvent(EventCategory.THIS_MACHINE, EventAction.COMPLETE, {
+        operation: 'restore',
+        ...analytics,
+      })
       setRestarting(true)
       void waitForRestart({ onSlow: () => setStuck(true) })
     } catch (caught) {
+      trackEvent(EventCategory.THIS_MACHINE, EventAction.FAIL, {
+        operation: 'restore',
+        ...analytics,
+        ...failureProps(caught),
+      })
       setError(errorText(caught))
       setBusy(false)
     }
@@ -235,7 +260,10 @@ export default function SelfRestoreWizard({
       }}
       onNext={() => (step === 'kit' ? void inspect() : setStep('confirm'))}
       onRestore={() => void restore()}
-      onClose={onClose}
+      onClose={() => {
+        if (!restarting) funnel.cancel()
+        onClose()
+      }}
     />
   )
 }

@@ -86,7 +86,10 @@ security, advanced, config, review, by mode), `schedule` (`mode`; steps basic, s
 scripts, maintenance, review), `restore` (steps files, destination, review),
 `backup_plan` (`mode` create/edit; steps source, repositories, settings, scripts,
 schedule, review), `add_agent` (steps target, details,
-command; closing after the agent connected is not a cancel). Closing because the
+command; closing after the agent connected is not a cancel), `welcome` (steps choose,
+done; the first-start screen on an empty install; closing the done step is the
+finish, not a cancel; picking Restore hands over to `self_restore`), `self_restore`
+(`source` kit or this_machine; steps kit, snapshot, confirm). Closing because the
 submit succeeded never sends Cancel. Submit failures show up as `API - Fail`.
 
 Connection tests send `success` and, on failure, `error_class`:
@@ -152,7 +155,7 @@ event each:
 
 | Event | When | Props |
 |---|---|---|
-| `Quick Start - Start` | Dialog opened | `trigger` (`auto` first-run, `manual` header/empty-state) |
+| `Quick Start - Start` | Dialog opened | `trigger` (`auto` first-run for accounts without the welcome, `welcome` chosen from the welcome's done step, `manual` header/empty-state) |
 | `Quick Start - View` | First time each step is reached | `step` (`app`, `what`, `connect`, `folders`, `destination`, `protect`, `schedule`, `review`, `progress`), `path` once past `what` |
 | `Quick Start - Complete` | Repository and plan created | `path`, `app_choice` (`folders`, `app`), `app` (template id) |
 | `Quick Start - Fail` | Creating failed | `path`, `app_choice`, `app` |
@@ -160,6 +163,18 @@ event each:
 | `Backup - Start` | "Run now" after finishing | `descriptor: quick_start` |
 
 `path`: `local`, `ssh`, `agent`.
+
+## 5a. This machine
+
+| Event | When | Props |
+|---|---|---|
+| `This Machine - Complete` | Setup finished | `operation: setup`, `surface` (`welcome`, `dashboard`), `first_run` (`started`, `not_started`; welcome only) |
+| `This Machine - Complete` | Restore accepted, Borg UI restarting | `operation: restore`, `source` (`kit`, `this_machine`) |
+| `This Machine - Complete` | Recovery kit downloaded and recorded | `operation: recovery_kit` |
+| `This Machine - Fail` | Any of the above failed | same `operation` (plus `restore_inspect` when a kit or its code could not be opened), `surface` or `source`, `stage` for the kit (`create`, `download`, `record`), `error_class`, `error_key` |
+
+Welcome funnel: `Wizard - Start|View|Cancel` with `wizard: welcome`. How many go on to
+Quick Start: `Quick Start - Start` with `trigger: welcome` over welcome setups.
 
 ## 6. MCP (server-side)
 
@@ -182,7 +197,7 @@ Every event except `ToolCall` is capped at 30 per hour per process.
 
 ## Allowlist changes
 
-Categories added: `Quick Start`, `Wizard`, `API`. Actions: none new (`Start`, `View`,
+Categories added: `Quick Start`, `Wizard`, `API`, later `This Machine`. Actions: none new (`Start`, `View`,
 `Complete`, `Fail`, `Cancel`, `Test` already allowed).
 
 MCP (section 6): category `MCP`; actions `ConnectionCreated`, `ConnectionRevoked`,
