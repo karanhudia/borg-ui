@@ -390,6 +390,33 @@ class TestIndexedSearch:
             if row["path"] in shown:
                 assert shown[row["path"]] == row
 
+    def test_budget_lists_repositories_it_never_reached(
+        self, test_client, test_db, admin_headers, monkeypatch
+    ):
+        """Past the budget, a repository the read never reached is not a
+        zero: it is listed as not searched, never silently left out."""
+        from app.api import search
+
+        monkeypatch.setattr(search, "READ_BUDGET", 3)
+        photos = _repo(test_db, "Photos")
+        old = _archive(test_db, photos, "p1", 1)
+        for i in range(5):
+            _change(test_db, old, f"pics/img-{i}.jpg")
+        docs = _repo(test_db, "Docs")
+        _change(test_db, _archive(test_db, docs, "d1", 2), "scan.jpg")
+        _pro(test_db)
+
+        body = _search(test_client, admin_headers, "jpg")
+
+        assert [r["name"] for r in body["repositories"]] == ["Photos"]
+        assert [r["name"] for r in body["not_searched"]] == ["Docs"]
+
+    def test_nothing_unsearched_within_budget(
+        self, test_client, test_db, admin_headers
+    ):
+        _seed_two_repos(test_db)
+        assert _search(test_client, admin_headers, "invoice")["not_searched"] == []
+
     def test_per_repo_route_uses_index_when_ready(
         self, test_client, test_db, admin_headers
     ):

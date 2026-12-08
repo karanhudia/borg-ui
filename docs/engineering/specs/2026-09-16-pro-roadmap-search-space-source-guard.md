@@ -534,8 +534,12 @@ without branching.
     total_matches, total_capped,
     repositories: [{id, name, borg_version, match_count, match_count_capped,
                     results: [...per-path fields...]}],
-    not_indexed: [{id, name}], indexing: [{id, name}]}
+    not_indexed: [{id, name}], indexing: [{id, name}],
+    not_searched: [{id, name}]}
    ```
+   `not_searched` (added in 1b): indexed repositories the read budget never
+   reached, so a match there is unknown rather than absent. Empty unless the
+   budget ran out.
    Repositories ordered by match count, descending.
 6. Only visible repositories ever appear in any list or count (test this
    with a non-admin user and a repository they have no permission on).
@@ -611,8 +615,9 @@ after startup, without blocking writers. One deviation from item 2: counts
 stop at a read budget of 200,000 matching rows for the whole search, not at
 501 paths per repository through one query each, because on PostgreSQL a
 broad term made every per-repository query read the index entries of all
-matches. Past the budget every count is a floor ("N+") and the rows shown
-are fetched exactly.
+matches. Past the budget every count is a floor ("N+"), the rows shown
+are fetched exactly, and indexed repositories the read never reached are
+listed as `not_searched` instead of left out (final review finding).
 
 Planned as phase 1b on the same branch, before phase 2. Phase 1 tasks 1 to
 3 stand; 1b replaces the query inside `universal_search` and keeps its
@@ -715,8 +720,8 @@ Protocol and gates as 5.2 and 5.4, review against 6.2 to 6.6 and Appendix B.
 
 | Phase | Status | Plan file | Branch | Notes |
 | --- | --- | --- | --- | --- |
-| 1 Backend | in progress | `docs/engineering/plans/2026-12-08-universal-search-phase-1-backend.md` | `feat/universal-search-phase-1` | Design approved by Karan 2026-12-08. Plan drafted 2026-12-08 on Opus 5.5 (not the Fable 5.2 named above), four tasks. Finding while planning: `search_files` never looped over repositories, it takes one; the plan makes `repository` optional and calls `/api/search` when it is left out. Implemented 2026-12-08 on Opus 5.5 (native execution, Karan's choice): tasks 1 to 3 done, TDD (a811452, f0f0bb5, fa5faad). Timing (2M rows, 10 repositories, 300 archives, `scripts/bench_universal_search.py`): SQLite common term p95 1.10 s, rare 0.31 s; PostgreSQL 16 common term p95 5.98 s, rare 0.43 s. Over the 2 s threshold on PostgreSQL, so stopped at G5. Breakdown for the common term (matches about a third of all rows): grouped count 1.84 s, per-repository page queries about 0.26 s each, ten of them. G5 answered 2026-12-08 (Karan delegated the call): decision in 6.4a, phase 1b. Not pushed; the final branch review runs after 1b. |
-| 1b Scale | plan drafted | `docs/engineering/plans/2026-12-08-universal-search-phase-1b-scale.md` | `feat/universal-search-phase-1` | Designed 2026-12-08 in 6.4a. Plan drafted 2026-12-08 on Opus 5.5, five tasks. SQLite FTS5 trigram spike at 10M rows: 50 s single-transaction build (so the plan backfills in batches from a startup task instead of in the migration), specific term 1.19 s to 0.26 s, `LIKE ... ESCAPE` falls back to a full scan (so escape terms bypass the index). pg_trgm spike measured, SQLite FTS5 trigram confirmed available (3.46.1 in the app image). |
+| 1 Backend | done | `docs/engineering/plans/2026-12-08-universal-search-phase-1-backend.md` | `feat/universal-search-phase-1` | Design approved by Karan 2026-12-08. Plan drafted 2026-12-08 on Opus 5.5 (not the Fable 5.2 named above), four tasks. Finding while planning: `search_files` never looped over repositories, it takes one; the plan makes `repository` optional and calls `/api/search` when it is left out. Implemented 2026-12-08 on Opus 5.5 (native execution, Karan's choice): tasks 1 to 3 done, TDD (a811452, f0f0bb5, fa5faad). Timing (2M rows, 10 repositories, 300 archives, `scripts/bench_universal_search.py`): SQLite common term p95 1.10 s, rare 0.31 s; PostgreSQL 16 common term p95 5.98 s, rare 0.43 s. Over the 2 s threshold on PostgreSQL, so stopped at G5. Breakdown for the common term (matches about a third of all rows): grouped count 1.84 s, per-repository page queries about 0.26 s each, ten of them. G5 answered 2026-12-08 (Karan delegated the call): decision in 6.4a, phase 1b. Reviewed with 1b. |
+| 1b Scale | done | `docs/engineering/plans/2026-12-08-universal-search-phase-1b-scale.md` | `feat/universal-search-phase-1` | Designed 2026-12-08 in 6.4a. Plan drafted 2026-12-08 on Opus 5.5, five tasks. SQLite FTS5 trigram spike at 10M rows: 50 s single-transaction build (so the plan backfills in batches from a startup task instead of in the migration), specific term 1.19 s to 0.26 s, `LIKE ... ESCAPE` falls back to a full scan (so escape terms bypass the index). pg_trgm spike measured, SQLite FTS5 trigram confirmed available (3.46.1 in the app image). Implemented 2026-12-08 on Opus 5.5, native execution (c6df630..c2b357c). 10M rows: SQLite common term p95 0.51 s, rare 0.001 s, backfill 77 s; PostgreSQL common 1.26 s, rare 0.01 s, concurrent build 97 s. Final review (Opus): three findings fixed with tests, budget-unreached repositories listed as `not_searched`, MCP text reads counts as floors when capped, startup drops the triggers and falls back to LIKE where the trigram tokenizer is missing. Deferred minors: table rebuilds would drop the triggers, two PostgreSQL builders can waste one build, FTS5 folds non-ASCII case where `lower()` does not, a permanently failing PostgreSQL build retries every 60 s. |
 | 2 Frontend | not started | | | |
 | 3 Content peek | not started | | | Needs its own design pass. |
 

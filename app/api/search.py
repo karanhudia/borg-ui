@@ -23,7 +23,8 @@ router = APIRouter()
 
 # ponytail: one overall budget of matching change rows read per search. A
 # term matching millions of rows (`jpg` in a photo repository) stops here and
-# reports counts as floors ("500+"); raise it if broad searches undercount
+# reports counts as floors ("500+") and the repositories it never reached as
+# not searched; raise it if broad searches undercount
 # repositories users care about.
 READ_BUDGET = 200_000
 
@@ -223,5 +224,12 @@ def universal_search(
             ref(repos[rid])
             for rid, (indexed, pending) in sorted(state_by_repo.items())
             if indexed > 0 and pending > 0 and rid in repos
+        ],
+        # Past the read budget, an indexed repository the read never reached
+        # may still match: say so rather than leave it out.
+        "not_searched": [
+            ref(repos[rid])
+            for rid, (indexed, _) in sorted(state_by_repo.items())
+            if exhausted and indexed > 0 and rid not in counts and rid in repos
         ],
     }

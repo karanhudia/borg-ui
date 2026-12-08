@@ -149,6 +149,32 @@ class TestBuildStep:
 POSTGRES_URL = __import__("os").getenv("BORG_TEST_POSTGRES_URL")
 
 
+@pytest.mark.unit
+class TestEngineCheck:
+    def test_missing_trigram_support_falls_back_without_breaking_writes(
+        self, test_db, monkeypatch
+    ):
+        """A database moved to a SQLite without the trigram tokenizer: the
+        triggers would fail every write, so they go and search uses LIKE."""
+        _state(test_db)
+        monkeypatch.setattr(path_search_index, "_trigram_available", lambda c: False)
+
+        assert path_search_index.disable_if_unsupported(test_db) is True
+
+        triggers = test_db.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+        ).scalars()
+        assert not [t for t in triggers if t.startswith(FTS_TABLE)]
+        assert test_db.get(PathSearchIndex, 1).engine == "none"
+        assert not path_search_index.index_serves(test_db, "notes")
+
+    def test_supported_engine_is_left_alone(self, test_db):
+        _state(test_db)
+
+        assert path_search_index.disable_if_unsupported(test_db) is False
+        assert test_db.get(PathSearchIndex, 1).engine == "fts5"
+
+
 @pytest.mark.skipif(not POSTGRES_URL, reason="BORG_TEST_POSTGRES_URL is not set")
 @pytest.mark.unit
 def test_postgres_build_creates_valid_gin_index(tmp_path):

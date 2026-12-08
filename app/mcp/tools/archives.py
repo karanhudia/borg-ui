@@ -364,23 +364,43 @@ async def _search_all(ctx, args: SearchArgs) -> ToolResult:
     found = await ctx.api.get("/api/search", q=args.query, per_repo=per_repo)
     repos = found.get("repositories") or []
     total = found.get("total_matches") or 0
+    capped = found.get("total_capped")
     not_indexed = [r["name"] for r in found.get("not_indexed") or []]
-    tail = (
-        ["", f"Not indexed yet, so not searched: {', '.join(not_indexed)}."]
-        if not_indexed
-        else []
-    )
+    not_searched = [r["name"] for r in found.get("not_searched") or []]
+    tail = []
+    if capped:
+        tail += [
+            "",
+            "The search stopped early on this broad term, so counts are lower bounds. A narrower name gives exact ones.",
+        ]
+    if not_searched:
+        tail += [
+            "",
+            f"Not reached before the search stopped: {', '.join(not_searched)}.",
+        ]
+    if not_indexed:
+        tail += ["", f"Not indexed yet, so not searched: {', '.join(not_indexed)}."]
     if not repos:
+        if not_searched:
+            return ToolResult("\n".join(tail[1:]), found)
         return ToolResult(
             "\n".join(
                 [f'Nothing in the indexed repositories matches "{args.query}".'] + tail
             ),
             found,
         )
-    head = f'{plural(total, "path")} in {plural(len(repos), "repository", "repositories")} {_match(total)} "{args.query}"'
+    head = f'{"At least " if capped else ""}{plural(total, "path")} in {plural(len(repos), "repository", "repositories")} {_match(total)} "{args.query}"'
+
+    def count(r):
+        return (
+            f"{r['match_count']}+"
+            if r.get("match_count_capped")
+            else str(r["match_count"])
+        )
+
     if found.get("detail_locked"):
         lines = [f"{head}:"]
-        lines += [f"*{r['name']}*: {r['match_count']}" for r in repos]
+        lines += [f"*{r['name']}*: {count(r)}" for r in repos]
         lines += [
             "",
             "Seeing which ones, and where they are, is part of Borg UI Pro.",
@@ -393,10 +413,11 @@ async def _search_all(ctx, args: SearchArgs) -> ToolResult:
             f"{x['path']}: first seen {ago(x.get('first_seen'))}, last seen {ago(x.get('last_seen'))}"
             for x in r["results"]
         ]
-        if r["match_count"] > len(r["results"]):
-            lines.append(
-                f"and {r['match_count'] - len(r['results'])} more; name this repository to see them."
-            )
+        more = r["match_count"] - len(r["results"])
+        if r.get("match_count_capped"):
+            lines.append("and more; name this repository to see them.")
+        elif more > 0:
+            lines.append(f"and {more} more; name this repository to see them.")
     return ToolResult("\n".join(lines + tail), found)
 
 

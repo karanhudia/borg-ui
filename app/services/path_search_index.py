@@ -54,6 +54,37 @@ def drop_sqlite_objects(connection) -> None:
     connection.exec_driver_sql(f"DROP TABLE IF EXISTS {FTS_TABLE}")
 
 
+def _trigram_available(connection) -> bool:
+    try:
+        connection.exec_driver_sql(
+            "CREATE VIRTUAL TABLE temp.trigram_probe USING fts5(p, tokenize='trigram')"
+        )
+        connection.exec_driver_sql("DROP TABLE temp.trigram_probe")
+        return True
+    except Exception:
+        return False
+
+
+def disable_if_unsupported(db) -> bool:
+    """The migration checked for the trigram tokenizer once. A database later
+    opened by a SQLite without it (an older host Python) would fail every
+    archive_changes write in the triggers, so drop them and fall back to
+    LIKE. The FTS table stays: it cannot be dropped without its module.
+    True when it switched the index off."""
+    state = index_state(db)
+    if state is None or state.engine != "fts5":
+        return False
+    connection = db.connection()
+    if _trigram_available(connection):
+        return False
+    for suffix in ("ai", "ad", "au"):
+        connection.exec_driver_sql(f"DROP TRIGGER IF EXISTS {FTS_TABLE}_{suffix}")
+    state.engine = "none"
+    state.ready = False
+    db.commit()
+    return True
+
+
 def index_state(db):
     from app.database.models import PathSearchIndex
 
@@ -156,6 +187,25 @@ async def start_path_search_index(
             )
         finally:
             db.close()
+
+    def check() -> bool:
+        from app.database.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            return disable_if_unsupported(db)
+        finally:
+            db.close()
+
+    # At once, not after the delay: until then every history write would fail.
+    try:
+        if await asyncio.to_thread(check):
+            logger.warning(
+                "Path search index disabled: this SQLite lacks the FTS5 trigram"
+                " tokenizer; filename search falls back to a scan"
+            )
+    except Exception as exc:
+        logger.warning("Path search index check failed", error=str(exc))
 
     await asyncio.sleep(initial_delay_seconds)
     steps = 0

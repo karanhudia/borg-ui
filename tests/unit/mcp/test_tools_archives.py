@@ -282,6 +282,27 @@ def test_search_files_all_repositories(admin_mcp, history):
 
 
 @pytest.mark.unit
+def test_search_files_all_repositories_capped(admin_mcp, history, monkeypatch):
+    # A broad term past the read budget: counts are floors, never exact.
+    monkeypatch.setattr("app.api.search.READ_BUDGET", 1)
+
+    text = admin_mcp.call("search_files", query="notes")["text"]
+
+    assert text.splitlines()[0] == 'At least 1 path in 1 repository matches "notes":'
+    assert "counts are lower bounds" in text
+
+
+@pytest.mark.unit
+def test_search_files_all_repositories_not_reached(admin_mcp, history, monkeypatch):
+    monkeypatch.setattr("app.api.search.READ_BUDGET", 0)
+
+    text = admin_mcp.call("search_files", query="notes")["text"]
+
+    assert not text.startswith("Nothing")
+    assert "Not reached before the search stopped: Photos." in text
+
+
+@pytest.mark.unit
 def test_search_files_all_repositories_locked(admin_mcp, test_db, seeded, monkeypatch):
     # MCP connections need Pro, so the search route is told the plan is
     # Community rather than the licence being changed under the connection.
