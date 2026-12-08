@@ -41,6 +41,7 @@ export default function WizardStepIndicator({
           mx: -3,
           mt: -2,
           mb: 2,
+          flexShrink: 0,
           borderBottom: 1,
           borderColor: 'divider',
         }}
@@ -135,6 +136,7 @@ export default function WizardStepIndicator({
         mx: -3,
         mt: -2,
         mb: 2,
+        flexShrink: 0,
         borderBottom: 1,
         borderColor: 'divider',
         scrollbarWidth: 'thin',

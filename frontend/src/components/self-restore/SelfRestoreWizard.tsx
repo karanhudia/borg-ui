@@ -107,9 +107,21 @@ export function SelfRestoreWizardView(props: SelfRestoreWizardViewProps) {
       currentStep={index}
       footer={footer}
       maxWidth="sm"
-      PaperProps={{ sx: { height: 'auto' } }}
+      PaperProps={{ sx: { height: { md: 'auto' } } }}
+      // Size to the step and line it up with the title. The shared shell sets these per
+      // breakpoint, so a plain value loses.
+      stepContentSx={{
+        minHeight: { md: 0 },
+        flex: { md: '0 1 auto' },
+        // 4px each side keeps the cards' focus outline inside the scroll box; the
+        // negative margin keeps the content on the title's inset.
+        px: { xs: 0.5, sm: 0.5 },
+        mx: -0.5,
+        pt: { xs: 0, sm: 0 },
+        pb: { xs: 1, sm: 1 },
+      }}
     >
-      <Box sx={{ py: 1 }}>
+      <Box>
         {props.step === 'kit' && (
           <SelfRestoreKitStep
             source={props.source}
