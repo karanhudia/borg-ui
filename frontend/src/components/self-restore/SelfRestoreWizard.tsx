@@ -111,8 +111,8 @@ export function SelfRestoreWizardView(props: SelfRestoreWizardViewProps) {
       // Size to the step and line it up with the title. The shared shell sets these per
       // breakpoint, so a plain value loses.
       stepContentSx={{
-        minHeight: { md: 'auto' },
-        flex: { md: '0 0 auto' },
+        minHeight: { md: 0 },
+        flex: { md: '0 1 auto' },
         px: { xs: 0, sm: 0 },
         pt: { xs: 0, sm: 0 },
         pb: { xs: 1, sm: 1 },
