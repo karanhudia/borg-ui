@@ -167,6 +167,9 @@ def _preview(tool: str, summary: str, code: str, lead: Optional[str]) -> ToolRes
     # Some clients show only structured_content when both are set, so the
     # preview has to be there too or the user sees a bare code. A string is
     # not trimmed by the data cap, so keep it under the cap here.
+    # Redact before cutting: a cut can split a secret past recognition, and
+    # redaction can grow the text past the budget.
+    body = redact_secrets(body) or ""
     budget = RESULT_CAP - len(json.dumps(ask)) - 1000
     short = _fit(body, budget)
     if short != body:

@@ -325,3 +325,24 @@ def test_long_preview_keeps_the_code_in_structured_data(make_ctx):
     assert data["confirmation_code"] == code_of(result)
     assert data["preview"].endswith(f'"{code_of(result)}" (valid 5 minutes).')
     assert SHORTENED in data["preview"]
+
+
+@pytest.mark.unit
+def test_long_preview_is_redacted_before_it_is_cut(make_ctx):
+    # Redaction grows "password=a" to "password=***"; measured after, it fits.
+    line = "- /data/" + ",".join(["password=a"] * 12)
+    summary = "\n".join([line] * 450)
+    result = asyncio.run(
+        confirm.gate(
+            make_ctx(),
+            tool="restore_files",
+            args=Args(repository="Photos"),
+            binding={"repository": 1},
+            summary=summary,
+            routine=False,
+        )
+    )
+    data = finish(result).structured_content
+
+    assert data["confirmation_code"] == code_of(result)
+    assert "password=a" not in data["preview"]
