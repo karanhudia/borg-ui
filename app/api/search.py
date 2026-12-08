@@ -59,7 +59,9 @@ def _stream_matches(db: Session, q: str, visible, use_index: bool):
             .select_from(fts)
             .join(ArchiveChange, ArchiveChange.id == fts.c.rowid)
             .join(Archive, Archive.id == ArchiveChange.archive_id)
-            .filter(fts.c.path.like(f"%{q}%"), ArchiveChange.change != "summary")
+            .filter(
+                fts.c.path.like(f"%{q.lower()}%"), ArchiveChange.change != "summary"
+            )
         )
     else:
         query = (
@@ -89,11 +91,37 @@ def _stream_matches(db: Session, q: str, visible, use_index: bool):
 
 
 def _page_rows(db: Session, pages: dict[int, list[str]]) -> dict[int, list[dict]]:
-    """The change rows of every repository's page of paths, in one query."""
+    """The entries of every repository's page of paths, summed in the
+    database: a path changed in 10,000 archives costs one row here, not
+    10,000. Two queries: count and first/last time per path, then the rows
+    at those times, for the archive ids, series and last change."""
     wanted = {(rid, path) for rid, paths in pages.items() for path in paths}
     if not wanted:
         return {rid: [] for rid in pages}
-    rows = (
+
+    def scoped(query):
+        return query.join(Archive, Archive.id == ArchiveChange.archive_id).filter(
+            Archive.repository_id.in_(pages),
+            ArchiveChange.change != "summary",
+            ArchiveChange.path.in_({path for _, path in wanted}),
+        )
+
+    spans = {
+        (rid, path): (count, first, last)
+        for rid, path, count, first, last in scoped(
+            db.query(
+                Archive.repository_id,
+                ArchiveChange.path,
+                func.count(),
+                func.min(Archive.start),
+                func.max(Archive.start),
+            )
+        ).group_by(Archive.repository_id, ArchiveChange.path)
+        if (rid, path) in wanted
+    }
+    times = {t for _, first, last in spans.values() for t in (first, last)}
+    ends: dict[tuple, list] = {}
+    for rid, path, change, aid, start, series in scoped(
         db.query(
             Archive.repository_id,
             ArchiveChange.path,
@@ -102,24 +130,31 @@ def _page_rows(db: Session, pages: dict[int, list[str]]) -> dict[int, list[dict]
             Archive.start,
             Archive.series,
         )
-        .join(Archive, Archive.id == ArchiveChange.archive_id)
-        .filter(
-            Archive.repository_id.in_(pages),
-            ArchiveChange.change != "summary",
-            ArchiveChange.path.in_({path for _, path in wanted}),
-        )
-        .order_by(
-            Archive.repository_id,
-            ArchiveChange.path.asc(),
-            Archive.start.asc(),
-            Archive.id.asc(),
-        )
-    )
-    by_repo: dict[int, list] = {rid: [] for rid in pages}
-    for rid, *row in rows:
-        if (rid, row[0]) in wanted:
-            by_repo[rid].append(row)
-    return {rid: group_search_rows(found) for rid, found in by_repo.items()}
+    ).filter(Archive.start.in_(times)):
+        span = spans.get((rid, path))
+        if span and start in (span[1], span[2]):
+            ends.setdefault((rid, path), []).append((start, aid, change, series))
+
+    by_repo: dict[int, list[dict]] = {rid: [] for rid in pages}
+    for rid, paths in pages.items():
+        for path in paths:
+            if (rid, path) not in spans:
+                continue
+            count = spans[(rid, path)][0]
+            first, last = min(ends[(rid, path)]), max(ends[(rid, path)])
+            by_repo[rid].append(
+                {
+                    "path": path,
+                    "first_seen_archive_id": first[1],
+                    "first_seen": first[0],
+                    "last_seen_archive_id": last[1],
+                    "last_seen": last[0],
+                    "archive_count": count,
+                    "series": first[3],
+                    "present_in_latest": last[2] != "removed",
+                }
+            )
+    return by_repo
 
 
 @router.get("")

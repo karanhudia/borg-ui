@@ -112,6 +112,11 @@ def build_step(db, batch: int = 50_000) -> bool:
         ready = _build_postgres_index(db)
         state = index_state(db)
     else:
+        # Take the write lock first, then read progress under it: a second
+        # builder (a rolling deploy) waits here instead of moving backfill_to
+        # back, which would make the delete trigger skip indexed rows.
+        db.execute(text(f"UPDATE {STATE_TABLE} SET id = id WHERE id = 1"))
+        db.refresh(state)
         frm, to = state.backfill_to or 0, state.target_id or 0
         upto = db.execute(
             text(
@@ -200,15 +205,21 @@ async def start_path_search_index(
         finally:
             db.close()
 
-    # At once, not after the delay: until then every history write would fail.
-    try:
-        if await asyncio.to_thread(check):
-            logger.warning(
-                "Path search index disabled: this SQLite lacks the FTS5 trigram"
-                " tokenizer; filename search falls back to a scan"
-            )
-    except Exception as exc:
-        logger.warning("Path search index check failed", error=str(exc))
+    # At once, not after the delay: until then every history write would
+    # fail. Until it completes, since a ready index skips straight past it.
+    while True:
+        try:
+            if await asyncio.to_thread(check):
+                logger.warning(
+                    "Path search index disabled: this SQLite lacks the FTS5"
+                    " trigram tokenizer; filename search falls back to a scan"
+                )
+            break
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Path search index check failed", error=str(exc))
+            await asyncio.sleep(60)
 
     await asyncio.sleep(initial_delay_seconds)
     steps = 0

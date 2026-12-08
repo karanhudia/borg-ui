@@ -649,9 +649,11 @@ Not indexed yet: pi-attic, old-nas     │
 ```
 
 - Sections: first expanded, rest collapsed, header shows the count. Each
-  shows `per_repo` (5) rows; "Show all" loads the rest from the existing
-  `archivesAPI.search(repositoryId, q, limit)` (Pro only, so Community
-  never sees it).
+  shows `per_repo` (5) rows; "Show all" loads up to 200 from the existing
+  `archivesAPI.search(repositoryId, q, limit)` (the route's own ceiling;
+  Pro only, so Community never sees it). Past 200 it says so and asks for a
+  more specific name: no pagination, since a list of hundreds of paths is
+  not how anyone finds one file.
 - Right pane: the existing `FileHistoryPanel` (`repositoryId`, `path`,
   `onRestoreEntry`) and the existing restore flow, as `ArchiveSearchField`
   wires it today. No new restore code.

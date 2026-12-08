@@ -404,6 +404,35 @@ class TestIndexedSearch:
             if row["path"] in shown:
                 assert shown[row["path"]] == row
 
+    def test_rows_past_the_budget_match_the_exact_history(
+        self, test_client, test_db, admin_headers, monkeypatch
+    ):
+        """Past the budget the shown paths' rows are summed in the database:
+        counts, first and last seen, series and presence stay exact."""
+        from app.api import search
+
+        _pro(test_db)
+        repo = _repo(test_db, "kitchen")
+        days = [_archive(test_db, repo, f"k{d}", d) for d in range(1, 6)]
+        for i, a in enumerate(days):
+            _change(test_db, a, "logs/app.log", "added" if i == 0 else "modified")
+        _change(test_db, days[0], "logs/old.log")
+        _change(test_db, days[2], "logs/old.log", "removed")
+        monkeypatch.setattr(search, "READ_BUDGET", 2)
+
+        body = _search(test_client, admin_headers, "log")
+        exact = test_client.get(
+            f"/api/repositories/{repo.id}/search",
+            params={"q": "log"},
+            headers=admin_headers,
+        ).json()["results"]
+
+        shown = body["repositories"][0]["results"]
+        assert body["total_capped"] is True
+        assert shown and shown == [
+            x for x in exact if x["path"] in {r["path"] for r in shown}
+        ]
+
     def test_budget_lists_repositories_it_never_reached(
         self, test_client, test_db, admin_headers, monkeypatch
     ):
@@ -430,6 +459,28 @@ class TestIndexedSearch:
     ):
         _seed_two_repos(test_db)
         assert _search(test_client, admin_headers, "invoice")["not_searched"] == []
+
+    def test_non_ascii_capitals_match_through_the_index(
+        self, test_client, test_db, admin_headers
+    ):
+        """FTS5 folds only ASCII case: the term is lowercased as the plain
+        path lowercases it, so "Ärg" still finds "ärger.txt"."""
+        _pro(test_db)
+        repo = _repo(test_db, "kitchen")
+        _change(test_db, _archive(test_db, repo, "k1", 1), "docs/ärger.txt")
+        _index_ready(test_db)
+
+        body = _search(test_client, admin_headers, "Ärg")
+        per_repo = test_client.get(
+            f"/api/repositories/{repo.id}/search",
+            params={"q": "Ärg"},
+            headers=admin_headers,
+        ).json()
+
+        assert [x["path"] for r in body["repositories"] for x in r["results"]] == [
+            "docs/ärger.txt"
+        ]
+        assert [x["path"] for x in per_repo["results"]] == ["docs/ärger.txt"]
 
     def test_per_repo_route_uses_index_when_ready(
         self, test_client, test_db, admin_headers

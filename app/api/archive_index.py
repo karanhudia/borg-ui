@@ -1136,9 +1136,12 @@ def path_match_clauses(
         fts = fts_table()
         # index_serves keeps LIKE's special characters away from here, so the
         # pattern needs no ESCAPE (which would make FTS5 scan everything).
+        # Lowercased like the plain path: FTS5 folds only ASCII case.
         return (
             ArchiveChange.change != "summary",
-            ArchiveChange.id.in_(select(fts.c.rowid).where(fts.c.path.like(f"%{q}%"))),
+            ArchiveChange.id.in_(
+                select(fts.c.rowid).where(fts.c.path.like(f"%{q.lower()}%"))
+            ),
         )
     return (
         ArchiveChange.change != "summary",

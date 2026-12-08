@@ -162,6 +162,24 @@ class TestBuildStep:
             text(f"INSERT INTO {FTS_TABLE}({FTS_TABLE}) VALUES ('integrity-check')")
         )
 
+    def test_a_builder_behind_another_never_moves_progress_back(self, test_db):
+        """Progress is read under the write lock: a builder that read it
+        before another advanced it continues from the newer point."""
+        from sqlalchemy.orm import Session
+
+        archive = _archive(test_db)
+        rows = [_change(test_db, archive, f"docs/g-{i}.txt") for i in range(4)]
+        _state(test_db, target_id=rows[-1].id, ready=False)
+        stale = Session(bind=test_db.get_bind())
+        held = stale.get(PathSearchIndex, 1)  # a reference keeps it cached
+        try:
+            build_step(test_db, batch=1)
+            build_step(test_db, batch=1)
+            build_step(stale, batch=1)
+            assert held.backfill_to == rows[2].id
+        finally:
+            stale.close()
+
     def test_build_step_none_engine_is_noop(self, test_db):
         test_db.add(PathSearchIndex(id=1, engine="none", ready=False))
         test_db.commit()
@@ -263,3 +281,29 @@ def test_postgres_build_creates_valid_gin_index(tmp_path):
     _change(db, archive, long_path)
     db.close()
     engine.dispose()
+
+
+@pytest.mark.unit
+def test_a_failed_engine_check_is_retried_before_the_build(monkeypatch):
+    """A transient lock during the startup check must not let a ready index
+    skip it: the check runs again until it completes."""
+    import asyncio
+
+    calls = []
+
+    def check(db):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        return False
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(path_search_index, "disable_if_unsupported", check)
+    monkeypatch.setattr(path_search_index, "build_step", lambda db: True)
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+
+    asyncio.run(path_search_index.start_path_search_index(0, 0))
+
+    assert len(calls) == 2
