@@ -7,7 +7,9 @@ import os
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 from app.api.ssh_keys import (
+    _is_windows_ssh_banner,
     _ssh_server_banner,
+    _windows_install_key_command,
     deploy_ssh_key_with_copy_id,
     test_ssh_key_connection as run_ssh_key_connection_test,
 )
@@ -601,3 +603,45 @@ class TestSSHServerBanner:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         assert await _ssh_server_banner("127.0.0.1", port) == ""
+
+    @pytest.mark.asyncio
+    async def test_skips_text_before_identification_line(self):
+        import asyncio
+
+        async def handle(reader, writer):
+            writer.write(
+                b"Welcome\r\nAuthorized use only\r\nSSH-2.0-OpenSSH_for_Windows_9.5\r\n"
+            )
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            assert (
+                await _ssh_server_banner("127.0.0.1", port)
+                == "SSH-2.0-OpenSSH_for_Windows_9.5"
+            )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "banner, expected",
+    [
+        ("SSH-2.0-OpenSSH_for_Windows_9.5", True),
+        ("SSH-2.0-OpenSSH_for_Windows_8.1 comment", True),
+        ("SSH-2.0-OpenSSH_9.6 windows-backup", False),
+        ("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13", False),
+        ("", False),
+    ],
+)
+def test_windows_detection_uses_software_identifier(banner, expected):
+    assert _is_windows_ssh_banner(banner) is expected
+
+
+@pytest.mark.unit
+def test_windows_script_removes_other_acl_entries():
+    script = base64.b64decode(
+        _windows_install_key_command("ssh-ed25519 AAAA k")
+    ).decode("utf-16-le")
+    assert "/remove" in script

@@ -2842,18 +2842,36 @@ async def generate_ssh_key_pair(key_type: str) -> Dict[str, Any]:
 
 
 async def _ssh_server_banner(host: str, port: int) -> str:
-    """Return the identification line the SSH server sends first, or ""."""
+    """Return the server's ``SSH-`` identification line, or "".
+
+    RFC 4253 lets a server send other lines first, so skip up to 20 of them.
+    readline() is capped by the stream's 64 KiB limit; wait_for bounds time.
+    """
+
+    async def read_identification(reader: asyncio.StreamReader) -> bytes:
+        for _ in range(20):
+            line = await reader.readline()
+            if not line or line.startswith(b"SSH-"):
+                return line
+        return b""
+
     try:
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(host, port), timeout=5
         )
         try:
-            line = await asyncio.wait_for(reader.readline(), timeout=5)
+            line = await asyncio.wait_for(read_identification(reader), timeout=5)
         finally:
             writer.close()
         return line.decode(errors="replace").strip()
-    except (OSError, asyncio.TimeoutError):
+    except (OSError, ValueError, asyncio.TimeoutError):
         return ""
+
+
+def _is_windows_ssh_banner(banner: str) -> bool:
+    """True for Win32-OpenSSH. Only the software id counts, not the comment."""
+    software = banner.split(" ", 1)[0]
+    return "OpenSSH_for_Windows" in software
 
 
 # Appends the key to the user's authorized_keys and, for members of the local
@@ -2874,8 +2892,17 @@ foreach ($f in $files) {
   if ($lines -notcontains $key) { [IO.File]::AppendAllText($f, "`n$key`n") }
 }
 if ($admin) {
+  $allowed = 'S-1-5-32-544', 'S-1-5-18'
   icacls.exe $adminFile /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "icacls failed on $adminFile" }
+  # /grant leaves other principals' explicit entries; sshd refuses the file then.
+  $others = (Get-Acl -LiteralPath $adminFile).Access |
+    ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } |
+    Where-Object { $allowed -notcontains $_ } | Sort-Object -Unique
+  foreach ($sid in $others) {
+    icacls.exe $adminFile /remove "*$sid" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not remove $sid from $adminFile" }
+  }
 }
 """
 
@@ -2940,7 +2967,7 @@ async def deploy_ssh_key_with_copy_id(
 
         # sshpass -e reads the password from SSHPASS in this subprocess's env,
         # keeping it out of argv (visible to anyone via ps or /proc/<pid>/cmdline)
-        if "windows" in (await _ssh_server_banner(host, port)).lower():
+        if _is_windows_ssh_banner(await _ssh_server_banner(host, port)):
             # ssh-copy-id needs a POSIX shell (or SFTP chmod) and writes
             # ~/.ssh/authorized_keys, which Windows sshd ignores for admins.
             cmd = [
