@@ -52,3 +52,129 @@ def drop_sqlite_objects(connection) -> None:
     for suffix in ("ai", "ad", "au"):
         connection.exec_driver_sql(f"DROP TRIGGER IF EXISTS {FTS_TABLE}_{suffix}")
     connection.exec_driver_sql(f"DROP TABLE IF EXISTS {FTS_TABLE}")
+
+
+def index_state(db):
+    from app.database.models import PathSearchIndex
+
+    return db.get(PathSearchIndex, 1)
+
+
+def build_step(db, batch: int = 50_000) -> bool:
+    """One unit of index building; True once the index is ready (or there is
+    nothing to build). Each call is one short transaction, so writers wait
+    for at most one batch."""
+    from sqlalchemy import text
+
+    from app.utils.datetime_utils import utc_now
+
+    state = index_state(db)
+    if state is None or state.engine == "none" or state.ready:
+        return True
+    if state.engine == "pg_trgm":
+        # A concurrent build waits for every transaction older than itself,
+        # this session's own included: end it first or the build never ends.
+        db.commit()
+        ready = _build_postgres_index(db)
+        state = index_state(db)
+    else:
+        frm, to = state.backfill_to or 0, state.target_id or 0
+        upto = db.execute(
+            text(
+                "SELECT MAX(id) FROM (SELECT id FROM archive_changes"
+                " WHERE id > :frm AND id <= :to ORDER BY id LIMIT :n)"
+            ),
+            {"frm": frm, "to": to, "n": batch},
+        ).scalar()
+        upto = to if upto is None else upto
+        # Same transaction as the new backfill_to, which the triggers read:
+        # a row is indexed by exactly one of the two.
+        db.execute(
+            text(
+                f"INSERT INTO {FTS_TABLE}(rowid, path) SELECT id, path"
+                " FROM archive_changes WHERE id > :frm AND id <= :upto"
+            ),
+            {"frm": frm, "upto": upto},
+        )
+        state.backfill_to = upto
+        ready = upto >= to
+    if ready:
+        state.ready = True
+        state.ready_at = utc_now()
+    db.commit()
+    return ready
+
+
+def _build_postgres_index(db) -> bool:
+    """CREATE INDEX CONCURRENTLY, which writers do not wait for. It cannot
+    run in a transaction, hence its own AUTOCOMMIT connection. An earlier
+    build that was interrupted leaves an invalid index: drop and rebuild."""
+    from sqlalchemy import text
+
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
+    valid_sql = text(
+        "SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid"
+        " WHERE c.relname = :name"
+    )
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        valid = conn.execute(valid_sql, {"name": PG_INDEX}).scalar()
+        if valid is False:
+            conn.execute(text(f"DROP INDEX CONCURRENTLY IF EXISTS {PG_INDEX}"))
+        if not valid:
+            conn.execute(
+                text(
+                    f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {PG_INDEX}"
+                    " ON archive_changes USING gin (lower(path) gin_trgm_ops)"
+                )
+            )
+        return bool(conn.execute(valid_sql, {"name": PG_INDEX}).scalar())
+
+
+async def start_path_search_index(
+    initial_delay_seconds: float = 60.0, pause_seconds: float = 0.5
+) -> None:
+    """Background loop: build the index in short steps after startup, with a
+    pause between them so backups and history indexing get the write lock."""
+    import asyncio
+
+    import structlog
+
+    logger = structlog.get_logger()
+
+    def step() -> tuple[bool, object, object]:
+        from app.database.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            done = build_step(db)
+            state = index_state(db)
+            return (
+                done,
+                getattr(state, "backfill_to", None),
+                getattr(state, "target_id", None),
+            )
+        finally:
+            db.close()
+
+    await asyncio.sleep(initial_delay_seconds)
+    steps = 0
+    while True:
+        try:
+            done, at, target = await asyncio.to_thread(step)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # never let the loop die on a transient error
+            logger.warning("Path search index step failed", error=str(exc))
+            await asyncio.sleep(60)
+            continue
+        if done:
+            if steps:
+                logger.info("Path search index ready", steps=steps)
+            return
+        steps += 1
+        if steps == 1:
+            logger.info("Path search index build started", target=target)
+        elif steps % 10 == 0:
+            logger.info("Path search index build progress", at=at, target=target)
+        await asyncio.sleep(pause_seconds)

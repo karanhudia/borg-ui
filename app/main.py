@@ -675,6 +675,14 @@ async def _startup_after_schema() -> None:
     app.state.background_tasks.append(task6)
     logger.info("Job history retention scheduler started")
 
+    # Build the filename search index in short batches after startup; the
+    # migration only creates it (spec 6.4a).
+    from app.services.path_search_index import start_path_search_index
+
+    task7 = asyncio.create_task(start_path_search_index())
+    app.state.background_tasks.append(task7)
+    logger.info("Path search index builder started")
+
     logger.info("Borg UI started successfully")
 
 
