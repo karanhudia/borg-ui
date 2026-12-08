@@ -11,16 +11,21 @@ from app.api.archive_index import (
     TEASER_SEARCH_COUNT_CAP,
     TEASER_SEARCH_ROWS,
     group_search_rows,
-    matching_paths,
     path_match_clauses,
-    rows_for_paths,
 )
 from app.core.security import get_current_user
 from app.database.database import get_db
 from app.database.models import Archive, ArchiveChange, Repository, User
 from app.services.operations.followups import history_enabled
+from app.services.path_search_index import fts_table, index_serves
 
 router = APIRouter()
+
+# ponytail: one overall budget of matching change rows read per search. A
+# term matching millions of rows (`jpg` in a photo repository) stops here and
+# reports counts as floors ("500+"); raise it if broad searches undercount
+# repositories users care about.
+READ_BUDGET = 200_000
 
 
 def _scoped(query, visible):
@@ -28,6 +33,92 @@ def _scoped(query, visible):
     if visible is None:
         return query
     return query.filter(Archive.repository_id.in_(visible))
+
+
+def _stream_matches(db: Session, q: str, visible, use_index: bool):
+    """Every matching change row, in one pass the database can stream (no
+    ORDER BY), keeping up to cap + 1 distinct paths per repository. Returns
+    {repository_id: {path: [(path, change, archive_id, start, series)]}} and
+    whether the read budget ran out. One pass, not one per repository: on a
+    large index each pass is a scan, or an index read of every match."""
+    cols = (
+        Archive.repository_id,
+        ArchiveChange.path,
+        ArchiveChange.change,
+        Archive.id,
+        Archive.start,
+        Archive.series,
+    )
+    if use_index and db.get_bind().dialect.name == "sqlite":
+        # Driven from the FTS5 table, so matches stream out of the index
+        # instead of a subquery that collects every id first.
+        fts = fts_table()
+        query = (
+            db.query(*cols)
+            .select_from(fts)
+            .join(ArchiveChange, ArchiveChange.id == fts.c.rowid)
+            .join(Archive, Archive.id == ArchiveChange.archive_id)
+            .filter(fts.c.path.like(f"%{q}%"), ArchiveChange.change != "summary")
+        )
+    else:
+        query = (
+            db.query(*cols)
+            .select_from(ArchiveChange)
+            .join(Archive, Archive.id == ArchiveChange.archive_id)
+            .filter(*path_match_clauses(q, db, use_index))
+        )
+    query = _scoped(query, visible)
+    keep = TEASER_SEARCH_COUNT_CAP + 1
+    found: dict[int, dict[str, list]] = {}
+    exhausted = False
+    result = db.execute(query.statement, execution_options={"yield_per": 5000})
+    try:
+        for read, (rid, *row) in enumerate(result, start=1):
+            if read > READ_BUDGET:
+                exhausted = True
+                break
+            paths = found.setdefault(rid, {})
+            if row[0] in paths:
+                paths[row[0]].append(tuple(row))
+            elif len(paths) < keep:
+                paths[row[0]] = [tuple(row)]
+    finally:
+        result.close()
+    return found, exhausted
+
+
+def _page_rows(db: Session, pages: dict[int, list[str]]) -> dict[int, list[dict]]:
+    """The change rows of every repository's page of paths, in one query."""
+    wanted = {(rid, path) for rid, paths in pages.items() for path in paths}
+    if not wanted:
+        return {rid: [] for rid in pages}
+    rows = (
+        db.query(
+            Archive.repository_id,
+            ArchiveChange.path,
+            ArchiveChange.change,
+            Archive.id,
+            Archive.start,
+            Archive.series,
+        )
+        .join(Archive, Archive.id == ArchiveChange.archive_id)
+        .filter(
+            Archive.repository_id.in_(pages),
+            ArchiveChange.change != "summary",
+            ArchiveChange.path.in_({path for _, path in wanted}),
+        )
+        .order_by(
+            Archive.repository_id,
+            ArchiveChange.path.asc(),
+            Archive.start.asc(),
+            Archive.id.asc(),
+        )
+    )
+    by_repo: dict[int, list] = {rid: [] for rid in pages}
+    for rid, *row in rows:
+        if (rid, row[0]) in wanted:
+            by_repo[rid].append(row)
+    return {rid: group_search_rows(found) for rid, found in by_repo.items()}
 
 
 @router.get("")
@@ -42,18 +133,9 @@ def universal_search(
     visible = accessible_repository_ids(db, current_user)
     pro = history_enabled(db)  # commits; before the archive rows load
 
-    counts = dict(
-        _scoped(
-            db.query(
-                Archive.repository_id, func.count(func.distinct(ArchiveChange.path))
-            )
-            .join(Archive, Archive.id == ArchiveChange.archive_id)
-            .filter(*path_match_clauses(q)),
-            visible,
-        )
-        .group_by(Archive.repository_id)
-        .all()
-    )
+    use_index = index_serves(db, q)
+    found, exhausted = _stream_matches(db, q, visible, use_index)
+    counts = {rid: len(paths) for rid, paths in found.items()}
     states = _scoped(
         db.query(
             Archive.repository_id,
@@ -75,10 +157,22 @@ def universal_search(
         key=lambda r: (-counts[r.id], r.name),
     )
 
-    rows_by_repo = {}
-    for repo in matched:
-        paths, _ = matching_paths(db, repo, q, per_repo if pro else TEASER_SEARCH_ROWS)
-        rows_by_repo[repo.id] = group_search_rows(rows_for_paths(db, repo, paths))
+    page = per_repo if pro else TEASER_SEARCH_ROWS
+    pages = {r.id: sorted(found[r.id])[:page] for r in matched}
+    if exhausted:
+        # The stream stopped early, so a path's rows may be incomplete:
+        # fetch the shown paths' rows exactly, in one query.
+        rows_by_repo = _page_rows(db, pages)
+    else:
+        rows_by_repo = {
+            rid: group_search_rows(
+                sorted(
+                    (row for path in paths for row in found[rid][path]),
+                    key=lambda row: (row[0], row[3], row[2]),
+                )
+            )
+            for rid, paths in pages.items()
+        }
     if not pro:
         # The teaser is the most recently seen rows overall, not per
         # repository: the counts make the case, the rows are the feature.
@@ -97,7 +191,7 @@ def universal_search(
         }
 
     def capped(rid):
-        return counts[rid] > TEASER_SEARCH_COUNT_CAP
+        return exhausted or counts[rid] > TEASER_SEARCH_COUNT_CAP
 
     def shown(rid):
         return min(counts[rid], TEASER_SEARCH_COUNT_CAP)

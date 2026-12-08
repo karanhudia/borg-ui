@@ -58,6 +58,7 @@ from app.services.operations.series import (
 )
 from app.services.operations.runner import operation_runner
 from app.services.operations.vocab import PRIORITY_RECONCILE, SUCCESS_STATUSES
+from app.services.path_search_index import index_serves
 from app.utils.datetime_utils import serialize_datetime
 
 router = APIRouter()
@@ -1118,21 +1119,44 @@ def search_pattern(q: str) -> str:
     return f"%{_like_escape(q)}%".lower()
 
 
-def path_match_clauses(q: str) -> tuple:
+def path_match_clauses(
+    q: str, db: Optional[Session] = None, use_index: bool = False
+) -> tuple:
     """The path filter of a filename search, without the repository: the
-    universal search (app/api/search.py) applies it to many at once."""
+    universal search (app/api/search.py) applies it to many at once.
+
+    With `use_index` (from `index_serves`), SQLite reads the matching ids
+    from the FTS5 trigram table; PostgreSQL's GIN trigram index serves the
+    plain `lower(path) LIKE` by itself (spec 6.4a)."""
+    if use_index and db is not None and db.get_bind().dialect.name == "sqlite":
+        from sqlalchemy import select
+
+        from app.services.path_search_index import fts_table
+
+        fts = fts_table()
+        # index_serves keeps LIKE's special characters away from here, so the
+        # pattern needs no ESCAPE (which would make FTS5 scan everything).
+        return (
+            ArchiveChange.change != "summary",
+            ArchiveChange.id.in_(select(fts.c.rowid).where(fts.c.path.like(f"%{q}%"))),
+        )
     return (
         ArchiveChange.change != "summary",
         func.lower(ArchiveChange.path).like(search_pattern(q), escape="\\"),
     )
 
 
-def _search_filter(repository: Repository, q: str):
-    return (Archive.repository_id == repository.id, *path_match_clauses(q))
+def _search_filter(
+    repository: Repository, q: str, db: Optional[Session] = None, use_index=False
+):
+    return (
+        Archive.repository_id == repository.id,
+        *path_match_clauses(q, db, use_index),
+    )
 
 
 def matching_paths(
-    db: Session, repository: Repository, q: str, limit: int
+    db: Session, repository: Repository, q: str, limit: int, use_index: bool = False
 ) -> tuple[list[str], bool]:
     """The page of distinct paths a search returns, bounded in SQL. Grouping
     every matching change row first meant a broad query loaded the whole table
@@ -1140,7 +1164,7 @@ def matching_paths(
     rows = (
         db.query(ArchiveChange.path)
         .join(Archive, Archive.id == ArchiveChange.archive_id)
-        .filter(*_search_filter(repository, q))
+        .filter(*_search_filter(repository, q, db, use_index))
         .distinct()
         .order_by(ArchiveChange.path.asc())
         .limit(limit + 1)
@@ -1151,14 +1175,18 @@ def matching_paths(
 
 
 def search_match_count(
-    db: Session, repository: Repository, q: str, cap: int = TEASER_SEARCH_COUNT_CAP
+    db: Session,
+    repository: Repository,
+    q: str,
+    cap: int = TEASER_SEARCH_COUNT_CAP,
+    use_index: bool = False,
 ) -> tuple[int, bool]:
     """Distinct paths a search matches, stopped at `cap`. The second value
     says the count is a floor, which the UI renders as "500+"."""
     inner = (
         db.query(ArchiveChange.path)
         .join(Archive, Archive.id == ArchiveChange.archive_id)
-        .filter(*_search_filter(repository, q))
+        .filter(*_search_filter(repository, q, db, use_index))
         .distinct()
         .limit(cap + 1)
         .subquery()
@@ -1204,12 +1232,13 @@ def search_paths(
     pro = history_enabled(db)  # commits; before the archive rows load
     if not pro:
         limit = TEASER_SEARCH_ROWS
-    paths, truncated = matching_paths(db, repository, q, limit)
+    use_index = index_serves(db, q)
+    paths, truncated = matching_paths(db, repository, q, limit, use_index)
     results = group_search_rows(rows_for_paths(db, repository, paths))
     if not pro:
         # The count is what makes the case; the rows past the first few are
         # the feature.
-        match_count, capped = search_match_count(db, repository, q)
+        match_count, capped = search_match_count(db, repository, q, use_index=use_index)
         return {
             "query": q,
             "results": results,

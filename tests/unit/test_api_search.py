@@ -3,6 +3,8 @@ can view (spec 2026-09-16-pro-roadmap-search-space-source-guard, 6.4)."""
 
 from datetime import datetime
 
+from sqlalchemy import text
+
 import pytest
 
 from app.database.models import (
@@ -244,3 +246,185 @@ class TestUniversalSearch:
     def test_query_required(self, test_client, admin_headers):
         r = test_client.get("/api/search?q=", headers=admin_headers)
         assert r.status_code == 422
+
+
+def _index_ready(test_db):
+    """The FTS objects and state the migration and background build leave
+    behind on SQLite (test_db is built with create_all)."""
+    from app.database.models import PathSearchIndex
+    from app.services import path_search_index
+
+    target = test_db.execute(text("SELECT MAX(id) FROM archive_changes")).scalar() or 0
+    state = test_db.get(PathSearchIndex, 1)
+    if state is None:
+        test_db.add(
+            PathSearchIndex(
+                id=1, engine="fts5", backfill_to=0, target_id=target, ready=False
+            )
+        )
+        test_db.commit()
+        path_search_index.create_sqlite_objects(test_db.connection())
+        test_db.commit()
+    while not path_search_index.build_step(test_db, batch=1000):
+        pass
+
+
+def _fts_statements(test_client, test_db, url):
+    from sqlalchemy import event
+
+    seen = []
+
+    def spy(conn, cursor, statement, *args):
+        if "archive_changes_path_fts" in statement:
+            seen.append(statement)
+
+    engine = test_db.get_bind()
+    event.listen(engine, "before_cursor_execute", spy)
+    try:
+        body = test_client.get(url[0], params=url[1], headers=url[2]).json()
+    finally:
+        event.remove(engine, "before_cursor_execute", spy)
+    return seen, body
+
+
+def _seed_two_repos(test_db):
+    _pro(test_db)
+    kitchen = _repo(test_db, "kitchen")
+    garage = _repo(test_db, "garage")
+    k1 = _archive(test_db, kitchen, "k1", 1)
+    k2 = _archive(test_db, kitchen, "k2", 2)
+    _change(test_db, k1, "docs/invoice-2024.pdf")
+    _change(test_db, k2, "docs/invoice-2024.pdf", "modified")
+    _change(test_db, k1, "docs/invoice-2023.pdf")
+    _change(test_db, k2, "docs/invoice-2023.pdf", "removed")
+    _change(test_db, k1, "photo.jpg")
+    _change(test_db, _archive(test_db, garage, "g1", 1), "notes/invoice.txt")
+    return kitchen
+
+
+@pytest.mark.unit
+class TestIndexedSearch:
+    def test_index_unused_until_ready(self, test_client, test_db, admin_headers):
+        from app.database.models import PathSearchIndex
+
+        _seed_two_repos(test_db)
+        test_db.add(
+            PathSearchIndex(
+                id=1, engine="fts5", backfill_to=0, target_id=99, ready=False
+            )
+        )
+        test_db.commit()
+
+        seen, body = _fts_statements(
+            test_client, test_db, ("/api/search", {"q": "invoice"}, admin_headers)
+        )
+
+        assert seen == []
+        assert body["total_matches"] == 3
+
+    def test_results_identical_with_index(self, test_client, test_db, admin_headers):
+        _seed_two_repos(test_db)
+        before = _search(test_client, admin_headers, "invoice")
+        _index_ready(test_db)
+
+        seen, after = _fts_statements(
+            test_client, test_db, ("/api/search", {"q": "invoice"}, admin_headers)
+        )
+
+        assert seen, "the ready index was not used"
+        assert after == before
+
+    def test_short_terms_bypass_index(self, test_client, test_db, admin_headers):
+        _seed_two_repos(test_db)
+        before = _search(test_client, admin_headers, "pd")
+        _index_ready(test_db)
+
+        seen, after = _fts_statements(
+            test_client, test_db, ("/api/search", {"q": "pd"}, admin_headers)
+        )
+
+        assert seen == []
+        assert after == before
+
+    def test_escape_terms_bypass_index(self, test_client, test_db, admin_headers):
+        _pro(test_db)
+        repo = _repo(test_db, "nas")
+        a = _archive(test_db, repo, "a1", 1)
+        for path in ("a%b.txt", "axb.txt"):
+            _change(test_db, a, path)
+        _index_ready(test_db)
+
+        seen, body = _fts_statements(
+            test_client, test_db, ("/api/search", {"q": "a%b"}, admin_headers)
+        )
+
+        assert seen == []
+        assert [x["path"] for r in body["repositories"] for x in r["results"]] == [
+            "a%b.txt"
+        ]
+
+    def test_read_budget_makes_counts_floors(
+        self, test_client, test_db, admin_headers, monkeypatch
+    ):
+        """A term that matches more rows than the budget stops reading: the
+        counts it has are floors, and the rows shown are still exact."""
+        from app.api import search
+
+        monkeypatch.setattr(search, "READ_BUDGET", 3)
+        kitchen = _seed_two_repos(test_db)
+
+        body = _search(test_client, admin_headers, "invoice")
+
+        assert body["total_capped"] is True
+        assert all(r["match_count_capped"] for r in body["repositories"])
+        exact = test_client.get(
+            f"/api/repositories/{kitchen.id}/search?q=invoice", headers=admin_headers
+        ).json()["results"]
+        shown = {
+            x["path"]: x
+            for r in body["repositories"]
+            if r["id"] == kitchen.id
+            for x in r["results"]
+        }
+        for row in exact:
+            if row["path"] in shown:
+                assert shown[row["path"]] == row
+
+    def test_per_repo_route_uses_index_when_ready(
+        self, test_client, test_db, admin_headers
+    ):
+        kitchen = _seed_two_repos(test_db)
+        url = f"/api/repositories/{kitchen.id}/search"
+        before = test_client.get(
+            url, params={"q": "invoice"}, headers=admin_headers
+        ).json()
+        _index_ready(test_db)
+
+        seen, after = _fts_statements(
+            test_client, test_db, (url, {"q": "invoice"}, admin_headers)
+        )
+
+        assert seen
+        assert after == before
+
+
+@pytest.mark.unit
+def test_versions_follow_archive_time_not_id(test_client, test_db, admin_headers):
+    """An archive indexed later can be older (a re-sync): first and last seen
+    follow the archive's start, as the per-repository search does."""
+    _pro(test_db)
+    repo = _repo(test_db, "nas")
+    newer = _archive(test_db, repo, "newer", 9)
+    older = _archive(test_db, repo, "older", 2)
+    _change(test_db, newer, "docs/invoice.pdf", "modified")
+    _change(test_db, older, "docs/invoice.pdf")
+
+    row = _search(test_client, admin_headers, "invoice")["repositories"][0]["results"][
+        0
+    ]
+    exact = test_client.get(
+        f"/api/repositories/{repo.id}/search?q=invoice", headers=admin_headers
+    ).json()["results"][0]
+
+    assert row == exact
+    assert row["first_seen_archive_id"] == older.id

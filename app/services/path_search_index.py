@@ -178,3 +178,22 @@ async def start_path_search_index(
         elif steps % 10 == 0:
             logger.info("Path search index build progress", at=at, target=target)
         await asyncio.sleep(pause_seconds)
+
+
+def index_serves(db, q: str) -> bool:
+    """Whether the trigram index may answer this term. Under 3 characters a
+    trigram index has nothing to look up; on SQLite, FTS5 handles LIKE with
+    an ESCAPE clause by scanning everything, so terms holding LIKE's special
+    characters take the plain path, which matches them literally."""
+    if len(q) < 3:
+        return False
+    state = index_state(db)
+    if state is None or not state.ready or state.engine == "none":
+        return False
+    return not (state.engine == "fts5" and any(c in q for c in "%_\\"))
+
+
+def fts_table():
+    from sqlalchemy import column, table
+
+    return table(FTS_TABLE, column("rowid"), column("path"))
