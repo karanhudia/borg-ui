@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-08T13:26:49.363Z",
+  "generatedAt": "2026-12-08T14:01:47.398Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1690 visual report",
     "commitSha": "465db2e76308",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48070010592"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48076390498"
   },
   "totals": {
     "baseline": 1496,
@@ -21,9 +21,9 @@
       "baselinePath": "images/baseline/mcp-mcpconnecteddialog--default--mobile.png",
       "actualPath": "images/actual/mcp-mcpconnecteddialog--default--mobile.png",
       "diffPath": "images/diff/mcp-mcpconnecteddialog--default--mobile.png",
-      "diffPixels": 87078,
+      "diffPixels": 116127,
       "totalPixels": 329160,
-      "diffRatio": 0.2645461173897193,
+      "diffRatio": 0.35279803135253374,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -39,9 +39,9 @@
       "baselinePath": "images/baseline/mcp-mcpconnecteddialog--default.png",
       "actualPath": "images/actual/mcp-mcpconnecteddialog--default.png",
       "diffPath": "images/diff/mcp-mcpconnecteddialog--default.png",
-      "diffPixels": 292630,
+      "diffPixels": 262086,
       "totalPixels": 1024000,
-      "diffRatio": 0.285771484375,
+      "diffRatio": 0.255943359375,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -57,9 +57,9 @@
       "baselinePath": "images/baseline/mcp-mcpconnecteddialog--under-base-path--mobile.png",
       "actualPath": "images/actual/mcp-mcpconnecteddialog--under-base-path--mobile.png",
       "diffPath": "images/diff/mcp-mcpconnecteddialog--under-base-path--mobile.png",
-      "diffPixels": 86982,
+      "diffPixels": 116031,
       "totalPixels": 329160,
-      "diffRatio": 0.2642544659132337,
+      "diffRatio": 0.3525063798760481,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -75,9 +75,9 @@
       "baselinePath": "images/baseline/mcp-mcpconnecteddialog--under-base-path.png",
       "actualPath": "images/actual/mcp-mcpconnecteddialog--under-base-path.png",
       "diffPath": "images/diff/mcp-mcpconnecteddialog--under-base-path.png",
-      "diffPixels": 292627,
+      "diffPixels": 262038,
       "totalPixels": 1024000,
-      "diffRatio": 0.2857685546875,
+      "diffRatio": 0.255896484375,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
