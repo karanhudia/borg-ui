@@ -389,14 +389,11 @@ async def test_a_cancelled_remote_backup_ends_after_its_write_under_way(
 
 
 @pytest.mark.unit
-async def test_a_stream_that_fails_ends_the_command_while_borg_still_runs(
-    database, backups
-):
+async def test_a_stream_that_fails_ends_borg_with_the_command(database, backups):
     """Reading stdout fails while Borg runs on and stderr stays open. The
-    command fails at once, as it did: it does not wait for a stream that may
-    never end. The write under way has ended before. Stderr is read on, as
-    the other stream was, so that Borg is not held by a pipe nobody reads;
-    the progress it still prints is not written."""
+    command fails, and the write under way has ended before. Borg is ended
+    with it and no longer tracked as running: left alone, it would go on
+    holding the repository's lock behind a job that has already failed."""
     job_id, process, task = await backups.start()
     held = database.hold_writes(job_id)
     try:
@@ -412,14 +409,13 @@ async def test_a_stream_that_fails_ends_the_command_while_borg_still_runs(
     finally:
         held.release()
 
-    result = await ended(task, "the command ends while stderr is still open")
-    statements_when_it_ended = database.statements.count
+    result = await ended(task, "the command ends")
     assert result["success"] is False
     assert result["error"] == "the stream broke"
-    assert process.returncode is None
+    assert process.terminated
+    assert job_id not in backups.service.running_processes
     assert database.job(job_id) == _written(1)
 
-    _prints_progress(process, 2)
-    await until(lambda: process.stderr.has_read(2), "stderr is read on")
+    statements_when_it_ended = database.statements.count
     await every_thread_is_free()
     assert database.statements.count == statements_when_it_ended

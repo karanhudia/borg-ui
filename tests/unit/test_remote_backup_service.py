@@ -1,7 +1,9 @@
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 import json
 import shlex
@@ -1912,3 +1914,325 @@ async def test_execute_remote_backup_records_the_final_counters_of_the_archive(
         "deduplicated_size": 2000,
     }
     assert notified.await_args.kwargs["nfiles"] == 12
+
+
+@pytest.mark.asyncio
+async def test_execute_remote_backup_records_failure_after_a_database_error(
+    test_db, monkeypatch
+):
+    """A database error leaves the session in a failed transaction. The
+    post-backup hooks still run and the failure is still written: without a
+    rollback first, the hooks failed on the session, that write failed too,
+    and the job kept its last state."""
+    from app.services.backup_service import backup_service
+
+    connection, repository, job = _remote_entities(test_db)
+    service = RemoteBackupService()
+    connection_id = connection.id
+    repository_id = repository.id
+    job_id = job.id
+    post_hooks = []
+
+    async def fake_execute_ssh_command(ssh_connection, command, job_id, db):
+        db.add(SSHConnection(id=connection_id, host="clash", username="x"))
+        db.flush()
+
+    async def fake_post_hooks(db, repository, job_id, logs, backup_result):
+        # The hooks read and record their scripts on the job's session.
+        stored = db.query(Repository).filter(Repository.id == repository.id).one()
+        post_hooks.append((stored.id, backup_result))
+        return ""
+
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.SessionLocal", lambda: test_db
+    )
+    monkeypatch.setattr(service, "_execute_ssh_command", fake_execute_ssh_command)
+    monkeypatch.setattr(
+        backup_service,
+        "_execute_hooks",
+        AsyncMock(
+            return_value={"success": True, "scripts_executed": 1, "execution_logs": []}
+        ),
+    )
+    monkeypatch.setattr(
+        backup_service, "_run_post_hooks_after_early_exit", fake_post_hooks
+    )
+
+    with pytest.raises(IntegrityError) as raised:
+        await service.execute_remote_backup(
+            job_id=job_id,
+            source_ssh_connection_id=connection_id,
+            repository_id=repository_id,
+            source_paths=["/var/lib/docker/volumes/app"],
+        )
+
+    job = resolve_backup_job(test_db, job_id)
+    assert job.status == "failed"
+    assert job.completed_at is not None
+    assert job.error_message == str(raised.value)
+    assert post_hooks == [(repository_id, "failure")]
+
+
+@pytest.mark.asyncio
+async def test_execute_ssh_command_leaves_a_usable_session_after_a_database_error(
+    test_db, monkeypatch
+):
+    """A database error inside the command is returned as a failed result;
+    the caller goes on with the session (post-backup hooks, the job's
+    state), so it is rolled back rather than left in a failed transaction."""
+    connection, _repository, _job = _remote_entities(test_db)
+    key = SSHKey(name="key", public_key="ssh-ed25519 AAAA", private_key="x")
+    test_db.add(key)
+    test_db.flush()
+    connection.ssh_key_id = key.id
+    test_db.commit()
+    connection_id = connection.id
+    service = RemoteBackupService()
+
+    async def fake_create_subprocess_exec(*cmd, **kwargs):
+        test_db.add(SSHConnection(id=connection_id, host="clash", username="x"))
+        test_db.flush()
+
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.write_ssh_key_to_tempfile",
+        lambda key: "/tmp/source.key",
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.host_key_ssh_opts", lambda *args: []
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.asyncio.create_subprocess_exec",
+        fake_create_subprocess_exec,
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.os.unlink", lambda path: None
+    )
+
+    result = await service._execute_ssh_command(
+        ssh_connection=connection, command="borg create", job_id=99, db=test_db
+    )
+
+    assert result["success"] is False
+    assert test_db.query(SSHConnection).count() == 1
+
+
+@pytest.mark.asyncio
+async def test_execute_ssh_command_ends_borg_when_it_fails_after_the_start(
+    monkeypatch,
+):
+    """A database error once Borg runs fails the command; Borg is ended and
+    no longer tracked rather than left running behind the failed job, while
+    the caller's post-backup hooks run."""
+    from sqlalchemy.exc import OperationalError
+
+    from tests.utils.off_loop import Process
+
+    service = RemoteBackupService()
+    connection = SSHConnection(id=7, host="h.example", username="b", ssh_key_id=42)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = MagicMock(
+        spec=SSHKey
+    )
+    process = Process()
+
+    def locked(*args):
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.write_ssh_key_to_tempfile",
+        lambda key: "/tmp/source.key",
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.host_key_ssh_opts", lambda *args: []
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.asyncio.create_subprocess_exec",
+        AsyncMock(return_value=process),
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.os.unlink", lambda path: None
+    )
+    monkeypatch.setattr("app.services.remote_backup_service.resolve_backup_job", locked)
+
+    result = await service._execute_ssh_command(
+        ssh_connection=connection, command="borg create", job_id=99, db=db
+    )
+
+    assert result["success"] is False
+    assert process.terminated
+    assert 99 not in service.running_processes
+
+
+class _UnendingProcess:
+    """An SSH client that ignores SIGTERM. With `dies_on_kill` SIGKILL ends
+    it, but its pipes stay open, so `wait()` never returns."""
+
+    pid = 4321
+
+    def __init__(self, dies_on_kill: bool) -> None:
+        self.returncode = None
+        self.dies_on_kill = dies_on_kill
+        self.killed = False
+
+    def terminate(self) -> None:
+        pass
+
+    def kill(self) -> None:
+        self.killed = True
+        if self.dies_on_kill:
+            self.returncode = -9
+
+    async def wait(self):
+        await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dies_on_kill", [True, False])
+async def test_execute_ssh_command_bounds_the_wait_for_a_failed_borg_to_end(
+    monkeypatch, dies_on_kill
+):
+    """The wait for a failed command's process to end is bounded, so the
+    caller's post-backup hooks are not held by a pipe nobody reads. A
+    process that did not end stays tracked, so that a cancel can end it."""
+    from sqlalchemy.exc import OperationalError
+
+    import app.services.process_cancel as process_cancel
+
+    service = RemoteBackupService()
+    connection = SSHConnection(id=7, host="h.example", username="b", ssh_key_id=42)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = MagicMock(
+        spec=SSHKey
+    )
+    process = _UnendingProcess(dies_on_kill)
+
+    def locked(*args):
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(process_cancel, "_GRACE_SECONDS", 0.01)
+    monkeypatch.setattr("app.services.remote_backup_service._END_SECONDS", 0.05)
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.write_ssh_key_to_tempfile",
+        lambda key: "/tmp/source.key",
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.host_key_ssh_opts", lambda *args: []
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.asyncio.create_subprocess_exec",
+        AsyncMock(return_value=process),
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.os.unlink", lambda path: None
+    )
+    monkeypatch.setattr("app.services.remote_backup_service.resolve_backup_job", locked)
+
+    result = await asyncio.wait_for(
+        service._execute_ssh_command(
+            ssh_connection=connection, command="borg create", job_id=99, db=db
+        ),
+        5,
+    )
+
+    assert result["success"] is False
+    assert process.killed
+    assert (99 in service.running_processes) is not dies_on_kill
+
+
+@pytest.mark.asyncio
+async def test_execute_ssh_command_ends_borg_when_the_rollback_fails(monkeypatch):
+    """A rollback that fails too, on a lost connection, does not skip the
+    end of the process."""
+    from sqlalchemy.exc import OperationalError
+
+    from tests.utils.off_loop import Process
+
+    service = RemoteBackupService()
+    connection = SSHConnection(id=7, host="h.example", username="b", ssh_key_id=42)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = MagicMock(
+        spec=SSHKey
+    )
+    lost = OperationalError("ROLLBACK", {}, Exception("connection lost"))
+    db.rollback.side_effect = lost
+    process = Process()
+
+    def locked(*args):
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.write_ssh_key_to_tempfile",
+        lambda key: "/tmp/source.key",
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.host_key_ssh_opts", lambda *args: []
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.asyncio.create_subprocess_exec",
+        AsyncMock(return_value=process),
+    )
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.os.unlink", lambda path: None
+    )
+    monkeypatch.setattr("app.services.remote_backup_service.resolve_backup_job", locked)
+
+    with pytest.raises(OperationalError, match="connection lost"):
+        await service._execute_ssh_command(
+            ssh_connection=connection, command="borg create", job_id=99, db=db
+        )
+
+    assert process.terminated
+    assert 99 not in service.running_processes
+
+
+@pytest.mark.asyncio
+async def test_execute_remote_backup_runs_post_hooks_when_the_rollback_fails(
+    test_db, monkeypatch
+):
+    """A rollback that fails too, on a lost connection, does not skip the
+    post-backup hooks: an application a pre-backup script stopped is
+    started again."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.services.backup_service import backup_service
+
+    connection, repository, job = _remote_entities(test_db)
+    service = RemoteBackupService()
+    post_hooks = []
+
+    async def fake_execute_ssh_command(*args, **kwargs):
+        raise OperationalError("UPDATE", {}, Exception("connection lost"))
+
+    async def fake_post_hooks(db, repository, job_id, logs, backup_result):
+        post_hooks.append(backup_result)
+        return ""
+
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.SessionLocal", lambda: test_db
+    )
+    monkeypatch.setattr(service, "_execute_ssh_command", fake_execute_ssh_command)
+    monkeypatch.setattr(
+        backup_service,
+        "_execute_hooks",
+        AsyncMock(
+            return_value={"success": True, "scripts_executed": 1, "execution_logs": []}
+        ),
+    )
+    monkeypatch.setattr(
+        backup_service, "_run_post_hooks_after_early_exit", fake_post_hooks
+    )
+    monkeypatch.setattr(
+        test_db,
+        "rollback",
+        MagicMock(side_effect=OperationalError("ROLLBACK", {}, Exception("lost"))),
+    )
+
+    with pytest.raises(OperationalError, match="connection lost"):
+        await service.execute_remote_backup(
+            job_id=job.id,
+            source_ssh_connection_id=connection.id,
+            repository_id=repository.id,
+            source_paths=["/var/lib/docker/volumes/app"],
+        )
+
+    assert post_hooks == ["failure"]
