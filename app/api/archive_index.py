@@ -1114,13 +1114,21 @@ def _like_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _search_filter(repository: Repository, q: str):
-    pattern = f"%{_like_escape(q)}%".lower()
+def search_pattern(q: str) -> str:
+    return f"%{_like_escape(q)}%".lower()
+
+
+def path_match_clauses(q: str) -> tuple:
+    """The path filter of a filename search, without the repository: the
+    universal search (app/api/search.py) applies it to many at once."""
     return (
-        Archive.repository_id == repository.id,
         ArchiveChange.change != "summary",
-        func.lower(ArchiveChange.path).like(pattern, escape="\\"),
+        func.lower(ArchiveChange.path).like(search_pattern(q), escape="\\"),
     )
+
+
+def _search_filter(repository: Repository, q: str):
+    return (Archive.repository_id == repository.id, *path_match_clauses(q))
 
 
 def matching_paths(
@@ -1197,7 +1205,30 @@ def search_paths(
     if not pro:
         limit = TEASER_SEARCH_ROWS
     paths, truncated = matching_paths(db, repository, q, limit)
-    rows = rows_for_paths(db, repository, paths)
+    results = group_search_rows(rows_for_paths(db, repository, paths))
+    if not pro:
+        # The count is what makes the case; the rows past the first few are
+        # the feature.
+        match_count, capped = search_match_count(db, repository, q)
+        return {
+            "query": q,
+            "results": results,
+            "truncated": truncated,
+            "detail_locked": True,
+            "match_count": match_count,
+            "match_count_capped": capped,
+        }
+    return {
+        "query": q,
+        "results": results,
+        "truncated": truncated,
+        "detail_locked": False,
+    }
+
+
+def group_search_rows(rows) -> list[dict]:
+    """One entry per path from `rows_for_paths` rows, in the order the paths
+    first appear (the `matching_paths` page order)."""
     grouped: dict[str, dict] = {}
     for path, change, archive_id, start, series in rows:
         entry = grouped.setdefault(
@@ -1220,21 +1251,4 @@ def search_paths(
     results = list(grouped.values())
     for entry in results:
         entry["present_in_latest"] = entry.pop("last_change") != "removed"
-    if not pro:
-        # The count is what makes the case; the rows past the first few are
-        # the feature.
-        match_count, capped = search_match_count(db, repository, q)
-        return {
-            "query": q,
-            "results": results,
-            "truncated": truncated,
-            "detail_locked": True,
-            "match_count": match_count,
-            "match_count_capped": capped,
-        }
-    return {
-        "query": q,
-        "results": results,
-        "truncated": truncated,
-        "detail_locked": False,
-    }
+    return results
