@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-08T14:16:38.261Z",
+  "generatedAt": "2026-12-08T14:27:36.478Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1690 visual report",
     "commitSha": "465db2e76308",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48079204947"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48081403439"
   },
   "totals": {
     "baseline": 1496,
@@ -21,9 +21,9 @@
       "baselinePath": "images/baseline/mcp-mcpconnecteddialog--default--mobile.png",
       "actualPath": "images/actual/mcp-mcpconnecteddialog--default--mobile.png",
       "diffPath": "images/diff/mcp-mcpconnecteddialog--default--mobile.png",
-      "diffPixels": 166465,
+      "diffPixels": 166323,
       "totalPixels": 329160,
-      "diffRatio": 0.5057266982622433,
+      "diffRatio": 0.5052952971199417,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -57,9 +57,9 @@
       "baselinePath": "images/baseline/mcp-mcpconnecteddialog--under-base-path--mobile.png",
       "actualPath": "images/actual/mcp-mcpconnecteddialog--under-base-path--mobile.png",
       "diffPath": "images/diff/mcp-mcpconnecteddialog--under-base-path--mobile.png",
-      "diffPixels": 166436,
+      "diffPixels": 166294,
       "totalPixels": 329160,
-      "diffRatio": 0.5056385952120549,
+      "diffRatio": 0.5052071940697533,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
