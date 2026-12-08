@@ -31,7 +31,7 @@
     "recharts": "^3.11.3"
   },
   "devDependencies": {
-    "@storybook/addon-docs": "^10.6.9",
+    "@storybook/addon-docs": "^11.0.2",
     "@storybook/react-vite": "^10.6.9",
     "@tailwindcss/postcss": "^4.3.4",
     "@testing-library/jest-dom": "^8.0.0",
