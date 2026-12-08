@@ -549,6 +549,60 @@ without branching.
 Errors: new backend error keys, if any, need
 `scripts/extract_backend_strings.py` rerun.
 
+### 6.4a Scale: trigram index and bounded counts (gate G5, 2026-12-08)
+
+Step 8's timing missed on PostgreSQL, and Karan delegated the call ("take
+the decision yourself, so thats its best for our product. people have tb of
+data as well"). Measured with `scripts/bench_universal_search.py`, 10
+repositories (p95 unless noted):
+
+| Rows | Query shape | SQLite common / rare | PostgreSQL common / rare |
+| --- | --- | --- | --- |
+| 2M | per-repository pages (phase 1 tasks 1 to 3) | 1.10 s / 0.31 s | 5.98 s / 0.43 s |
+| 2M | one windowed scan (tried, not kept) | 1.76 s / 0.34 s | 4.32 s / 0.67 s |
+| 10M | one windowed scan | 9.89 s / 1.99 s | 16.47 s / 2.40 s |
+| 10M | windowed scan + `pg_trgm` GIN | n/a | 14.8 s / 0.07 s (p50) |
+
+"Common" is `file-1`, matching about a third of all rows; "rare" is one
+file name. A real common term is `jpg` in a photo repository.
+
+What this shows: every LIKE search is a full scan, so time grows with the
+index, and terabyte users have tens of millions of rows. A trigram index
+makes specific terms near constant (2.4 s to 0.07 s). It does not help a
+term matching millions of rows, because exact distinct counts and an
+alphabetical page still read every match.
+
+Decision:
+
+1. **Trigram index on `archive_changes.path`.** PostgreSQL: `pg_trgm` and a
+   GIN index on `lower(path)` (444 MB for a 908 MB table at 10M rows, 45 s
+   to build). SQLite: an FTS5 table with `tokenize='trigram'` over
+   `archive_changes` (external content, kept in step by triggers on insert
+   and delete), queried with `LIKE` on the FTS table (needs SQLite 3.34+;
+   the app image ships 3.46.1). The migration degrades instead of failing:
+   if `CREATE EXTENSION pg_trgm` is refused (managed PostgreSQL without the
+   privilege) or FTS5 trigram is missing, it logs that and search keeps the
+   plain LIKE scan. Building the index on a large existing table is the
+   main upgrade cost; the plan decides between building it in the migration
+   and as a background operation after start, from a timing on 10M rows.
+2. **Bounded counts and pages.** Stop reading matches at a cap per
+   repository (501 distinct paths, as the per-repository teaser does) and
+   show "500+". Past the cap the page is the first matches found, not the
+   alphabetical first; under the cap it stays alphabetical. The UI says
+   "Showing 5 of 500+, refine the search".
+3. Query count stays independent of the repository count wherever the
+   index does not make per-repository queries cheap.
+4. Terms shorter than 3 characters cannot use a trigram index; they run
+   the bounded scan without it, and the frontend suggests a longer term
+   instead of blocking it.
+
+Target, re-measured before phase 2: p95 under 1 s for a specific term and
+under 2 s for a common term at 10M rows, on both databases.
+
+Planned as phase 1b on the same branch, before phase 2. Phase 1 tasks 1 to
+3 stand; 1b replaces the query inside `universal_search` and keeps its
+response shape and every test.
+
 ### 6.5 Frontend (phase 2)
 
 Header box: `AppHeader.tsx` gains a search field ("Search all backups",
@@ -636,6 +690,7 @@ before push.
 | Phase | Scope | Plan | Implement | Review |
 | --- | --- | --- | --- | --- |
 | 1 Backend | 6.4, MCP switch, timing | Fable 5.2 | Sonnet 5.5 | Fable 5.2 |
+| 1b Scale | 6.4a, migration, bounded search, re-timing | Fable 5.2 | Fable 5.2 (migration on the largest table) | Fable 5.2 |
 | 2 Frontend | 6.5, docs, locales, event | Fable 5.2 | Sonnet 5.5 | Fable 5.2 |
 | 3 Content peek | 6.7, designed first | Fable 5.2 | tbd | Fable 5.2 |
 
@@ -645,7 +700,8 @@ Protocol and gates as 5.2 and 5.4, review against 6.2 to 6.6 and Appendix B.
 
 | Phase | Status | Plan file | Branch | Notes |
 | --- | --- | --- | --- | --- |
-| 1 Backend | blocked | `docs/engineering/plans/2026-12-08-universal-search-phase-1-backend.md` | `feat/universal-search-phase-1` | Design approved by Karan 2026-12-08. Plan drafted 2026-12-08 on Opus 5.5 (not the Fable 5.2 named above), four tasks. Finding while planning: `search_files` never looped over repositories, it takes one; the plan makes `repository` optional and calls `/api/search` when it is left out. Implemented 2026-12-08 on Opus 5.5 (native execution, Karan's choice): tasks 1 to 3 done, TDD (a811452, f0f0bb5, fa5faad). Timing (2M rows, 10 repositories, 300 archives, `scripts/bench_universal_search.py`): SQLite common term p95 1.10 s, rare 0.31 s; PostgreSQL 16 common term p95 5.98 s, rare 0.43 s. Over the 2 s threshold on PostgreSQL, so stopped at G5. Breakdown for the common term (matches about a third of all rows): grouped count 1.84 s, per-repository page queries about 0.26 s each, ten of them. |
+| 1 Backend | in progress | `docs/engineering/plans/2026-12-08-universal-search-phase-1-backend.md` | `feat/universal-search-phase-1` | Design approved by Karan 2026-12-08. Plan drafted 2026-12-08 on Opus 5.5 (not the Fable 5.2 named above), four tasks. Finding while planning: `search_files` never looped over repositories, it takes one; the plan makes `repository` optional and calls `/api/search` when it is left out. Implemented 2026-12-08 on Opus 5.5 (native execution, Karan's choice): tasks 1 to 3 done, TDD (a811452, f0f0bb5, fa5faad). Timing (2M rows, 10 repositories, 300 archives, `scripts/bench_universal_search.py`): SQLite common term p95 1.10 s, rare 0.31 s; PostgreSQL 16 common term p95 5.98 s, rare 0.43 s. Over the 2 s threshold on PostgreSQL, so stopped at G5. Breakdown for the common term (matches about a third of all rows): grouped count 1.84 s, per-repository page queries about 0.26 s each, ten of them. G5 answered 2026-12-08 (Karan delegated the call): decision in 6.4a, phase 1b. Not pushed; the final branch review runs after 1b. |
+| 1b Scale | not started | | `feat/universal-search-phase-1` | Designed 2026-12-08 in 6.4a; needs a plan. pg_trgm spike measured, SQLite FTS5 trigram confirmed available (3.46.1 in the app image). |
 | 2 Frontend | not started | | | |
 | 3 Content peek | not started | | | Needs its own design pass. |
 
@@ -695,6 +751,12 @@ Protocol and gates as 5.2 and 5.4, review against 6.2 to 6.6 and Appendix B.
   Karan's call 2026-12-08.
 - **Results grouped by repository**, not by path: one repository is
   usually one machine, so equal paths are usually different files.
+- **A trigram index, not a plain LIKE scan, at scale (6.4a).** Full scans grow
+  with the index and terabyte users have tens of millions of rows. FTS on
+  words (FTS5 default, `tsvector`) was rejected: it cannot find part of a
+  file name. A migration-free query rework was tried and measured: it fixes
+  repository fan-out, not scan cost. Decided 2026-12-08 under Karan's
+  delegation.
 - **Content peek is not in v1.** It needs extraction through agents and SSH
   and a permission decision, and is not needed to learn whether people
   search.
