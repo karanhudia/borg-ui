@@ -158,6 +158,8 @@ export interface ChangesResponse {
 export interface HistoryEntry {
   archive_id: number
   archive_name: string
+  /** Borg's archive id: Borg 2 downloads address it as `aid:<borg_id>`. */
+  borg_id: string
   series: string
   start: string
   change: ChangeType

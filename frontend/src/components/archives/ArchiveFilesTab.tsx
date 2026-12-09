@@ -207,6 +207,7 @@ export default function ArchiveFilesTab({
   const detailsPane = (
     <ArchiveFileDetailsPane
       repositoryId={repositoryId}
+      repository={repository}
       indexMode={repository.index_mode ?? 'full'}
       selectedPath={lastClicked?.path ?? null}
       selectedEntry={lastClicked}

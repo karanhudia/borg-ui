@@ -9,6 +9,7 @@ const FIXTURE_ENTRIES: HistoryEntry[] = [
   {
     archive_id: 3,
     archive_name: 'example-2026-09-02',
+    borg_id: '0000000000000000000000000000000000000000000000000000000000a1b2c4',
     series: 'example',
     start: '2026-09-02T02:00:00Z',
     change: 'modified',
@@ -20,6 +21,7 @@ const FIXTURE_ENTRIES: HistoryEntry[] = [
   {
     archive_id: 2,
     archive_name: 'example-2026-06-01',
+    borg_id: '0000000000000000000000000000000000000000000000000000000000a1b2c5',
     series: 'example',
     start: '2026-06-01T02:00:00Z',
     change: 'modified',
@@ -31,6 +33,7 @@ const FIXTURE_ENTRIES: HistoryEntry[] = [
   {
     archive_id: 1,
     archive_name: 'example-2026-03-03',
+    borg_id: '0000000000000000000000000000000000000000000000000000000000a1b2c6',
     series: 'example',
     start: '2026-03-03T02:00:00Z',
     change: 'added',

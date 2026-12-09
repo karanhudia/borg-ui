@@ -16,6 +16,30 @@ vi.mock('../../../hooks/usePlan', () => ({
   }),
 }))
 
+const mockTrackArchive = vi.fn()
+
+vi.mock('../../../hooks/useAnalytics', () => ({
+  useAnalytics: () => ({
+    trackArchive: mockTrackArchive,
+    EventAction: { VIEW: 'View' },
+  }),
+}))
+
+vi.mock('../FilePeekDialog', () => ({
+  default: (props: {
+    open: boolean
+    entry: { archive_id: number }
+    previous: { archive_id: number } | null
+  }) =>
+    props.open ? (
+      <div
+        data-testid="peek"
+        data-entry={props.entry.archive_id}
+        data-previous={props.previous?.archive_id ?? ''}
+      />
+    ) : null,
+}))
+
 vi.mock('../../../services/api', () => ({
   archivesAPI: {
     getPathHistory: vi.fn(),
@@ -488,5 +512,113 @@ describe('FileHistoryPanel', () => {
     expect(screen.queryByRole('button', { name: /restore this/i })).not.toBeInTheDocument()
     expect(screen.getByText('example-2026-09-02')).toBeInTheDocument()
     expect(screen.getByText(/Pro shows every version/i)).toBeInTheDocument()
+  })
+})
+
+describe('FileHistoryPanel peek', () => {
+  const version = (
+    archive_id: number,
+    start: string,
+    size_after: number | null,
+    change = 'modified'
+  ) => ({
+    archive_id,
+    archive_name: `nightly-${archive_id}`,
+    borg_id: `ab${archive_id}`,
+    series: 'nightly',
+    start,
+    change,
+    size_before: 1,
+    size_after,
+    mode_changed: false,
+    owner_changed: false,
+  })
+
+  function history(entries: ReturnType<typeof version>[]) {
+    vi.mocked(archivesAPI.getPathHistory).mockResolvedValue({
+      data: {
+        path: 'example/compose.yml',
+        entries,
+        present: [{ series: 'nightly', from_archive_id: 1, to_archive_id: null }],
+        present_in_latest: true,
+      },
+    } as never)
+  }
+
+  function renderWithRepository(withRepository = true) {
+    renderWithProviders(
+      <FileHistoryPanel
+        repositoryId={7}
+        repository={withRepository ? { id: 7 } : undefined}
+        path="example/compose.yml"
+        onRestoreEntry={vi.fn()}
+      />
+    )
+  }
+
+  beforeEach(() => {
+    mockPlanCan.mockReturnValue(true)
+    mockTrackArchive.mockReset()
+    vi.mocked(archivesAPI.getPathHistory).mockReset()
+    vi.mocked(archivesAPI.listStored).mockResolvedValue({
+      data: {
+        archives: [],
+        series: [],
+        sync_state: 'fresh',
+        last_synced_at: null,
+        history_available: true,
+      },
+    } as never)
+  })
+
+  it('opens a small version in the peek dialog', async () => {
+    history([version(2, '2026-09-02T02:00:00Z', 2048, 'added')])
+    renderWithRepository()
+    fireEvent.click(await screen.findByRole('button', { name: 'View' }))
+    expect(screen.getByTestId('peek').dataset.entry).toBe('2')
+    expect(screen.getByTestId('peek').dataset.previous).toBe('')
+  })
+
+  it('disables View over the size cap and says why', async () => {
+    history([version(2, '2026-09-02T02:00:00Z', 300 * 1024, 'added')])
+    renderWithRepository()
+    const view = await screen.findByRole('button', { name: 'View' })
+    expect(view).toBeDisabled()
+    fireEvent.mouseOver(view.parentElement as HTMLElement)
+    expect(await screen.findByText('Only files up to 256 KB can be viewed')).toBeInTheDocument()
+  })
+
+  it('offers Compare on the newer of two versions only', async () => {
+    history([
+      version(2, '2026-09-02T02:00:00Z', 20),
+      version(1, '2026-09-01T02:00:00Z', 10, 'added'),
+    ])
+    renderWithRepository()
+    const compare = await screen.findAllByRole('button', { name: 'Compare with previous' })
+    expect(compare).toHaveLength(1)
+    fireEvent.click(compare[0])
+    expect(screen.getByTestId('peek').dataset.entry).toBe('2')
+    expect(screen.getByTestId('peek').dataset.previous).toBe('1')
+  })
+
+  it('offers no View without a repository', async () => {
+    history([version(2, '2026-09-02T02:00:00Z', 2048, 'added')])
+    renderWithRepository(false)
+    expect(await screen.findByText('nightly-2')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'View' })).not.toBeInTheDocument()
+  })
+
+  it('tracks the open without the path', async () => {
+    history([
+      version(2, '2026-09-02T02:00:00Z', 20),
+      version(1, '2026-09-01T02:00:00Z', 10, 'added'),
+    ])
+    renderWithRepository()
+    fireEvent.click(await screen.findByRole('button', { name: 'Compare with previous' }))
+    expect(mockTrackArchive).toHaveBeenCalledWith('View', undefined, {
+      surface: 'archive_file_history',
+      mode: 'compare',
+    })
+    expect(JSON.stringify(mockTrackArchive.mock.calls)).not.toContain('compose.yml')
   })
 })

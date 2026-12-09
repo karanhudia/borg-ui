@@ -1694,6 +1694,19 @@ class TestHistory:
         )
         assert r.json()["entries"] == [] and r.json()["present_in_latest"] is False
 
+    def test_history_entries_carry_borg_id(self, test_client, test_db, admin_headers):
+        # A Borg 2 download addresses the archive as aid:<borg_id>; a name
+        # can repeat across series.
+        repo = _repo(test_db)
+        _pro(test_db)
+        a1 = _archive(test_db, repo, "a1", 1)
+        _change(test_db, a1, "docs/f", "added", after=1)
+        r = test_client.get(
+            f"/api/repositories/{repo.id}/history?path=docs/f", headers=admin_headers
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["entries"][0]["borg_id"] == a1.borg_id
+
 
 @pytest.mark.unit
 class TestSearch:

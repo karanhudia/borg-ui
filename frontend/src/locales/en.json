@@ -1290,7 +1290,17 @@
       "historyCoverage_one": "{{indexed}} of {{count}} archive indexed",
       "historyCoverage_other": "{{indexed}} of {{count}} archives indexed",
       "historyEmptyIndexed": "None of the indexed archives contains this path.",
-      "historyFailed": "This repository could not be indexed."
+      "historyFailed": "This repository could not be indexed.",
+      "peek": {
+        "view": "View",
+        "compare": "Compare with previous",
+        "tooLarge": "Only files up to 256 KB can be viewed",
+        "sizeUnknown": "Size unknown for this version, so it cannot be viewed",
+        "notText": "This file cannot be shown as text",
+        "empty": "This file is empty",
+        "failed": "Could not load this version",
+        "restore": "Restore this version"
+      }
     },
     "toolbarOperations": "Operations",
     "hourly": {

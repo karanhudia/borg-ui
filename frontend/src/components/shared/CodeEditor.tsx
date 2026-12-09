@@ -4,12 +4,16 @@ import { useTranslation } from 'react-i18next'
 
 interface CodeEditorProps {
   value: string
-  onChange: (value: string) => void
+  /** Omit with `readOnly` to show text that cannot be edited. */
+  onChange?: (value: string) => void
+  readOnly?: boolean
   label?: string
   helperText?: string
   placeholder?: string
   height?: string
   language?: string
+  /** A file path: with no `language`, Monaco picks one from its extension. */
+  path?: string
 }
 
 export default function CodeEditor({
@@ -19,7 +23,9 @@ export default function CodeEditor({
   helperText,
   placeholder: _placeholder = '#!/bin/bash\n',
   height = '180px',
-  language = 'shell',
+  language,
+  path,
+  readOnly = false,
 }: CodeEditorProps) {
   const { t } = useTranslation()
   return (
@@ -46,9 +52,10 @@ export default function CodeEditor({
       >
         <Editor
           height={height}
-          language={language}
+          path={path}
+          language={language ?? (path ? undefined : 'shell')}
           value={value || ''}
-          onChange={(val) => onChange(val || '')}
+          onChange={(val) => onChange?.(val || '')}
           theme="vs-dark"
           options={{
             minimap: { enabled: false },
@@ -60,7 +67,8 @@ export default function CodeEditor({
             lineDecorationsWidth: 5,
             roundedSelection: false,
             scrollBeyondLastLine: false,
-            readOnly: false,
+            readOnly,
+            domReadOnly: readOnly,
             automaticLayout: true,
             tabSize: 2,
             wordWrap: 'on',

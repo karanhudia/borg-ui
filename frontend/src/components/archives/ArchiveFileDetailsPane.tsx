@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { formatBytes } from '../../utils/dateUtils'
 import FileTypeIcon from '../FileTypeIcon'
 import FileHistoryPanel from './FileHistoryPanel'
+import type { PeekRepository } from './filePeek'
 import IndexModeGate from './IndexModeGate'
 import type { ArchiveItem } from '../ArchivePathSelector'
 import type { HistoryEntry } from '../../types/archives'
@@ -21,6 +22,8 @@ interface ArchiveFileDetailsPaneProps {
   // callback only serves "Restore this" on a specific history entry, and the
   // entry says which archive that version lives in.
   onRestore?: (entry: HistoryEntry) => void
+  /** Given, small text versions in the history can be viewed and compared. */
+  repository?: PeekRepository
   onDownload: () => void
   onDownloadFolder?: () => void
 }
@@ -42,6 +45,7 @@ export default function ArchiveFileDetailsPane({
   selectedPath,
   selectedEntry,
   onRestore,
+  repository,
   onDownload,
   onDownloadFolder = onDownload,
 }: ArchiveFileDetailsPaneProps) {
@@ -88,7 +92,12 @@ export default function ArchiveFileDetailsPane({
   }
 
   const historyPanel = (
-    <FileHistoryPanel repositoryId={repositoryId} path={selectedPath} onRestoreEntry={onRestore} />
+    <FileHistoryPanel
+      repositoryId={repositoryId}
+      repository={repository}
+      path={selectedPath}
+      onRestoreEntry={onRestore}
+    />
   )
   const isFile = selectedEntry.type === 'file'
 
