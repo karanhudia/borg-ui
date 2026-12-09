@@ -127,9 +127,10 @@ def _no_real_analytics_posts():
             raise RuntimeError(f"tests must not post analytics to {url}")
         return real_post(url, *args, **kwargs)
 
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(requests, "post", guarded)
-        yield
+    # Never restored: the sender's daemon thread can still post while the
+    # interpreter shuts down after the session ends.
+    requests.post = guarded
+    yield
 
 
 @pytest.fixture(scope="session")

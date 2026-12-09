@@ -19,7 +19,7 @@ def normalize_no_proxy(value: str) -> str:
     created, so one bracketed IPv6 entry ("[::1]") or IPv6 range ("::1/128")
     makes every outbound request fail with InvalidURL ("Invalid port: ':1]'"),
     OIDC sign-in included. Brackets are dropped; an IPv6 range keeps only its
-    address, since httpx matches no ranges anyway.
+    address, since httpx matches no ranges anyway. Only httpx sees the result.
     """
     entries = []
     for entry in value.split(","):
@@ -32,9 +32,28 @@ def normalize_no_proxy(value: str) -> str:
     return ",".join(entries)
 
 
-for _name in ("NO_PROXY", "no_proxy"):
-    if os.environ.get(_name):
-        os.environ[_name] = normalize_no_proxy(os.environ[_name])
+def _install_httpx_no_proxy_fix() -> None:
+    """Normalize NO_PROXY for httpx alone. os.environ stays as set, so rclone
+    and other subprocesses keep IPv6 ranges they can match."""
+    try:
+        import httpx._utils as httpx_utils
+    except ImportError:
+        return
+    original = getattr(httpx_utils, "getproxies", None)
+    if original is None or getattr(original, "_borg_ui_no_proxy", False):
+        return
+
+    def getproxies() -> dict:
+        proxies = original()
+        if proxies.get("no"):
+            proxies = {**proxies, "no": normalize_no_proxy(proxies["no"])}
+        return proxies
+
+    getproxies._borg_ui_no_proxy = True
+    httpx_utils.getproxies = getproxies
+
+
+_install_httpx_no_proxy_fix()
 
 
 def _packaged_version() -> str:

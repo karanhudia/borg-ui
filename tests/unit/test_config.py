@@ -219,15 +219,22 @@ def test_module_settings_ssh_home_dir_derives_from_ssh_keys_dir():
     "value",
     ["localhost,[::1]", "127.0.0.1,::1/128", "[fd00::1],example.com", "fd00::/8"],
 )
-def test_normalized_no_proxy_lets_httpx_build_a_client(monkeypatch, value):
+def test_httpx_builds_a_client_with_any_no_proxy(monkeypatch, value):
     import httpx
+    import app.config  # noqa: F401  installs the httpx fix
+
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", value)
+    httpx.Client().close()
+    # Subprocesses (rclone) still get the value as set, ranges included.
+    assert os.environ["NO_PROXY"] == value
+
+
+def test_normalize_no_proxy_rewrites_what_httpx_cannot_parse():
     from app.config import normalize_no_proxy
 
-    monkeypatch.setenv("NO_PROXY", value)
-    with pytest.raises(httpx.InvalidURL):
-        httpx.Client()
-    monkeypatch.setenv("NO_PROXY", normalize_no_proxy(value))
-    httpx.Client().close()
+    assert normalize_no_proxy("localhost,[::1]") == "localhost,::1"
+    assert normalize_no_proxy("fd00::/8") == "fd00::"
 
 
 def test_normalize_no_proxy_keeps_valid_entries():

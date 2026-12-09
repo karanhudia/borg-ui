@@ -188,6 +188,41 @@ class TestSSHKeysEndpoints:
         )
         generate.assert_not_called()
 
+    def test_quick_setup_losing_a_name_race_is_refused(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        async def generate_while_another_request_takes_the_name(key_type):
+            test_db.add(
+                SSHKey(
+                    name="raced",
+                    public_key="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest a@b",
+                    private_key=encrypt_secret("key"),
+                    is_active=True,
+                )
+            )
+            test_db.commit()
+            return {
+                "success": True,
+                "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIother c@d",
+                "private_key": "private",
+            }
+
+        with patch(
+            "app.api.ssh_keys.generate_ssh_key_pair",
+            side_effect=generate_while_another_request_takes_the_name,
+        ):
+            response = test_client.post(
+                "/api/ssh-keys/quick-setup",
+                json={"name": "raced", "skip_deployment": True},
+                headers=admin_headers,
+            )
+
+        assert response.status_code == 400
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.ssh.keyNameAlreadyExists"
+        )
+
     def test_test_existing_connection_unauthorized(self, test_client: TestClient):
         """Test testing connection without authentication"""
         response = test_client.post("/api/ssh-keys/connections/1/test")
