@@ -1,21 +1,57 @@
 {
-  "generatedAt": "2026-12-09T13:34:03.678Z",
+  "generatedAt": "2026-12-09T13:50:28.597Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1705 visual report",
     "commitSha": "c1f55b45bebf",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48313470611"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48316518647"
   },
   "totals": {
     "baseline": 1554,
     "actual": 1554,
     "compared": 1554,
-    "changed": 3,
+    "changed": 5,
     "added": 0,
     "removed": 0,
-    "unchanged": 1551
+    "unchanged": 1549
   },
   "changed": [
+    {
+      "fileName": "components-appsidebar--with-remote-clients.png",
+      "baselinePath": "images/baseline/components-appsidebar--with-remote-clients.png",
+      "actualPath": "images/actual/components-appsidebar--with-remote-clients.png",
+      "diffPath": "images/diff/components-appsidebar--with-remote-clients.png",
+      "diffPixels": 13,
+      "totalPixels": 1024000,
+      "diffRatio": 0.0000126953125,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPixels": 28774,
+      "totalPixels": 329160,
+      "diffRatio": 0.08741645400413173,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
     {
       "fileName": "components-archives-filepeekdialog--view--mobile.png",
       "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
@@ -53,21 +89,21 @@
       }
     },
     {
-      "fileName": "components-codediffview--compose-file.png",
-      "baselinePath": "images/baseline/components-codediffview--compose-file.png",
-      "actualPath": "images/actual/components-codediffview--compose-file.png",
-      "diffPath": "images/diff/components-codediffview--compose-file.png",
-      "diffPixels": 279966,
-      "totalPixels": 1024000,
-      "diffRatio": 0.273404296875,
+      "fileName": "components-codediffview--identical--mobile.png",
+      "baselinePath": "images/baseline/components-codediffview--identical--mobile.png",
+      "actualPath": "images/actual/components-codediffview--identical--mobile.png",
+      "diffPath": "images/diff/components-codediffview--identical--mobile.png",
+      "diffPixels": 101406,
+      "totalPixels": 329160,
+      "diffRatio": 0.308075100255195,
       "dimensionsChanged": false,
       "baseline": {
-        "width": 1280,
-        "height": 800
+        "width": 390,
+        "height": 844
       },
       "actual": {
-        "width": 1280,
-        "height": 800
+        "width": 390,
+        "height": 844
       }
     }
   ],
@@ -888,9 +924,6 @@
       "fileName": "components-appsidebar--with-remote-clients--mobile.png"
     },
     {
-      "fileName": "components-appsidebar--with-remote-clients.png"
-    },
-    {
       "fileName": "components-archivecard--actions-only--mobile.png"
     },
     {
@@ -1269,9 +1302,6 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
-    },
-    {
       "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
@@ -1536,7 +1566,7 @@
       "fileName": "components-codediffview--compose-file--mobile.png"
     },
     {
-      "fileName": "components-codediffview--identical--mobile.png"
+      "fileName": "components-codediffview--compose-file.png"
     },
     {
       "fileName": "components-codediffview--identical.png"
