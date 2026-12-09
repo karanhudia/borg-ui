@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next'
 
 interface CodeEditorProps {
   value: string
-  onChange: (value: string) => void
+  /** Omit with `readOnly` to show text that cannot be edited. */
+  onChange?: (value: string) => void
+  readOnly?: boolean
   label?: string
   helperText?: string
   placeholder?: string
@@ -20,6 +22,7 @@ export default function CodeEditor({
   placeholder: _placeholder = '#!/bin/bash\n',
   height = '180px',
   language = 'shell',
+  readOnly = false,
 }: CodeEditorProps) {
   const { t } = useTranslation()
   return (
@@ -48,7 +51,7 @@ export default function CodeEditor({
           height={height}
           language={language}
           value={value || ''}
-          onChange={(val) => onChange(val || '')}
+          onChange={(val) => onChange?.(val || '')}
           theme="vs-dark"
           options={{
             minimap: { enabled: false },
@@ -60,7 +63,8 @@ export default function CodeEditor({
             lineDecorationsWidth: 5,
             roundedSelection: false,
             scrollBeyondLastLine: false,
-            readOnly: false,
+            readOnly,
+            domReadOnly: readOnly,
             automaticLayout: true,
             tabSize: 2,
             wordWrap: 'on',
