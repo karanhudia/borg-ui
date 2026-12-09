@@ -1,6 +1,7 @@
 """prune_compare executor (spec 4.5): the retention comparison, run as a
 follow-up of a listing that changed the archive set."""
 
+from app.database.database import check_out_off_loop
 from app.database.models import Repository
 from app.services.operations import executors
 from app.services.operations.lanes import write_maintenance_running
@@ -24,6 +25,8 @@ async def run_prune_compare(ctx) -> Outcome:
     rows = await run_comparison(
         db, repository, run_id=ctx.operation.run_id, depends_on_id=ctx.operation.id
     )
+    # the comparison's commit gave its connection back; the log reads the row
+    await check_out_off_loop(db)
     ctx.log(f"compared {len(rows)} policies")
     return Outcome(result={"candidates": len(rows)})
 

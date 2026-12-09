@@ -111,6 +111,11 @@ async def run_prune_dry_run(
     from app.services.operations.job_facade import MaintenanceJobFacade
     from app.api.maintenance_jobs import read_job_logs
     from app.core.borg_router import BorgRouter
+    from app.database.database import (
+        check_out_off_loop,
+        end_read_loaded,
+        run_transaction_off_loop,
+    )
     from app.services.operations.maintenance_start import (
         fail_inline_maintenance,
         finish_inline_maintenance,
@@ -118,17 +123,32 @@ async def run_prune_dry_run(
     )
     from app.services.operations.runner import repository_busy
 
-    operation = start_inline_maintenance(
-        db,
-        repository,
-        "prune",
-        params={**retention.as_params(), "dry_run": True, "scheduled_prune": False},
-        user_id=user_id,
-        run_id=run_id,
-        depends_on_id=depends_on_id,
-        # the page's own dry run; a step of a run inherits the run's trigger
-        trigger="preview",
-    )
+    loaded = [repository]
+
+    def start() -> Operation:
+        operation = start_inline_maintenance(
+            db,
+            repository,
+            "prune",
+            params={
+                **retention.as_params(),
+                "dry_run": True,
+                "scheduled_prune": False,
+            },
+            user_id=user_id,
+            run_id=run_id,
+            depends_on_id=depends_on_id,
+            # the page's own dry run; a step of a run inherits the run's trigger
+            trigger="preview",
+        )
+        loaded.append(operation)
+        return operation
+
+    # The caller's read ends first: no connection is held while the turn
+    # waits for a thread. The turn ends its own there, so none is held
+    # while Borg runs either.
+    end_read_loaded(db, repository)
+    operation = await run_transaction_off_loop(db, start, keep=loaded)
     prune_kwargs = (
         {"keep_within": retention.keep_within}
         if retention.keep_within is not None
@@ -154,6 +174,8 @@ async def run_prune_dry_run(
             db, operation, exc, skip_reason="repository_busy" if refused else None
         )
         raise
+    # the reads after Borg, here and in the caller, run on the loop
+    await check_out_off_loop(db)
     db.refresh(operation)
     # A dry run changed nothing, so it gets no follow-up chain.
     finish_inline_maintenance(db, operation, enqueue_followups=False)

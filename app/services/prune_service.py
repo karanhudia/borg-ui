@@ -9,7 +9,7 @@ from app.services.job_history_retention import (
     archive_names_from_prune_output,
     mark_jobs_of_pruned_archives,
 )
-from app.database.database import JobSessionTurns, SessionLocal
+from app.database.database import JobSessionTurns, SessionLocal, check_out_off_loop
 from app.config import settings
 from app.core.borg import borg
 from app.core.borg_errors import is_borg_warning_exit_code
@@ -84,6 +84,10 @@ class PruneService:
         temp_key_file = None
 
         try:
+            # The reads before Borg and after it run on the loop: after each
+            # commit their connection is checked out in a thread, where a
+            # full pool waits.
+            await check_out_off_loop(db)
             # Get job
             job = resolve_maintenance_job(db, job_id, "prune")
             if not job:
@@ -138,6 +142,7 @@ class PruneService:
                 )
                 return
 
+            await check_out_off_loop(db)
             env, temp_key_file = build_repository_borg_env(
                 repository,
                 db,
@@ -295,6 +300,9 @@ class PruneService:
             if process.returncode is None:
                 await process.wait()
 
+            # the reads and the end write after Borg
+            await check_out_off_loop(db)
+
             # Update job status
             if job.status == "cancelled":
                 logger.info("Prune job was cancelled", job_id=job_id)
@@ -400,7 +408,10 @@ class PruneService:
                 repository_id=repository_id,
             )
             logger.info(
-                "Prune job completed", job_id=job_id, status=job.status, dry_run=dry_run
+                "Prune job completed",
+                job_id=job_id,
+                status=final_status,
+                dry_run=dry_run,
             )
 
         except Exception as e:

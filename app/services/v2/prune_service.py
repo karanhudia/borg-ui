@@ -7,7 +7,7 @@ import structlog
 
 from app.config import settings
 from app.core.borg2 import _get_borg2_binary, borg2, ensure_borg2_repository_url
-from app.database.database import JobSessionTurns, SessionLocal
+from app.database.database import JobSessionTurns, SessionLocal, check_out_off_loop
 from app.database.models import Repository
 from app.services.operations.job_facade import (
     claim_running,
@@ -90,6 +90,10 @@ class PruneV2Service:
         db = SessionLocal()
         temp_key_file = None
         try:
+            # The session's reads before Borg and after it run on the loop:
+            # after each commit their connection is checked out in a thread,
+            # where a full pool waits.
+            await check_out_off_loop(db)
             job = resolve_maintenance_job(db, job_id, "prune")
             if not job:
                 logger.error("Borg2 prune job not found", job_id=job_id)
@@ -135,6 +139,7 @@ class PruneV2Service:
                     job_id=job_id,
                 )
                 return
+            await check_out_off_loop(db)
             refresh_job(db, job)
 
             def persist_progress_state():
@@ -150,6 +155,7 @@ class PruneV2Service:
                 repository_id=repository_id,
             )
 
+            await check_out_off_loop(db)
             env, temp_key_file = build_repository_borg_env(repo, db, keepalive=True)
             borg_cmd = _get_borg2_binary()
             ensure_borg2_repository_url(repo.path)
@@ -231,6 +237,7 @@ class PruneV2Service:
                 if not check_task.cancelled():
                     check_task.result()
 
+            await check_out_off_loop(db)
             stdout = stdout_bytes.decode() if stdout_bytes else ""
             stderr = stderr_bytes.decode() if stderr_bytes else ""
             combined_output = "\n".join(
