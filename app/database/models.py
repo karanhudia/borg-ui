@@ -21,7 +21,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.types import TypeDecorator
-from app.database.database import Base
+from app.database.database import Base, declare_sqlite_autoincrement
 from app.utils.schedule_time import get_container_timezone
 
 
@@ -2291,13 +2291,6 @@ class ScriptExecution(Base):
         return f"<ScriptExecution(id={self.id}, script_id={self.script_id}, status='{self.status}')>"
 
 
-# SQLite recycles the id of a deleted row unless the primary key is declared
-# AUTOINCREMENT; Postgres never does. Apply it to every table that can carry it,
-# so ids mean the same thing on both dialects. Derived from the primary key
-# rather than declared per table: a new model then cannot forget it, and
-# AUTOINCREMENT is invisible to reflection, so a table that forgets it drifts
-# silently and no tooling can see it afterwards.
+# Every table that can carry it is AUTOINCREMENT on SQLite.
 for _table in Base.metadata.tables.values():
-    _pk_columns = list(_table.primary_key.columns)
-    if len(_pk_columns) == 1 and isinstance(_pk_columns[0].type, Integer):
-        _table.dialect_options["sqlite"]["autoincrement"] = True
+    declare_sqlite_autoincrement(_table)

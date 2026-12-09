@@ -4,7 +4,7 @@ import functools
 import inspect
 import weakref
 
-from sqlalchemy import create_engine, event, inspect as sa_inspect, MetaData
+from sqlalchemy import create_engine, event, inspect as sa_inspect, Integer, MetaData
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool
@@ -148,6 +148,21 @@ NAMING_CONVENTION = {
 
 # Create base class for models
 Base = declarative_base(metadata=MetaData(naming_convention=NAMING_CONVENTION))
+
+
+def declare_sqlite_autoincrement(table) -> None:
+    """Declare `table` AUTOINCREMENT on SQLite if it can carry it.
+
+    SQLite recycles the id of a deleted row unless the primary key is declared
+    AUTOINCREMENT; Postgres never does. Derived from the primary key rather
+    than declared per table, so ids mean the same thing on both dialects and
+    neither a new model nor a migration can forget it. AUTOINCREMENT is
+    invisible to reflection: a table that lacks it drifts silently, and a
+    batch rebuild, which reflects the table, drops it.
+    """
+    pk_columns = list(table.primary_key.columns)
+    if len(pk_columns) == 1 and isinstance(pk_columns[0].type, Integer):
+        table.dialect_options["sqlite"]["autoincrement"] = True
 
 
 def get_db():
