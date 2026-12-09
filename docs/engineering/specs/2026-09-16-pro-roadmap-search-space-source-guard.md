@@ -690,12 +690,88 @@ The teaser pattern and constants are reused. Restore is never gated.
 
 ### 6.7 Later phases
 
-- Phase 3, content peek: first lines of small text files, extracted on
-  demand through `app.core.borg_router` (agent and SSH repositories
-  included). Open: size cap, binary detection, viewer vs operator. Designed
-  before it is planned.
+- Phase 3, content peek: designed in 6.10.
 - Later: files on remote clients outside any repository; FTS5 if 6.4's
   timing or real use calls for it.
+
+### 6.10 Content peek (phase 3)
+
+Designed 2026-12-09 with Karan.
+
+**Why.** The history pane shows each version's date, size and change, which
+settles "which version is the good one" for most files. Where it does not,
+the file is text and its content is the question. For this audience
+(homelab users with Pis, a VPS, a NAS) that is mostly config files and
+scripts, and the real question is "what did I change that broke it". So
+phase 3 is two things: view one version, and compare a version with the
+one before it.
+
+**Goals.** From the history pane: view the text of a small file at one
+version; compare that version with the previous version of the same path
+as a diff. Both before any restore.
+
+**Non-goals.** Files over the size cap (big logs, dumps, CSVs). Image
+thumbnails and PDF previews. Comparing two arbitrary versions (only "this
+vs the one before"). Syntax-aware rendering beyond what the editor picks
+from the extension.
+
+**Anti-goals.** Extracting a large file to show a few lines. Showing binary
+bytes as text. A new permission or a new gate: viewing is a download, which
+is already viewer-level, and the pane is already Pro (`archive_history`).
+Restore stays ungated.
+
+**Approaches.** (A) A new peek endpoint running `borg extract --stdout` with
+a byte cap, plus a `/api/v2/` twin and agent stream cancellation: peeks any
+size, but new extract code on the server path (it has none for stdout
+today), two routes, more tests. (B) No backend change: offer the actions
+only when the index says the version is small, fetch it through the
+existing download route, check and render it in the browser. Picked B
+(Karan, 2026-12-09): config files are a few KB, B works for Borg 1, Borg 2
+and agent repositories on day one, and A can come later without undoing B.
+
+**Design.**
+- Eligibility, from the `HistoryEntry` alone: `change` is `added` or
+  `modified` and `size_after` is known and at most 256 KB
+  (`PEEK_MAX_BYTES`). Otherwise the actions are hidden, with a tooltip on a
+  disabled "View" saying why (too large, or size unknown). Removed entries
+  have nothing to view.
+- "Compare with previous" also needs an earlier `added`/`modified` entry in
+  the same series that is itself eligible. The previous version is the
+  nearest older such entry.
+- Fetch: the existing `BorgApiClient.fetchArchiveFile` (picks `/archives`
+  or `/v2/archives` by the repository's Borg version; agents are already
+  routed by the download route). Borg 2 archives are addressed as
+  `aid:<borg_id>` (a name can repeat across series), so the history
+  response gains one additive field, `borg_id`, per entry: the only backend
+  change, found while planning.
+- Binary check in the browser: a NUL byte in the first 8 KB, or a UTF-8
+  decode with `fatal: true` that fails, means "binary file, cannot show".
+- Rendering: Monaco, already installed for `CodeEditor`. View uses a
+  read-only editor; compare uses `DiffEditor` (older left, newer right),
+  language guessed from the file extension, theme following the app.
+  Read-only display does not fit `CodeEditor`'s required `onChange`, so
+  the shared primitive gains a read-only mode and a diff variant rather
+  than a second Monaco wrapper outside `shared/`.
+- Where it shows: per history entry, "View" and "Compare with previous"
+  open a `ResponsiveDialog` (full screen on phones) titled with the path,
+  the archive date, and for compare both dates. Restore of that version
+  stays one click away in the dialog.
+- States: loading, too large, binary, fetch failed (the download error
+  key the client already maps), empty file.
+- Applies wherever `FileHistoryPanel` is used (search page and Archives),
+  since the actions live in the panel.
+
+**Analytics.** One event per view and per compare with the existing archive
+helper, `surface: 'file_history'`, action names checked against the journey
+catalog; never the path. Update the catalog if a name is new.
+
+**Copy.** All four locales, no em dashes. User docs: one paragraph in the
+search section.
+
+**Left to the builder.** Exact component split (one dialog component with a
+view and a compare mode is the expected shape), extension-to-language map
+(Monaco's own detection by filename is fine), story fixtures (example paths
+only).
 
 ### 6.8 Testing
 
@@ -715,7 +791,7 @@ before push.
 | 1 Backend | 6.4, MCP switch, timing | Fable 5.2 | Sonnet 5.5 | Fable 5.2 |
 | 1b Scale | 6.4a, migration, bounded search, re-timing | Fable 5.2 | Fable 5.2 (migration on the largest table) | Fable 5.2 |
 | 2 Frontend | 6.5, docs, locales, event | Fable 5.2 | Sonnet 5.5 | Fable 5.2 |
-| 3 Content peek | 6.7, designed first | Fable 5.2 | tbd | Fable 5.2 |
+| 3 Content peek | 6.10 | Fable 5.2 | tbd | Fable 5.2 |
 
 Plans: `docs/engineering/plans/2026-12-xx-universal-search-phase-<n>-<slug>.md`.
 Branches: `feat/universal-search-phase-<n>` from `main`, in a worktree.
@@ -725,8 +801,8 @@ Protocol and gates as 5.2 and 5.4, review against 6.2 to 6.6 and Appendix B.
 | --- | --- | --- | --- | --- |
 | 1 Backend | done | `docs/engineering/plans/2026-12-08-universal-search-phase-1-backend.md` | `feat/universal-search-phase-1` | Design approved by Karan 2026-12-08. Plan drafted 2026-12-08 on Opus 5.5 (not the Fable 5.2 named above), four tasks. Finding while planning: `search_files` never looped over repositories, it takes one; the plan makes `repository` optional and calls `/api/search` when it is left out. Implemented 2026-12-08 on Opus 5.5 (native execution, Karan's choice): tasks 1 to 3 done, TDD (a811452, f0f0bb5, fa5faad). Timing (2M rows, 10 repositories, 300 archives, `scripts/bench_universal_search.py`): SQLite common term p95 1.10 s, rare 0.31 s; PostgreSQL 16 common term p95 5.98 s, rare 0.43 s. Over the 2 s threshold on PostgreSQL, so stopped at G5. Breakdown for the common term (matches about a third of all rows): grouped count 1.84 s, per-repository page queries about 0.26 s each, ten of them. G5 answered 2026-12-08 (Karan delegated the call): decision in 6.4a, phase 1b. Reviewed with 1b. |
 | 1b Scale | done | `docs/engineering/plans/2026-12-08-universal-search-phase-1b-scale.md` | `feat/universal-search-phase-1` | Designed 2026-12-08 in 6.4a. Plan drafted 2026-12-08 on Opus 5.5, five tasks. SQLite FTS5 trigram spike at 10M rows: 50 s single-transaction build (so the plan backfills in batches from a startup task instead of in the migration), specific term 1.19 s to 0.26 s, `LIKE ... ESCAPE` falls back to a full scan (so escape terms bypass the index). pg_trgm spike measured, SQLite FTS5 trigram confirmed available (3.46.1 in the app image). Implemented 2026-12-08 on Opus 5.5, native execution (c6df630..c2b357c). 10M rows: SQLite common term p95 0.51 s, rare 0.001 s, backfill 77 s; PostgreSQL common 1.26 s, rare 0.01 s, concurrent build 97 s. Final review (Opus): three findings fixed with tests, budget-unreached repositories listed as `not_searched`, MCP text reads counts as floors when capped, startup drops the triggers and falls back to LIKE where the trigram tokenizer is missing. Deferred minors: table rebuilds would drop the triggers, two PostgreSQL builders can waste one build, FTS5 folds non-ASCII case where `lower()` does not, a permanently failing PostgreSQL build retries every 60 s. |
-| 2 Frontend | review | `docs/engineering/plans/2026-12-08-universal-search-phase-2-frontend.md` | `feat/universal-search-phase-2` | Built 2026-12-08 on Opus 5.5 after phase 1 merged (PR #1692). Header box (Cmd+K or Ctrl+K, an icon on phones) to `/search?q=`, results grouped by repository, history pane with restore handed to the Archives wizard, Community teaser with a "Restore newest version" action (restore is never gated, 6.6). Two local CodeRabbit rounds: 10 fixed, 1 declined (one search event per distinct term, by design). |
-| 3 Content peek | not started | | | Needs its own design pass. |
+| 2 Frontend | done, merged as #1693 (7402ce0a8) | `docs/engineering/plans/2026-12-08-universal-search-phase-2-frontend.md` | `feat/universal-search-phase-2` | Built 2026-12-08 on Opus 5.5 after phase 1 merged (PR #1692). Header box (Cmd+K or Ctrl+K, an icon on phones) to `/search?q=`, results grouped by repository, history pane with restore handed to the Archives wizard, Community teaser with a "Restore newest version" action (restore is never gated, 6.6). Two local CodeRabbit rounds: 10 fixed, 1 declined (one search event per distinct term, by design). |
+| 3 Content peek | plan drafted | `docs/engineering/plans/2026-12-09-universal-search-phase-3-content-peek.md` | `feat/universal-search-phase-3` | Designed 2026-12-09 on Opus 5.5 (owner chose it over Fable 5.2 at G0) in 6.10, worktree `../borg-ui-search-peek`: view one version and compare with the previous one, no backend change, 256 KB cap from the index, Monaco for both. Design approved by Karan 2026-12-09. Plan drafted the same day on Opus 5.5, five tasks; finding while planning: history entries need `borg_id` for Borg 2 downloads (one additive field). Awaiting G1. |
 
 ## Appendix B. Decisions and rejected alternatives
 

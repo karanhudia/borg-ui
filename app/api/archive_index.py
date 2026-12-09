@@ -1040,6 +1040,7 @@ def path_history(
         {
             "archive_id": a.id,
             "archive_name": a.name,
+            "borg_id": a.borg_id,
             "series": a.series,
             "start": a.start,
             "change": c.change,

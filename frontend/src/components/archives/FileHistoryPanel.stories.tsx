@@ -17,6 +17,7 @@ const series = 'daily'
 const entry = (overrides: Partial<HistoryEntry>): HistoryEntry => ({
   archive_id: 1,
   archive_name: 'daily-2026-09-01',
+  borg_id: '0000000000000000000000000000000000000000000000000000000000a1b2c4',
   series,
   start: '2026-09-01T02:00:00Z',
   change: 'added',
@@ -34,6 +35,7 @@ const history: PathHistoryResponse = {
     entry({
       archive_id: 2,
       archive_name: 'daily-2026-09-03',
+      borg_id: '0000000000000000000000000000000000000000000000000000000000a1b2c5',
       start: '2026-09-03T02:00:00Z',
       change: 'modified',
       size_before: 18_432,
@@ -42,6 +44,7 @@ const history: PathHistoryResponse = {
     entry({
       archive_id: 3,
       archive_name: 'daily-2026-09-05',
+      borg_id: '0000000000000000000000000000000000000000000000000000000000a1b2c6',
       start: '2026-09-05T02:00:00Z',
       change: 'removed',
       size_before: 20_995,
@@ -252,6 +255,7 @@ export const PartiallyIndexed: Story = {
           entry({
             archive_id: 12,
             archive_name: 'weekly-2026-08-30',
+            borg_id: '0000000000000000000000000000000000000000000000000000000000a1b2c7',
             series: partialSeries,
             start: '2026-08-30T03:00:00Z',
           }),
@@ -282,6 +286,7 @@ export const AgentWithOlderIndex: Story = {
           entry({
             archive_id: 12,
             archive_name: 'weekly-2026-08-30',
+            borg_id: '0000000000000000000000000000000000000000000000000000000000a1b2c8',
             series: partialSeries,
             start: '2026-08-30T03:00:00Z',
           }),
