@@ -61,7 +61,7 @@ class Borg:
 
 
 @pytest.fixture
-def borg(tmp_path, monkeypatch) -> Borg:
+def borg(database, tmp_path, monkeypatch) -> Borg:
     borg = Borg()
     monkeypatch.setattr("app.config.settings.data_dir", str(tmp_path))
     monkeypatch.setattr(runner_module, "_report_failed_operation", lambda *a: None)
@@ -77,7 +77,8 @@ def borg(tmp_path, monkeypatch) -> Borg:
             "create_subprocess_exec",
             AsyncMock(side_effect=borg.start),
         )
-    monkeypatch.setattr(prune_v2, "_get_borg2_binary", lambda: "borg2")
+    # Borg 2's binary is looked up in a session of its own
+    monkeypatch.setattr("app.database.database.SessionLocal", database.sessions)
     monkeypatch.setattr(prune_v2, "ensure_borg2_repository_url", lambda path: None)
     return borg
 

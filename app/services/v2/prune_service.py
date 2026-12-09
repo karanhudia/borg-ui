@@ -7,7 +7,12 @@ import structlog
 
 from app.config import settings
 from app.core.borg2 import _get_borg2_binary, borg2, ensure_borg2_repository_url
-from app.database.database import JobSessionTurns, SessionLocal, check_out_off_loop
+from app.database.database import (
+    JobSessionTurns,
+    SessionLocal,
+    check_out_off_loop,
+    run_off_loop,
+)
 from app.database.models import Repository
 from app.services.operations.job_facade import (
     claim_running,
@@ -157,7 +162,8 @@ class PruneV2Service:
 
             await check_out_off_loop(db)
             env, temp_key_file = build_repository_borg_env(repo, db, keepalive=True)
-            borg_cmd = _get_borg2_binary()
+            # it reads the setting in a session of its own
+            borg_cmd = await run_off_loop(_get_borg2_binary)
             ensure_borg2_repository_url(repo.path)
             # the remote Borg command is in env (BORG_REMOTE_PATH)
             cmd = [borg_cmd, "-r", repo.path, "prune", "--list"]
