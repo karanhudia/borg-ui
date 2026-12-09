@@ -1788,7 +1788,7 @@ class SystemSettings(Base):
     mcp_max_access_level = Column(
         String(16), nullable=False, default="full", server_default="full"
     )
-    # Hides MCP until every phase is final; nothing works while it is off.
+    # Unused since MCP left beta; kept so the schema does not change.
     mcp_beta_enabled = Column(
         Boolean, nullable=False, default=False, server_default=sa_false()
     )

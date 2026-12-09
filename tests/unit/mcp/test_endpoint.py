@@ -133,15 +133,6 @@ def test_admin_switch_answers_with_a_friendly_error(mcp, setup, test_db):
 
 
 @pytest.mark.unit
-def test_beta_switch_off_refuses_every_call(mcp, setup, test_db):
-    _, token = setup()
-    _settings(test_db).mcp_beta_enabled = False
-    test_db.commit()
-    result = mcp(token).call("zz_read_echo", word="hi")
-    assert result["is_error"] and "Settings > Advanced > Beta" in result["text"]
-
-
-@pytest.mark.unit
 def test_revoked_connection_is_refused_next_call(
     test_client, mcp, setup, admin_headers
 ):
@@ -381,15 +372,13 @@ def test_client_connected_once_per_day(mcp, setup, events, monkeypatch):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("gate", ["community", "beta_off", "admin_off"])
+@pytest.mark.parametrize("gate", ["community", "admin_off"])
 def test_gated_handshake_sends_no_client_connected(mcp, setup, test_db, events, gate):
     from app.database.models import LicensingState
 
     _, token = setup()
     if gate == "community":
         test_db.query(LicensingState).update({"plan": "community"})
-    elif gate == "beta_off":
-        _settings(test_db).mcp_beta_enabled = False
     else:
         _settings(test_db).mcp_enabled = False
     test_db.commit()
