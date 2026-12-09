@@ -191,9 +191,10 @@ def start_leftover_watch(
     A process whose worker is done within a poll period of its exit, the
     usual case, is not looked at again, and its group is never probed.
     Otherwise the group is first probed up to a poll period after the
-    exit and then once a period, as in `kill_group_after_grace`: a group
-    id that became free and was taken again within one period is not told
-    from the old one, which no signal sent to a group id can.
+    exit and then once a period, as in `kill_group_after_grace`. A group id
+    that became free and was taken again is told from the old one by the
+    new process under the leader's pid (`kill_process_group`), unless that
+    process has itself exited and left members behind.
 
     Only a process in the group is reached: one that left it (its own
     session) and holds a pipe keeps the worker as before.
@@ -271,6 +272,22 @@ def _process_group_alive(process: subprocess.Popen) -> bool:
         os.killpg(process.pid, 0)
     except OSError:
         return False
+    return not _group_id_taken_again(process)
+
+
+def _group_id_taken_again(process: subprocess.Popen) -> bool:
+    """A new process never gets the id of a live process group, so once the
+    leader was reaped, a process under its pid means the leader's group
+    emptied and the id now names another group. Until then the pid, and
+    with it the group id, is still the leader's."""
+    if process.returncode is None:
+        return False
+    try:
+        os.kill(process.pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # another user's process
     return True
 
 
@@ -280,9 +297,10 @@ def kill_process_group(
     """SIGKILL what is left of the process's group. The callers start their
     command in a session of its own, so the group id is the leader's pid.
     While a member lives the kernel does not hand that pid out again, so the
-    group is signalled only if it still exists; an empty group has nothing
-    left to kill, and its pid may already belong to a new process. (The two
-    calls leave a window of one system call.)
+    group is signalled only if it still exists and no new process holds the
+    reaped leader's pid; an empty group has nothing left to kill, and its
+    pid may already belong to a new process. (The checks leave a window of
+    one system call.)
 
     `sent` is set if the group was signalled: before the signal, so that
     whoever it releases finds the event set, and taken back if the signal
@@ -293,10 +311,8 @@ def kill_process_group(
         except OSError:
             pass
         return
-    try:
-        os.killpg(process.pid, 0)
-    except OSError:
-        return  # no member left
+    if not _process_group_alive(process):
+        return  # no member left, or the id is another group's
     if sent is not None:
         sent.set()
     try:
