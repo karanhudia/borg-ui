@@ -13,8 +13,8 @@ vi.mock('../../../services/borgApi/client', () => ({
 }))
 
 vi.mock('../../shared/CodeEditor', () => ({
-  default: ({ value, readOnly }: { value: string; readOnly?: boolean }) => (
-    <pre data-testid="editor" data-readonly={String(readOnly)}>
+  default: ({ value, readOnly, path }: { value: string; readOnly?: boolean; path?: string }) => (
+    <pre data-testid="editor" data-readonly={String(readOnly)} data-path={path}>
       {value}
     </pre>
   ),
@@ -89,6 +89,12 @@ describe('FilePeekDialog', () => {
     expect(screen.getByTestId('editor').dataset.readonly).toBe('true')
     expect(fetchArchiveFile).toHaveBeenCalledTimes(1)
     expect(fetchArchiveFile).toHaveBeenCalledWith('nightly-2026-09-02', path)
+  })
+
+  it('lets the editor pick the language from the file name', async () => {
+    fetchArchiveFile.mockResolvedValue(blob('a: 1'))
+    renderDialog()
+    expect((await screen.findByTestId('editor')).dataset.path).toMatch(/compose\.yml$/)
   })
 
   it('compares the previous version (left) with this one (right)', async () => {

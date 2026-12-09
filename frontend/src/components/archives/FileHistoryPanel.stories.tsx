@@ -335,6 +335,7 @@ export const WithPeek: Story = {
             archive_name: 'daily-2026-08-30',
             start: '2026-08-30T02:00:00Z',
             change: 'modified',
+            size_before: 1_710,
             size_after: 1_840,
           }),
           entry({

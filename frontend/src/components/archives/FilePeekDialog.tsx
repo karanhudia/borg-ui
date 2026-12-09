@@ -92,7 +92,9 @@ export default function FilePeekDialog({
   } else if (current.data?.text === '') {
     body = t('archives.files.peek.empty')
   } else {
-    body = <CodeEditor value={current.data?.text ?? ''} readOnly language="" height="60vh" />
+    body = (
+      <CodeEditor value={current.data?.text ?? ''} readOnly path={`peek/${name}`} height="60vh" />
+    )
   }
 
   return (
