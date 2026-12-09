@@ -13,6 +13,8 @@ Filename search exists per repository (`GET /api/repositories/{id}/search?q=`, `
 - Content peek for small text files: first lines extracted from the archive on demand.
 - Later: across remote clients.
 
+Designed 2026-12-08 in section 6 (content peek moved to a later phase).
+
 ## 2. Space family (Pro), build in this order
 
 ### 2a. Archive view stats header
@@ -428,6 +430,303 @@ Same as 19.4 of the operations spec: G0 model, G1 plan review, G2
 verification and commit, G3 review findings, G4 blocked, G5 spec conflict.
 Nothing is committed or pushed without the gate answer.
 
+## 6. Universal search: detailed design
+
+Designed 2026-12-08 with Karan. Handoff with the background:
+`docs/engineering/specs/2026-12-08-universal-search-handoff.md`.
+
+### 6.1 Why, and what the data said
+
+Goal: more Pro subscriptions. Users want a file back, not a backup. "Where
+is `invoice-2024.pdf`, and which archive still has the good version?" is
+asked one repository at a time today, and the answer is worth more the more
+hosts a user runs (one user backs up 5 Raspberry Pis and a VPS to one NAS).
+No competitor has a cross-repository index.
+
+Data check, BigQuery `borg_ui_analytics`, 60 days to 2026-12-08:
+
+- `archive_history` teaser on `archive_search`: 4 events, 2 installs. Of
+  1,416 active installs, 285 opened Archives and 126 selected a repository,
+  which is what reveals today's search box.
+- The index is built on every plan, so Community searches return rows and
+  would show the teaser. The low count is discovery: the box only appears
+  after a repository is picked. Searches send no event at all, so total use
+  (Pro included) is unknown.
+- Other `archive_history` teasers: file history 40 installs, changes 21,
+  prune lost files 17. 58 installs hit any of them, 1 paid (vs 32 of 1,358
+  that did not): too few to read either way.
+
+Karan's call: build v1 now. The global entry point is the discovery fix,
+and v1 adds a search event so the next check can read real use.
+
+### 6.2 Goals, non-goals, anti-goals
+
+Goals: one search box on every screen that searches every repository the
+user can view; results that say which machine (repository) a file is on and
+which archives hold it; restore one click away; Community sees enough to
+know the answer exists.
+
+Non-goals for v1: content peek (6.7), files on remote clients that are not
+in any repository, full-text index (FTS5), searching inside archives that
+are not indexed.
+
+Anti-goals, a failure even if it works:
+- Silence that reads as "not found" when a repository was never indexed.
+- Revealing the name or match count of a repository the user cannot view.
+- Gating restore. Getting a file back is never Pro.
+- `borg_version` branching in v1 files (Borg 2 stays behind `/api/v2/`).
+
+### 6.3 Approaches considered
+
+Build timing: (A) build v1 now with an event, (B) ship only an event and
+move the existing box, measure 2 to 3 weeks, (C) park search for a busier
+paywall. Picked A: the global box is the discovery fix, B delays it for a
+reading that would likely stay ambiguous.
+
+Entry point: (A) header box opening a dialog, (B) a sidebar Search page,
+(C) header box opening a `/search?q=` page. Picked C: visible everywhere
+(the discovery problem), a full page has room for many repositories, and
+the URL is bookmarkable and survives back. A dialog is cramped and has no
+URL; a sidebar page is only found by people already looking.
+
+Result grouping: by repository, then path. Picked over grouping by path
+because a repository is usually one machine, so the same path in four
+repositories is usually four different files (`/etc/hosts` on five Pis).
+
+Query shape: one SQL query with `Archive.repository_id IN (...)` (no filter
+for admins and wildcard grants) rather than calling the per-repository
+route N times. FTS5 only if 6.4's timing says so.
+
+### 6.4 Backend (phase 1)
+
+New file `app/api/search.py`, router mounted at `/api/search`. No edits to
+`app/api/v2/*`; the index tables are version-agnostic (`Archive.
+repository_id`, `ArchiveChange`), so Borg 2 repositories are included
+without branching.
+
+`GET /api/search?q=&per_repo=5`, `q` min length 1, `per_repo` 1 to 50.
+
+1. Visible repositories: `accessible_repository_ids(db, user)` from
+   `app/api/operations.py` (None means all). Move it to a shared module if
+   importing from an API module is awkward; do not copy it.
+2. Matches: reuse `_search_filter`'s pattern (`_like_escape`, lowercase
+   `LIKE`, `change != "summary"`), generalised to a set of repository ids.
+   Per repository: distinct-path count (capped at
+   `TEASER_SEARCH_COUNT_CAP` = 500, flag when capped) and the first
+   `per_repo` paths with the same per-path fields as
+   `GET /api/repositories/{id}/search` (first/last seen archive and date,
+   `archive_count`, `series`, `present_in_latest`), in `matching_paths` order. Share the grouping code
+   with `search_paths` rather than duplicating it (`rows_for_paths` and the
+   grouping loop move to a helper both routes call).
+3. Index state per visible repository, from `Archive.history_state`:
+   `not_indexed` = no archive `indexed`; `indexing` = some `indexed`, some
+   `pending`. Repositories with zero matches are omitted from `repositories`
+   but still listed under `not_indexed`/`indexing` when applicable.
+4. Gating with `history_enabled(db)`, as `search_paths` does:
+   - Pro: `detail_locked: false`, everything above.
+   - Community: `detail_locked: true`; per-repository counts kept; rows cut
+     to `TEASER_SEARCH_ROWS` (3) in total across repositories, most recently
+     seen first (builder's call recorded here); no per-repository rows
+     beyond those 3.
+5. Response:
+   ```
+   {query, detail_locked,
+    total_matches, total_capped,
+    repositories: [{id, name, borg_version, match_count, match_count_capped,
+                    results: [...per-path fields...]}],
+    not_indexed: [{id, name}], indexing: [{id, name}],
+    not_searched: [{id, name}]}
+   ```
+   `not_searched` (added in 1b): indexed repositories the read budget never
+   reached, so a match there is unknown rather than absent. Empty unless the
+   budget ran out.
+   Repositories ordered by match count, descending.
+6. Only visible repositories ever appear in any list or count (test this
+   with a non-admin user and a repository they have no permission on).
+7. MCP: `search_files` in `app/mcp/tools/archives.py` calls the new
+   endpoint instead of looping. Keep its output shape for clients.
+8. Timing: build the largest index available locally (or a synthetic one of
+   at least 2 million `archive_changes` rows across 10 repositories), time a
+   common and a rare term on SQLite and PostgreSQL, record numbers in 6.9.
+   If p95 is over 2 s (builder's threshold, recorded here), stop at gate G5 and bring FTS5 options.
+
+Errors: new backend error keys, if any, need
+`scripts/extract_backend_strings.py` rerun.
+
+### 6.4a Scale: trigram index and bounded counts (gate G5, 2026-12-08)
+
+Step 8's timing missed on PostgreSQL, and Karan delegated the call ("take
+the decision yourself, so thats its best for our product. people have tb of
+data as well"). Measured with `scripts/bench_universal_search.py`, 10
+repositories (p95 unless noted):
+
+| Rows | Query shape | SQLite common / rare | PostgreSQL common / rare |
+| --- | --- | --- | --- |
+| 2M | per-repository pages (phase 1 tasks 1 to 3) | 1.10 s / 0.31 s | 5.98 s / 0.43 s |
+| 2M | one windowed scan (tried, not kept) | 1.76 s / 0.34 s | 4.32 s / 0.67 s |
+| 10M | one windowed scan | 9.89 s / 1.99 s | 16.47 s / 2.40 s |
+| 10M | windowed scan + `pg_trgm` GIN | n/a | 14.8 s / 0.07 s (p50) |
+| 10M | phase 1b: trigram index + one streaming pass with a read budget | 0.51 s / 0.001 s | 1.26 s / 0.01 s |
+| 2M | phase 1b | 0.48 s / 0.001 s | 0.97 s / 0.005 s |
+
+"Common" is `file-1`, matching about a third of all rows; "rare" is one
+file name. A real common term is `jpg` in a photo repository.
+
+What this shows: every LIKE search is a full scan, so time grows with the
+index, and terabyte users have tens of millions of rows. A trigram index
+makes specific terms near constant (2.4 s to 0.07 s). It does not help a
+term matching millions of rows, because exact distinct counts and an
+alphabetical page still read every match.
+
+Decision:
+
+1. **Trigram index on `archive_changes.path`.** PostgreSQL: `pg_trgm` and a
+   GIN index on `lower(path)` (444 MB for a 908 MB table at 10M rows, 45 s
+   to build). SQLite: an FTS5 table with `tokenize='trigram'` over
+   `archive_changes` (external content, kept in step by triggers on insert
+   and delete), queried with `LIKE` on the FTS table (needs SQLite 3.34+;
+   the app image ships 3.46.1). The migration degrades instead of failing:
+   if `CREATE EXTENSION pg_trgm` is refused (managed PostgreSQL without the
+   privilege) or FTS5 trigram is missing, it logs that and search keeps the
+   plain LIKE scan. Building the index on a large existing table is the
+   main upgrade cost; the plan decides between building it in the migration
+   and as a background operation after start, from a timing on 10M rows.
+2. **Bounded counts and pages.** Stop reading matches at a cap per
+   repository (501 distinct paths, as the per-repository teaser does) and
+   show "500+". Past the cap the page is the first matches found, not the
+   alphabetical first; under the cap it stays alphabetical. The UI says
+   "Showing 5 of 500+, refine the search".
+3. Query count stays independent of the repository count wherever the
+   index does not make per-repository queries cheap.
+4. Terms shorter than 3 characters cannot use a trigram index; they run
+   the bounded scan without it, and the frontend suggests a longer term
+   instead of blocking it.
+
+Target, re-measured before phase 2: p95 under 1 s for a specific term and
+under 2 s for a common term at 10M rows, on both databases.
+
+Measured 2026-12-08 (phase 1b rows above): met on both databases. A broad
+term such as `txt` takes 0.49 s (SQLite) and 0.70 s (PostgreSQL) at 10M
+rows. Costs paid for it: on SQLite each inserted change row is tokenized by
+the trigger, about 18 us per row (a 1M-file first listing indexes about
+18 s slower, once); filling the index for an existing 10M-row table takes
+77 s in 199 short batches (SQLite) or a 97 s concurrent build (PostgreSQL),
+after startup, without blocking writers. One deviation from item 2: counts
+stop at a read budget of 200,000 matching rows for the whole search, not at
+501 paths per repository through one query each, because on PostgreSQL a
+broad term made every per-repository query read the index entries of all
+matches. Past the budget every count is a floor ("N+"), the rows shown
+are fetched exactly, and indexed repositories the read never reached are
+listed as `not_searched` instead of left out (final review finding).
+
+Planned as phase 1b on the same branch, before phase 2. Phase 1 tasks 1 to
+3 stand; 1b replaces the query inside `universal_search` and keeps its
+response shape and every test.
+
+### 6.5 Frontend (phase 2)
+
+Header box: `AppHeader.tsx` gains a search field ("Search all backups",
+⌘K / Ctrl+K focuses it). Enter navigates to `/search?q=<term>`. Under the
+`sm` breakpoint it collapses to an icon button that opens the field. The
+sidebar does not change.
+
+Page `/search` (`pages/Search.tsx`), composed from small components, each
+with a story:
+
+```
+/search?q=invoice                                     [🔍 invoice      ]
+42 matches in 3 repositories
+
+▾ pi-kitchen  (18)                     │ /home/pi/docs/invoice-2024.pdf
+   /home/pi/docs/invoice-2024.pdf      │ pi-kitchen · daily
+     12 archives · last seen 2 days ago│ ─────────────────────────────
+   /home/pi/docs/invoice-2023.pdf      │ Versions (FileHistoryPanel)
+     removed · last seen Mar 3         │  Dec 6  modified  1.2 MB
+   ... Show all 18                     │  [Restore this version]
+▸ truenas-vps  (21)                    │
+▸ pi-garage  (3)                       │
+Not indexed yet: pi-attic, old-nas     │
+```
+
+- Sections: first expanded, rest collapsed, header shows the count. Each
+  shows `per_repo` (5) rows; "Show all" loads up to 200 from the existing
+  `archivesAPI.search(repositoryId, q, limit)` (the route's own ceiling;
+  Pro only, so Community never sees it). Past 200 it says so and asks for a
+  more specific name: no pagination, since a list of hundreds of paths is
+  not how anyone finds one file.
+- Right pane: the existing `FileHistoryPanel` (`repositoryId`, `path`,
+  `onRestoreEntry`) and the existing restore flow, as `ArchiveSearchField`
+  wires it today. No new restore code.
+- "removed" when `present_in_latest` is false.
+- Not indexed and indexing lists below the results, with one line each
+  saying search cannot see them until their archives are indexed. With no
+  matches anywhere, the page says "No matches in N indexed repositories"
+  plus those lists, never a bare "no results".
+- Community: the 3 rows, a strip of per-repository counts, and an
+  `UpgradePrompt` (`feature="archive_history"`, `surface="universal_search"`)
+  in the teaser pattern. Restore stays available on the 3 rows.
+- Mobile (400px): the list fills the screen; selecting a file opens its
+  history full screen (`ResponsiveDialog`), back returns to the list.
+- Empty `q`: a short hint and the repository index state, no query.
+
+Analytics: one event per submitted search, existing category and action so
+ingest needs no redeploy: `trackArchive(EventAction.SEARCH, ...)` with
+`surface: 'universal_search'`, `plan`, and a bucketed result count
+(`0`, `1-10`, `11-100`, `100+`). Never the query text. If `EventAction.
+SEARCH` or the archive helper's signature does not fit, check
+`frontend/src/utils/analytics.ts` and the journey catalog
+(`docs/engineering/specs/2026-10-21-analytics-journey-events.md`) and update
+the catalog in the same PR.
+
+Copy: all four locales (en, de, es, it), whole journey, no em dashes. User
+docs: a short "Search your backups" section next to the Archives guidance.
+Stories use example paths only (the real-path guard runs in pre-commit).
+
+### 6.6 Plan gating
+
+No new feature key: `archive_history` (Pro), as for per-repository search.
+The teaser pattern and constants are reused. Restore is never gated.
+
+### 6.7 Later phases
+
+- Phase 3, content peek: first lines of small text files, extracted on
+  demand through `app.core.borg_router` (agent and SSH repositories
+  included). Open: size cap, binary detection, viewer vs operator. Designed
+  before it is planned.
+- Later: files on remote clients outside any repository; FTS5 if 6.4's
+  timing or real use calls for it.
+
+### 6.8 Testing
+
+Backend: `tests/unit/test_api_search.py`: grouping, per-repo limit, counts
+and cap, index states, Community cut to 3 rows, RBAC (a repository without
+permission never appears, admin and wildcard see all), Borg 1 and Borg 2
+repositories in one result, LIKE escaping (`%`, `_`). MCP tool test
+updated. Frontend: Vitest for the header field (Enter, ⌘K, mobile icon),
+the page (Pro, Community, not indexed, no matches, show all, select and
+restore), stories for each new component, light, dark and 400px screenshots
+before push.
+
+### 6.9 Phases, models and progress
+
+| Phase | Scope | Plan | Implement | Review |
+| --- | --- | --- | --- | --- |
+| 1 Backend | 6.4, MCP switch, timing | Fable 5.2 | Sonnet 5.5 | Fable 5.2 |
+| 1b Scale | 6.4a, migration, bounded search, re-timing | Fable 5.2 | Fable 5.2 (migration on the largest table) | Fable 5.2 |
+| 2 Frontend | 6.5, docs, locales, event | Fable 5.2 | Sonnet 5.5 | Fable 5.2 |
+| 3 Content peek | 6.7, designed first | Fable 5.2 | tbd | Fable 5.2 |
+
+Plans: `docs/engineering/plans/2026-12-xx-universal-search-phase-<n>-<slug>.md`.
+Branches: `feat/universal-search-phase-<n>` from `main`, in a worktree.
+Protocol and gates as 5.2 and 5.4, review against 6.2 to 6.6 and Appendix B.
+
+| Phase | Status | Plan file | Branch | Notes |
+| --- | --- | --- | --- | --- |
+| 1 Backend | done | `docs/engineering/plans/2026-12-08-universal-search-phase-1-backend.md` | `feat/universal-search-phase-1` | Design approved by Karan 2026-12-08. Plan drafted 2026-12-08 on Opus 5.5 (not the Fable 5.2 named above), four tasks. Finding while planning: `search_files` never looped over repositories, it takes one; the plan makes `repository` optional and calls `/api/search` when it is left out. Implemented 2026-12-08 on Opus 5.5 (native execution, Karan's choice): tasks 1 to 3 done, TDD (a811452, f0f0bb5, fa5faad). Timing (2M rows, 10 repositories, 300 archives, `scripts/bench_universal_search.py`): SQLite common term p95 1.10 s, rare 0.31 s; PostgreSQL 16 common term p95 5.98 s, rare 0.43 s. Over the 2 s threshold on PostgreSQL, so stopped at G5. Breakdown for the common term (matches about a third of all rows): grouped count 1.84 s, per-repository page queries about 0.26 s each, ten of them. G5 answered 2026-12-08 (Karan delegated the call): decision in 6.4a, phase 1b. Reviewed with 1b. |
+| 1b Scale | done | `docs/engineering/plans/2026-12-08-universal-search-phase-1b-scale.md` | `feat/universal-search-phase-1` | Designed 2026-12-08 in 6.4a. Plan drafted 2026-12-08 on Opus 5.5, five tasks. SQLite FTS5 trigram spike at 10M rows: 50 s single-transaction build (so the plan backfills in batches from a startup task instead of in the migration), specific term 1.19 s to 0.26 s, `LIKE ... ESCAPE` falls back to a full scan (so escape terms bypass the index). pg_trgm spike measured, SQLite FTS5 trigram confirmed available (3.46.1 in the app image). Implemented 2026-12-08 on Opus 5.5, native execution (c6df630..c2b357c). 10M rows: SQLite common term p95 0.51 s, rare 0.001 s, backfill 77 s; PostgreSQL common 1.26 s, rare 0.01 s, concurrent build 97 s. Final review (Opus): three findings fixed with tests, budget-unreached repositories listed as `not_searched`, MCP text reads counts as floors when capped, startup drops the triggers and falls back to LIKE where the trigram tokenizer is missing. Deferred minors: table rebuilds would drop the triggers, two PostgreSQL builders can waste one build, FTS5 folds non-ASCII case where `lower()` does not, a permanently failing PostgreSQL build retries every 60 s. |
+| 2 Frontend | not started | | | |
+| 3 Content peek | not started | | | Needs its own design pass. |
+
 ## Appendix B. Decisions and rejected alternatives
 
 - **Freed space is a lower bound, not chunk-level math.** Borg 1.4 and Borg
@@ -466,3 +765,20 @@ Nothing is committed or pushed without the gate answer.
   Karan's call 2026-09-18 (option 1 of three at gate G5; the alternatives
   were keeping the re-measure with only a smoke retry, or exempting dry-run
   prunes from admission).
+- **Universal search is built despite near-zero teaser hits.** Read as a
+  discovery problem (the box hides behind repository selection), not weak
+  demand; the global box is the fix and the search event checks it.
+  Karan's call 2026-12-08 over measuring first or parking it.
+- **Header box to a `/search` page**, not a dialog or a sidebar page.
+  Karan's call 2026-12-08.
+- **Results grouped by repository**, not by path: one repository is
+  usually one machine, so equal paths are usually different files.
+- **A trigram index, not a plain LIKE scan, at scale (6.4a).** Full scans grow
+  with the index and terabyte users have tens of millions of rows. FTS on
+  words (FTS5 default, `tsvector`) was rejected: it cannot find part of a
+  file name. A migration-free query rework was tried and measured: it fixes
+  repository fan-out, not scan cost. Decided 2026-12-08 under Karan's
+  delegation.
+- **Content peek is not in v1.** It needs extraction through agents and SSH
+  and a permission decision, and is not needed to learn whether people
+  search.

@@ -9,7 +9,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import UUID4, BaseModel, Field
-from sqlalchemy import and_, case, func
+from sqlalchemy import and_, case, func, literal_column
 from sqlalchemy.orm import Session
 
 from app.api.dashboard import resolve_timezone
@@ -58,6 +58,7 @@ from app.services.operations.series import (
 )
 from app.services.operations.runner import operation_runner
 from app.services.operations.vocab import PRIORITY_RECONCILE, SUCCESS_STATUSES
+from app.services.path_search_index import index_serves
 from app.utils.datetime_utils import serialize_datetime
 
 router = APIRouter()
@@ -1114,25 +1115,65 @@ def _like_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _search_filter(repository: Repository, q: str):
-    pattern = f"%{_like_escape(q)}%".lower()
+def search_pattern(q: str) -> str:
+    return f"%{_like_escape(q)}%".lower()
+
+
+def path_match_clauses(q: str) -> tuple:
+    """The path filter of a filename search, without the repository: the
+    universal search (app/api/search.py) applies it to many at once.
+
+    PostgreSQL's GIN trigram index serves this plain `lower(path) LIKE` by
+    itself; SQLite's FTS5 index is read through `path_matches` instead
+    (spec 6.4a)."""
     return (
-        Archive.repository_id == repository.id,
         ArchiveChange.change != "summary",
-        func.lower(ArchiveChange.path).like(pattern, escape="\\"),
+        func.lower(ArchiveChange.path).like(search_pattern(q), escape="\\"),
+    )
+
+
+def path_matches(db: Session, cols, q: str, use_index: bool = False):
+    """A query of `cols` over the change rows matching `q`, joined to their
+    archives; the caller scopes it to repositories. With the SQLite index it
+    is driven from the FTS5 table, so matches stream out of the index
+    instead of a subquery that collects every repository's matching ids."""
+    if use_index and db.get_bind().dialect.name == "sqlite":
+        from app.services.path_search_index import fts_table
+
+        fts = fts_table()
+        # index_serves keeps LIKE's special characters away from here, so the
+        # pattern needs no ESCAPE (which would make FTS5 scan everything).
+        # Lowercased like the plain path: FTS5 folds only ASCII case.
+        return (
+            db.query(*cols)
+            .select_from(fts)
+            .join(ArchiveChange, ArchiveChange.id == fts.c.rowid)
+            # Unary + keeps the archive_id index out of the plan. With it,
+            # SQLite (3.40 to 3.46 at least) starts from the repository's
+            # archives and probes FTS once per change row: 23 s for a rare
+            # name in 100k rows, against 80 ms reading the matches first.
+            .join(Archive, Archive.id == literal_column("+archive_changes.archive_id"))
+            .filter(
+                fts.c.path.like(f"%{q.lower()}%"), ArchiveChange.change != "summary"
+            )
+        )
+    return (
+        db.query(*cols)
+        .select_from(ArchiveChange)
+        .join(Archive, Archive.id == ArchiveChange.archive_id)
+        .filter(*path_match_clauses(q))
     )
 
 
 def matching_paths(
-    db: Session, repository: Repository, q: str, limit: int
+    db: Session, repository: Repository, q: str, limit: int, use_index: bool = False
 ) -> tuple[list[str], bool]:
     """The page of distinct paths a search returns, bounded in SQL. Grouping
     every matching change row first meant a broad query loaded the whole table
     before the limit was applied."""
     rows = (
-        db.query(ArchiveChange.path)
-        .join(Archive, Archive.id == ArchiveChange.archive_id)
-        .filter(*_search_filter(repository, q))
+        path_matches(db, (ArchiveChange.path,), q, use_index)
+        .filter(Archive.repository_id == repository.id)
         .distinct()
         .order_by(ArchiveChange.path.asc())
         .limit(limit + 1)
@@ -1143,14 +1184,17 @@ def matching_paths(
 
 
 def search_match_count(
-    db: Session, repository: Repository, q: str, cap: int = TEASER_SEARCH_COUNT_CAP
+    db: Session,
+    repository: Repository,
+    q: str,
+    cap: int = TEASER_SEARCH_COUNT_CAP,
+    use_index: bool = False,
 ) -> tuple[int, bool]:
     """Distinct paths a search matches, stopped at `cap`. The second value
     says the count is a floor, which the UI renders as "500+"."""
     inner = (
-        db.query(ArchiveChange.path)
-        .join(Archive, Archive.id == ArchiveChange.archive_id)
-        .filter(*_search_filter(repository, q))
+        path_matches(db, (ArchiveChange.path,), q, use_index)
+        .filter(Archive.repository_id == repository.id)
         .distinct()
         .limit(cap + 1)
         .subquery()
@@ -1196,8 +1240,32 @@ def search_paths(
     pro = history_enabled(db)  # commits; before the archive rows load
     if not pro:
         limit = TEASER_SEARCH_ROWS
-    paths, truncated = matching_paths(db, repository, q, limit)
-    rows = rows_for_paths(db, repository, paths)
+    use_index = index_serves(db, q)
+    paths, truncated = matching_paths(db, repository, q, limit, use_index)
+    results = group_search_rows(rows_for_paths(db, repository, paths))
+    if not pro:
+        # The count is what makes the case; the rows past the first few are
+        # the feature.
+        match_count, capped = search_match_count(db, repository, q, use_index=use_index)
+        return {
+            "query": q,
+            "results": results,
+            "truncated": truncated,
+            "detail_locked": True,
+            "match_count": match_count,
+            "match_count_capped": capped,
+        }
+    return {
+        "query": q,
+        "results": results,
+        "truncated": truncated,
+        "detail_locked": False,
+    }
+
+
+def group_search_rows(rows) -> list[dict]:
+    """One entry per path from `rows_for_paths` rows, in the order the paths
+    first appear (the `matching_paths` page order)."""
     grouped: dict[str, dict] = {}
     for path, change, archive_id, start, series in rows:
         entry = grouped.setdefault(
@@ -1220,21 +1288,4 @@ def search_paths(
     results = list(grouped.values())
     for entry in results:
         entry["present_in_latest"] = entry.pop("last_change") != "removed"
-    if not pro:
-        # The count is what makes the case; the rows past the first few are
-        # the feature.
-        match_count, capped = search_match_count(db, repository, q)
-        return {
-            "query": q,
-            "results": results,
-            "truncated": truncated,
-            "detail_locked": True,
-            "match_count": match_count,
-            "match_count_capped": capped,
-        }
-    return {
-        "query": q,
-        "results": results,
-        "truncated": truncated,
-        "detail_locked": False,
-    }
+    return results

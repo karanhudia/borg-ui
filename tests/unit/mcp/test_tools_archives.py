@@ -270,3 +270,52 @@ def test_unmount_with_several_mounts_asks():
 def test_unmount_with_nothing_mounted():
     result, api = _run("unmount_archive", {"/api/mounts": []})
     assert api.posts == [] and result.text == "Nothing is mounted."
+
+
+@pytest.mark.unit
+def test_search_files_all_repositories(admin_mcp, history):
+    result = admin_mcp.call("search_files", query="notes")
+    lines = result["text"].splitlines()
+    assert lines[0] == '1 path in 1 repository matches "notes":'
+    assert "*Photos*:" in lines
+    assert "home/alex/notes.md: first seen" in result["text"]
+
+
+@pytest.mark.unit
+def test_search_files_all_repositories_capped(admin_mcp, history, monkeypatch):
+    # A broad term past the read budget: counts are floors, never exact.
+    monkeypatch.setattr("app.api.search.READ_BUDGET", 1)
+
+    text = admin_mcp.call("search_files", query="notes")["text"]
+
+    assert text.splitlines()[0] == 'At least 1 path in 1 repository matches "notes":'
+    assert "Counts with a + are lower bounds" in text
+
+
+@pytest.mark.unit
+def test_search_files_all_repositories_not_reached(admin_mcp, history, monkeypatch):
+    monkeypatch.setattr("app.api.search.READ_BUDGET", 0)
+
+    text = admin_mcp.call("search_files", query="notes")["text"]
+
+    assert not text.startswith("Nothing")
+    assert "Not reached before the search stopped: Photos." in text
+
+
+@pytest.mark.unit
+def test_search_files_all_repositories_locked(admin_mcp, test_db, seeded, monkeypatch):
+    # MCP connections need Pro, so the search route is told the plan is
+    # Community rather than the licence being changed under the connection.
+    monkeypatch.setattr("app.api.search.history_enabled", lambda db: False)
+    photos = seeded["photos"]
+    archive = test_db.query(Archive).filter(Archive.repository_id == photos.id).first()
+    archive.history_state = "indexed"
+    test_db.add(
+        ArchiveChange(archive_id=archive.id, path="home/alex/notes.md", change="added")
+    )
+    test_db.commit()
+
+    result = admin_mcp.call("search_files", query="notes")
+
+    assert "home/alex/notes.md" not in result["text"]
+    assert "part of Borg UI Pro" in result["text"]

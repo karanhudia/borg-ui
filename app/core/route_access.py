@@ -296,6 +296,7 @@ ROUTE_ACCESS_REGISTRY: dict[tuple[str, str], AccessLevel] = {
     ("POST", "/api/schedule/{job_id}/duplicate"): "operator",
     ("POST", "/api/schedule/{job_id}/run-now"): "operator",
     ("POST", "/api/schedule/{job_id}/toggle"): "operator",
+    ("GET", "/api/search"): "repository-scoped",
     ("GET", "/api/scripts"): "authenticated",
     ("POST", "/api/scripts"): "admin",
     ("POST", "/api/scripts/cleanup-orphans"): "admin",

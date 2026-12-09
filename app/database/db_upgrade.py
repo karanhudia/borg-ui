@@ -582,6 +582,15 @@ def _alembic_state(url: str) -> str | None:
         engine.dispose()
 
 
+def _is_path_search_index(name: str) -> bool:
+    """The filename search index and its state (FTS5 table and shadow tables
+    on SQLite). Derived data: the target's own migration builds it from the
+    rows it receives, so its absence in the target loses nothing."""
+    from app.services.path_search_index import FTS_TABLE, STATE_TABLE
+
+    return name == STATE_TABLE or name.startswith(FTS_TABLE)
+
+
 def _safe_url(url: str) -> str:
     return make_url(url).render_as_string(hide_password=True)
 
@@ -607,7 +616,7 @@ def _transfer(source: Engine, target: Engine) -> UpgradeReport:
     # does, so it is named in the log.
     with source.connect() as probe:
         for name in sorted(set(reflected.tables) - set(target_meta.tables)):
-            if name == "alembic_version":
+            if name == "alembic_version" or _is_path_search_index(name):
                 continue
             if probe.execute(
                 select(1).select_from(reflected.tables[name]).limit(1)

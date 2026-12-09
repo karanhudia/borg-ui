@@ -1547,6 +1547,23 @@ class ArchiveChange(Base):
     # (Column index=True) for the per-archive reads; the repository-wide
     # "which archives touched this exact path" lookup drives off that FK index
     # and filters path, which stays correct without a dedicated path index.
+    # Filename search has a trigram index instead (no entry size limit), see
+    # app/services/path_search_index.py.
+
+
+class PathSearchIndex(Base):
+    """State of the trigram index behind filename search: one row, id 1.
+    `engine` is fts5 (SQLite), pg_trgm (PostgreSQL) or none (unsupported,
+    search keeps the LIKE scan). See app/services/path_search_index.py."""
+
+    __tablename__ = "path_search_index"
+
+    id = Column(Integer, primary_key=True)
+    engine = Column(String(16), nullable=False)
+    backfill_to = Column(BigInteger, nullable=True)
+    target_id = Column(BigInteger, nullable=True)
+    ready = Column(Boolean, nullable=False, default=False)
+    ready_at = Column(DateTime, nullable=True)
 
 
 class SystemSettings(Base):

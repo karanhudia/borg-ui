@@ -22,6 +22,7 @@ from app.api import (
     backup_plans,
     archives,
     archive_index,
+    search,
     restore,
     schedule,
     settings as settings_api,
@@ -351,6 +352,7 @@ app.include_router(
 app.include_router(
     archive_index.router, prefix="/api/repositories", tags=["Archive index"]
 )
+app.include_router(search.router, prefix="/api/search", tags=["Search"])
 app.include_router(rclone.public_router, prefix="/api/rclone", tags=["Rclone"])
 app.include_router(rclone.router, prefix="/api/rclone", tags=["Rclone"])
 app.include_router(ssh_keys.router, prefix="/api/ssh-keys", tags=["SSH Keys"])
@@ -672,6 +674,14 @@ async def _startup_after_schema() -> None:
     task6 = asyncio.create_task(start_job_history_retention())
     app.state.background_tasks.append(task6)
     logger.info("Job history retention scheduler started")
+
+    # Build the filename search index in short batches after startup; the
+    # migration only creates it (spec 6.4a).
+    from app.services.path_search_index import start_path_search_index
+
+    task7 = asyncio.create_task(start_path_search_index())
+    app.state.background_tasks.append(task7)
+    logger.info("Path search index builder started")
 
     logger.info("Borg UI started successfully")
 
