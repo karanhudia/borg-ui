@@ -76,8 +76,10 @@ vi.mock('../../components/RestoreWizard', () => ({
   default: ({
     open,
     onRestore,
+    initialSelectedPaths,
   }: {
     open: boolean
+    initialSelectedPaths?: string[]
     onRestore: (data: {
       restore_strategy: string
       custom_path?: string
@@ -90,34 +92,39 @@ vi.mock('../../components/RestoreWizard', () => ({
     }) => void
   }) =>
     open ? (
-      <button
-        onClick={() =>
-          onRestore({
-            restore_strategy: 'custom',
-            custom_path: '/restore/here',
-            selected_paths: ['/var/lib/app'],
-            destination_type: 'local',
-            destination_connection_id: null,
-            restore_layout: 'contents_only',
-            path_metadata: [{ path: '/var/lib/app', type: 'directory' }],
-            existing_files: 'continue',
-          })
-        }
-      >
-        Confirm Restore
-      </button>
+      <>
+        <span data-testid="wizard-preselected">{(initialSelectedPaths ?? []).join(',')}</span>
+        <button
+          onClick={() =>
+            onRestore({
+              restore_strategy: 'custom',
+              custom_path: '/restore/here',
+              selected_paths: ['/var/lib/app'],
+              destination_type: 'local',
+              destination_connection_id: null,
+              restore_layout: 'contents_only',
+              path_metadata: [{ path: '/var/lib/app', type: 'directory' }],
+              existing_files: 'continue',
+            })
+          }
+        >
+          Confirm Restore
+        </button>
+      </>
     ) : null,
 }))
 
-const permissionState = vi.hoisted(() => ({ canRestore: true }))
+const permissionState = vi.hoisted(() => ({ canRestore: true, loading: false }))
 
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     canAccess: (repoId: number) => repoId === 1,
     roleFor: (repoId: number) => (repoId === 1 ? 'operator' : null),
     canDo: (_repoId: number, action: string) =>
-      action === 'restore' ? permissionState.canRestore : true,
-    isLoading: false,
+      action === 'restore' ? permissionState.canRestore && !permissionState.loading : true,
+    get isLoading() {
+      return permissionState.loading
+    },
   }),
 }))
 
@@ -205,6 +212,7 @@ describe('Archives page actions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     permissionState.canRestore = true
+    permissionState.loading = false
     vi.stubGlobal('open', vi.fn())
     // The list actions this suite drives come from the (mocked) list view;
     // force it so the heatmap, which defaults on, doesn't hide them.
@@ -262,6 +270,42 @@ describe('Archives page actions', () => {
 
   afterEach(() => {
     localStorage.clear()
+  })
+
+  it('opens the restore wizard for a search hit handed over in the URL', async () => {
+    renderWithProviders(<Archives />, {
+      initialRoute: '/archives?repo=1&restore_archive=1&restore_path=home%2Falex%2Fnotes.md',
+    })
+
+    expect(await screen.findByTestId('wizard-preselected')).toHaveTextContent('home/alex/notes.md')
+    await waitFor(() => {
+      const params = new URLSearchParams(window.location.search)
+      expect(params.get('restore_archive')).toBeNull()
+      expect(params.get('restore_path')).toBeNull()
+      expect(params.get('repo')).toBe('1')
+    })
+  })
+
+  it('keeps a handed-over search hit until permissions have loaded', async () => {
+    permissionState.loading = true
+    renderWithProviders(<Archives />, {
+      initialRoute: '/archives?repo=1&restore_archive=1&restore_path=home%2Falex%2Fnotes.md',
+    })
+
+    await waitFor(() => expect(listStoredMock).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get('restore_archive')).toBe('1')
+    expect(params.get('restore_path')).toBe('home/alex/notes.md')
+  })
+
+  it('says the archive is gone when a handed-over search hit no longer exists', async () => {
+    renderWithProviders(<Archives />, {
+      initialRoute: '/archives?repo=1&restore_archive=99&restore_path=home%2Falex%2Fnotes.md',
+    })
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(screen.queryByTestId('wizard-preselected')).not.toBeInTheDocument()
   })
 
   it('hides the archive restore action from a user who cannot restore', async () => {

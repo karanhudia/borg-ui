@@ -50,6 +50,7 @@ import type {
   ChangeType,
   PathHistoryResponse,
   SearchResponse,
+  UniversalSearchResponse,
   PruneRetention,
   PrunePreviewResponse,
   PruneRetentionDefaults,
@@ -884,6 +885,11 @@ export const archivesAPI = {
     api.get<PathHistoryResponse>(`/repositories/${repositoryId}/history`, { params: { path } }),
   search: (repositoryId: number, q: string, limit?: number) =>
     api.get<SearchResponse>(`/repositories/${repositoryId}/search`, { params: { q, limit } }),
+}
+
+export const searchAPI = {
+  all: (q: string, perRepo?: number) =>
+    api.get<UniversalSearchResponse>('/search', { params: { q, per_repo: perRepo } }),
 }
 
 export const operationsAPI = {

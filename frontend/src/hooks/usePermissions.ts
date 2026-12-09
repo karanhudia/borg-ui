@@ -15,7 +15,7 @@ export interface UsePermissionsReturn {
 
 export function usePermissions(): UsePermissionsReturn {
   const { user, hasGlobalPermission } = useAuth()
-  const { canRepositoryRoleDo, repositoryRoles } = useAuthorization()
+  const { canRepositoryRoleDo, repositoryRoles, isLoading: loadingModel } = useAuthorization()
   const managesAllRepositories = hasGlobalPermission('repositories.manage_all')
   const wildcardRole = user?.all_repositories_role ?? null
 
@@ -81,6 +81,8 @@ export function usePermissions(): UsePermissionsReturn {
     canAccess,
     roleFor,
     canDo,
-    isLoading: !managesAllRepositories && isLoading,
+    // canDo reads the role rules from the authorization model: until it
+    // arrives every answer is "no", which is not a decision yet.
+    isLoading: !managesAllRepositories && (isLoading || loadingModel),
   }
 }

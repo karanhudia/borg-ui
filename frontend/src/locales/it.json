@@ -7375,5 +7375,35 @@
       "quickStart": "Backup di qualcos'altro",
       "finish": "Fatto"
     }
+  },
+  "search": {
+    "title": "Cerca in tutti i backup",
+    "placeholder": "Cerca in tutti i backup",
+    "openSearch": "Cerca in tutti i backup",
+    "close": "Chiudi ricerca",
+    "hint": "Cerca un file o una cartella per nome in tutti i backup. Si possono cercare solo i repository con archivi indicizzati.",
+    "summary": "{{matches}} in {{repositories}}",
+    "matches_one": "{{shown}} risultato",
+    "matches_other": "{{shown}} risultati",
+    "repositories_one": "{{count}} repository",
+    "repositories_other": "{{count}} repository",
+    "showAll": "Mostra tutti i {{count}}",
+    "showAllTruncated": "Vengono mostrati i primi {{count}}. Cerca un nome più preciso per vedere il resto.",
+    "showAllFailed": "Impossibile caricare tutte le corrispondenze.",
+    "showAllRetry": "Riprova",
+    "restoreNewest": "Ripristina la versione più recente",
+    "noMatches_zero": "Non c'è ancora nulla di indicizzato, quindi non c'è nulla da cercare",
+    "noMatches_one": "Nessun risultato in {{count}} repository indicizzato",
+    "noMatches_other": "Nessun risultato in {{count}} repository indicizzati",
+    "noMatchesTip": "Prova con una parte più corta del nome, ad esempio una parola o l'estensione del file.",
+    "locked": "Pro mostra ogni risultato in ogni repository, con la cronologia di ogni file.",
+    "selectPrompt": "Scegli un file per vederne le versioni e ripristinarne una.",
+    "historyTitle": "Cronologia del file",
+    "failed": "La ricerca non è riuscita. Riprova tra un momento.",
+    "state": {
+      "notSearched": "Non raggiunti prima che la ricerca si fermasse: {{names}}. Un nome più preciso cerca anche in questi.",
+      "notIndexed": "Non ancora indicizzati, quindi la ricerca non li vede: {{names}}.",
+      "indexing": "Indicizzazione in corso, gli archivi più recenti potrebbero mancare: {{names}}."
+    }
   }
 }

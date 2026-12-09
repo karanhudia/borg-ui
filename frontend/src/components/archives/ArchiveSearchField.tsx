@@ -2,15 +2,12 @@ import { useEffect, useState } from 'react'
 import {
   Alert,
   Box,
-  Chip,
   DialogContent,
   DialogTitle,
   InputAdornment,
   List,
-  ListItemButton,
   Skeleton,
   TextField,
-  Tooltip,
   Typography,
 } from '@mui/material'
 import SearchIcon from '@mui/icons-material/Search'
@@ -19,11 +16,9 @@ import { useQuery } from '@tanstack/react-query'
 import ResponsiveDialog from '../shared/ResponsiveDialog'
 import SearchBox from '../shared/SearchBox'
 import UpgradePrompt from '../UpgradePrompt'
-import FileTypeIcon from '../FileTypeIcon'
 import FileHistoryPanel from './FileHistoryPanel'
-import { splitPath } from './pathParts'
+import SearchResultRow from './SearchResultRow'
 import { archivesAPI } from '../../services/api'
-import { parseBackendDate } from '../../utils/dateUtils'
 import type { SearchResult } from '../../types/archives'
 
 interface ArchiveSearchFieldProps {
@@ -45,73 +40,6 @@ const LIST_WIDTH = 380
 // Long enough that typing a word does not fire a query per keystroke, short
 // enough that the list keeps up with a correction.
 const DEBOUNCE_MS = 300
-
-function ResultRow({
-  result,
-  present,
-  selected,
-  onSelect,
-}: {
-  result: SearchResult
-  present: boolean
-  selected: boolean
-  onSelect: () => void
-}) {
-  const { t } = useTranslation()
-  const { dir, name } = splitPath(result.path)
-
-  return (
-    <ListItemButton
-      selected={selected}
-      onClick={onSelect}
-      data-testid={`search-result-${result.path}`}
-      sx={{ alignItems: 'flex-start', gap: 1.25, py: 1.25 }}
-    >
-      <Box sx={{ pt: 0.25, flexShrink: 0 }}>
-        <FileTypeIcon name={name} type="file" size={18} />
-      </Box>
-      <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
-          {name}
-        </Typography>
-        <Tooltip title={result.path} enterDelay={700} placement="top-start">
-          {/* The deepest folders identify the file, so the directory is cut at
-              the front: "local/Users/…/Documents/taxes/" beats a row that
-              ellipsises away everything after the home directory. The path sits
-              in an isolated ltr run so rtl does not reorder leading "_" or
-              digits to the end. */}
-          <Typography
-            variant="caption"
-            noWrap
-            sx={{
-              display: 'block',
-              direction: 'rtl',
-              textAlign: 'left',
-              color: 'text.secondary',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-            }}
-          >
-            <bdi dir="ltr">{dir.replace(/\/$/, '')}</bdi>
-          </Typography>
-        </Tooltip>
-        <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
-          {t('archives.search.lastSeen', {
-            date: parseBackendDate(result.last_seen).toLocaleDateString(),
-          })}
-          {' · '}
-          {t('archives.search.inArchives', { count: result.archive_count })}
-        </Typography>
-      </Box>
-      <Chip
-        size="small"
-        variant="outlined"
-        color={present ? 'success' : 'default'}
-        label={present ? t('archives.search.present') : t('archives.search.absent')}
-        sx={{ flexShrink: 0, mt: 0.25 }}
-      />
-    </ListItemButton>
-  )
-}
 
 export default function ArchiveSearchField({
   repositoryId,
@@ -258,7 +186,7 @@ export default function ArchiveSearchField({
               )}
               <List disablePadding>
                 {results.map((result) => (
-                  <ResultRow
+                  <SearchResultRow
                     key={result.path}
                     result={result}
                     present={isPresent(result)}

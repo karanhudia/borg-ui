@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { renderWithProviders, screen, userEvent, waitFor } from '../../test/test-utils'
 import Layout from '../Layout'
+
+// Covered by its own tests; it needs the app context this suite leaves out.
+vi.mock('../search/HeaderSearchField', () => ({ default: () => null }))
 import { deleteJobFromLists, pendingDeletes } from '../jobs/jobCache'
 import { RemoteBackendProvider } from '../../services/remoteBackends/context'
 import {

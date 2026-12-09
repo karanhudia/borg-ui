@@ -603,6 +603,29 @@ const Archives: React.FC = () => {
       return parseBackendDate(b.start).getTime() - parseBackendDate(a.start).getTime()
     })
   const archivesList = storedArchives.map(archiveRowToArchive)
+
+  // Universal search hands a restore over in the URL (spec 6.5): open the
+  // same wizard once the archive list is here, then drop the parameters so a
+  // refresh does not open it again.
+  const handoffArchive = searchParams.get('restore_archive')
+  const handoffPath = searchParams.get('restore_path')
+  // Wait for permissions too: before they load, canRestore reads false and
+  // the hand-off would be dropped.
+  const handoffReady = !!archives?.data && !permissions.isLoading
+  useEffect(() => {
+    if (!handoffArchive || !handoffPath || !handoffReady) return
+    if (canRestore) handleRestoreSearchHit(Number(handoffArchive), handoffPath)
+    setSearchParams(
+      (params) => {
+        params.delete('restore_archive')
+        params.delete('restore_path')
+        return params
+      },
+      { replace: true }
+    )
+    // Runs once per hand-off; the handler reads the list that just arrived.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handoffArchive, handoffPath, handoffReady])
   // The list carries the borg id; the detail route wants the row id. The
   // row renders it as a link, so the page hands over the route itself.
   const archiveHref = (archive: { id: string }) => {

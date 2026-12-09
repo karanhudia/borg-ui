@@ -27,6 +27,9 @@ To set things up by hand, follow the sidebar in this order:
 5. Watch work in Activity and browse results in Archives.
 6. Adjust preferences, notifications, and system options from Settings.
 
+To find a file across every repository, use the search box at the top of
+every page (⌘K or Ctrl+K). See [Search Your Backups](usage-guide#search-your-backups).
+
 ## Overview
 
 | Sidebar area | Tab | Use it for |

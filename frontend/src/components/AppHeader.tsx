@@ -1,4 +1,5 @@
 import { type MouseEvent, useState } from 'react'
+import HeaderSearchField from './search/HeaderSearchField'
 import { AppBar, Avatar, Box, IconButton, Popover, Toolbar, Typography } from '@mui/material'
 import { alpha, useTheme as useMuiTheme } from '@mui/material/styles'
 import {
@@ -113,6 +114,8 @@ export default function AppHeader({ onToggleMobileMenu }: AppHeaderProps) {
         </IconButton>
 
         <Box sx={{ flexGrow: 1 }} />
+
+        <HeaderSearchField />
 
         <QuickStartHeaderButton />
 

@@ -9,6 +9,7 @@ import Dashboard from './pages/DashboardV3'
 import Backup from './pages/Backup'
 import BackupPlans from './pages/BackupPlans'
 import Archives from './pages/Archives'
+import Search from './pages/Search'
 import ArchiveDetail from './pages/ArchiveDetail'
 import PrunePreview from './pages/PrunePreview'
 import Schedule from './pages/Schedule'
@@ -164,6 +165,14 @@ function App() {
           element={
             <ProtectedRoute requiredTab="archives">
               <Archives />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/search"
+          element={
+            <ProtectedRoute requiredTab="archives">
+              <Search />
             </ProtectedRoute>
           }
         />

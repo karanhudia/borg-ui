@@ -314,6 +314,16 @@ If an older repository still has legacy source settings, its repository card can
 
 Redis is used to speed up repeated archive browsing. The first browse of a large archive can still take time because Borg has to list archive contents.
 
+## Search Your Backups
+
+To find a file without knowing which repository or archive holds it, type part of its name in the search box at the top of every page (or press ⌘K on a Mac, Ctrl+K elsewhere) and press Enter.
+
+The results page groups matches by repository, busiest first. Pick a file to see every version of it on the right, and restore any version from there: Borg UI opens the restore wizard on that archive with the file already selected. On a phone the history opens full screen.
+
+Search reads the file history index, so it only sees repositories whose archives are indexed. Repositories that are not indexed yet, or still indexing, are listed under the results. A very broad term, such as a file extension in a large photo library, stops counting early: counts then read as lower bounds with a plus, such as "1,240+", and any repository it did not reach is named. Community also caps each repository's count at "500+". Search for a more specific name to see everything.
+
+Community shows how many matches each repository holds and the three most recent files. Pro lists every match. Restore works on both.
+
 ## Choose How Much a Repository Indexes
 
 Borg UI keeps derived data about each repository up to date in the background: the archive list, the repository size and health, and the per-file change history behind the Changes tab and file history. On a very large or slow repository that work is not always welcome, so each repository carries an index mode. Edit the repository, open the Performance step and expand **Expert options** to change it.

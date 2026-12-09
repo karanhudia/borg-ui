@@ -61,6 +61,9 @@ const {
   navigateMock: vi.fn(),
 }))
 
+// Covered by its own tests; it needs the app context this suite leaves out.
+vi.mock('../search/HeaderSearchField', () => ({ default: () => null }))
+
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({
     user: {
