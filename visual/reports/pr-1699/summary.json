@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-09T11:01:07.474Z",
+  "generatedAt": "2026-12-09T11:12:54.564Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1699 visual report",
     "commitSha": "66bca82e371e",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48286816652"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48288852464"
   },
   "totals": {
     "baseline": 1546,
     "actual": 1554,
     "compared": 1546,
-    "changed": 32,
+    "changed": 33,
     "added": 8,
     "removed": 0,
-    "unchanged": 1514
+    "unchanged": 1513
   },
   "changed": [
     {
@@ -233,6 +233,24 @@
       }
     },
     {
+      "fileName": "components-archives-filepeekdialog--compare.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--compare.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--compare.png",
+      "diffPixels": 60466,
+      "totalPixels": 1024000,
+      "diffRatio": 0.059048828125,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
       "fileName": "components-archives-searchresultrow--present--mobile.png",
       "baselinePath": "images/baseline/components-archives-searchresultrow--present--mobile.png",
       "actualPath": "images/actual/components-archives-searchresultrow--present--mobile.png",
@@ -345,9 +363,9 @@
       "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
       "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
       "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
-      "diffPixels": 102403,
+      "diffPixels": 28930,
       "totalPixels": 329160,
-      "diffRatio": 0.31110402235994655,
+      "diffRatio": 0.08789038765342083,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -453,9 +471,9 @@
       "baselinePath": "images/baseline/components-search-repositoryresultsection--show-all-failed.png",
       "actualPath": "images/actual/components-search-repositoryresultsection--show-all-failed.png",
       "diffPath": "images/diff/components-search-repositoryresultsection--show-all-failed.png",
-      "diffPixels": 6095,
+      "diffPixels": 6096,
       "totalPixels": 1024000,
-      "diffRatio": 0.0059521484375,
+      "diffRatio": 0.005953125,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -1777,9 +1795,6 @@
     },
     {
       "fileName": "components-archives-filepeekdialog--compare--mobile.png"
-    },
-    {
-      "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--failed--mobile.png"
