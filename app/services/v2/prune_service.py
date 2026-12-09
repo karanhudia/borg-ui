@@ -244,16 +244,18 @@ class PruneV2Service:
                 if not check_task.cancelled():
                     check_task.result()
 
-            await check_out_off_loop(db)
             stdout = stdout_bytes.decode() if stdout_bytes else ""
             stderr = stderr_bytes.decode() if stderr_bytes else ""
             combined_output = "\n".join(
                 part for part in [stdout, stderr] if part
             ).strip()
-
+            log_file = self.log_dir / f"prune_job_{job_id}.log"
             if combined_output:
-                log_file = self.log_dir / f"prune_job_{job_id}.log"
+                # kept also when the wait for a connection below fails
                 log_file.write_text(combined_output)
+
+            await check_out_off_loop(db)
+            if combined_output:
                 job.log_file_path = str(log_file)
                 job.has_logs = True
 
