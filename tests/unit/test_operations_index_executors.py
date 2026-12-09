@@ -1335,7 +1335,8 @@ async def test_archive_sync_handles_terminal_agent_listing_failure(
     else:
         with pytest.raises(HTTPException) as raised:
             await index_exec.run_archive_sync(_ctx(db, repo))
-        assert raised.value.status_code == 502
+        # A canceled job is a conflict, not a gateway fault (fd8a3e653ad160f1).
+        assert raised.value.status_code == (409 if job_status == "canceled" else 502)
         assert repository_busy(raised.value) is (job_status == "lock_contention")
 
     db.refresh(repo)

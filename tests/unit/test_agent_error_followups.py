@@ -171,6 +171,23 @@ async def test_init_onto_an_occupied_path_is_a_conflict(test_db, machine, kind, 
     assert "There is already something at /." in caught.value.detail["params"]["reason"]
 
 
+@pytest.mark.asyncio
+async def test_job_canceled_by_agent_deletion_is_a_conflict(test_db, machine):
+    job = AgentJob(
+        agent_machine_id=machine.id,
+        job_type="repository",
+        status="canceled",
+        payload={"job_kind": "repository.init"},
+        error_message="Agent deleted",
+    )
+    test_db.add(job)
+    test_db.commit()
+    with pytest.raises(HTTPException) as caught:
+        await wait_for_agent_repository_operation_job(test_db, job.id)
+    assert caught.value.status_code == 409
+    assert caught.value.detail["params"]["reason"] == "Agent deleted"
+
+
 TRACEBACK = """Local Exception
 Traceback (most recent call last):
   File "borg/archiver.py", line 1, in main

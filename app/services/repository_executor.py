@@ -1070,6 +1070,11 @@ async def wait_for_agent_repository_operation_job(
             # path (dashboard fd8a3e653ad160f1); elsewhere it stays a 502.
             if refusal == 409 and payload.get("job_kind") != "repository.init":
                 refusal = None
+            # A canceled job (by the user, or its agent was deleted) did not
+            # fail at a gateway; the request conflicts with that change
+            # (dashboard fd8a3e653ad160f1, "Agent deleted").
+            if agent_job.status == "canceled" and not lock_contention:
+                refusal = 409
             raise HTTPException(
                 status_code=refusal
                 if refusal in (409, 422)
