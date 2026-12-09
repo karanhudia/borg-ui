@@ -83,7 +83,7 @@ administration.
 | Monitoring & Reports | Configure backup reports, monitoring behavior, and recent activity included in reports. |
 | Background work | See how many repositories are in each background stage (connect, archive list, retention preview, file history, stats), click a stage to filter the table to its repositories, pause or resume a single stage or all of them, adjust index workers, and rebuild derived data. Retention preview reads Off while automatic prune previews are turned off. Visible to admins and operators. |
 | Repository settings, Performance step (Expert options) | How much a repository indexes in the background (everything, archives only, or off) and the paths file history skips. Reached by editing a repository. |
-| MQTT | Configure MQTT and Home Assistant integration: broker, credentials, QoS, retained messages and TLS. Publishing starts once you turn on Enable MQTT Publishing and select Save. |
+| MQTT | Configure MQTT and Home Assistant integration: broker, credentials, QoS, retained messages and TLS. To publish, enter a broker URL, turn on Enable MQTT Publishing and select Save. Nothing is sent until the broker is reachable. |
 | Cache | Configure Redis/cache behavior and clear cache entries when needed. |
 | Logs | Review log storage and cleanup controls. |
 | Packages | Install or inspect optional runtime packages when package management is available. |
