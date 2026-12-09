@@ -1115,7 +1115,6 @@ class TestMQTTServiceConfiguration:
         """Should build config from SystemSettings object."""
         settings = Mock()
         settings.mqtt_enabled = True
-        settings.mqtt_beta_enabled = True
         settings.mqtt_broker_url = "mqtt://test"
         settings.mqtt_broker_port = 1883
         settings.mqtt_username = "user"
@@ -1135,8 +1134,8 @@ class TestMQTTServiceConfiguration:
         assert config["password"] == "pass"
         assert config["tls_enabled"] is True
 
-    def test_build_mqtt_runtime_config_requires_both_flags(self):
-        """Should require both mqtt_enabled and mqtt_beta_enabled."""
+    def test_build_mqtt_runtime_config_ignores_the_old_beta_flag(self):
+        """MQTT left beta: mqtt_enabled alone turns publishing on."""
         settings = Mock()
         settings.mqtt_enabled = True
         settings.mqtt_beta_enabled = False
@@ -1153,7 +1152,7 @@ class TestMQTTServiceConfiguration:
 
         config = build_mqtt_runtime_config(settings)
 
-        assert config["enabled"] is False
+        assert config["enabled"] is True
 
 
 # =============================================================================

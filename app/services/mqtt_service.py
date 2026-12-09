@@ -745,7 +745,7 @@ class RepositoryStatePublisher:
 def build_mqtt_runtime_config(settings_obj: Any) -> Dict[str, Any]:
     """Build runtime MQTT config from persisted system settings."""
     return {
-        "enabled": bool(settings_obj.mqtt_enabled and settings_obj.mqtt_beta_enabled),
+        "enabled": bool(settings_obj.mqtt_enabled),
         "broker_url": settings_obj.mqtt_broker_url,
         "broker_port": settings_obj.mqtt_broker_port,
         "username": settings_obj.mqtt_username,

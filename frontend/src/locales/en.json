@@ -4264,9 +4264,6 @@
     "borg2FastBrowseTitle": "Fast Borg 2 Archive Browse",
     "enableBorg2FastBrowse": "Enable faster Borg 2 archive browsing",
     "borg2FastBrowseDescription": "Uses depth-limited browsing for Borg 2 repositories to reduce payload size and improve responsiveness on very large archives. Folder sizes are hidden in this mode because recursive totals are not available.",
-    "mqttIntegrationTitle": "MQTT Integration",
-    "enableMqtt": "Enable MQTT",
-    "mqttIntegrationDescription": "Activates MQTT integration in the UI.",
     "failedToUpdateSetting": "Failed to update setting: {{message}}"
   },
   "exportImport": {

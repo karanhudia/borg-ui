@@ -1711,7 +1711,7 @@ class SystemSettings(Base):
     )  # Use depth-limited Borg 2 archive browse and hide directory sizes
     mqtt_beta_enabled = Column(
         Boolean, default=False, nullable=False
-    )  # Expose MQTT under beta features
+    )  # Unused since MQTT left beta; kept so the schema does not change
 
     # MQTT settings
     mqtt_enabled = Column(

@@ -1,8 +1,6 @@
 import React, { useEffect } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
 import { Box } from '@mui/material'
-import { settingsAPI } from '../services/api'
 import { useAuth } from '../hooks/useAuth'
 import { useAuthorization } from '../hooks/useAuthorization'
 import { useAnalytics } from '../hooks/useAnalytics'
@@ -47,15 +45,6 @@ const Settings: React.FC = () => {
     (globalRoleRank?.get('operator') ?? Infinity)
   const { trackSettings, EventAction } = useAnalytics()
   const { tab } = useParams<{ tab?: string }>()
-  const { data: systemSettingsData, isLoading: systemSettingsLoading } = useQuery({
-    queryKey: ['systemSettings'],
-    queryFn: async () => {
-      const response = await settingsAPI.getSystemSettings()
-      return response.data
-    },
-  })
-  const systemSettings = systemSettingsData?.settings
-  const mqttBetaEnabled = systemSettings?.mqtt_beta_enabled ?? false
 
   // Get tab order based on user role
   const getTabOrder = React.useCallback(() => {
@@ -73,7 +62,7 @@ const Settings: React.FC = () => {
       ...(canManageSystem ? ['system'] : []),
       ...(canManageSystem ? ['monitoring'] : []),
       ...(canViewBackgroundWork ? ['background-work'] : []),
-      ...(mqttBetaEnabled && canManageMqtt ? ['mqtt'] : []),
+      ...(canManageMqtt ? ['mqtt'] : []),
       ...(canManageBeta ? ['beta'] : []),
       ...(canManageCache ? ['cache'] : []),
       ...(canManageLogs ? ['logs'] : []),
@@ -96,7 +85,6 @@ const Settings: React.FC = () => {
     canManageScripts,
     canManageExportImport,
     canManageNotifications,
-    mqttBetaEnabled,
     canViewBackgroundWork,
   ])
 
@@ -107,11 +95,10 @@ const Settings: React.FC = () => {
   // a permission appears before the routed one.
   const currentTabId = tab && tabOrder.includes(tab) ? tab : tabOrder[0]
 
-  // Tabs gated on the authorization model or a beta switch are missing from
-  // the order until those load, and the routed tab would fall back to Account
+  // Tabs gated on the authorization model are missing from the order until
+  // it loads, and the routed tab would fall back to Account
   // for a frame. Hold the render (and the view event) for that case only.
-  const holdForRoutedTab =
-    (authorizationLoading || systemSettingsLoading) && !!tab && !tabOrder.includes(tab)
+  const holdForRoutedTab = authorizationLoading && !!tab && !tabOrder.includes(tab)
 
   useEffect(() => {
     if (currentTabId && !holdForRoutedTab) {
@@ -185,7 +172,7 @@ const Settings: React.FC = () => {
       )}
 
       {/* MQTT Settings Tab - Admin Only */}
-      {currentTabId === 'mqtt' && canManageMqtt && mqttBetaEnabled && (
+      {currentTabId === 'mqtt' && canManageMqtt && (
         <TabContentLayout>
           <MqttSettingsTab />
         </TabContentLayout>

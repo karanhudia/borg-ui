@@ -18,5 +18,6 @@
   "tests/migrations/test_upgrade_paths.py": 195,
   "tests/migrations/test_upgrade_paths_catch_failures.py": 90,
   "tests/migrations/test_recovery_kit_state_upgrade.py": 51,
-  "tests/migrations/test_path_search_index_upgrade.py": 51
+  "tests/migrations/test_path_search_index_upgrade.py": 51,
+  "tests/migrations/test_mqtt_out_of_beta_upgrade.py": 51
 }

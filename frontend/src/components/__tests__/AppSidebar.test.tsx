@@ -248,11 +248,9 @@ describe('AppSidebar', () => {
     )
   })
 
-  it('shows MQTT settings navigation when enabled', async () => {
+  it('shows MQTT settings navigation to a user who can manage MQTT', async () => {
     const user = userEvent.setup()
-    renderSidebar({
-      systemSettings: { mqtt_beta_enabled: true },
-    })
+    renderSidebar()
 
     await user.click(await screen.findAllByText('System').then((items) => items[0]))
 
