@@ -19,7 +19,6 @@ SETTINGS = {
 @pytest.mark.parametrize(
     "field",
     [
-        "mcp_beta_enabled",
         "metrics_token",
         "rotate_metrics_token",
         "metrics_enabled",

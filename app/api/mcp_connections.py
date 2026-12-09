@@ -232,8 +232,6 @@ def create_connection(
     if not name:
         raise _error(422, "backend.errors.mcp.nameRequired")
     settings = mcp_settings(db)
-    if not settings.mcp_beta_enabled:
-        raise _error(403, "backend.errors.mcp.betaDisabled")
     cap = settings.mcp_max_access_level
     _check_rules(payload.access_level, payload.skip_routine_confirmations, cap)
 

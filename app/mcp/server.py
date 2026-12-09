@@ -145,11 +145,6 @@ def _gate(app, *, report: bool = True) -> Optional[str]:
                 f"{plan}. An admin can upgrade under Settings > Plan."
             )
         settings = mcp_settings(db)
-        if not settings.mcp_beta_enabled:
-            return (
-                "MCP is an experimental feature. An administrator can turn it on "
-                "under Settings > Advanced > Beta."
-            )
         if not settings.mcp_enabled:
             return (
                 "MCP access is turned off on this Borg UI. An administrator can "

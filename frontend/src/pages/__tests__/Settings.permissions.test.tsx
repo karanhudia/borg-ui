@@ -64,9 +64,7 @@ vi.mock('../../hooks/usePlan', () => ({
 
 vi.mock('../../services/api', () => ({
   settingsAPI: {
-    getSystemSettings: vi
-      .fn()
-      .mockResolvedValue({ data: { settings: { mcp_beta_enabled: true } } }),
+    getSystemSettings: vi.fn().mockResolvedValue({ data: { settings: {} } }),
     getUsers: vi.fn().mockResolvedValue({ data: { users: [] } }),
     changePassword: vi.fn(),
     createUser: vi.fn(),
@@ -166,7 +164,7 @@ describe('Settings permission routing', () => {
     expect(await screen.findByText('Background Work Tab')).toBeInTheDocument()
   })
 
-  it('waits for the beta switches before opening a deep link to the MCP tab', async () => {
+  it('opens a deep link to the MCP tab', async () => {
     currentTab.value = 'mcp'
 
     renderWithProviders(

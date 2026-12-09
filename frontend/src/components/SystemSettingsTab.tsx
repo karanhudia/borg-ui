@@ -655,12 +655,7 @@ const SystemSettingsTab: React.FC = () => {
   }
 
   const proxyAuthHeaderRows = buildProxyAuthHeaderRows(proxyAuthConfig)
-  // MCP access is the last section; it stays hidden until the beta is on.
-  const mcpBetaEnabled = systemSettings?.mcp_beta_enabled ?? false
-  const allSectionTabs = buildSectionTabs(t)
-  const sectionTabs = mcpBetaEnabled ? allSectionTabs : allSectionTabs.slice(0, -1)
-  // Another admin can turn the beta off while MCP is the open section.
-  const shownSection = activeSection < sectionTabs.length ? activeSection : 0
+  const sectionTabs = buildSectionTabs(t)
 
   const authEventStats = useMemo(() => {
     const events = authEventsData ?? []
@@ -744,11 +739,11 @@ const SystemSettingsTab: React.FC = () => {
         </Box>
 
         <SettingsSectionsCard
-          activeSection={shownSection}
+          activeSection={activeSection}
           sectionTabs={sectionTabs}
           onActiveSectionChange={setActiveSection}
         >
-          {shownSection === 0 && (
+          {activeSection === 0 && (
             <OperationTimeoutsSection
               mountTimeout={mountTimeout}
               infoTimeout={infoTimeout}
@@ -766,7 +761,7 @@ const SystemSettingsTab: React.FC = () => {
             />
           )}
 
-          {shownSection === 1 && (
+          {activeSection === 1 && (
             <RepositoryMonitoringSection
               statsRefreshInterval={statsRefreshInterval}
               autoPrunePreview={autoPrunePreview}
@@ -808,7 +803,7 @@ const SystemSettingsTab: React.FC = () => {
             />
           )}
 
-          {shownSection === 2 && (
+          {activeSection === 2 && (
             <MetricsAccessSection
               metricsEnabled={metricsEnabled}
               metricsRequireAuth={metricsRequireAuth}
@@ -823,7 +818,7 @@ const SystemSettingsTab: React.FC = () => {
             />
           )}
 
-          {shownSection === 3 && (
+          {activeSection === 3 && (
             <ArchiveBrowsingLimitsSection
               browseMaxItems={browseMaxItems}
               browseMaxMemoryMb={browseMaxMemoryMb}
@@ -832,16 +827,16 @@ const SystemSettingsTab: React.FC = () => {
             />
           )}
 
-          {shownSection === 4 && (
+          {activeSection === 4 && (
             <ProxyAuthSection
               proxyAuthConfig={proxyAuthConfig}
               proxyAuthHeaderRows={proxyAuthHeaderRows}
             />
           )}
 
-          {shownSection === 6 && <McpAccessSection />}
+          {activeSection === 6 && <McpAccessSection />}
 
-          {shownSection === 5 && (
+          {activeSection === 5 && (
             <OidcSection
               systemSettings={systemSettings}
               oidcEnabled={oidcEnabled}
