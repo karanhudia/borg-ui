@@ -112,12 +112,39 @@ def remote(database, tmp_path, monkeypatch):
         session.close()
 
 
+_BORG = """#!{python}
+# Quiet like a Borg blocked on a slow read: no output that could fail. Like
+# Borg it handles SIGHUP itself, whatever it was started with.
+import os, signal, sys, time
+
+signal.signal(signal.SIGHUP, lambda *args: sys.exit(129))
+with open({pid_file!r}, "w") as pid_file:
+    pid_file.write(str(os.getpid()))
+while True:
+    time.sleep(0.1)
+"""
+
+# A wrapper as the connection's Borg binary path: it undoes after Borg what
+# it did before (pausing containers, for example).
+_WRAPPER = """#!/bin/sh
+"$@"
+echo "resumed $?" > {state}
+"""
+
+
 @pytest.mark.unit
-async def test_cancel_ends_a_quiet_remote_command(remote, tmp_path):
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_cancel_ends_a_quiet_remote_borg(remote, tmp_path, wrapped):
     service, connection, job_id, session = remote
-    pid_file = tmp_path / "remote.pid"
-    # Quiet like a Borg blocked on a slow read: no output that could fail.
-    command = f"sh -c 'echo $$ > {pid_file}; exec sleep 60'"
+    pid_file = tmp_path / "borg.pid"
+    state = tmp_path / "wrapper.state"
+    borg = tmp_path / "borg"
+    borg.write_text(_BORG.format(python=sys.executable, pid_file=str(pid_file)))
+    wrapper = tmp_path / "borg-wrapper"
+    wrapper.write_text(_WRAPPER.format(state=state))
+    for script in (borg, wrapper):
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    command = f"{wrapper} {borg}" if wrapped else str(borg)
     task = asyncio.ensure_future(
         service._execute_ssh_command(connection, command, job_id, session)
     )
@@ -125,19 +152,37 @@ async def test_cancel_ends_a_quiet_remote_command(remote, tmp_path):
     try:
         await until(
             lambda: pid_file.exists() and pid_file.read_text().strip(),
-            "the remote command started",
+            "the remote Borg started",
         )
         pid = int(pid_file.read_text())
 
         assert await service.cancel_remote_backup(job_id)
         await ended(task, "the backup ended after the cancel")
 
-        await until(lambda: not _running(pid), "the remote command ended")
+        await until(lambda: not _running(pid), "the remote Borg ended")
+        if wrapped:
+            await until(state.exists, "the wrapper went on after Borg")
+            assert state.read_text().strip() == "resumed 129"
     finally:
         if pid is not None and _running(pid):
             os.kill(pid, 9)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.unit
+async def test_a_command_that_cannot_be_read_fails(remote, tmp_path):
+    service, connection, job_id, session = remote
+    dd = tmp_path / "bin" / "dd"
+    dd.write_text("#!/bin/sh\nexit 1\n")
+    dd.chmod(dd.stat().st_mode | stat.S_IXUSR)
+
+    result = await service._execute_ssh_command(connection, "echo ran", job_id, session)
+
+    # Not an empty command that ends well with no archive.
+    assert result["returncode"] == 2
+    assert result["stdout"] == ""
+    assert "Could not read the remote command" in result["stderr"]
 
 
 @pytest.mark.unit
