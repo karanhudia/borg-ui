@@ -141,8 +141,9 @@ describe('ArchiveSearchField', () => {
 
     fireEvent.click(await screen.findByTestId('search-result-home/alex/docs/invoices.xlsx'))
 
-    // The detail pane names the full path and asks the history route for it.
-    expect(await screen.findByText('home/alex/docs/invoices.xlsx')).toBeInTheDocument()
+    // The detail pane names the file and its folder, and asks the history
+    // route for the full path.
+    expect(await screen.findByRole('heading', { name: 'invoices.xlsx' })).toBeInTheDocument()
     await waitFor(() =>
       expect(archivesAPI.getPathHistory).toHaveBeenCalledWith(7, 'home/alex/docs/invoices.xlsx')
     )

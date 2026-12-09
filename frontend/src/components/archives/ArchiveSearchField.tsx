@@ -17,6 +17,7 @@ import ResponsiveDialog from '../shared/ResponsiveDialog'
 import SearchBox from '../shared/SearchBox'
 import UpgradePrompt from '../UpgradePrompt'
 import FileHistoryPanel from './FileHistoryPanel'
+import HistoryPanePrompt from './HistoryPanePrompt'
 import type { PeekRepository } from './filePeek'
 import SearchResultRow from './SearchResultRow'
 import { archivesAPI } from '../../services/api'
@@ -203,17 +204,8 @@ export default function ArchiveSearchField({
             <Box sx={{ flex: 1, minWidth: 0, overflowY: 'auto', px: 2.5, py: 2 }}>
               {selectedPath ? (
                 <>
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                      wordBreak: 'break-all',
-                      mb: 1.5,
-                    }}
-                  >
-                    {selectedPath}
-                  </Typography>
                   <FileHistoryPanel
+                    header={{}}
                     repositoryId={repositoryId}
                     repository={repository}
                     path={selectedPath}
@@ -231,9 +223,7 @@ export default function ArchiveSearchField({
                   />
                 </>
               ) : (
-                <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                  {t('archives.search.selectPrompt')}
-                </Typography>
+                <HistoryPanePrompt message={t('archives.search.selectPrompt')} />
               )}
             </Box>
           </Box>

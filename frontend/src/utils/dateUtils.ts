@@ -808,3 +808,30 @@ export const formatScheduledInstantDisplay = (
     localTimeZone: localTime ? browserTimeZone : undefined,
   }
 }
+
+const RELATIVE_STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 365 * 24 * 3600],
+  ['month', 30 * 24 * 3600],
+  ['week', 7 * 24 * 3600],
+  ['day', 24 * 3600],
+  ['hour', 3600],
+  ['minute', 60],
+]
+
+/**
+ * "2 months ago", "yesterday", in the UI's language (date-fns' formatDistance
+ * only speaks English). Rounded to the largest whole unit.
+ */
+export const formatRelativeIntl = (
+  dateString: string | null | undefined,
+  language: string,
+  now: Date = new Date()
+): string => {
+  if (!dateString) return ''
+  const seconds = (parseBackendDate(dateString).getTime() - now.getTime()) / 1000
+  const format = new Intl.RelativeTimeFormat(language, { numeric: 'auto' })
+  for (const [unit, size] of RELATIVE_STEPS) {
+    if (Math.abs(seconds) >= size) return format.format(Math.round(seconds / size), unit)
+  }
+  return format.format(0, 'minute')
+}

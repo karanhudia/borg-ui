@@ -4,12 +4,21 @@ import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import UpgradePrompt from '../UpgradePrompt'
 import FileHistoryEntryLine from './FileHistoryEntryLine'
+import FileHistoryHeader from './FileHistoryHeader'
 import FileHistoryPreview from './FileHistoryPreview'
 import FilePeekDialog from './FilePeekDialog'
-import { peekState, previousVersions, type PeekRepository } from './filePeek'
+import {
+  canPeekPath,
+  hasContent,
+  peekArchiveRef,
+  peekState,
+  previousVersions,
+  type PeekRepository,
+} from './filePeek'
 import { useAnalytics } from '../../hooks/useAnalytics'
 import { archivesAPI } from '../../services/api'
 import { formatDateShort } from '../../utils/dateUtils'
+import { downloadArchiveFile } from '../../utils/downloadArchiveFile'
 import type { HistoryEntry } from '../../types/archives'
 
 interface FileHistoryPanelProps {
@@ -19,6 +28,8 @@ interface FileHistoryPanelProps {
   onRestoreEntry?: (entry: HistoryEntry) => void
   /** Given, small text versions can be viewed and compared (spec 6.10). */
   repository?: PeekRepository
+  /** Given, the pane opens with the file's name, folder and key facts. */
+  header?: { repositoryName?: string }
 }
 
 function FileHistoryPanelContent({
@@ -41,11 +52,20 @@ function FileHistoryPanelContent({
     })
   }
 
-  const { data } = useQuery({
-    queryKey: ['path-history', repositoryId, path],
-    queryFn: () => archivesAPI.getPathHistory(repositoryId, path as string).then((res) => res.data),
-    enabled: !!path,
-  })
+  const { data } = usePathHistory(repositoryId, path)
+  const download = (entry: HistoryEntry) => {
+    if (!repository || !path) return
+    trackArchive(EventAction.DOWNLOAD, undefined, {
+      operation: 'download_archive_file',
+      surface: 'archive_file_history',
+    })
+    void downloadArchiveFile(repository, peekArchiveRef(repository, entry), path, {
+      totalSize: entry.size_after ?? undefined,
+    })
+  }
+  // An image or a PDF never reads as text: no View at all, rather than one
+  // that opens on "cannot be shown".
+  const peekable = !!repository && !!path && canPeekPath(path)
 
   // The path's own series, when its entries all belong to one (a Borg 2
   // repository can hold several): the older-archive count and the coverage
@@ -214,15 +234,18 @@ function FileHistoryPanelContent({
         </Typography>
       )}
       <Box>
-        {sortedEntries.map((entry) => {
-          const state = repository ? peekState(entry) : 'none'
+        {sortedEntries.map((entry, index) => {
+          const state = peekable ? peekState(entry) : 'none'
           const previous = state === 'ok' ? (previousOf.get(entry.archive_id) ?? null) : null
           return (
             <FileHistoryEntryLine
               key={entry.archive_id}
               entry={entry}
               isFirst={entry.archive_id === firstAddedId}
-              onRestore={onRestoreEntry}
+              isLatest={index === 0 && hasContent(entry)}
+              // A removal's archive does not hold the file: nothing to restore.
+              onRestore={entry.change === 'removed' ? undefined : onRestoreEntry}
+              onDownload={repository && hasContent(entry) ? download : undefined}
               onView={state === 'none' ? undefined : (e) => openPeek(e, null)}
               peekBlock={state === 'ok' || state === 'none' ? null : state}
               onCompare={
@@ -252,8 +275,29 @@ function FileHistoryPanelContent({
   )
 }
 
+function usePathHistory(repositoryId: number, path: string | null) {
+  return useQuery({
+    queryKey: ['path-history', repositoryId, path],
+    queryFn: () => archivesAPI.getPathHistory(repositoryId, path as string).then((res) => res.data),
+    enabled: !!path,
+  })
+}
+
 export default function FileHistoryPanel(props: FileHistoryPanelProps) {
+  // Same query key as the content's, so the header costs no second request.
+  const { data } = usePathHistory(props.repositoryId, props.path)
   // No PlanGate: the content renders the version count for every plan and
   // locks the versions themselves (spec 2026-09-21, section 1).
-  return <FileHistoryPanelContent {...props} />
+  return (
+    <>
+      {props.header && props.path && (
+        <FileHistoryHeader
+          path={props.path}
+          repositoryName={props.header.repositoryName}
+          history={data}
+        />
+      )}
+      <FileHistoryPanelContent {...props} />
+    </>
+  )
 }
