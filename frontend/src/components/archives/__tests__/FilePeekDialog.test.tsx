@@ -5,6 +5,11 @@ import FilePeekDialog from '../FilePeekDialog'
 import type { HistoryEntry } from '../../../types/archives'
 
 const fetchArchiveFile = vi.fn()
+const mockTrackArchive = vi.fn()
+
+vi.mock('../../../hooks/useAnalytics', () => ({
+  useAnalytics: () => ({ trackArchive: mockTrackArchive, EventAction: { VIEW: 'View' } }),
+}))
 
 vi.mock('../../../services/borgApi/client', () => ({
   BorgApiClient: vi.fn(function () {
@@ -80,6 +85,36 @@ function renderDialog(props: Partial<React.ComponentProps<typeof FilePeekDialog>
 describe('FilePeekDialog', () => {
   beforeEach(() => {
     fetchArchiveFile.mockReset()
+    mockTrackArchive.mockReset()
+  })
+
+  it('reports a version whose bytes outgrew the cap the index allowed', async () => {
+    fetchArchiveFile.mockResolvedValue(blob('x'.repeat(256 * 1024 + 1)))
+    renderDialog()
+    await screen.findByText('Only files up to 256 KB can be viewed')
+    expect(mockTrackArchive).toHaveBeenCalledTimes(1)
+    expect(mockTrackArchive).toHaveBeenCalledWith('View', undefined, {
+      surface: 'archive_file_history',
+      outcome: 'over_cap',
+    })
+  })
+
+  it('reports a version that failed to load, never the path', async () => {
+    fetchArchiveFile.mockRejectedValue(new Error('agent offline'))
+    renderDialog()
+    await screen.findByText('Could not load this version')
+    expect(mockTrackArchive).toHaveBeenCalledWith('View', undefined, {
+      surface: 'archive_file_history',
+      outcome: 'failed',
+    })
+    expect(JSON.stringify(mockTrackArchive.mock.calls)).not.toContain('compose')
+  })
+
+  it('reports nothing when the version loads', async () => {
+    fetchArchiveFile.mockResolvedValue(blob('a: 1'))
+    renderDialog()
+    await screen.findByTestId('editor')
+    expect(mockTrackArchive).not.toHaveBeenCalled()
   })
 
   it('shows one version as read-only text', async () => {

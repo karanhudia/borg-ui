@@ -144,7 +144,7 @@ event each:
 | Restore | `Archive - Start` with `operation: restore` (no surface on the Archives page, `archive_detail` on the archive page) and `Archive - Complete\|Fail` from the Archives page |
 | Browse archive | `Archive - View` with `operation: open_archive` (`surface: archive_contents` or `archive_detail`) |
 | Search all backups | `Archive - Search` with `surface: universal_search`, `plan`, and `result_bucket` (`0`, `1-10`, `11-100`, `100+`); one per submitted term, never the query text |
-| View or compare a file version | `Archive - View` with `surface: archive_file_history` and `mode` (`view` or `compare`); one per open, never the path |
+| View or compare a file version | `Archive - View` with `surface: archive_file_history` and `mode` (`view` or `compare`); one per open, never the path. A second event with `outcome` (`over_cap`: the bytes passed 256 KB though the index allowed it; `failed`: a version did not load) at most once per open |
 | Mount | `Archive - Mount` (`operation: mount_archive`), `Mount - Unmount\|Delete` |
 | Prune, check, compact | `Maintenance - Start` with `operation_type` Prune, Check, Compact |
 | Schedules | `Backup - Create\|Edit\|Delete\|Start` with `entity: schedule` |

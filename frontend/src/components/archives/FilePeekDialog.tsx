@@ -7,6 +7,7 @@ import {
   DialogTitle,
   Typography,
 } from '@mui/material'
+import { useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import ResponsiveDialog from '../shared/ResponsiveDialog'
@@ -14,6 +15,7 @@ import CodeEditor from '../shared/CodeEditor'
 import CodeDiffView from '../shared/CodeDiffView'
 import { BorgApiClient } from '../../services/borgApi/client'
 import { parseBackendDate } from '../../utils/dateUtils'
+import { useAnalytics } from '../../hooks/useAnalytics'
 import { PEEK_MAX_BYTES, decodePeekText, peekArchiveRef, type PeekRepository } from './filePeek'
 import type { HistoryEntry } from '../../types/archives'
 
@@ -86,6 +88,21 @@ export default function FilePeekDialog({
   const current = useVersionText(repository, path, entry, open)
   const older = useVersionText(repository, path, previous, open)
   const versions = previous ? [older, current] : [current]
+  // Sizes come from the index and can be stale, so a version over the cap or
+  // one that fails to load is reported (never the path): it shows whether the
+  // capped-download approach needs a server-side limit after all.
+  const { trackArchive, EventAction } = useAnalytics()
+  const outcome = versions.some((v) => v.isError)
+    ? 'failed'
+    : versions.some((v) => v.data?.tooLarge)
+      ? 'over_cap'
+      : null
+  const reported = useRef(false)
+  useEffect(() => {
+    if (!outcome || reported.current) return
+    reported.current = true
+    trackArchive(EventAction.VIEW, undefined, { surface: 'archive_file_history', outcome })
+  }, [outcome, trackArchive, EventAction])
   const name = path.split('/').filter(Boolean).pop() || path
 
   let body

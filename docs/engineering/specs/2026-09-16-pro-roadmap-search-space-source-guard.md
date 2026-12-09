@@ -742,6 +742,11 @@ and agent repositories on day one, and A can come later without undoing B.
   passes 256 KB and the dialog says the file is too large. The index's
   `size_after` can be stale where a truncated listing skipped a change
   (PR #1695 review), so it only decides which buttons are offered.
+  Each open that hits the cap on the bytes (`outcome: over_cap`) or fails
+  to load (`outcome: failed`) sends one `Archive - View` event, so real use
+  shows whether a server-side capped extract is needed. Karan declined that
+  extract for now (PR #1695 review, 2026-12-09); download failures are also
+  logged by the download routes.
 - Fetch: the existing `BorgApiClient.fetchArchiveFile` (picks `/archives`
   or `/v2/archives` by the repository's Borg version; agents are already
   routed by the download route). Borg 2 archives are addressed as
