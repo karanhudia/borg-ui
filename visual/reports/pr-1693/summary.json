@@ -1,17 +1,17 @@
 {
-  "generatedAt": "2026-12-09T03:05:00.610Z",
+  "generatedAt": "2026-12-09T03:17:52.761Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1693 visual report",
     "commitSha": "1f78cc6cf014",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48217947678"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48219612880"
   },
   "totals": {
     "baseline": 1498,
-    "actual": 1530,
+    "actual": 1532,
     "compared": 1498,
     "changed": 0,
-    "added": 32,
+    "added": 34,
     "removed": 0,
     "unchanged": 1498
   },
@@ -40,6 +40,14 @@
     {
       "fileName": "components-archives-searchresultrow--selected.png",
       "actualPath": "images/actual/components-archives-searchresultrow--selected.png"
+    },
+    {
+      "fileName": "components-search-headersearchfield--compact-open--mobile.png",
+      "actualPath": "images/actual/components-search-headersearchfield--compact-open--mobile.png"
+    },
+    {
+      "fileName": "components-search-headersearchfield--compact-open.png",
+      "actualPath": "images/actual/components-search-headersearchfield--compact-open.png"
     },
     {
       "fileName": "components-search-headersearchfield--default--mobile.png",
