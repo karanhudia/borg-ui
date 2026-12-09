@@ -1290,7 +1290,17 @@
       "historyCoverage_one": "{{indexed}} de {{count}} archivo indexado",
       "historyCoverage_other": "{{indexed}} de {{count}} archivos indexados",
       "historyEmptyIndexed": "Ninguno de los archivos indexados contiene esta ruta.",
-      "historyFailed": "Este repositorio no se pudo indexar."
+      "historyFailed": "Este repositorio no se pudo indexar.",
+      "peek": {
+        "view": "Ver",
+        "compare": "Comparar con la anterior",
+        "tooLarge": "Solo se pueden ver archivos de hasta 256 KB",
+        "sizeUnknown": "Se desconoce el tamaño de esta versión, así que no se puede ver",
+        "notText": "Este archivo no se puede mostrar como texto",
+        "empty": "Este archivo está vacío",
+        "failed": "No se pudo cargar esta versión",
+        "restore": "Restaurar esta versión"
+      }
     },
     "toolbarOperations": "Operaciones",
     "hourly": {

@@ -12,6 +12,8 @@ interface CodeEditorProps {
   placeholder?: string
   height?: string
   language?: string
+  /** A file path: with no `language`, Monaco picks one from its extension. */
+  path?: string
 }
 
 export default function CodeEditor({
@@ -21,7 +23,8 @@ export default function CodeEditor({
   helperText,
   placeholder: _placeholder = '#!/bin/bash\n',
   height = '180px',
-  language = 'shell',
+  language,
+  path,
   readOnly = false,
 }: CodeEditorProps) {
   const { t } = useTranslation()
@@ -49,7 +52,8 @@ export default function CodeEditor({
       >
         <Editor
           height={height}
-          language={language}
+          path={path}
+          language={language ?? (path ? undefined : 'shell')}
           value={value || ''}
           onChange={(val) => onChange?.(val || '')}
           theme="vs-dark"

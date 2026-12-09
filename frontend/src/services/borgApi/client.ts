@@ -106,7 +106,12 @@ export class BorgApiClient {
    * v1 (agent) routes, where a Borg 2 archive series must be selected by id. */
   private readonly isV2: boolean
 
-  constructor(repo: Repository) {
+  /** Only what routing needs, so callers holding a partial repository
+   *  (a search result, say) can build one. */
+  constructor(
+    repo: Pick<Repository, 'id'> &
+      Partial<Pick<Repository, 'path' | 'borg_version' | 'execution_target'>>
+  ) {
     this.repoId = repo.id
     this.repoPath = typeof repo.path === 'string' ? repo.path : undefined
     this.isV2 = isV2Repo(repo)

@@ -1290,7 +1290,17 @@
       "historyCoverage_one": "{{indexed}} von {{count}} Archiv indiziert",
       "historyCoverage_other": "{{indexed}} von {{count}} Archiven indiziert",
       "historyEmptyIndexed": "Keines der indizierten Archive enthält diesen Pfad.",
-      "historyFailed": "Dieses Repository konnte nicht indiziert werden."
+      "historyFailed": "Dieses Repository konnte nicht indiziert werden.",
+      "peek": {
+        "view": "Ansehen",
+        "compare": "Mit vorheriger vergleichen",
+        "tooLarge": "Nur Dateien bis 256 KB können angesehen werden",
+        "sizeUnknown": "Die Größe dieser Version ist unbekannt, daher kann sie nicht angesehen werden",
+        "notText": "Diese Datei kann nicht als Text angezeigt werden",
+        "empty": "Diese Datei ist leer",
+        "failed": "Diese Version konnte nicht geladen werden",
+        "restore": "Diese Version wiederherstellen"
+      }
     },
     "toolbarOperations": "Vorgänge",
     "hourly": {

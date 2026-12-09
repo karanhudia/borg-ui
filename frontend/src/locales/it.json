@@ -1290,7 +1290,17 @@
       "historyCoverage_one": "{{indexed}} di {{count}} archivio indicizzato",
       "historyCoverage_other": "{{indexed}} di {{count}} archivi indicizzati",
       "historyEmptyIndexed": "Nessuno degli archivi indicizzati contiene questo percorso.",
-      "historyFailed": "Impossibile indicizzare questo repository."
+      "historyFailed": "Impossibile indicizzare questo repository.",
+      "peek": {
+        "view": "Visualizza",
+        "compare": "Confronta con la precedente",
+        "tooLarge": "Si possono visualizzare solo file fino a 256 KB",
+        "sizeUnknown": "La dimensione di questa versione è sconosciuta, quindi non si può visualizzare",
+        "notText": "Questo file non può essere mostrato come testo",
+        "empty": "Questo file è vuoto",
+        "failed": "Impossibile caricare questa versione",
+        "restore": "Ripristina questa versione"
+      }
     },
     "toolbarOperations": "Operazioni",
     "hourly": {

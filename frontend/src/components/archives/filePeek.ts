@@ -9,10 +9,8 @@ export const PEEK_MAX_BYTES = 256 * 1024
 export type PeekBlock = 'too_large' | 'size_unknown'
 
 /** What the peek needs from a repository: its id and how to reach it. */
-export type PeekRepository = Pick<Repository, 'id'> & {
-  borg_version?: number | null
-  execution_target?: Repository['execution_target']
-}
+export type PeekRepository = Pick<Repository, 'id'> &
+  Partial<Pick<Repository, 'borg_version' | 'execution_target'>>
 
 const hasContent = (entry: HistoryEntry) => entry.change === 'added' || entry.change === 'modified'
 
@@ -36,13 +34,8 @@ export function previousVersion(entries: HistoryEntry[], entry: HistoryEntry): H
 
 /** The archive reference the download route expects, as ArchiveFilesTab
  *  builds it: Borg 2 names repeat across series, so it goes by id. */
-export function peekArchiveRef(
-  repository: { borg_version?: number | null },
-  entry: HistoryEntry
-): string {
-  return getBorgVersion({ borg_version: repository.borg_version ?? undefined }) === 2
-    ? `aid:${entry.borg_id}`
-    : entry.archive_name
+export function peekArchiveRef(repository: { borg_version?: number }, entry: HistoryEntry): string {
+  return getBorgVersion(repository) === 2 ? `aid:${entry.borg_id}` : entry.archive_name
 }
 
 /** The file as text, or null when it is not UTF-8 text. */

@@ -10,8 +10,18 @@ vi.mock('@mui/material', async (importOriginal) => {
 })
 
 vi.mock('@monaco-editor/react', () => ({
-  default: (props: { value: string; options: { readOnly: boolean } }) => (
-    <pre data-testid="editor" data-readonly={String(props.options.readOnly)}>
+  default: (props: {
+    value: string
+    path?: string
+    language?: string
+    options: { readOnly: boolean }
+  }) => (
+    <pre
+      data-testid="editor"
+      data-readonly={String(props.options.readOnly)}
+      data-path={props.path}
+      data-language={String(props.language)}
+    >
       {props.value}
     </pre>
   ),
@@ -57,5 +67,16 @@ describe('CodeEditor read-only', () => {
   it('renders without an onChange and marks the editor read-only', () => {
     render(<CodeEditor value="echo hi" readOnly />)
     expect(screen.getByTestId('editor').dataset.readonly).toBe('true')
+  })
+  it('lets Monaco pick the language from a path', () => {
+    render(<CodeEditor value="a: 1" readOnly path="peek/compose.yml" />)
+    const editor = screen.getByTestId('editor')
+    expect(editor.dataset.path).toBe('peek/compose.yml')
+    expect(editor.dataset.language).toBe('undefined')
+  })
+
+  it('keeps shell as the default language without a path', () => {
+    render(<CodeEditor value="echo hi" onChange={() => {}} />)
+    expect(screen.getByTestId('editor').dataset.language).toBe('shell')
   })
 })
