@@ -186,7 +186,7 @@ export function SearchContent({ canRestore }: { canRestore: CanRestore }) {
   // Desktop: the two panes fill the window and scroll on their own, so the
   // picked file's history stays beside the list however far down it is.
   const frameRef = useRef<HTMLDivElement>(null)
-  const frameHeight = useFillViewport(frameRef, 360, [!!data, isMobile])
+  const frameHeight = useFillViewport(frameRef, 360, [data, isMobile])
 
   useEffect(() => {
     if (!data || tracked.current.has(data.query)) return

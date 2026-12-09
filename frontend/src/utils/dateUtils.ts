@@ -29,12 +29,16 @@ export const formatDate = (dateString: string | null | undefined): string => {
  * Format a date string to a shorter format
  * Example: "Oct 16, 2025"
  */
-export const formatDateShort = (dateString: string | null | undefined): string => {
+export const formatDateShort = (
+  dateString: string | null | undefined,
+  /** The UI language, where month names must match the rest of the screen. */
+  locale?: string
+): string => {
   if (!dateString) return 'Never'
 
   try {
     const date = parseBackendDate(dateString)
-    return date.toLocaleDateString(undefined, {
+    return date.toLocaleDateString(locale, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',

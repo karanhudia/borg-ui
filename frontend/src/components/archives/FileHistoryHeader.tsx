@@ -25,13 +25,17 @@ export default function FileHistoryHeader({
   repositoryName,
   history,
 }: FileHistoryHeaderProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const theme = useTheme()
   const { dir, name } = splitPath(path)
   const folder = dir.replace(/\/$/, '')
 
   const contentEntries = history?.entries.filter((e) => e.change !== 'removed') ?? []
   const versions = history ? (history.versions ?? contentEntries.length) : null
+  // Presence is read from the indexed archives: with the index incomplete,
+  // "not in latest" may only mean the latest archive is not indexed yet.
+  const coverage = history?.coverage
+  const presenceKnown = !coverage || coverage.indexed >= coverage.total
   const firstSeen =
     history?.first_seen ??
     [...(history?.entries ?? [])].sort((a, b) => (a.start < b.start ? -1 : 1))[0]?.start
@@ -82,25 +86,27 @@ export default function FileHistoryHeader({
           <Skeleton variant="rounded" width={180} height={24} />
         ) : (
           <>
-            <Chip
-              size="small"
-              icon={
-                history.present_in_latest ? <CircleCheck size={13} /> : <CircleMinus size={13} />
-              }
-              label={
-                history.present_in_latest
-                  ? t('archives.files.inLatestBackup')
-                  : t('archives.files.notInLatestBackup')
-              }
-              sx={tintChipSx(theme, history.present_in_latest ? 'success' : 'warning')}
-            />
+            {presenceKnown && (
+              <Chip
+                size="small"
+                icon={
+                  history.present_in_latest ? <CircleCheck size={13} /> : <CircleMinus size={13} />
+                }
+                label={
+                  history.present_in_latest
+                    ? t('archives.files.inLatestBackup')
+                    : t('archives.files.notInLatestBackup')
+                }
+                sx={tintChipSx(theme, history.present_in_latest ? 'success' : 'warning')}
+              />
+            )}
             {versions != null && versions > 0 && (
               <Chip
                 size="small"
                 icon={<History size={13} />}
                 label={t('archives.files.versionsSince', {
                   count: versions,
-                  date: formatDateShort(firstSeen),
+                  date: formatDateShort(firstSeen, i18n.language),
                 })}
                 sx={tintChipSx(theme, 'info')}
               />

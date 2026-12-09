@@ -22,7 +22,7 @@ export default function SearchResultRow({
   selected,
   onSelect,
 }: SearchResultRowProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { dir, name } = splitPath(result.path)
 
   return (
@@ -61,7 +61,7 @@ export default function SearchResultRow({
         </Tooltip>
         <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
           {t('archives.search.lastSeen', {
-            date: formatDateShort(result.last_seen),
+            date: formatDateShort(result.last_seen, i18n.language),
           })}
           {' · '}
           {t('archives.search.inArchives', { count: result.archive_count })}
