@@ -762,7 +762,7 @@ and agent repositories on day one, and A can come later without undoing B.
   since the actions live in the panel.
 
 **Analytics.** One event per view and per compare with the existing archive
-helper, `surface: 'file_history'`, action names checked against the journey
+helper, `surface: 'archive_file_history'` (the panel's existing surface), action names checked against the journey
 catalog; never the path. Update the catalog if a name is new.
 
 **Copy.** All four locales, no em dashes. User docs: one paragraph in the

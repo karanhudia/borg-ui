@@ -17,6 +17,7 @@ import ResponsiveDialog from '../shared/ResponsiveDialog'
 import SearchBox from '../shared/SearchBox'
 import UpgradePrompt from '../UpgradePrompt'
 import FileHistoryPanel from './FileHistoryPanel'
+import type { PeekRepository } from './filePeek'
 import SearchResultRow from './SearchResultRow'
 import { archivesAPI } from '../../services/api'
 import type { SearchResult } from '../../types/archives'
@@ -34,6 +35,8 @@ interface ArchiveSearchFieldProps {
    *  that holds the version and the path, already selected. */
   /** Omit when the user cannot restore from this repository. */
   onRestorePath?: (archiveId: number, path: string) => void
+  /** Given, a found file's small text versions can be viewed and compared. */
+  repository?: PeekRepository
 }
 
 const LIST_WIDTH = 380
@@ -45,6 +48,7 @@ export default function ArchiveSearchField({
   repositoryId,
   newestArchiveIdBySeries,
   onRestorePath,
+  repository,
 }: ArchiveSearchFieldProps) {
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
@@ -211,6 +215,7 @@ export default function ArchiveSearchField({
                   </Typography>
                   <FileHistoryPanel
                     repositoryId={repositoryId}
+                    repository={repository}
                     path={selectedPath}
                     // Straight into the restore wizard with this path
                     // selected: sending the reader to the archive page would

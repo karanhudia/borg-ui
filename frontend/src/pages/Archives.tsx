@@ -881,6 +881,7 @@ const Archives: React.FC = () => {
                 repositoryId={selectedRepositoryId}
                 newestArchiveIdBySeries={newestArchiveIdBySeries}
                 onRestorePath={canRestore ? handleRestoreSearchHit : undefined}
+                repository={selectedRepository ?? undefined}
               />
             </Box>
             <Tooltip title={t('archives.toolbarOperations')}>

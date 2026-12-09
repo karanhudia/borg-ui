@@ -309,3 +309,56 @@ export const Viewer: Story = {
     systemInfo: proSystemInfo,
   },
 }
+
+const peekPath = 'example/app/compose.yml'
+
+// View and Compare on small text versions (spec 6.10): the newest version is
+// over the cap, the 2 KB one compares with the one before it, and the oldest
+// has no recorded size.
+export const WithPeek: Story = {
+  args: { path: peekPath, repository: { id: repositoryId, borg_version: 1 } },
+  parameters: { systemInfo: proSystemInfo },
+  render: (args) => (
+    <SeededCoverage
+      storyPath={peekPath}
+      response={{
+        path: peekPath,
+        entries: [
+          entry({
+            archive_id: 10,
+            archive_name: 'daily-2026-08-28',
+            start: '2026-08-28T02:00:00Z',
+            size_after: null,
+          }),
+          entry({
+            archive_id: 11,
+            archive_name: 'daily-2026-08-30',
+            start: '2026-08-30T02:00:00Z',
+            change: 'modified',
+            size_after: 1_840,
+          }),
+          entry({
+            archive_id: 12,
+            archive_name: 'daily-2026-09-01',
+            start: '2026-09-01T02:00:00Z',
+            change: 'modified',
+            size_before: 1_840,
+            size_after: 2_048,
+          }),
+          entry({
+            archive_id: 13,
+            archive_name: 'daily-2026-09-04',
+            start: '2026-09-04T02:00:00Z',
+            change: 'modified',
+            size_before: 2_048,
+            size_after: 307_200,
+          }),
+        ],
+        present: [{ series, from_archive_id: 10, to_archive_id: null }],
+        present_in_latest: true,
+      }}
+    >
+      <FileHistoryPanel {...args} />
+    </SeededCoverage>
+  ),
+}

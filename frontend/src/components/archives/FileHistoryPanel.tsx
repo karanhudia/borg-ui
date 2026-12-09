@@ -1,10 +1,13 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Box, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import UpgradePrompt from '../UpgradePrompt'
 import FileHistoryEntryLine from './FileHistoryEntryLine'
 import FileHistoryPreview from './FileHistoryPreview'
+import FilePeekDialog from './FilePeekDialog'
+import { peekState, previousVersion, type PeekRepository } from './filePeek'
+import { useAnalytics } from '../../hooks/useAnalytics'
 import { archivesAPI } from '../../services/api'
 import { formatDateShort } from '../../utils/dateUtils'
 import type { HistoryEntry } from '../../types/archives'
@@ -14,10 +17,29 @@ interface FileHistoryPanelProps {
   path: string | null
   /** Omit when the user cannot restore from this repository. */
   onRestoreEntry?: (entry: HistoryEntry) => void
+  /** Given, small text versions can be viewed and compared (spec 6.10). */
+  repository?: PeekRepository
 }
 
-function FileHistoryPanelContent({ repositoryId, path, onRestoreEntry }: FileHistoryPanelProps) {
+function FileHistoryPanelContent({
+  repositoryId,
+  path,
+  onRestoreEntry,
+  repository,
+}: FileHistoryPanelProps) {
   const { t } = useTranslation()
+  const { trackArchive, EventAction } = useAnalytics()
+  const [peek, setPeek] = useState<{ entry: HistoryEntry; previous: HistoryEntry | null } | null>(
+    null
+  )
+  const openPeek = (entry: HistoryEntry, previous: HistoryEntry | null) => {
+    setPeek({ entry, previous })
+    // Never the path: only which view was opened.
+    trackArchive(EventAction.VIEW, undefined, {
+      surface: 'archive_file_history',
+      mode: previous ? 'compare' : 'view',
+    })
+  }
 
   const { data } = useQuery({
     queryKey: ['path-history', repositoryId, path],
@@ -191,15 +213,35 @@ function FileHistoryPanelContent({ repositoryId, path, onRestoreEntry }: FileHis
         </Typography>
       )}
       <Box>
-        {sortedEntries.map((entry) => (
-          <FileHistoryEntryLine
-            key={entry.archive_id}
-            entry={entry}
-            isFirst={entry.archive_id === firstAddedId}
-            onRestore={onRestoreEntry}
-          />
-        ))}
+        {sortedEntries.map((entry) => {
+          const state = repository ? peekState(entry) : 'none'
+          const previous = state === 'ok' ? previousVersion(entries, entry) : null
+          return (
+            <FileHistoryEntryLine
+              key={entry.archive_id}
+              entry={entry}
+              isFirst={entry.archive_id === firstAddedId}
+              onRestore={onRestoreEntry}
+              onView={state === 'none' ? undefined : (e) => openPeek(e, null)}
+              peekBlock={state === 'ok' || state === 'none' ? null : state}
+              onCompare={
+                previous && peekState(previous) === 'ok' ? (e) => openPeek(e, previous) : undefined
+              }
+            />
+          )
+        })}
       </Box>
+      {repository && peek && path && (
+        <FilePeekDialog
+          open
+          onClose={() => setPeek(null)}
+          repository={repository}
+          path={path}
+          entry={peek.entry}
+          previous={peek.previous}
+          onRestore={onRestoreEntry}
+        />
+      )}
       {olderArchivesIndexed && notPresentOlderCount > 0 && (
         <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
           {t('archives.files.notPresent', { count: notPresentOlderCount })}

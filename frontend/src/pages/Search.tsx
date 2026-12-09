@@ -35,6 +35,7 @@ const LIST_WIDTH = 420
 interface Selection {
   repositoryId: number
   repositoryName: string
+  borgVersion?: number
   path: string
   /** Community: the history lists no versions to restore from, so the
    *  newest archive holding the path is offered directly. */
@@ -67,6 +68,7 @@ function HistoryPane({ selection, canRestore }: { selection: Selection; canResto
       </Typography>
       <FileHistoryPanel
         repositoryId={selection.repositoryId}
+        repository={{ id: selection.repositoryId, borg_version: selection.borgVersion }}
         path={selection.path}
         // The Archives page owns the restore wizard: hand the version over
         // rather than building a second restore flow here.
@@ -150,6 +152,7 @@ function Results({
               onSelect({
                 repositoryId: repo.id,
                 repositoryName: repo.name,
+                borgVersion: repo.borg_version ?? undefined,
                 path,
                 newestArchiveId: locked
                   ? (repo.results.find((r) => r.path === path)?.restore_archive_id ?? undefined)

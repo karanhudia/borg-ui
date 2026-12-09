@@ -1,16 +1,28 @@
-import { Box, Button, Typography, useTheme } from '@mui/material'
-import { RotateCcw } from 'lucide-react'
+import { Box, Button, Tooltip, Typography, useTheme } from '@mui/material'
+import { Eye, GitCompare, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import ChangeBadge from './ChangeBadge'
 import { changeColor } from './changeStyle'
 import { formatBytes, parseBackendDate } from '../../utils/dateUtils'
 import type { HistoryEntry } from '../../types/archives'
+import type { PeekBlock } from './filePeek'
 
 interface FileHistoryEntryLineProps {
   entry: HistoryEntry
   /** The oldest `added` entry: the version the path first appeared in. */
   isFirst: boolean
   onRestore?: (entry: HistoryEntry) => void
+  /** Given when this version has content the peek can open. */
+  onView?: (entry: HistoryEntry) => void
+  /** Given when an earlier version exists to compare with. */
+  onCompare?: (entry: HistoryEntry) => void
+  /** Why View is disabled, when it is. */
+  peekBlock?: PeekBlock | null
+}
+
+const peekBlockKey: Record<PeekBlock, string> = {
+  too_large: 'archives.files.peek.tooLarge',
+  size_unknown: 'archives.files.peek.sizeUnknown',
 }
 
 /** One version of a path in the history panel, and in its locked preview. */
@@ -18,6 +30,9 @@ export default function FileHistoryEntryLine({
   entry,
   isFirst,
   onRestore,
+  onView,
+  onCompare,
+  peekBlock = null,
 }: FileHistoryEntryLineProps) {
   const { t } = useTranslation()
   const theme = useTheme()
@@ -54,16 +69,37 @@ export default function FileHistoryEntryLine({
           </Box>
         </Typography>
       </Box>
-      {onRestore && (
-        <Button
-          size="small"
-          startIcon={<RotateCcw size={13} />}
-          onClick={() => onRestore(entry)}
-          sx={{ mt: -0.5, flexShrink: 0 }}
-        >
-          {t('archives.files.restoreThis')}
-        </Button>
-      )}
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', mt: -0.5 }}>
+        {onView && (
+          <Tooltip title={peekBlock ? t(peekBlockKey[peekBlock]) : ''}>
+            {/* A disabled button fires no hover: the span carries the tooltip. */}
+            <span>
+              <Button
+                size="small"
+                startIcon={<Eye size={13} />}
+                disabled={peekBlock !== null}
+                onClick={() => onView(entry)}
+              >
+                {t('archives.files.peek.view')}
+              </Button>
+            </span>
+          </Tooltip>
+        )}
+        {onCompare && (
+          <Button
+            size="small"
+            startIcon={<GitCompare size={13} />}
+            onClick={() => onCompare(entry)}
+          >
+            {t('archives.files.peek.compare')}
+          </Button>
+        )}
+        {onRestore && (
+          <Button size="small" startIcon={<RotateCcw size={13} />} onClick={() => onRestore(entry)}>
+            {t('archives.files.restoreThis')}
+          </Button>
+        )}
+      </Box>
     </Box>
   )
 }
