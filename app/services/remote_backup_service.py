@@ -32,6 +32,7 @@ from app.core.borg_errors import is_borg_warning_exit_code
 from app.services.log_policy import get_log_save_policy, job_has_logs_by_policy
 from app.services.operations.backup_facade import resolve_backup_job
 from app.services.notification_service import notification_service
+from app.services.process_cancel import terminate_process
 from app.services.restore_check_canary import remote_restore_canary_staging
 from app.utils.ssh_host_keys import host_key_ssh_opts
 from app.utils.ssh_utils import (
@@ -95,6 +96,11 @@ def _collapse_carriage_returns(line: str) -> str:
 _READ_SIZE = 64 * 1024
 _MAX_LINE_SIZE = 1024 * 1024
 _LINE_LEFT_OUT = b"[a line of more than 1 MiB was left out]"
+
+# How long a failed command waits for its process to end: the grace before
+# SIGKILL and as long again. The wait for the exit also waits for both pipes,
+# which may have no reader; the caller's post-backup hooks must not wait on it.
+_END_SECONDS = 10.0
 
 
 def _keep_final_state(unfinished: bytes) -> bytes:
@@ -505,6 +511,17 @@ class RemoteBackupService:
             return result
 
         except (Exception, asyncio.CancelledError) as e:
+            # A database error leaves the session in a failed transaction,
+            # which would fail the post-backup hooks and the write below too.
+            # The hooks run also when the rollback fails.
+            try:
+                db.rollback()
+            except Exception as rollback_error:
+                logger.warning(
+                    "Rollback after a failed remote backup failed",
+                    job_id=job_id,
+                    error=str(rollback_error),
+                )
             post_error = ""
             if pre_hooks_started:
                 post_error = await finish_hooks("failure")
@@ -827,6 +844,7 @@ class RemoteBackupService:
         Execute command on remote host via SSH
         Stream stdout/stderr; the progress is parsed from stderr
         """
+        process = None
         try:
             # Load SSH key
             ssh_key = (
@@ -1005,6 +1023,27 @@ class RemoteBackupService:
                 error=str(e),
                 exc_info=True,
             )
+            try:
+                # The caller goes on with the session; a database error would
+                # have left it in a failed transaction. Released before the
+                # wait for the process below.
+                db.rollback()
+            finally:
+                if process is not None and process.returncode is None:
+                    # Borg would run on, holding the repository's lock, behind
+                    # a job that has failed.
+                    try:
+                        await asyncio.wait_for(
+                            terminate_process(process, job_id, "remote backup"),
+                            _END_SECONDS,
+                        )
+                    except asyncio.TimeoutError:
+                        logger.warning(
+                            "Remote backup process did not end", job_id=job_id
+                        )
+                if process is None or process.returncode is not None:
+                    # Still tracked otherwise, so that a cancel can end it.
+                    self.running_processes.pop(job_id, None)
             return {
                 "success": False,
                 "returncode": -1,
