@@ -1005,7 +1005,7 @@ class RemoteBackupService:
                 returncode = await process.wait()
 
                 # Clean up
-                del self.running_processes[job_id]
+                self.running_processes.pop(job_id, None)
 
                 # Return transport facts only; whether a non-zero exit is a
                 # borg warning or a failure is decided by the caller, which
@@ -1238,7 +1238,8 @@ class RemoteBackupService:
                     process.kill()
                     await process.wait()
 
-                del self.running_processes[job_id]
+                # The command may have ended and stopped tracking it meanwhile.
+                self.running_processes.pop(job_id, None)
 
                 # Update job status
                 db = SessionLocal()

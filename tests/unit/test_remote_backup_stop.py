@@ -272,3 +272,23 @@ async def test_a_command_runs_whole(remote, text):
 
     assert result["returncode"] == 0
     assert result["stdout"] == text
+
+
+@pytest.mark.unit
+async def test_a_cancel_holds_when_the_command_ended_meanwhile(remote):
+    service, connection, job_id, session = remote
+
+    class Ending:
+        returncode = None
+
+        def terminate(self):
+            self.returncode = -15
+
+        async def wait(self):
+            # The command saw ssh end and stopped tracking it first.
+            service.running_processes.pop(job_id, None)
+            return self.returncode
+
+    service.running_processes[job_id] = Ending()
+
+    assert await service.cancel_remote_backup(job_id)
