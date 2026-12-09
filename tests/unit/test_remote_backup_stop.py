@@ -1,0 +1,211 @@
+"""Ending the local ssh of a remote backup ends the command on the remote host.
+
+The test's `ssh` does what sshd does for a command without a PTY: it runs the
+command with a shell in a session of its own and relays the channel through
+pipes. When the local ssh ends, those pipes close and nothing signals the
+remote command, which is what a real remote host does.
+"""
+
+import asyncio
+import os
+import stat
+import subprocess
+import sys
+
+import pytest
+
+import app.services.remote_backup_service as remote_module
+from app.database.models import SSHConnection, SSHKey
+from app.services.remote_backup_service import RemoteBackupService
+from tests.utils.off_loop import databases, ended, until
+from tests.utils.operations import seed_job_operation
+
+_SSH = """#!{python}
+import os, subprocess, sys, threading
+
+remote = subprocess.Popen(
+    ["/bin/sh", "-c", sys.argv[-1]],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    start_new_session=True,
+)
+
+
+def relay(source, target):
+    while chunk := os.read(source, 65536):
+        os.write(target, chunk)
+
+
+def channel_input():
+    relay(0, remote.stdin.fileno())
+    remote.stdin.close()
+
+
+threading.Thread(target=channel_input, daemon=True).start()
+outputs = [
+    threading.Thread(target=relay, args=(remote.stdout.fileno(), 1)),
+    threading.Thread(target=relay, args=(remote.stderr.fileno(), 2)),
+]
+for output in outputs:
+    output.start()
+code = remote.wait()
+for output in outputs:
+    output.join()
+sys.exit(code)
+"""
+
+
+def _running(pid: int) -> bool:
+    status = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return bool(status) and not status.startswith("Z")
+
+
+@pytest.fixture
+def database(tmp_path):
+    yield from databases("sqlite", tmp_path)
+
+
+@pytest.fixture
+def remote(database, tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    ssh = bin_dir / "ssh"
+    ssh.write_text(_SSH.format(python=sys.executable))
+    ssh.chmod(ssh.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    key_file = tmp_path / "key"
+
+    def key_to_file(ssh_key):
+        key_file.write_text("key")
+        return str(key_file)
+
+    monkeypatch.setattr(remote_module, "write_ssh_key_to_tempfile", key_to_file)
+    monkeypatch.setattr(remote_module, "host_key_ssh_opts", lambda *args: [])
+    monkeypatch.setattr(remote_module, "SessionLocal", database.sessions)
+
+    with database.sessions() as session:
+        key = SSHKey(name="key", public_key="ssh-ed25519 AAAA", private_key="x")
+        session.add(key)
+        session.flush()
+        connection = SSHConnection(
+            host="backup-source", username="user", ssh_key_id=key.id
+        )
+        session.add(connection)
+        job_id = seed_job_operation(
+            session, "backup", repository="/repos/remote", status="running"
+        ).id
+        session.commit()
+        connection_id = connection.id
+
+    session = database.sessions()
+    try:
+        yield (
+            RemoteBackupService(),
+            session.get(SSHConnection, connection_id),
+            job_id,
+            session,
+        )
+    finally:
+        session.close()
+
+
+@pytest.mark.unit
+async def test_cancel_ends_a_quiet_remote_command(remote, tmp_path):
+    service, connection, job_id, session = remote
+    pid_file = tmp_path / "remote.pid"
+    # Quiet like a Borg blocked on a slow read: no output that could fail.
+    command = f"sh -c 'echo $$ > {pid_file}; exec sleep 60'"
+    task = asyncio.ensure_future(
+        service._execute_ssh_command(connection, command, job_id, session)
+    )
+    pid = None
+    try:
+        await until(
+            lambda: pid_file.exists() and pid_file.read_text().strip(),
+            "the remote command started",
+        )
+        pid = int(pid_file.read_text())
+
+        assert await service.cancel_remote_backup(job_id)
+        await ended(task, "the backup ended after the cancel")
+
+        await until(lambda: not _running(pid), "the remote command ended")
+    finally:
+        if pid is not None and _running(pid):
+            os.kill(pid, 9)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "command",
+    [
+        # The command's own status, passed on by the wrapper.
+        "sh -c 'echo out; echo err >&2; exit 3'",
+        # A command that leaves the wrapper's shell itself.
+        "echo out; echo err >&2; exit 3",
+    ],
+)
+async def test_remote_output_and_exit_code_are_kept(remote, command):
+    service, connection, job_id, session = remote
+
+    result = await service._execute_ssh_command(connection, command, job_id, session)
+
+    assert result["returncode"] == 3
+    assert result["stdout"] == "out"
+    assert "err" in result["stderr"]
+
+
+@pytest.mark.unit
+async def test_the_command_stays_out_of_the_remote_process_list(remote, monkeypatch):
+    service, connection, job_id, session = remote
+    started = []
+    spawn = remote_module.asyncio.create_subprocess_exec
+
+    async def recorded(*argv, **kwargs):
+        started.append(argv)
+        return await spawn(*argv, **kwargs)
+
+    monkeypatch.setattr(remote_module.asyncio, "create_subprocess_exec", recorded)
+
+    result = await service._execute_ssh_command(
+        connection,
+        "BORG_PASSPHRASE=s3cr3t sh -c 'echo \"$BORG_PASSPHRASE\"'",
+        job_id,
+        session,
+    )
+
+    # The remote host shows ssh's command line to every user.
+    assert not any("s3cr3t" in part for part in started[0])
+    assert result["stdout"] == "s3cr3t"
+
+
+@pytest.mark.unit
+async def test_a_shell_read_timeout_does_not_end_the_command(remote, monkeypatch):
+    service, connection, job_id, session = remote
+    # Set by hardened shell profiles; ends a shell `read` after that long.
+    monkeypatch.setenv("TMOUT", "1")
+
+    result = await service._execute_ssh_command(
+        connection, "sleep 2; echo out", job_id, session
+    )
+
+    assert result["returncode"] == 0
+    assert result["stdout"] == "out"
+
+
+@pytest.mark.unit
+async def test_a_command_with_a_newline_runs_whole(remote):
+    service, connection, job_id, session = remote
+
+    # A quoted argument may hold a newline, a source path for one.
+    result = await service._execute_ssh_command(
+        connection, "printf '%s' 'first\nsecond'", job_id, session
+    )
+
+    assert result["returncode"] == 0
+    assert result["stdout"] == "first\nsecond"

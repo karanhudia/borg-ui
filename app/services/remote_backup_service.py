@@ -103,6 +103,22 @@ _LINE_LEFT_OUT = b"[a line of more than 1 MiB was left out]"
 _END_SECONDS = 10.0
 
 
+# What ssh runs on the remote host; the command itself follows on stdin, its
+# length in bytes first (it may hold newlines), so it never shows in the
+# host's process list. Without a PTY the
+# host sends no signal when the connection closes, and a Borg that prints
+# nothing for a while would keep running with the repository locked. stdin
+# stays open until the local ssh ends; `cat` then sees EOF and the remote
+# process group is hung up (Borg releases its lock on SIGHUP). `cat` rather
+# than `read`, which a shell TMOUT would end early; it holds no output, so it
+# never keeps the channel open.
+_REMOTE_SHELL = (
+    "sh -c 'read -r n; c=$(dd bs=1 count=$n 2>/dev/null); exec 3<&0 </dev/null; "
+    "{ cat <&3 >/dev/null; kill -HUP 0; } >/dev/null 2>&1 & "
+    'exec 3<&-; eval "$c"\''
+)
+
+
 def _keep_final_state(unfinished: bytes) -> bytes:
     """Of a line that is still overwritten with \\r, the last state that
     shows something and what follows it: what `_collapse_carriage_returns`
@@ -870,7 +886,7 @@ class RemoteBackupService:
                     str(ssh_connection.port),
                     "--",
                     ssh_destination(ssh_connection.username, ssh_connection.host),
-                    command,
+                    _REMOTE_SHELL,
                 ]
 
                 logger.info(
@@ -880,9 +896,13 @@ class RemoteBackupService:
                 # Execute command
                 process = await asyncio.create_subprocess_exec(
                     *ssh_cmd,
+                    stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
+                # Left open: it closes when ssh or this process ends.
+                script = command.encode()
+                process.stdin.write(b"%d\n" % len(script) + script)
 
                 self.running_processes[job_id] = process
 

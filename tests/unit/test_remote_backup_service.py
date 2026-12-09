@@ -2034,8 +2034,11 @@ async def test_execute_ssh_command_ends_borg_when_it_fails_after_the_start(
         spec=SSHKey
     )
     process = Process()
+    process.stdin = MagicMock()
+    reached = []
 
     def locked(*args):
+        reached.append(True)
         raise OperationalError("UPDATE", {}, Exception("database is locked"))
 
     monkeypatch.setattr(
@@ -2059,6 +2062,7 @@ async def test_execute_ssh_command_ends_borg_when_it_fails_after_the_start(
     )
 
     assert result["success"] is False
+    assert reached
     assert process.terminated
     assert 99 not in service.running_processes
 
@@ -2073,6 +2077,7 @@ class _UnendingProcess:
         self.returncode = None
         self.dies_on_kill = dies_on_kill
         self.killed = False
+        self.stdin = MagicMock()
 
     def terminate(self) -> None:
         pass
@@ -2156,8 +2161,11 @@ async def test_execute_ssh_command_ends_borg_when_the_rollback_fails(monkeypatch
     lost = OperationalError("ROLLBACK", {}, Exception("connection lost"))
     db.rollback.side_effect = lost
     process = Process()
+    process.stdin = MagicMock()
+    reached = []
 
     def locked(*args):
+        reached.append(True)
         raise OperationalError("UPDATE", {}, Exception("database is locked"))
 
     monkeypatch.setattr(
@@ -2181,6 +2189,7 @@ async def test_execute_ssh_command_ends_borg_when_the_rollback_fails(monkeypatch
             ssh_connection=connection, command="borg create", job_id=99, db=db
         )
 
+    assert reached
     assert process.terminated
     assert 99 not in service.running_processes
 

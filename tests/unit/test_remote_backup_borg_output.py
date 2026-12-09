@@ -30,11 +30,13 @@ from tests.utils.operations import seed_job_operation
 EXPECTED_SIZE = 100_000
 
 _SSH = '''#!{python}
-"""ssh, as far as a remote backup can tell: the last argument is the command
-for the remote host, and `borg create` answers it."""
+"""ssh, as far as a remote backup can tell: the command for the remote host
+comes on stdin, and `borg create` answers it."""
 import json, os, shlex, sys, time
 
-command = shlex.split(sys.argv[-1])
+# The command comes on stdin, after its length.
+length = int(sys.stdin.buffer.readline())
+command = shlex.split(sys.stdin.buffer.read(length).decode())
 # A Borg that prints text progress whatever it is asked for: a wrapper that
 # drops the flag, or anything else on the remote host that prints that way.
 log_json = "--log-json" in command and not os.environ.get("FAKE_BORG_TEXT_ONLY")
