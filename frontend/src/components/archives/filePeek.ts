@@ -1,6 +1,7 @@
 import type { Repository } from '../../types'
 import type { HistoryEntry } from '../../types/archives'
 import { getBorgVersion } from '../../utils/repoCapabilities'
+import { fileKindFor, type FileKind } from '../fileTypeStyle'
 
 /** Largest version the history pane offers to view or compare (spec 6.10). */
 export const PEEK_MAX_BYTES = 256 * 1024
@@ -12,7 +13,20 @@ export type PeekBlock = 'too_large' | 'size_unknown'
 export type PeekRepository = Pick<Repository, 'id'> &
   Partial<Pick<Repository, 'borg_version' | 'execution_target'>>
 
-const hasContent = (entry: HistoryEntry) => entry.change === 'added' || entry.change === 'modified'
+// Kinds whose bytes are never readable text. SVG is XML and CSV is plain
+// text, so those two stay viewable despite their kind.
+const BINARY_KINDS = new Set<FileKind>(['image', 'video', 'audio', 'archive', 'document', 'sheet'])
+
+/** Whether the peek can ever show this path as text: an image or a PDF has
+ *  no View button at all rather than one that ends in "cannot be shown". */
+export function canPeekPath(path: string): boolean {
+  const name = path.split('/').pop() ?? path
+  if (/\.(svg|csv)$/i.test(name)) return true
+  return !BINARY_KINDS.has(fileKindFor(name, 'file'))
+}
+
+export const hasContent = (entry: HistoryEntry) =>
+  entry.change === 'added' || entry.change === 'modified'
 
 export function peekState(entry: HistoryEntry): 'ok' | PeekBlock | 'none' {
   if (!hasContent(entry)) return 'none'

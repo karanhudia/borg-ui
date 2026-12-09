@@ -1,6 +1,9 @@
 import { toast } from 'react-hot-toast'
 import i18n from '../i18n'
-import { BorgApiClient, type Repository } from '../services/borgApi/client'
+import { BorgApiClient } from '../services/borgApi/client'
+
+/** Only what routing needs: a search result's partial repository will do. */
+type Repository = ConstructorParameters<typeof BorgApiClient>[0]
 import { translateBackendKey, type BackendDetail } from './translateBackendKey'
 import { formatBytes } from './dateUtils'
 

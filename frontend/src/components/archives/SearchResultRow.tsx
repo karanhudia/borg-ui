@@ -2,7 +2,7 @@ import { Box, Chip, ListItemButton, Tooltip, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import FileTypeIcon from '../FileTypeIcon'
 import { splitPath } from './pathParts'
-import { parseBackendDate } from '../../utils/dateUtils'
+import { formatDateShort } from '../../utils/dateUtils'
 import type { SearchResult } from '../../types/archives'
 
 interface SearchResultRowProps {
@@ -22,7 +22,7 @@ export default function SearchResultRow({
   selected,
   onSelect,
 }: SearchResultRowProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { dir, name } = splitPath(result.path)
 
   return (
@@ -61,7 +61,7 @@ export default function SearchResultRow({
         </Tooltip>
         <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
           {t('archives.search.lastSeen', {
-            date: parseBackendDate(result.last_seen).toLocaleDateString(),
+            date: formatDateShort(result.last_seen, i18n.language),
           })}
           {' · '}
           {t('archives.search.inArchives', { count: result.archive_count })}

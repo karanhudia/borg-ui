@@ -143,3 +143,17 @@ describe('decodePeekText', () => {
     expect(decodePeekText(new ArrayBuffer(0))).toBe('')
   })
 })
+
+describe('canPeekPath', () => {
+  it('rules out kinds that are never text, keeps text and unknown names', async () => {
+    const { canPeekPath } = await import('../filePeek')
+    expect(canPeekPath('home/alex/Pictures/passport-scan.jpg')).toBe(false)
+    expect(canPeekPath('docs/report.PDF')).toBe(false)
+    expect(canPeekPath('a/b.zip')).toBe(false)
+    expect(canPeekPath('a/logo.svg')).toBe(true)
+    expect(canPeekPath('a/data.csv')).toBe(true)
+    expect(canPeekPath('etc/nginx/nginx.conf')).toBe(true)
+    expect(canPeekPath('home/u/.bashrc')).toBe(true)
+    expect(canPeekPath('Makefile')).toBe(true)
+  })
+})
