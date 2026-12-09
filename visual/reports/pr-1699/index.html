@@ -1,0 +1,1127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PR #1699 visual report</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f8fa;
+      --panel: #ffffff;
+      --text: #1f2937;
+      --muted: #637083;
+      --border: #d8dee8;
+      --accent: #1769aa;
+      --changed: #b42318;
+      --added: #067647;
+      --removed: #7f56d9;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 28px min(5vw, 56px);
+    }
+
+    main {
+      display: grid;
+      gap: 24px;
+      padding: 24px min(5vw, 56px) 48px;
+    }
+
+    h1, h2, h3, p { margin: 0; }
+
+    h1 {
+      font-size: clamp(1.6rem, 2.2vw, 2.4rem);
+      letter-spacing: 0;
+      line-height: 1.15;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+      margin-top: 22px;
+      max-width: 980px;
+    }
+
+    .metric {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      padding: 14px 16px;
+    }
+
+    .metric strong {
+      display: block;
+      font-size: 1.6rem;
+      line-height: 1.1;
+    }
+
+    .metric span {
+      color: var(--muted);
+      display: block;
+      font-size: 0.88rem;
+      margin-top: 4px;
+    }
+
+    .meta {
+      align-items: center;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .pill {
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--muted);
+      display: inline-flex;
+      font-size: 0.84rem;
+      padding: 4px 10px;
+    }
+
+    .pill-ok { color: var(--added); border-color: #abefc6; background: #ecfdf3; }
+    .pill-changed { color: var(--changed); border-color: #fecdca; background: #fef3f2; }
+    .pill-info { color: var(--accent); border-color: #b9d6f2; background: #eff8ff; }
+
+    .section {
+      display: grid;
+      gap: 14px;
+    }
+
+    .section-title {
+      align-items: center;
+      display: flex;
+      gap: 10px;
+    }
+
+    .section-title h2 {
+      font-size: 1.08rem;
+      letter-spacing: 0;
+    }
+
+    .section-title span {
+      background: #e9eef5;
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 0.82rem;
+      padding: 2px 9px;
+    }
+
+    .empty {
+      color: var(--muted);
+      padding: 12px 0;
+    }
+
+    .shot {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .shot-header {
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      justify-content: space-between;
+      padding: 14px 16px;
+    }
+
+    .shot-header h3 {
+      font-size: 0.96rem;
+      overflow-wrap: anywhere;
+    }
+
+    .shot-header p {
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .image-grid {
+      display: grid;
+      gap: 1px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      background: var(--border);
+    }
+
+    .image-grid.single {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    figure {
+      background: #f8fafc;
+      margin: 0;
+      min-width: 0;
+      padding: 12px;
+    }
+
+    figcaption {
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+    }
+
+    img {
+      background: white;
+      border: 1px solid #e5e7eb;
+      display: block;
+      height: auto;
+      max-width: 100%;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover { text-decoration: underline; }
+
+    @media (max-width: 820px) {
+      header { padding: 22px 18px; }
+      main { padding: 18px; }
+      .image-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>PR #1699 visual report</h1>
+    <p class="subtitle">Generated Dec 9, 2026, 10:48 AM UTC</p>
+    <div class="meta">
+      <span class="pill pill-changed">Visual changes found</span>
+      
+      <span class="pill pill-info">Commit 66bca82e371e</span>
+      <a class="pill pill-info" href="https://github.com/karanhudia/borg-ui/actions/runs/48284716213">Workflow run</a>
+    </div>
+    <div class="summary">
+      <div class="metric"><strong>31</strong><span>Changed</span></div>
+      <div class="metric"><strong>8</strong><span>Added</span></div>
+      <div class="metric"><strong>0</strong><span>Removed</span></div>
+      <div class="metric"><strong>1515</strong><span>Unchanged</span></div>
+      <div class="metric"><strong>1554</strong><span>Current screenshots</span></div>
+      <div class="metric"><strong>1546</strong><span>Baseline screenshots</span></div>
+    </div>
+  </header>
+  <main>
+    
+    <section class="section">
+      <div class="section-title">
+        <h2>Changed</h2>
+        <span>31</span>
+      </div>
+      
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--agent-with-older-index--mobile.png</h3>
+        <p>8,597 px changed · 2.61%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--agent-with-older-index--mobile.png"><img src="images/baseline/components-archives-filehistorypanel--agent-with-older-index--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--agent-with-older-index--mobile.png"><img src="images/actual/components-archives-filehistorypanel--agent-with-older-index--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--agent-with-older-index--mobile.png"><img src="images/diff/components-archives-filehistorypanel--agent-with-older-index--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--agent-with-older-index.png</h3>
+        <p>8,599 px changed · 0.84%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--agent-with-older-index.png"><img src="images/baseline/components-archives-filehistorypanel--agent-with-older-index.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--agent-with-older-index.png"><img src="images/actual/components-archives-filehistorypanel--agent-with-older-index.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--agent-with-older-index.png"><img src="images/diff/components-archives-filehistorypanel--agent-with-older-index.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--locked--mobile.png</h3>
+        <p>19,335 px changed · 5.87%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--locked--mobile.png"><img src="images/baseline/components-archives-filehistorypanel--locked--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--locked--mobile.png"><img src="images/actual/components-archives-filehistorypanel--locked--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--locked--mobile.png"><img src="images/diff/components-archives-filehistorypanel--locked--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--locked.png</h3>
+        <p>20,343 px changed · 1.99%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--locked.png"><img src="images/baseline/components-archives-filehistorypanel--locked.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--locked.png"><img src="images/actual/components-archives-filehistorypanel--locked.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--locked.png"><img src="images/diff/components-archives-filehistorypanel--locked.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--partially-indexed--mobile.png</h3>
+        <p>8,597 px changed · 2.61%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--partially-indexed--mobile.png"><img src="images/baseline/components-archives-filehistorypanel--partially-indexed--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--partially-indexed--mobile.png"><img src="images/actual/components-archives-filehistorypanel--partially-indexed--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--partially-indexed--mobile.png"><img src="images/diff/components-archives-filehistorypanel--partially-indexed--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--partially-indexed.png</h3>
+        <p>8,599 px changed · 0.84%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--partially-indexed.png"><img src="images/baseline/components-archives-filehistorypanel--partially-indexed.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--partially-indexed.png"><img src="images/actual/components-archives-filehistorypanel--partially-indexed.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--partially-indexed.png"><img src="images/diff/components-archives-filehistorypanel--partially-indexed.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--unlocked--mobile.png</h3>
+        <p>20,511 px changed · 6.23%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--unlocked--mobile.png"><img src="images/baseline/components-archives-filehistorypanel--unlocked--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--unlocked--mobile.png"><img src="images/actual/components-archives-filehistorypanel--unlocked--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--unlocked--mobile.png"><img src="images/diff/components-archives-filehistorypanel--unlocked--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--unlocked.png</h3>
+        <p>21,503 px changed · 2.10%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--unlocked.png"><img src="images/baseline/components-archives-filehistorypanel--unlocked.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--unlocked.png"><img src="images/actual/components-archives-filehistorypanel--unlocked.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--unlocked.png"><img src="images/diff/components-archives-filehistorypanel--unlocked.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--viewer--mobile.png</h3>
+        <p>15,765 px changed · 4.79%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--viewer--mobile.png"><img src="images/baseline/components-archives-filehistorypanel--viewer--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--viewer--mobile.png"><img src="images/actual/components-archives-filehistorypanel--viewer--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--viewer--mobile.png"><img src="images/diff/components-archives-filehistorypanel--viewer--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--viewer.png</h3>
+        <p>17,545 px changed · 1.71%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--viewer.png"><img src="images/baseline/components-archives-filehistorypanel--viewer.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--viewer.png"><img src="images/actual/components-archives-filehistorypanel--viewer.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--viewer.png"><img src="images/diff/components-archives-filehistorypanel--viewer.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--with-peek--mobile.png</h3>
+        <p>31,741 px changed · 9.64%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--with-peek--mobile.png"><img src="images/baseline/components-archives-filehistorypanel--with-peek--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--with-peek--mobile.png"><img src="images/actual/components-archives-filehistorypanel--with-peek--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--with-peek--mobile.png"><img src="images/diff/components-archives-filehistorypanel--with-peek--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--with-peek.png</h3>
+        <p>35,951 px changed · 3.51%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-filehistorypanel--with-peek.png"><img src="images/baseline/components-archives-filehistorypanel--with-peek.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--with-peek.png"><img src="images/actual/components-archives-filehistorypanel--with-peek.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-filehistorypanel--with-peek.png"><img src="images/diff/components-archives-filehistorypanel--with-peek.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-searchresultrow--present--mobile.png</h3>
+        <p>1,380 px changed · 0.42%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-searchresultrow--present--mobile.png"><img src="images/baseline/components-archives-searchresultrow--present--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-searchresultrow--present--mobile.png"><img src="images/actual/components-archives-searchresultrow--present--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-searchresultrow--present--mobile.png"><img src="images/diff/components-archives-searchresultrow--present--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-searchresultrow--present.png</h3>
+        <p>1,218 px changed · 0.12%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-searchresultrow--present.png"><img src="images/baseline/components-archives-searchresultrow--present.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-searchresultrow--present.png"><img src="images/actual/components-archives-searchresultrow--present.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-searchresultrow--present.png"><img src="images/diff/components-archives-searchresultrow--present.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-searchresultrow--removed--mobile.png</h3>
+        <p>845 px changed · 0.26%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-searchresultrow--removed--mobile.png"><img src="images/baseline/components-archives-searchresultrow--removed--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-searchresultrow--removed--mobile.png"><img src="images/actual/components-archives-searchresultrow--removed--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-searchresultrow--removed--mobile.png"><img src="images/diff/components-archives-searchresultrow--removed--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-searchresultrow--removed.png</h3>
+        <p>1,218 px changed · 0.12%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-searchresultrow--removed.png"><img src="images/baseline/components-archives-searchresultrow--removed.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-searchresultrow--removed.png"><img src="images/actual/components-archives-searchresultrow--removed.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-searchresultrow--removed.png"><img src="images/diff/components-archives-searchresultrow--removed.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-searchresultrow--selected--mobile.png</h3>
+        <p>8,099 px changed · 2.46%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-searchresultrow--selected--mobile.png"><img src="images/baseline/components-archives-searchresultrow--selected--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-searchresultrow--selected--mobile.png"><img src="images/actual/components-archives-searchresultrow--selected--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-searchresultrow--selected--mobile.png"><img src="images/diff/components-archives-searchresultrow--selected--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-searchresultrow--selected.png</h3>
+        <p>1,218 px changed · 0.12%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-archives-searchresultrow--selected.png"><img src="images/baseline/components-archives-searchresultrow--selected.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-searchresultrow--selected.png"><img src="images/actual/components-archives-searchresultrow--selected.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-archives-searchresultrow--selected.png"><img src="images/diff/components-archives-searchresultrow--selected.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-search-repositoryresultsection--capped-count--mobile.png</h3>
+        <p>24,033 px changed · 7.30%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-search-repositoryresultsection--capped-count--mobile.png"><img src="images/baseline/components-search-repositoryresultsection--capped-count--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-search-repositoryresultsection--capped-count--mobile.png"><img src="images/actual/components-search-repositoryresultsection--capped-count--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-search-repositoryresultsection--capped-count--mobile.png"><img src="images/diff/components-search-repositoryresultsection--capped-count--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-search-repositoryresultsection--capped-count.png</h3>
+        <p>6,095 px changed · 0.60%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-search-repositoryresultsection--capped-count.png"><img src="images/baseline/components-search-repositoryresultsection--capped-count.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-search-repositoryresultsection--capped-count.png"><img src="images/actual/components-search-repositoryresultsection--capped-count.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-search-repositoryresultsection--capped-count.png"><img src="images/diff/components-search-repositoryresultsection--capped-count.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-search-repositoryresultsection--expanded--mobile.png</h3>
+        <p>23,781 px changed · 7.22%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-search-repositoryresultsection--expanded--mobile.png"><img src="images/baseline/components-search-repositoryresultsection--expanded--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-search-repositoryresultsection--expanded--mobile.png"><img src="images/actual/components-search-repositoryresultsection--expanded--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-search-repositoryresultsection--expanded--mobile.png"><img src="images/diff/components-search-repositoryresultsection--expanded--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-search-repositoryresultsection--expanded.png</h3>
+        <p>6,095 px changed · 0.60%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-search-repositoryresultsection--expanded.png"><img src="images/baseline/components-search-repositoryresultsection--expanded.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-search-repositoryresultsection--expanded.png"><img src="images/actual/components-search-repositoryresultsection--expanded.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-search-repositoryresultsection--expanded.png"><img src="images/diff/components-search-repositoryresultsection--expanded.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-search-repositoryresultsection--show-all-failed--mobile.png</h3>
+        <p>25,474 px changed · 7.74%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-search-repositoryresultsection--show-all-failed--mobile.png"><img src="images/baseline/components-search-repositoryresultsection--show-all-failed--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-search-repositoryresultsection--show-all-failed--mobile.png"><img src="images/actual/components-search-repositoryresultsection--show-all-failed--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-search-repositoryresultsection--show-all-failed--mobile.png"><img src="images/diff/components-search-repositoryresultsection--show-all-failed--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-search-repositoryresultsection--show-all-failed.png</h3>
+        <p>6,095 px changed · 0.60%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/components-search-repositoryresultsection--show-all-failed.png"><img src="images/baseline/components-search-repositoryresultsection--show-all-failed.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-search-repositoryresultsection--show-all-failed.png"><img src="images/actual/components-search-repositoryresultsection--show-all-failed.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/components-search-repositoryresultsection--show-all-failed.png"><img src="images/diff/components-search-repositoryresultsection--show-all-failed.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>pages-search--capped--mobile.png</h3>
+        <p>5,730 px changed · 1.74%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/pages-search--capped--mobile.png"><img src="images/baseline/pages-search--capped--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/pages-search--capped--mobile.png"><img src="images/actual/pages-search--capped--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/pages-search--capped--mobile.png"><img src="images/diff/pages-search--capped--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>pages-search--capped.png</h3>
+        <p>51,783 px changed · 5.06%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/pages-search--capped.png"><img src="images/baseline/pages-search--capped.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/pages-search--capped.png"><img src="images/actual/pages-search--capped.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/pages-search--capped.png"><img src="images/diff/pages-search--capped.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>pages-search--community--mobile.png</h3>
+        <p>3,290 px changed · 1.00%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/pages-search--community--mobile.png"><img src="images/baseline/pages-search--community--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/pages-search--community--mobile.png"><img src="images/actual/pages-search--community--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/pages-search--community--mobile.png"><img src="images/diff/pages-search--community--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>pages-search--community.png</h3>
+        <p>73,579 px changed · 7.19%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/pages-search--community.png"><img src="images/baseline/pages-search--community.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/pages-search--community.png"><img src="images/actual/pages-search--community.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/pages-search--community.png"><img src="images/diff/pages-search--community.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>pages-search--no-matches.png</h3>
+        <p>643,938 px changed · 62.88%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/pages-search--no-matches.png"><img src="images/baseline/pages-search--no-matches.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/pages-search--no-matches.png"><img src="images/actual/pages-search--no-matches.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/pages-search--no-matches.png"><img src="images/diff/pages-search--no-matches.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>pages-search--results--mobile.png</h3>
+        <p>5,730 px changed · 1.74%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/pages-search--results--mobile.png"><img src="images/baseline/pages-search--results--mobile.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/pages-search--results--mobile.png"><img src="images/actual/pages-search--results--mobile.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/pages-search--results--mobile.png"><img src="images/diff/pages-search--results--mobile.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>pages-search--results.png</h3>
+        <p>14,001 px changed · 1.37%</p>
+      </div>
+      <div class="image-grid ">
+        
+    <figure>
+      <figcaption>Before</figcaption>
+      <a href="images/baseline/pages-search--results.png"><img src="images/baseline/pages-search--results.png" alt="Before"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/pages-search--results.png"><img src="images/actual/pages-search--results.png" alt="After"></a>
+    </figure>
+        
+    <figure>
+      <figcaption>Diff</figcaption>
+      <a href="images/diff/pages-search--results.png"><img src="images/diff/pages-search--results.png" alt="Diff"></a>
+    </figure>
+      </div>
+    </article>
+    </section>
+    
+    <section class="section">
+      <div class="section-title">
+        <h2>Added</h2>
+        <span>8</span>
+      </div>
+      
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--image-file--mobile.png</h3>
+        
+      </div>
+      <div class="image-grid single">
+        
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--image-file--mobile.png"><img src="images/actual/components-archives-filehistorypanel--image-file--mobile.png" alt="After"></a>
+    </figure>
+        
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--image-file.png</h3>
+        
+      </div>
+      <div class="image-grid single">
+        
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--image-file.png"><img src="images/actual/components-archives-filehistorypanel--image-file.png" alt="After"></a>
+    </figure>
+        
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--with-header--mobile.png</h3>
+        
+      </div>
+      <div class="image-grid single">
+        
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--with-header--mobile.png"><img src="images/actual/components-archives-filehistorypanel--with-header--mobile.png" alt="After"></a>
+    </figure>
+        
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>components-archives-filehistorypanel--with-header.png</h3>
+        
+      </div>
+      <div class="image-grid single">
+        
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/components-archives-filehistorypanel--with-header.png"><img src="images/actual/components-archives-filehistorypanel--with-header.png" alt="After"></a>
+    </figure>
+        
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>shared-toneiconbutton--disabled--mobile.png</h3>
+        
+      </div>
+      <div class="image-grid single">
+        
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/shared-toneiconbutton--disabled--mobile.png"><img src="images/actual/shared-toneiconbutton--disabled--mobile.png" alt="After"></a>
+    </figure>
+        
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>shared-toneiconbutton--disabled.png</h3>
+        
+      </div>
+      <div class="image-grid single">
+        
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/shared-toneiconbutton--disabled.png"><img src="images/actual/shared-toneiconbutton--disabled.png" alt="After"></a>
+    </figure>
+        
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>shared-toneiconbutton--version-actions--mobile.png</h3>
+        
+      </div>
+      <div class="image-grid single">
+        
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/shared-toneiconbutton--version-actions--mobile.png"><img src="images/actual/shared-toneiconbutton--version-actions--mobile.png" alt="After"></a>
+    </figure>
+        
+      </div>
+    </article>
+
+    <article class="shot">
+      <div class="shot-header">
+        <h3>shared-toneiconbutton--version-actions.png</h3>
+        
+      </div>
+      <div class="image-grid single">
+        
+        
+    <figure>
+      <figcaption>After</figcaption>
+      <a href="images/actual/shared-toneiconbutton--version-actions.png"><img src="images/actual/shared-toneiconbutton--version-actions.png" alt="After"></a>
+    </figure>
+        
+      </div>
+    </article>
+    </section>
+    
+    <section class="section">
+      <div class="section-title">
+        <h2>Removed</h2>
+        <span>0</span>
+      </div>
+      <p class="empty">No screenshots were removed.</p>
+    </section>
+  </main>
+</body>
+</html>
