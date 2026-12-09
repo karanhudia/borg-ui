@@ -159,6 +159,35 @@ class TestSSHKeysEndpoints:
 
         assert response.status_code == 404
 
+    def test_quick_setup_with_a_taken_name_is_refused_before_generating(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        test_db.add(
+            SSHKey(
+                name="taken",
+                public_key="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest test@test",
+                private_key=encrypt_secret("key"),
+                is_active=True,
+            )
+        )
+        test_db.commit()
+
+        with patch(
+            "app.api.ssh_keys.generate_ssh_key_pair", new_callable=AsyncMock
+        ) as generate:
+            response = test_client.post(
+                "/api/ssh-keys/quick-setup",
+                json={"name": "taken", "skip_deployment": True},
+                headers=admin_headers,
+            )
+
+        assert response.status_code == 400
+        assert (
+            response.json()["detail"]["key"]
+            == "backend.errors.ssh.keyNameAlreadyExists"
+        )
+        generate.assert_not_called()
+
     def test_test_existing_connection_unauthorized(self, test_client: TestClient):
         """Test testing connection without authentication"""
         response = test_client.post("/api/ssh-keys/connections/1/test")

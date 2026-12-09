@@ -906,6 +906,12 @@ async def quick_ssh_setup(
 ):
     """Quick setup: Generate SSH key and optionally deploy to remote server"""
     try:
+        if db.query(SSHKey).filter(SSHKey.name == setup_data.name).first():
+            raise HTTPException(
+                status_code=400,
+                detail={"key": "backend.errors.ssh.keyNameAlreadyExists"},
+            )
+
         # Step 1: Generate SSH key
         key_result = await generate_ssh_key_pair(setup_data.key_type)
         if not key_result["success"]:
