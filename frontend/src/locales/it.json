@@ -1297,6 +1297,7 @@
       "historyCoverage_other": "{{indexed}} di {{count}} archivi indicizzati",
       "historyEmptyIndexed": "Nessuno degli archivi indicizzati contiene questo percorso.",
       "historyFailed": "Impossibile indicizzare questo repository.",
+      "historyLoadFailed": "Impossibile caricare la cronologia di questo file.",
       "peek": {
         "view": "Visualizza",
         "compare": "Confronta con la precedente",

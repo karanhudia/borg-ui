@@ -1297,6 +1297,7 @@
       "historyCoverage_other": "{{indexed}} of {{count}} archives indexed",
       "historyEmptyIndexed": "None of the indexed archives contains this path.",
       "historyFailed": "This repository could not be indexed.",
+      "historyLoadFailed": "Could not load this file's history.",
       "peek": {
         "view": "View",
         "compare": "Compare with previous",

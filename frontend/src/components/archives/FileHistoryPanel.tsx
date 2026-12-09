@@ -285,7 +285,7 @@ function usePathHistory(repositoryId: number, path: string | null) {
 
 export default function FileHistoryPanel(props: FileHistoryPanelProps) {
   // Same query key as the content's, so the header costs no second request.
-  const { data } = usePathHistory(props.repositoryId, props.path)
+  const { data, isError, isFetching, refetch } = usePathHistory(props.repositoryId, props.path)
   // No PlanGate: the content renders the version count for every plan and
   // locks the versions themselves (spec 2026-09-21, section 1).
   return (
@@ -295,6 +295,8 @@ export default function FileHistoryPanel(props: FileHistoryPanelProps) {
           path={props.path}
           repositoryName={props.header.repositoryName}
           history={data}
+          failed={isError && !isFetching}
+          onRetry={() => void refetch()}
         />
       )}
       <FileHistoryPanelContent {...props} />

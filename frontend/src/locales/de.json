@@ -1297,6 +1297,7 @@
       "historyCoverage_other": "{{indexed}} von {{count}} Archiven indiziert",
       "historyEmptyIndexed": "Keines der indizierten Archive enthält diesen Pfad.",
       "historyFailed": "Dieses Repository konnte nicht indiziert werden.",
+      "historyLoadFailed": "Der Verlauf dieser Datei konnte nicht geladen werden.",
       "peek": {
         "view": "Ansehen",
         "compare": "Mit vorheriger vergleichen",

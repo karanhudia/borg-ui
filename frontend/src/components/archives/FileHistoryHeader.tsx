@@ -1,4 +1,4 @@
-import { Box, Chip, Skeleton, Tooltip, Typography, useTheme } from '@mui/material'
+import { Box, Button, Chip, Skeleton, Tooltip, Typography, useTheme } from '@mui/material'
 import { CircleCheck, CircleMinus, Database, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import FileTypeIcon from '../FileTypeIcon'
@@ -13,6 +13,9 @@ interface FileHistoryHeaderProps {
   repositoryName?: string
   /** The path's history, once loaded: the facts row reads it. */
   history?: PathHistoryResponse
+  /** The history request failed and is not being retried. */
+  failed?: boolean
+  onRetry?: () => void
 }
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace'
@@ -24,6 +27,8 @@ export default function FileHistoryHeader({
   path,
   repositoryName,
   history,
+  failed = false,
+  onRetry,
 }: FileHistoryHeaderProps) {
   const { t, i18n } = useTranslation()
   const theme = useTheme()
@@ -82,7 +87,18 @@ export default function FileHistoryHeader({
             sx={{ maxWidth: 240 }}
           />
         )}
-        {!history ? (
+        {!history && failed ? (
+          <Box role="alert" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Typography variant="caption" sx={{ color: 'error.main' }}>
+              {t('archives.files.historyLoadFailed')}
+            </Typography>
+            {onRetry && (
+              <Button size="small" onClick={onRetry} sx={{ minHeight: 24, py: 0 }}>
+                {t('archiveContents.retry')}
+              </Button>
+            )}
+          </Box>
+        ) : !history ? (
           <Skeleton variant="rounded" width={180} height={24} />
         ) : (
           <>
