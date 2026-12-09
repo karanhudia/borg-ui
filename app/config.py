@@ -12,6 +12,31 @@ from app.utils.redaction import install_log_redaction
 install_log_redaction()
 
 
+def normalize_no_proxy(value: str) -> str:
+    """Rewrite NO_PROXY entries that httpx 0.28 cannot parse.
+
+    httpx builds a URL pattern for every NO_PROXY entry when any client is
+    created, so one bracketed IPv6 entry ("[::1]") or IPv6 range ("::1/128")
+    makes every outbound request fail with InvalidURL ("Invalid port: ':1]'"),
+    OIDC sign-in included. Brackets are dropped; an IPv6 range keeps only its
+    address, since httpx matches no ranges anyway.
+    """
+    entries = []
+    for entry in value.split(","):
+        entry = entry.strip()
+        if entry.startswith("[") and entry.endswith("]"):
+            entry = entry[1:-1]
+        if ":" in entry and "/" in entry and "://" not in entry:
+            entry = entry.split("/", 1)[0]
+        entries.append(entry)
+    return ",".join(entries)
+
+
+for _name in ("NO_PROXY", "no_proxy"):
+    if os.environ.get(_name):
+        os.environ[_name] = normalize_no_proxy(os.environ[_name])
+
+
 def _packaged_version() -> str:
     """Read the version from VERSION, the one place it is written down.
 

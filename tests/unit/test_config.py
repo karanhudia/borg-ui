@@ -213,3 +213,26 @@ def test_module_settings_ssh_home_dir_derives_from_ssh_keys_dir():
 
     assert settings.ssh_keys_dir == "/opt/borg-ui/data/ssh_keys"
     assert settings.ssh_home_dir == settings.ssh_keys_dir
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["localhost,[::1]", "127.0.0.1,::1/128", "[fd00::1],example.com", "fd00::/8"],
+)
+def test_normalized_no_proxy_lets_httpx_build_a_client(monkeypatch, value):
+    import httpx
+    from app.config import normalize_no_proxy
+
+    monkeypatch.setenv("NO_PROXY", value)
+    with pytest.raises(httpx.InvalidURL):
+        httpx.Client()
+    monkeypatch.setenv("NO_PROXY", normalize_no_proxy(value))
+    httpx.Client().close()
+
+
+def test_normalize_no_proxy_keeps_valid_entries():
+    from app.config import normalize_no_proxy
+
+    assert normalize_no_proxy("localhost, .corp, 10.0.0.0/8, ::1, http://x") == (
+        "localhost,.corp,10.0.0.0/8,::1,http://x"
+    )
