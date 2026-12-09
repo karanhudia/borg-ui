@@ -891,6 +891,11 @@ def test_a_child_that_ignores_sigterm_is_killed_with_its_group(monkeypatch):
     assert time.monotonic() - started < 15
 
 
+def _no_such_process(pid, sig):
+    """No process holds the reaped leader's pid."""
+    raise ProcessLookupError
+
+
 @pytest.mark.parametrize(
     "group_seen",
     [
@@ -916,8 +921,10 @@ def test_a_group_seen_empty_is_not_killed_later(monkeypatch, group_seen):
             raise ProcessLookupError
 
     monkeypatch.setattr(cancel.os, "killpg", killpg)
+    monkeypatch.setattr(cancel.os, "kill", _no_such_process)
 
     class Reaped:
+        returncode = 0
         pid = 4242
 
     started = time.monotonic()
@@ -939,13 +946,71 @@ def test_an_empty_process_group_is_not_signalled(monkeypatch):
             raise ProcessLookupError
 
     monkeypatch.setattr(cancel.os, "killpg", killpg)
+    monkeypatch.setattr(cancel.os, "kill", _no_such_process)
 
     class Reaped:
+        returncode = 0
         pid = 4242
 
     cancel.kill_process_group(Reaped())
 
     assert signal_module.SIGKILL not in sent
+
+
+class _ReusedGroupId:
+    """Borg (pid 4242, its group's leader) exited and was reaped, its group
+    emptied, and a new process took the id: pid 4242 and a group 4242
+    exist again, and neither is Borg's."""
+
+    pid = 4242
+    returncode = 0
+
+    def __init__(self, monkeypatch):
+        import signal as signal_module
+
+        self.killed = []
+
+        def killpg(pgid, sig):
+            if sig == signal_module.SIGKILL:
+                self.killed.append(pgid)
+
+        def kill(pid, sig):
+            if sig == signal_module.SIGKILL:
+                self.killed.append(pid)
+
+        monkeypatch.setattr(cancel.os, "killpg", killpg)
+        monkeypatch.setattr(cancel.os, "kill", kill)
+
+
+def test_the_pipe_cutoff_fallback_does_not_kill_a_reused_group_id(monkeypatch):
+    """The leftover watch did not finish in time; the group id it would
+    have killed now names another process's group."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.1)
+    monkeypatch.setattr(cancel, "CANCEL_POLL_SECONDS", 0.05)
+    process = _ReusedGroupId(monkeypatch)
+    done = threading.Event()
+    killed = threading.Event()
+
+    cancel.finish_pipe_reads(
+        process, done, threading.Event(), killed, stopped_early=True
+    )
+
+    assert process.killed == []
+    assert not killed.is_set()
+    assert done.is_set()
+
+
+def test_the_leftover_grace_does_not_kill_a_reused_group_id(monkeypatch):
+    """The group id was taken again before the grace ran out."""
+    monkeypatch.setattr(cancel, "KILL_GROUP_AFTER_SECONDS", 0.1)
+    monkeypatch.setattr(cancel, "CANCEL_POLL_SECONDS", 0.05)
+    process = _ReusedGroupId(monkeypatch)
+    killed = threading.Event()
+
+    cancel.kill_group_after_grace(process, threading.Event(), killed)
+
+    assert process.killed == []
+    assert not killed.is_set()
 
 
 def test_an_injected_session_is_not_the_upload_session():

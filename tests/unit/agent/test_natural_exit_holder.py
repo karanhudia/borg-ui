@@ -488,8 +488,9 @@ def test_a_streaming_job_finishes_with_a_detached_pipe_holder(monkeypatch, tmp_p
     assert ("log", "stdout", "ready") in client.calls
 
 
-def test_a_streaming_cutoff_waits_for_late_process_group_cleanup(monkeypatch):
+def test_a_streaming_cutoff_waits_for_late_process_group_cleanup(monkeypatch, tmp_path):
     monkeypatch.setattr(repository_ops, "KILL_GROUP_AFTER_SECONDS", GRACE)
+    pid_file = tmp_path / "leftover.pid"
     real_start_watch = start_leftover_watch
 
     def delayed_watch(process, done, ended=None):
@@ -514,7 +515,9 @@ def test_a_streaming_cutoff_waits_for_late_process_group_cleanup(monkeypatch):
         36,
         _payload("repository.check"),
         client,
-        _borg_leaving_a_process("stdout"),
+        _borg_leaving_a_process(
+            "stdout", leftover=f'echo $$ > "{pid_file}"; {_SILENT}'
+        ),
         dict(os.environ),
         initial_sequence=1,
         should_cancel=lambda: False,
@@ -522,6 +525,21 @@ def test_a_streaming_cutoff_waits_for_late_process_group_cleanup(monkeypatch):
 
     assert result.status == "completed"
     assert client.was_told_of_the_kill("repository.check")
+    assert _has_ended(int(pid_file.read_text()))
+
+
+def _has_ended(pid, within=REPORT_WITHIN) -> bool:
+    """The process is gone or a zombie its new parent has yet to reap."""
+    deadline = time.monotonic() + within
+    while True:
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+        ).stdout.strip()
+        if not state or state.startswith("Z"):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 def test_a_failed_log_line_about_the_kill_does_not_cost_the_verdict():
