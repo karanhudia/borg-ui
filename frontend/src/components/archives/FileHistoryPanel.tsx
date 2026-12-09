@@ -6,7 +6,7 @@ import UpgradePrompt from '../UpgradePrompt'
 import FileHistoryEntryLine from './FileHistoryEntryLine'
 import FileHistoryPreview from './FileHistoryPreview'
 import FilePeekDialog from './FilePeekDialog'
-import { peekState, previousVersion, type PeekRepository } from './filePeek'
+import { peekState, previousVersions, type PeekRepository } from './filePeek'
 import { useAnalytics } from '../../hooks/useAnalytics'
 import { archivesAPI } from '../../services/api'
 import { formatDateShort } from '../../utils/dateUtils'
@@ -123,6 +123,7 @@ function FileHistoryPanelContent({
   const partiallyIndexed = coverage != null && coverage.indexed < coverage.total
   const fullyIndexed = coverage == null || coverage.indexed >= coverage.total
   const sortedEntries = [...entries].sort((a, b) => (a.start < b.start ? 1 : -1))
+  const previousOf = useMemo(() => previousVersions(data?.entries ?? []), [data])
   const firstAddedId = [...entries]
     .filter((e) => e.change === 'added')
     .sort((a, b) => (a.start < b.start ? -1 : 1))[0]?.archive_id
@@ -215,7 +216,7 @@ function FileHistoryPanelContent({
       <Box>
         {sortedEntries.map((entry) => {
           const state = repository ? peekState(entry) : 'none'
-          const previous = state === 'ok' ? previousVersion(entries, entry) : null
+          const previous = state === 'ok' ? (previousOf.get(entry.archive_id) ?? null) : null
           return (
             <FileHistoryEntryLine
               key={entry.archive_id}

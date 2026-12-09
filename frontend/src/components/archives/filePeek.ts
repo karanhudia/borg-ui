@@ -23,13 +23,18 @@ export function peekState(entry: HistoryEntry): 'ok' | PeekBlock | 'none' {
 const olderThan = (a: HistoryEntry, b: HistoryEntry) =>
   a.start < b.start || (a.start === b.start && a.archive_id < b.archive_id)
 
-/** The version before `entry` in its series, or null when there is none or
- *  the file was removed in between ("previous" would then mislead). */
-export function previousVersion(entries: HistoryEntry[], entry: HistoryEntry): HistoryEntry | null {
-  const nearest = entries
-    .filter((e) => e.series === entry.series && olderThan(e, entry))
-    .sort((a, b) => (olderThan(a, b) ? 1 : -1))[0]
-  return nearest && hasContent(nearest) ? nearest : null
+/** For each version, the version before it in its series, in one pass over
+ *  the history. Absent when there is none or the file was removed in between
+ *  ("previous" would then mislead). */
+export function previousVersions(entries: HistoryEntry[]): Map<number, HistoryEntry> {
+  const result = new Map<number, HistoryEntry>()
+  const lastBySeries = new Map<string, HistoryEntry>()
+  for (const entry of [...entries].sort((a, b) => (olderThan(a, b) ? -1 : 1))) {
+    const last = lastBySeries.get(entry.series)
+    if (last && hasContent(last)) result.set(entry.archive_id, last)
+    lastBySeries.set(entry.series, entry)
+  }
+  return result
 }
 
 /** The archive reference the download route expects, as ArchiveFilesTab

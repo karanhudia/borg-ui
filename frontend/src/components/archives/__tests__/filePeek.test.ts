@@ -4,7 +4,7 @@ import {
   decodePeekText,
   peekArchiveRef,
   peekState,
-  previousVersion,
+  previousVersions,
 } from '../filePeek'
 import type { HistoryEntry } from '../../../types/archives'
 
@@ -48,38 +48,48 @@ describe('peekState', () => {
   })
 })
 
-describe('previousVersion', () => {
+describe('previousVersions', () => {
   it('picks the nearest older added or modified entry of the same series', () => {
     const oldest = entry({ change: 'added', start: '2026-09-01T02:00:00' })
     const middle = entry({ start: '2026-09-02T02:00:00' })
     const newest = entry({ start: '2026-09-03T02:00:00' })
-    expect(previousVersion([newest, oldest, middle], newest)).toBe(middle)
+    expect(previousVersions([newest, oldest, middle]).get(newest.archive_id) ?? null).toBe(middle)
   })
 
   it('skips an entry of another series', () => {
     const own = entry({ start: '2026-09-01T02:00:00' })
     const other = entry({ series: 'weekly', start: '2026-09-02T02:00:00' })
     const newest = entry({ start: '2026-09-03T02:00:00' })
-    expect(previousVersion([own, other, newest], newest)).toBe(own)
+    expect(previousVersions([own, other, newest]).get(newest.archive_id) ?? null).toBe(own)
   })
 
   it('returns null for the oldest version', () => {
     const oldest = entry({ change: 'added', start: '2026-09-01T02:00:00' })
     const newest = entry({ start: '2026-09-02T02:00:00' })
-    expect(previousVersion([oldest, newest], oldest)).toBeNull()
+    expect(previousVersions([oldest, newest]).get(oldest.archive_id) ?? null).toBeNull()
   })
 
   it('returns null when the file was removed in between', () => {
     const before = entry({ start: '2026-09-01T02:00:00' })
     const removed = entry({ change: 'removed', start: '2026-09-02T02:00:00' })
     const readded = entry({ change: 'added', start: '2026-09-03T02:00:00' })
-    expect(previousVersion([before, removed, readded], readded)).toBeNull()
+    expect(previousVersions([before, removed, readded]).get(readded.archive_id) ?? null).toBeNull()
+  })
+
+  it('maps every version in one pass, the oldest to nothing', () => {
+    const a = entry({ change: 'added', start: '2026-09-01T02:00:00' })
+    const b = entry({ start: '2026-09-02T02:00:00' })
+    const c = entry({ start: '2026-09-03T02:00:00' })
+    const map = previousVersions([c, a, b])
+    expect(map.get(c.archive_id)).toBe(b)
+    expect(map.get(b.archive_id)).toBe(a)
+    expect(map.has(a.archive_id)).toBe(false)
   })
 
   it('breaks a start tie by the smaller archive id', () => {
     const first = entry({ start: '2026-09-01T02:00:00' })
     const second = entry({ start: '2026-09-01T02:00:00' })
-    expect(previousVersion([second, first], second)).toBe(first)
+    expect(previousVersions([second, first]).get(second.archive_id) ?? null).toBe(first)
   })
 })
 

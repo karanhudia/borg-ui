@@ -14,7 +14,7 @@ import CodeEditor from '../shared/CodeEditor'
 import CodeDiffView from '../shared/CodeDiffView'
 import { BorgApiClient } from '../../services/borgApi/client'
 import { parseBackendDate } from '../../utils/dateUtils'
-import { decodePeekText, peekArchiveRef, type PeekRepository } from './filePeek'
+import { PEEK_MAX_BYTES, decodePeekText, peekArchiveRef, type PeekRepository } from './filePeek'
 import type { HistoryEntry } from '../../types/archives'
 
 interface FilePeekDialogProps {
@@ -37,12 +37,30 @@ function useVersionText(
 ) {
   return useQuery({
     queryKey: ['file-peek', repository.id, entry?.borg_id, path],
-    queryFn: async () => {
-      const response = await new BorgApiClient(repository).fetchArchiveFile(
-        peekArchiveRef(repository, entry as HistoryEntry),
-        path
-      )
-      return { text: decodePeekText(await (response.data as Blob).arrayBuffer()) }
+    queryFn: async (): Promise<{ text: string | null; tooLarge?: boolean }> => {
+      // The index's size can be stale (a truncated listing skips a change),
+      // so the cap is enforced on the bytes themselves: stop the download as
+      // soon as it outgrows it.
+      const controller = new AbortController()
+      const tooLarge = { text: null, tooLarge: true }
+      try {
+        const response = await new BorgApiClient(repository).fetchArchiveFile(
+          peekArchiveRef(repository, entry as HistoryEntry),
+          path,
+          {
+            signal: controller.signal,
+            onDownloadProgress: (event) => {
+              if (Math.max(event.loaded, event.total ?? 0) > PEEK_MAX_BYTES) controller.abort()
+            },
+          }
+        )
+        const data = response.data as Blob
+        if (data.size > PEEK_MAX_BYTES) return tooLarge
+        return { text: decodePeekText(await data.arrayBuffer()) }
+      } catch (error) {
+        if (controller.signal.aborted) return tooLarge
+        throw error
+      }
     },
     enabled: enabled && entry !== null,
     retry: false,
@@ -79,6 +97,8 @@ export default function FilePeekDialog({
         <CircularProgress size={28} />
       </Box>
     )
+  } else if (versions.some((v) => v.data?.tooLarge)) {
+    body = t('archives.files.peek.tooLarge')
   } else if (versions.some((v) => v.data?.text == null)) {
     body = t('archives.files.peek.notText')
   } else if (previous) {

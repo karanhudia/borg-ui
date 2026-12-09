@@ -738,6 +738,10 @@ and agent repositories on day one, and A can come later without undoing B.
 - "Compare with previous" also needs an earlier `added`/`modified` entry in
   the same series that is itself eligible. The previous version is the
   nearest older such entry.
+- The cap is also enforced on the bytes: the download is aborted once it
+  passes 256 KB and the dialog says the file is too large. The index's
+  `size_after` can be stale where a truncated listing skipped a change
+  (PR #1695 review), so it only decides which buttons are offered.
 - Fetch: the existing `BorgApiClient.fetchArchiveFile` (picks `/archives`
   or `/v2/archives` by the repository's Borg version; agents are already
   routed by the download route). Borg 2 archives are addressed as

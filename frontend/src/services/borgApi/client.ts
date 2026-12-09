@@ -200,7 +200,11 @@ export class BorgApiClient {
   fetchArchiveFile(
     archiveId: string,
     filePath: string,
-    options?: { onDownloadProgress?: (event: AxiosProgressEvent) => void }
+    options?: {
+      onDownloadProgress?: (event: AxiosProgressEvent) => void
+      /** Aborting it stops the download (the peek's size cap). */
+      signal?: AbortSignal
+    }
   ) {
     return httpClient.get(`${this.v}/archives/download`, {
       params: {
@@ -210,6 +214,7 @@ export class BorgApiClient {
       },
       responseType: 'blob',
       onDownloadProgress: options?.onDownloadProgress,
+      signal: options?.signal,
     })
   }
 

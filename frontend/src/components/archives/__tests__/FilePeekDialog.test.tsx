@@ -88,7 +88,7 @@ describe('FilePeekDialog', () => {
     expect(await screen.findByTestId('editor')).toHaveTextContent('image: web:1.5')
     expect(screen.getByTestId('editor').dataset.readonly).toBe('true')
     expect(fetchArchiveFile).toHaveBeenCalledTimes(1)
-    expect(fetchArchiveFile).toHaveBeenCalledWith('nightly-2026-09-02', path)
+    expect(fetchArchiveFile).toHaveBeenCalledWith('nightly-2026-09-02', path, expect.anything())
   })
 
   it('lets the editor pick the language from the file name', async () => {
@@ -111,7 +111,7 @@ describe('FilePeekDialog', () => {
     fetchArchiveFile.mockResolvedValue(blob('x'))
     renderDialog({ repository: { id: 7, borg_version: 2 } })
     await screen.findByTestId('editor')
-    expect(fetchArchiveFile).toHaveBeenCalledWith('aid:ab12cd', path)
+    expect(fetchArchiveFile).toHaveBeenCalledWith('aid:ab12cd', path, expect.anything())
   })
 
   it('says a binary file cannot be shown', async () => {
@@ -132,6 +132,36 @@ describe('FilePeekDialog', () => {
     fetchArchiveFile.mockResolvedValue(blob(''))
     renderDialog()
     expect(await screen.findByText('This file is empty')).toBeInTheDocument()
+  })
+
+  it('stops a download that outgrows the cap, whatever the index said', async () => {
+    let signal: AbortSignal | undefined
+    fetchArchiveFile.mockImplementation(
+      (
+        _ref: string,
+        _path: string,
+        options: {
+          signal: AbortSignal
+          onDownloadProgress: (event: { loaded: number; total?: number }) => void
+        }
+      ) => {
+        signal = options.signal
+        options.onDownloadProgress({ loaded: 300 * 1024 })
+        return options.signal.aborted
+          ? Promise.reject(Object.assign(new Error('canceled'), { name: 'CanceledError' }))
+          : Promise.resolve(blob('never'))
+      }
+    )
+    renderDialog()
+    expect(await screen.findByText('Only files up to 256 KB can be viewed')).toBeInTheDocument()
+    expect(signal?.aborted).toBe(true)
+    expect(screen.queryByTestId('editor')).not.toBeInTheDocument()
+  })
+
+  it('refuses a downloaded body over the cap', async () => {
+    fetchArchiveFile.mockResolvedValue(blob('x'.repeat(256 * 1024 + 1)))
+    renderDialog()
+    expect(await screen.findByText('Only files up to 256 KB can be viewed')).toBeInTheDocument()
   })
 
   it('fetches nothing while closed', () => {
