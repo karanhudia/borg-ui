@@ -560,6 +560,24 @@ Rules:
 - Cancelling a running operation is cooperative: the executor observes the
   request through `ctx.cancelled()` and stops at its next check. Cancelling
   a queued operation is immediate.
+- While a server-side Borg process runs, the sessions of the runner and
+  of the backup, restore and maintenance executors hold no pooled
+  connection (the services' own sessions are theirs): their reads and
+  writes each take one turn in a worker thread, which also waits there for
+  the pool and for a database lock, and end their transaction. An executor that does this is
+  marked with `@ends_its_reads`; any other kind gets its connection before
+  it runs and holds it until its next commit or rollback, after which its
+  next query takes one again. The same holds for the agent paths and the
+  restore hooks.
+- The last look at the cancel request that decides an operation's verdict
+  is `ctx.cancel_decided()`. It is taken on the event loop and marks the
+  operation as finishing; from then on `request_cancel` returns `False` for
+  it, the same answer as for an operation that has already ended, so no
+  caller is told a cancel was accepted that the verdict then ignores. The
+  operations and archive delete cancel routes answer 409 for it. The
+  mark is dropped when the operation's task ends. An operation that is
+  deferred is finishing only until its row is `queued` again: a cancel
+  asked in that moment is refused, the next one takes the queued row.
 
 The `/api/operations` routes expose the list, a live queue view, cancel,
 pause and resume of background triggers, and the `index_workers` limit.

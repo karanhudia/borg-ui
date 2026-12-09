@@ -105,6 +105,52 @@ async def test_a_queued_plan_runs_its_pre_script_only_once_its_slot_opens(test_d
 
 
 @pytest.mark.asyncio
+async def test_a_backup_cancelled_before_its_slot_runs_no_pre_script(test_db):
+    """The cancel is accepted while the backup's task is at its first read:
+    the plan's pre-backup scripts stop nothing for it."""
+    load_default_executors()
+    run, scripts = _plan(test_db)
+    started = []
+
+    async def runner(db, operation_id, **_ignored):
+        operation = db.get(Operation, operation_id)
+        operation.status = "running"
+        operation.started_at = datetime.utcnow()
+        db.commit()
+        ctx = FakeContext(db, operation)
+        ctx._cancelled = True
+        outcome = await get_executor("backup")(ctx)
+        assert (outcome.status, db.get(Operation, operation_id).status) == (
+            "failed",
+            "cancelled",
+        )
+        return "cancelled"
+
+    async def borg_create(*args, **kwargs):
+        started.append("borg create")
+
+    with (
+        patch(
+            "app.services.backup_plan_execution_service.execute_script",
+            side_effect=scripts.__call__,
+        ),
+        patch(
+            "app.services.operations.backup_facade.wait_for_backup_operation",
+            new=runner,
+        ),
+        patch(
+            "app.services.backup_service.backup_service.execute_backup",
+            new=borg_create,
+        ),
+        patch.object(notification_service, "send_backup_failure", new=AsyncMock()),
+    ):
+        await asyncio.wait_for(backup_plan_execution_service.execute_run(run.id), 5)
+
+    assert started == []
+    assert [name for name, _ in scripts.calls if name == "Stop Containers"] == []
+
+
+@pytest.mark.asyncio
 async def test_a_plan_cancelled_while_queued_runs_no_script(test_db):
     run, scripts = _plan(test_db)
 

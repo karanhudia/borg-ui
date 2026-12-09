@@ -20,9 +20,11 @@ from sqlalchemy.orm import Session
 import app.config as app_config
 from app.core.borg_errors import ArchiveListingError, LOCK_CONTENTION_DETAIL_KEY
 from app.database.database import (
+    check_out_off_loop,
     checkout_can_wait,
     connect_off_loop,
     run_off_loop,
+    run_transaction_off_loop,
 )
 from app.database.models import (
     Operation,
@@ -34,8 +36,11 @@ from app.database.models import (
 from app.services import error_reporter
 from app.services.operations import executors as executor_registry
 from app.services.operations.events import (
+    PreparedUpdate,
     broadcast_operation_progress,
     broadcast_operation_updated,
+    prepare_operation_updated,
+    send_operation_updated,
 )
 from app.services.operations.followups import enqueue_followups
 from app.services.operations.lanes import can_start
@@ -218,6 +223,15 @@ class OperationContext:
     def cancelled(self) -> bool:
         return self.operation_id in self._runner.cancel_requested
 
+    def cancel_decided(self) -> bool:
+        """`cancelled()`, as the last look that decides the verdict: the
+        operation is finishing from here on, and a cancel request that
+        comes later is refused (`OperationRunner.run_operation`). Called on
+        the event loop, with no await between it and the look it replaces.
+        The runner calls it itself when the executor has returned."""
+        self._runner.finishing.add(self.operation_id)
+        return self.cancelled()
+
     async def progress(
         self,
         *,
@@ -258,6 +272,16 @@ class OperationContext:
         if self._log_handle is not None:
             self._log_handle.close()
             self._log_handle = None
+
+
+def ends_its_reads(executor):
+    """For an executor that ends every read and write of `ctx.db` in a
+    thread (`run_transaction_off_loop`) before it awaits its work: its
+    session holds no pooled connection while that work runs. The runner
+    hands any other executor a session with its connection checked out, as
+    before."""
+    executor.ends_its_reads = True
+    return executor
 
 
 def _report_failed_operation(op: Operation, failure: Optional[Exception]) -> None:
@@ -333,6 +357,9 @@ class OperationRunner:
         self._stopped = False
         self.running_tasks: dict[int, asyncio.Task] = {}
         self.cancel_requested: set[int] = set()
+        # Operations whose last look at the cancel flag is taken
+        # (`OperationContext.cancel_decided`), until their task ends.
+        self.finishing: set[int] = set()
         # Operations whose task a shutdown ended while an agent was doing
         # their work, their rows left `running` (`drain`).
         self._detached: set[int] = set()
@@ -493,6 +520,7 @@ class OperationRunner:
         # the next process-lifetime's `drain()` crashes trying to `gather()`
         # it (`TypeError: ... a coroutine or an awaitable is required`).
         self.running_tasks = {}
+        self.finishing = set()
         self._detached = set()
         # Same reasoning: those rows belong to a previous lifetime's database
         # session, and `recover_on_startup` owns rows left running across one.
@@ -1041,7 +1069,19 @@ class OperationRunner:
         `resumed` is a row recovery kept for the agent that does its work.
         The agent's report may end the row before this task first reads it,
         and leaves the rest to the task it found waiting: so this one goes
-        on from a row that already reads terminal too."""
+        on from a row that already reads terminal too.
+
+        Each read and write of the runner's session here is a turn in a
+        thread, so the session holds no pooled connection while the executor
+        runs and the event loop waits for neither a connection nor a lock.
+        The writes after the executor are awaited, and a cancel request can
+        arrive while one of them waits. One rule decides what it gets: the
+        last look at the cancel flag that decides the verdict is taken on
+        the event loop, synchronously, and closes the door
+        (`OperationContext.cancel_decided`). From that moment the operation
+        is finishing: `request_cancel` answers False for it, and nothing
+        that follows (the executor's verdict turn, the terminal write, the
+        deferral write, the event, the follow-ups) reads the flag again."""
         db: Session = self._session()
         ctx: Optional[OperationContext] = None
         deferred = False
@@ -1049,7 +1089,15 @@ class OperationRunner:
         terminal_committed = False
         terminal: Optional[_UnrecordedOutcome] = None
         try:
-            op = db.get(Operation, operation_id)
+            loaded: list[Operation] = []
+
+            def read() -> Optional[Operation]:
+                row = db.get(Operation, operation_id)
+                if row is not None:
+                    loaded.append(row)
+                return row
+
+            op = await run_transaction_off_loop(db, read, keep=loaded)
             if op is None or not (
                 op.status == "running" or (resumed and op.status in TERMINAL_STATUSES)
             ):
@@ -1071,6 +1119,9 @@ class OperationRunner:
             busy_error: Optional[str] = None
             failure: Optional[Exception] = None
             try:
+                if not getattr(executor, "ends_its_reads", False):
+                    # it queries through `ctx.db` on the loop
+                    await check_out_off_loop(db)
                 outcome = await executor(ctx)
             except asyncio.CancelledError:
                 if operation_id in self._detached:
@@ -1078,36 +1129,48 @@ class OperationRunner:
                     # stays `running` for the next process's recovery.
                     detached = True
                     raise
-                # Only while the row still runs. One that has ended keeps
-                # what it says: an agent reported its backup done and this
-                # task was at the backup's post-backup hooks, which the
-                # next process finishes.
-                completed_at = utc_now()
-                started_at = op.started_at or claimed_at
-                terminal = replace(
-                    self._terminal_of(op),
-                    status="cancelled",
-                    started_at=started_at,
-                    completed_at=completed_at,
-                    fallback=True,
-                )
-                cancelled = (
-                    db.query(Operation)
-                    .filter(Operation.id == operation_id, Operation.status == "running")
-                    .update(
-                        {
-                            Operation.status: "cancelled",
-                            Operation.started_at: started_at,
-                            Operation.completed_at: completed_at,
-                        },
-                        synchronize_session=False,
+                ctx.cancel_decided()
+
+                def write_cancelled() -> Optional[PreparedUpdate]:
+                    # Only while the row still runs. One that has ended keeps
+                    # what it says: an agent reported its backup done and this
+                    # task was at the backup's post-backup hooks, which the
+                    # next process finishes.
+                    nonlocal terminal, terminal_committed
+                    completed_at = utc_now()
+                    started_at = op.started_at or claimed_at
+                    terminal = replace(
+                        self._terminal_of(op),
+                        status="cancelled",
+                        started_at=started_at,
+                        completed_at=completed_at,
+                        fallback=True,
                     )
-                )
-                db.commit()
-                terminal_committed = True
-                if cancelled:
+                    cancelled = (
+                        db.query(Operation)
+                        .filter(
+                            Operation.id == operation_id,
+                            Operation.status == "running",
+                        )
+                        .update(
+                            {
+                                Operation.status: "cancelled",
+                                Operation.started_at: started_at,
+                                Operation.completed_at: completed_at,
+                            },
+                            synchronize_session=False,
+                        )
+                    )
+                    db.commit()
+                    terminal_committed = True
+                    if not cancelled:
+                        return None
                     db.refresh(op)
-                    await broadcast_operation_updated(op, db)
+                    return prepare_operation_updated(op, db)
+
+                update = await run_transaction_off_loop(db, write_cancelled, keep=(op,))
+                if update is not None:
+                    await send_operation_updated(update, operation_id)
                 raise
             except Exception as exc:
                 # A resumed run is never put back on the queue: its work
@@ -1123,8 +1186,9 @@ class OperationRunner:
                     outcome = Outcome(error_message=busy_error)
                 else:
                     failure = exc
+                    # not from `op`: a turn that raised left it expired
                     logger.exception(
-                        "Operation failed", operation_id=op.id, kind=op.kind
+                        "Operation failed", operation_id=operation_id, kind=kind
                     )
                     outcome = Outcome(
                         status="failed",
@@ -1132,9 +1196,83 @@ class OperationRunner:
                     )
             if outcome is None:
                 outcome = Outcome()
-            if busy_error is not None and operation_id not in self.cancel_requested:
-                deferrals = deferral_count(op) + 1
-                if deferrals > MAX_DEFERRALS:
+            # The door: what follows goes by this look, whatever comes later.
+            cancel_requested = ctx.cancel_decided()
+            if busy_error is not None and not cancel_requested:
+
+                def requeue() -> Optional[PreparedUpdate]:
+                    """None when the deferrals are spent."""
+                    nonlocal deferred, terminal_committed
+                    deferrals = deferral_count(op) + 1
+                    if deferrals > MAX_DEFERRALS:
+                        return None
+                    delay = self.deferral_delay_for(deferrals)
+                    params = {
+                        **(op.params or {}),
+                        "deferrals": deferrals,
+                        "deferred_until": time.time() + delay,
+                    }
+                    # Only while the row still runs: a cancel route that
+                    # writes its own verdict may have ended it meanwhile.
+                    requeued = (
+                        db.query(Operation)
+                        .filter(
+                            Operation.id == operation_id,
+                            Operation.status == "running",
+                        )
+                        .update(
+                            {
+                                Operation.status: "queued",
+                                Operation.started_at: None,
+                                Operation.error_message: None,
+                                Operation.params: params,
+                            },
+                            synchronize_session=False,
+                        )
+                    )
+                    db.commit()
+                    # Before anything else can fail, and also for a task
+                    # that is cancelled while this turn runs.
+                    if not requeued:
+                        terminal_committed = True
+                        db.refresh(op)
+                        return prepare_operation_updated(op, db)
+                    deferred = True
+                    db.refresh(op)
+                    logger.info(
+                        "Operation deferred, repository busy",
+                        operation_id=operation_id,
+                        kind=kind,
+                        deferrals=deferrals,
+                    )
+                    return prepare_operation_updated(op, db)
+
+                try:
+                    update = await run_transaction_off_loop(db, requeue, keep=(op,))
+                except Exception as exc:
+                    if deferred or terminal_committed:
+                        # the row is back in the queue; what failed came after
+                        raise
+                    # the row would otherwise stay `running` with no task
+                    # behind it until the next restart: fail it instead
+                    logger.exception(
+                        "Operation requeue failed",
+                        operation_id=operation_id,
+                        kind=kind,
+                    )
+                    outcome = Outcome(
+                        status="failed",
+                        error_message=(
+                            f"could not requeue the deferred operation: {exc}"
+                        ),
+                    )
+                else:
+                    if update is not None:
+                        # no wake, and the tick skips the operation until
+                        # deferred_until: wakes from other completions must
+                        # not burn the deferrals
+                        await send_operation_updated(update, operation_id)
+                        return
                     outcome = Outcome(
                         status="failed",
                         error_message=(
@@ -1142,70 +1280,65 @@ class OperationRunner:
                             f"{busy_error}"
                         ),
                     )
+
+            def write_terminal() -> tuple[PreparedUpdate, Optional[Exception]]:
+                nonlocal terminal, terminal_committed
+                if op.status == "cancelled" or (
+                    cancel_requested
+                    and outcome.status != "failed"
+                    and not outcome.settled
+                ):
+                    op.status = "cancelled"
                 else:
-                    logger.info(
-                        "Operation deferred, repository busy",
-                        operation_id=op.id,
-                        kind=op.kind,
-                        deferrals=deferrals,
-                    )
-                    delay = self.deferral_delay_for(deferrals)
-                    op.status = "queued"
-                    op.started_at = None
-                    op.error_message = None
-                    op.params = {
-                        **(op.params or {}),
-                        "deferrals": deferrals,
-                        "deferred_until": time.time() + delay,
-                    }
+                    op.status = outcome.status
+                op.result = outcome.result
+                op.skip_reason = outcome.skip_reason
+                op.error_message = outcome.error_message
+                if op.started_at is None:
+                    op.started_at = claimed_at
+                op.completed_at = utc_now()
+                terminal = self._terminal_of(op)
+                # A cancel route that writes its own verdict may have done
+                # so while this write waited, or be at it: that one stays.
+                # The row's lock first, so the read sees what it committed.
+                db.query(Operation).filter(Operation.id == operation_id).update(
+                    {Operation.status: Operation.status}, synchronize_session=False
+                )
+                written = (
+                    db.query(Operation.status)
+                    .filter(Operation.id == operation_id)
+                    .scalar()
+                )
+                if written == "cancelled" and op.status != "cancelled":
+                    op.status = "cancelled"
+                    terminal = self._terminal_of(op)
+                db.commit()
+                terminal_committed = True
+                update = prepare_operation_updated(op, db)
+                # In this turn: a task cancelled while it runs still leaves
+                # the chain behind. A failure is raised once the event is out.
+                followups_failure = None
+                if op.status in SUCCESS_STATUSES:
                     try:
-                        db.commit()
+                        enqueue_followups(
+                            db,
+                            op,
+                            depends_on_id=op.id,
+                            available=self._registered_kinds(),
+                        )
                     except Exception as exc:
-                        # the row would otherwise stay `running` with no task
-                        # behind it until the next restart: fail it instead
                         db.rollback()
-                        logger.exception(
-                            "Operation requeue failed",
-                            operation_id=op.id,
-                            kind=op.kind,
-                        )
-                        outcome = Outcome(
-                            status="failed",
-                            error_message=(
-                                f"could not requeue the deferred operation: {exc}"
-                            ),
-                        )
-                    else:
-                        # no wake, and the tick skips the operation until
-                        # deferred_until: wakes from other completions must
-                        # not burn the deferrals
-                        deferred = True
-                        await broadcast_operation_updated(op, db)
-                        return
-            if op.status == "cancelled" or (
-                operation_id in self.cancel_requested
-                and outcome.status != "failed"
-                and not outcome.settled
-            ):
-                op.status = "cancelled"
-            else:
-                op.status = outcome.status
-            op.result = outcome.result
-            op.skip_reason = outcome.skip_reason
-            op.error_message = outcome.error_message
-            if op.started_at is None:
-                op.started_at = claimed_at
-            op.completed_at = utc_now()
-            terminal = self._terminal_of(op)
-            db.commit()
-            terminal_committed = True
+                        followups_failure = exc
+                return update, followups_failure
+
+            update, followups_failure = await run_transaction_off_loop(
+                db, write_terminal, keep=(op,)
+            )
             if op.status == "failed":
                 _report_failed_operation(op, failure)
-            await broadcast_operation_updated(op, db)
-            if op.status in SUCCESS_STATUSES:
-                enqueue_followups(
-                    db, op, depends_on_id=op.id, available=self._registered_kinds()
-                )
+            await send_operation_updated(update, operation_id)
+            if followups_failure is not None:
+                raise followups_failure
         finally:
             if ctx is not None:
                 ctx.close()
@@ -1216,7 +1349,8 @@ class OperationRunner:
                 and kind not in INDEX_KINDS
                 and not terminal_committed
                 and not deferred
-                and not detached
+                # also one detached while its first read waited
+                and not (detached or operation_id in self._detached)
             ):
                 # The row stays `running` with no task behind it; the tick
                 # writes what this task reached, or a failure when it ended
@@ -1240,6 +1374,7 @@ class OperationRunner:
             # failed; only a committed terminal state consumes it.
             if terminal_committed:
                 self.cancel_requested.discard(operation_id)
+            self.finishing.discard(operation_id)
             self._detached.discard(operation_id)
             if not deferred:
                 self.wake()
@@ -1281,6 +1416,10 @@ class OperationRunner:
                 # has no task here to observe the flag - say so instead of
                 # reporting a cancellation that will never happen.
                 if operation_id not in self.running_tasks:
+                    return False
+                # Finishing (`run_operation`): its verdict is decided, and a
+                # cancel accepted now would never take effect.
+                if operation_id in self.finishing:
                     return False
                 self.cancel_requested.add(operation_id)
                 return True

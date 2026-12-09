@@ -10,7 +10,7 @@ restore preview (--dry-run) and file downloads (--stdout) are not affected.
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -170,21 +170,27 @@ async def test_the_executor_passes_the_choice_to_the_service(params, expected):
     repository = SimpleNamespace(
         path="/repo", repository_type="local", connection_id=None
     )
-    operation = SimpleNamespace(id=1, status="completed", error_message=None)
-    db = SimpleNamespace(
-        get=lambda model, _id: repository if model is Repository else operation,
-        expire_all=lambda: None,
-        commit=lambda: None,
+    operation = SimpleNamespace(
+        id=1, status="completed", error_message=None, params=None
+    )
+    # a session that holds no rows: the executor's turns have none to keep
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: (
+        repository if model is Repository else operation
     )
     ctx = SimpleNamespace(
         db=db,
+        operation=operation,
         repository_id=1,
         operation_id=1,
         params={"paths": ["etc"], **params},
         cancelled=lambda: False,
+        cancel_decided=lambda: False,
         resumed=False,
     )
     facade = SimpleNamespace(
+        operation=operation,
+        _details=None,
         archive="a",
         destination="/dest",
         repository_type="local",

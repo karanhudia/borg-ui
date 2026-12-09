@@ -54,6 +54,9 @@ class FakeContext:
     def cancelled(self):
         return self._cancelled
 
+    def cancel_decided(self):
+        return self.cancelled()
+
     def log(self, line):
         self.lines.append(line)
 
@@ -927,8 +930,8 @@ async def test_run_does_not_touch_a_row_dispatched_without_a_start(
 async def test_hand_over_commit_failure_propagates_before_the_service_runs(
     db, borg2_repository, monkeypatch
 ):
-    """A hand-over whose commit exhausts its retries raises out of `_run`
-    before the service is called; the row keeps the runner's start."""
+    """A hand-over whose commit fails raises out of `_run` before the
+    service is called; the row keeps the runner's start."""
     from sqlalchemy.exc import OperationalError
 
     from app.services.operations.executors import maintenance
@@ -937,11 +940,10 @@ async def test_hand_over_commit_failure_propagates_before_the_service_runs(
     started_at = op.started_at
     called = []
 
-    async def failing_commit(session, **kwargs):
-        session.rollback()
+    def failing_commit():
         raise OperationalError("UPDATE operations", {}, Exception("database is locked"))
 
-    monkeypatch.setattr(maintenance, "commit_with_retry", failing_commit)
+    monkeypatch.setattr(db, "commit", failing_commit)
 
     async def fake_compact(self, job_id, *, raise_busy=False):
         called.append(job_id)

@@ -285,6 +285,7 @@ class TestV2BackupRoutes:
             kind="prune",
             params=dict(op.params or {}),
             cancelled=lambda: False,
+            cancel_decided=lambda: False,
             resumed=False,
             log=lambda line: None,
         )
@@ -375,6 +376,7 @@ class TestV2BackupRoutes:
             kind="compact",
             params=dict(op.params or {}),
             cancelled=lambda: False,
+            cancel_decided=lambda: False,
             resumed=False,
             log=lambda line: None,
         )
@@ -501,6 +503,7 @@ class TestV2BackupRoutes:
             kind="check",
             params=dict(op.params or {}),
             cancelled=lambda: False,
+            cancel_decided=lambda: False,
             resumed=False,
             log=lambda line: None,
         )

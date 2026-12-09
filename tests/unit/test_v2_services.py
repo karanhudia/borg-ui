@@ -1120,6 +1120,9 @@ class _RunnerContext:
     def cancelled(self):
         return False
 
+    def cancel_decided(self):
+        return self.cancelled()
+
     def log(self, line):
         return None
 

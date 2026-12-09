@@ -59,6 +59,9 @@ class FakeContext:
     def cancelled(self):
         return self._cancelled
 
+    def cancel_decided(self):
+        return self.cancelled()
+
     def log(self, line):
         self.lines.append(line)
 
@@ -162,6 +165,32 @@ async def test_run_backup_keeps_the_cancelled_verdict(db, repository, monkeypatc
     )
     outcome = await get_executor("backup")(ctx)
 
+    assert outcome.status == "failed"
+    assert db.get(Operation, op.id).status == "cancelled"
+    assert db.get(Operation, op.id).error_message == CANCELLED_BY_USER
+
+
+@pytest.mark.asyncio
+async def test_a_server_backup_cancelled_before_its_service_starts_runs_no_borg(
+    db, repository, monkeypatch
+):
+    """A cancel accepted while the executor read its rows finds no process
+    to stop; the backup must not start one after it."""
+    load_default_executors()
+    op = _operation(db, repository)
+    ctx = FakeContext(db, op)
+    ctx._cancelled = True
+    started = []
+
+    async def _execute_backup(job_id, repository_path, session, **kw):
+        started.append(job_id)
+
+    monkeypatch.setattr(
+        "app.services.backup_service.backup_service.execute_backup", _execute_backup
+    )
+    outcome = await get_executor("backup")(ctx)
+
+    assert started == []
     assert outcome.status == "failed"
     assert db.get(Operation, op.id).status == "cancelled"
     assert db.get(Operation, op.id).error_message == CANCELLED_BY_USER
