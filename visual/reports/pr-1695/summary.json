@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-09T07:57:54.667Z",
+  "generatedAt": "2026-12-09T09:12:08.550Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1695 visual report",
     "commitSha": "7402ce0a89b2",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48256285976"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48268044316"
   },
   "totals": {
     "baseline": 1532,
