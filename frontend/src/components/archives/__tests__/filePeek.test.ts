@@ -86,6 +86,22 @@ describe('previousVersions', () => {
     expect(map.has(a.archive_id)).toBe(false)
   })
 
+  it('skips an older version that cannot be viewed (spec 6.10)', () => {
+    const small = entry({ change: 'added', start: '2026-09-01T02:00:00', size_after: 20 })
+    const big = entry({ start: '2026-09-02T02:00:00', size_after: 300000 })
+    const unknown = entry({ start: '2026-09-03T02:00:00', size_after: null })
+    const newest = entry({ start: '2026-09-04T02:00:00', size_after: 20 })
+    expect(previousVersions([small, big, unknown, newest]).get(newest.archive_id)).toBe(small)
+  })
+
+  it('still stops at a removal behind a skipped version', () => {
+    const small = entry({ change: 'added', start: '2026-09-01T02:00:00', size_after: 20 })
+    const removed = entry({ change: 'removed', start: '2026-09-02T02:00:00' })
+    const big = entry({ change: 'added', start: '2026-09-03T02:00:00', size_after: 300000 })
+    const newest = entry({ start: '2026-09-04T02:00:00', size_after: 20 })
+    expect(previousVersions([small, removed, big, newest]).has(newest.archive_id)).toBe(false)
+  })
+
   it('breaks a start tie by the smaller archive id', () => {
     const first = entry({ start: '2026-09-01T02:00:00' })
     const second = entry({ start: '2026-09-01T02:00:00' })

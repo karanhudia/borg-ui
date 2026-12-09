@@ -23,16 +23,21 @@ export function peekState(entry: HistoryEntry): 'ok' | PeekBlock | 'none' {
 const olderThan = (a: HistoryEntry, b: HistoryEntry) =>
   a.start < b.start || (a.start === b.start && a.archive_id < b.archive_id)
 
-/** For each version, the version before it in its series, in one pass over
- *  the history. Absent when there is none or the file was removed in between
- *  ("previous" would then mislead). */
+/** For each version, the nearest older version of its series that can itself
+ *  be viewed (spec 6.10), in one pass over the history. Versions over the cap
+ *  are skipped; a removal (or a summary row) ends the chain, since "previous"
+ *  across a gap would mislead. */
 export function previousVersions(entries: HistoryEntry[]): Map<number, HistoryEntry> {
   const result = new Map<number, HistoryEntry>()
-  const lastBySeries = new Map<string, HistoryEntry>()
+  const lastViewable = new Map<string, HistoryEntry>()
   for (const entry of [...entries].sort((a, b) => (olderThan(a, b) ? -1 : 1))) {
-    const last = lastBySeries.get(entry.series)
-    if (last && hasContent(last)) result.set(entry.archive_id, last)
-    lastBySeries.set(entry.series, entry)
+    if (!hasContent(entry)) {
+      lastViewable.delete(entry.series)
+      continue
+    }
+    const last = lastViewable.get(entry.series)
+    if (last) result.set(entry.archive_id, last)
+    if (peekState(entry) === 'ok') lastViewable.set(entry.series, entry)
   }
   return result
 }

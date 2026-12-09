@@ -58,7 +58,7 @@
   - `export const PEEK_MAX_BYTES = 256 * 1024`
   - `export type PeekBlock = 'too_large' | 'size_unknown'`
   - `export function peekState(entry: HistoryEntry): 'ok' | PeekBlock | 'none'`: `none` unless `change` is `added` or `modified`; `size_unknown` when `size_after == null`; `too_large` when `size_after > PEEK_MAX_BYTES`.
-  - `export function previousVersion(entries: HistoryEntry[], entry: HistoryEntry): HistoryEntry | null`: nearest entry strictly older by `start` (tie: smaller `archive_id`), same `series`, `change` `added` or `modified`. If a `removed` entry of the same series lies between them, return `null` (the file was gone, so "previous" would mislead).
+  - `export function previousVersion(entries: HistoryEntry[], entry: HistoryEntry): HistoryEntry | null`: nearest entry strictly older by `start` (tie: smaller `archive_id`), same `series`, `change` `added` or `modified`, that is itself viewable (spec 6.10; versions over the cap are skipped). If a `removed` entry of the same series lies between them, return `null` (the file was gone, so "previous" would mislead). Implemented as `previousVersions(entries)`, one map per history (PR #1695 review).
   - `export function peekArchiveRef(repository: { borg_version?: number | null }, entry: HistoryEntry): string`: `aid:${entry.borg_id}` for Borg 2, else `entry.archive_name`.
   - `export function decodePeekText(buffer: ArrayBuffer): string | null`: `null` for binary per Global Constraints.
 
