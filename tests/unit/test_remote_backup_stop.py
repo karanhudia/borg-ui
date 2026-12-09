@@ -171,15 +171,23 @@ async def test_cancel_ends_a_quiet_remote_borg(remote, tmp_path, wrapped):
 
 
 @pytest.mark.unit
-async def test_a_command_that_cannot_be_read_fails(remote, tmp_path):
+@pytest.mark.parametrize(
+    "dd",
+    [
+        "exit 1",
+        # The connection lost while the command arrives: only a part of it.
+        "head -c 4",
+    ],
+)
+async def test_a_command_that_cannot_be_read_fails(remote, tmp_path, dd):
     service, connection, job_id, session = remote
-    dd = tmp_path / "bin" / "dd"
-    dd.write_text("#!/bin/sh\nexit 1\n")
-    dd.chmod(dd.stat().st_mode | stat.S_IXUSR)
+    fake_dd = tmp_path / "bin" / "dd"
+    fake_dd.write_text(f"#!/bin/sh\n{dd}\n")
+    fake_dd.chmod(fake_dd.stat().st_mode | stat.S_IXUSR)
 
     result = await service._execute_ssh_command(connection, "echo ran", job_id, session)
 
-    # Not an empty command that ends well with no archive.
+    # Not an empty or shortened command that ends well.
     assert result["returncode"] == 2
     assert result["stdout"] == ""
     assert "Could not read the remote command" in result["stderr"]
