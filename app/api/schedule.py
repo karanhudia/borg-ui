@@ -49,6 +49,7 @@ from app.services.check_scheduler import run_due_scheduled_checks
 from app.services.restore_check_scheduler import run_due_scheduled_restore_checks
 from app.services.rclone_mirror_scheduler import dispatch_due_scheduled_rclone_mirrors
 from app.services.job_admission import (
+    ACTIVE_OPERATION_STATUSES,
     OPERATION_BACKUP,
     scheduled_backups_holding_capacity,
     ensure_repository_admission,
@@ -57,6 +58,7 @@ from app.services.job_admission import (
 )
 from app.utils.datetime_utils import serialize_datetime
 from app.services.repository_executor import is_agent_executor
+from app.services.agent_presence import backups_waiting_for_offline_agent
 from app.services.operations.backup_facade import (
     create_backup_operation,
     refresh_backup_job,
@@ -256,10 +258,11 @@ def _raise_invalid_schedule_timezone(exc: InvalidScheduleTimezone) -> NoReturn:
 
 def _count_active_scheduled_backup_runs(db: Optional[Session] = None) -> int:
     """The scheduled backups that take a slot: the runs of this process, one
-    each, whatever their backup does now (none yet, one running or waiting,
-    one that has ended), and the active backups in the database that hold a
-    slot and that none of those runs names: one started by hand, or by
-    another process.
+    each, whatever their backup does now (none yet, one running, one that
+    has ended), and the active backups in the database that hold a slot and
+    that none of those runs names: one started by hand, or by another
+    process. A run whose unfinished backup waits for an agent that is away
+    takes none, like that backup everywhere else (#1331).
 
     A run names its backup before it commits it, so a backup found in the
     database is one its run already names. A run that moves on to its next
@@ -270,10 +273,24 @@ def _count_active_scheduled_backup_runs(db: Optional[Session] = None) -> int:
     for _ in range(3):
         before = dict(_active_scheduled_backup_runs)
         holding = scheduled_backups_holding_capacity(db)
+        named = [
+            operation_id for operation_id in before.values() if operation_id is not None
+        ]
+        unfinished = [
+            operation_id
+            for (operation_id,) in db.query(Operation.id).filter(
+                Operation.id.in_(named),
+                Operation.status.in_(tuple(ACTIVE_OPERATION_STATUSES)),
+            )
+        ]
+        waiting = backups_waiting_for_offline_agent(db, unfinished)
         runs = dict(_active_scheduled_backup_runs)
         if runs == before:
             break
-    return len(runs) + len(holding - set(runs.values()))
+    taking_a_slot = [
+        operation_id for operation_id in runs.values() if operation_id not in waiting
+    ]
+    return len(taking_a_slot) + len(holding - set(runs.values()))
 
 
 def _get_scheduler_concurrency_limits(db: Session) -> tuple[int, int]:
