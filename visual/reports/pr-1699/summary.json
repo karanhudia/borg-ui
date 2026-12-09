@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-09T10:48:51.633Z",
+  "generatedAt": "2026-12-09T11:01:07.474Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1699 visual report",
     "commitSha": "66bca82e371e",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48284716213"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/48286816652"
   },
   "totals": {
     "baseline": 1546,
     "actual": 1554,
     "compared": 1546,
-    "changed": 31,
+    "changed": 32,
     "added": 8,
     "removed": 0,
-    "unchanged": 1515
+    "unchanged": 1514
   },
   "changed": [
     {
@@ -338,6 +338,24 @@
       "actual": {
         "width": 1280,
         "height": 800
+      }
+    },
+    {
+      "fileName": "components-codediffview--compose-file--mobile.png",
+      "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
+      "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
+      "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
+      "diffPixels": 102403,
+      "totalPixels": 329160,
+      "diffRatio": 0.31110402235994655,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
       }
     },
     {
@@ -2008,9 +2026,6 @@
     },
     {
       "fileName": "components-checkwarningdialog--conflicting-advanced-flags.png"
-    },
-    {
-      "fileName": "components-codediffview--compose-file--mobile.png"
     },
     {
       "fileName": "components-codediffview--compose-file.png"
