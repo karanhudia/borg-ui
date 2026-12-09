@@ -634,8 +634,7 @@ async def _startup_after_schema() -> None:
                     broker_url=settings_obj.mqtt_broker_url,
                 )
 
-                # If MQTT is enabled (and beta toggle on), publish ...
-                if settings_obj.mqtt_enabled and settings_obj.mqtt_beta_enabled:
+                if settings_obj.mqtt_enabled:
                     try:
                         mqtt_service.sync_state_with_db(db, reason="startup")
                         logger.info("Published MQTT DB-derived state on startup")

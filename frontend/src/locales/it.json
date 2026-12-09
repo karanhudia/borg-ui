@@ -4264,9 +4264,6 @@
     "borg2FastBrowseTitle": "Navigazione rapida archivio Borg 2",
     "enableBorg2FastBrowse": "Abilita navigazione più rapida degli archivi Borg 2",
     "borg2FastBrowseDescription": "Usa una navigazione a profondità limitata per i repository Borg 2 per ridurre la dimensione del payload e migliorare la reattività su archivi molto grandi. Le dimensioni delle cartelle sono nascoste in questa modalità perché i totali ricorsivi non sono disponibili.",
-    "mqttIntegrationTitle": "Integrazione MQTT",
-    "enableMqtt": "Abilita MQTT",
-    "mqttIntegrationDescription": "Attiva l'integrazione MQTT nell'interfaccia.",
     "failedToUpdateSetting": "Impossibile aggiornare l'impostazione: {{message}}"
   },
   "exportImport": {

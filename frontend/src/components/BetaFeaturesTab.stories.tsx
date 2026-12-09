@@ -9,7 +9,6 @@ const initialSettings: SystemSettings = {
   bypass_lock_on_list: true,
   lock_breaking_enabled: true,
   borg2_fast_browse_beta_enabled: true,
-  mqtt_beta_enabled: false,
 }
 
 function createMockQueryClient() {

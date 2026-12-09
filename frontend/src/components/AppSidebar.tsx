@@ -34,7 +34,7 @@ import {
   Network,
   Layers,
 } from 'lucide-react'
-import api, { settingsAPI, backupPlansAPI } from '../services/api'
+import api, { backupPlansAPI } from '../services/api'
 import { useAuth } from '../hooks/useAuth'
 import { useAuthorization } from '../hooks/useAuthorization'
 import NavItem from './NavItem'
@@ -147,16 +147,6 @@ export default function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
     if (heading === 'SETTINGS') return t('navigation.sections.settings')
     return heading
   }
-
-  const { data: systemData } = useQuery({
-    queryKey: ['systemSettings'],
-    queryFn: async () => {
-      const response = await settingsAPI.getSystemSettings()
-      return response.data
-    },
-  })
-
-  const showMqttNav = systemData?.settings?.mqtt_beta_enabled ?? false
 
   // Show a "NEW" badge on the Backup Plans nav item until the user has created
   // at least one plan. The cache is invalidated on plan creation/deletion, so
@@ -294,7 +284,7 @@ export default function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
                           },
                         ]
                       : []),
-                    ...(showMqttNav && canManageMqtt
+                    ...(canManageMqtt
                       ? [{ name: 'MQTT', href: '/settings/mqtt', icon: Wifi }]
                       : []),
                     ...(canManageSystemSettings
@@ -341,7 +331,6 @@ export default function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
       },
     ]
   }, [
-    showMqttNav,
     canManageUsers,
     canManageLicensing,
     canManageSystemSettings,

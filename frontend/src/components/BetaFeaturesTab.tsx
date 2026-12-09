@@ -15,7 +15,6 @@ const BetaFeaturesTab: React.FC = () => {
   const [bypassLockOnList, setBypassLockOnList] = useState(false)
   const [lockBreakingEnabled, setLockBreakingEnabled] = useState(true)
   const [borg2FastBrowseBetaEnabled, setBorg2FastBrowseBetaEnabled] = useState(false)
-  const [mqttBetaEnabled, setMqttBetaEnabled] = useState(false)
 
   // Fetch system settings
   const { data: systemData, isLoading: systemLoading } = useQuery({
@@ -35,7 +34,6 @@ const BetaFeaturesTab: React.FC = () => {
       setBypassLockOnList(systemSettings.bypass_lock_on_list ?? false)
       setLockBreakingEnabled(systemSettings.lock_breaking_enabled ?? true)
       setBorg2FastBrowseBetaEnabled(systemSettings.borg2_fast_browse_beta_enabled ?? false)
-      setMqttBetaEnabled(systemSettings.mqtt_beta_enabled ?? false)
     }
   }, [systemSettings])
 
@@ -46,7 +44,6 @@ const BetaFeaturesTab: React.FC = () => {
       bypass_lock_on_list?: boolean
       lock_breaking_enabled?: boolean
       borg2_fast_browse_beta_enabled?: boolean
-      mqtt_beta_enabled?: boolean
     }) => {
       await settingsAPI.updateSystemSettings(settings)
     },
@@ -62,7 +59,6 @@ const BetaFeaturesTab: React.FC = () => {
         setBypassLockOnList(systemSettings.bypass_lock_on_list ?? false)
         setLockBreakingEnabled(systemSettings.lock_breaking_enabled ?? true)
         setBorg2FastBrowseBetaEnabled(systemSettings.borg2_fast_browse_beta_enabled ?? false)
-        setMqttBetaEnabled(systemSettings.mqtt_beta_enabled ?? false)
       }
     },
   })
@@ -105,16 +101,6 @@ const BetaFeaturesTab: React.FC = () => {
       enabled: checked,
     })
     saveSettingsMutation.mutate({ borg2_fast_browse_beta_enabled: checked })
-  }
-
-  const handleMQTTBetaToggle = (checked: boolean) => {
-    setMqttBetaEnabled(checked)
-    trackSettings(EventAction.EDIT, {
-      section: 'beta_features',
-      feature: 'mqtt_beta_enabled',
-      enabled: checked,
-    })
-    saveSettingsMutation.mutate({ mqtt_beta_enabled: checked })
   }
 
   if (systemLoading) {
@@ -296,42 +282,6 @@ const BetaFeaturesTab: React.FC = () => {
                     }}
                   >
                     {t('betaFeatures.borg2FastBrowseDescription')}
-                  </Typography>
-                </Box>
-              }
-            />
-          </Box>
-
-          <Box>
-            <Typography
-              variant="h6"
-              sx={{
-                fontSize: '1rem',
-                mb: 2,
-              }}
-            >
-              {t('betaFeatures.mqttIntegrationTitle')}
-            </Typography>
-
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={mqttBetaEnabled}
-                  onChange={(e) => handleMQTTBetaToggle(e.target.checked)}
-                  disabled={saveSettingsMutation.isPending}
-                  color="primary"
-                />
-              }
-              label={
-                <Box>
-                  <Typography variant="body1">{t('betaFeatures.enableMqtt')}</Typography>
-                  <Typography
-                    variant="body2"
-                    sx={{
-                      color: 'text.secondary',
-                    }}
-                  >
-                    {t('betaFeatures.mqttIntegrationDescription')}
                   </Typography>
                 </Box>
               }
