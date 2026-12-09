@@ -7380,6 +7380,7 @@
     "title": "Alle Backups durchsuchen",
     "placeholder": "Alle Backups durchsuchen",
     "openSearch": "Alle Backups durchsuchen",
+    "close": "Suche schließen",
     "hint": "Durchsuche jedes Backup nach einer Datei oder einem Ordner anhand des Namens. Durchsuchbar sind nur Repositories mit indexierten Archiven.",
     "summary": "{{matches}} in {{repositories}}",
     "matches_one": "{{shown}} Treffer",

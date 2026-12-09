@@ -7380,6 +7380,7 @@
     "title": "Buscar en todas las copias",
     "placeholder": "Buscar en todas las copias",
     "openSearch": "Buscar en todas las copias",
+    "close": "Cerrar búsqueda",
     "hint": "Busca un archivo o una carpeta por su nombre en todas las copias. Solo se pueden buscar los repositorios con archivos indexados.",
     "summary": "{{matches}} en {{repositories}}",
     "matches_one": "{{shown}} coincidencia",

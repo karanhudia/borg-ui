@@ -31,6 +31,9 @@ export const Default: Story = {}
 export const CompactOpen: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await userEvent.click(await canvas.findByRole('button', { name: 'Search all backups' }))
+    // Wide runners render the field itself; only compact ones show the icon.
+    const icon = canvas.queryByRole('button', { name: 'Search all backups' })
+    if (icon) await userEvent.click(icon)
+    await canvas.findByRole('textbox', { name: 'Search all backups' })
   },
 }

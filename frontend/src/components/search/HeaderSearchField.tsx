@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Box, IconButton, useMediaQuery, useTheme } from '@mui/material'
 import SearchIcon from '@mui/icons-material/Search'
+import CloseIcon from '@mui/icons-material/Close'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import SearchBox from '../shared/SearchBox'
@@ -54,6 +55,14 @@ export function HeaderSearchFieldControl({ enabled = true }: { enabled?: boolean
     )
   }
 
+  // Clears too: the overlay covers the header's other controls, so closing
+  // must not leave a draft that keeps it open.
+  const close = () => {
+    setValue('')
+    setOpen(false)
+    inputRef.current?.blur()
+  }
+
   const submit = (event: React.FormEvent) => {
     event.preventDefault()
     const term = value.trim()
@@ -71,10 +80,7 @@ export function HeaderSearchFieldControl({ enabled = true }: { enabled?: boolean
       onSubmit={submit}
       onFocus={() => setOpen(true)}
       onKeyDown={(event: React.KeyboardEvent) => {
-        if (event.key !== 'Escape') return
-        setValue('')
-        setOpen(false)
-        inputRef.current?.blur()
+        if (event.key === 'Escape') close()
       }}
       // Opened from the icon it covers the toolbar, so its width never
       // depends on what the other header controls leave over.
@@ -100,7 +106,11 @@ export function HeaderSearchFieldControl({ enabled = true }: { enabled?: boolean
         inputRef={inputRef}
         onBlur={() => !value && setOpen(false)}
         endAdornment={
-          compact ? null : (
+          compact ? (
+            <IconButton size="small" aria-label={t('search.close')} onClick={close} edge="end">
+              <CloseIcon fontSize="small" />
+            </IconButton>
+          ) : (
             <Box
               component="kbd"
               aria-hidden

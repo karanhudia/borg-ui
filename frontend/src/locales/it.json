@@ -7380,6 +7380,7 @@
     "title": "Cerca in tutti i backup",
     "placeholder": "Cerca in tutti i backup",
     "openSearch": "Cerca in tutti i backup",
+    "close": "Chiudi ricerca",
     "hint": "Cerca un file o una cartella per nome in tutti i backup. Si possono cercare solo i repository con archivi indicizzati.",
     "summary": "{{matches}} in {{repositories}}",
     "matches_one": "{{shown}} risultato",

@@ -7380,6 +7380,7 @@
     "title": "Search all backups",
     "placeholder": "Search all backups",
     "openSearch": "Search all backups",
+    "close": "Close search",
     "hint": "Search every backup for a file or folder by its name. Only repositories with indexed archives can be searched.",
     "summary": "{{matches}} in {{repositories}}",
     "matches_one": "{{shown}} match",

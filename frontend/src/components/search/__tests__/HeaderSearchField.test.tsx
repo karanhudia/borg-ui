@@ -88,6 +88,20 @@ describe('HeaderSearchField', () => {
     expect(screen.queryByRole('textbox', { name: 'Search all backups' })).not.toBeInTheDocument()
   })
 
+  it('offers touch users a close button that clears the opened field', async () => {
+    mobile.value = true
+    const user = userEvent.setup()
+    renderWithProviders(<HeaderSearchField />)
+    await user.click(screen.getByRole('button', { name: 'Search all backups' }))
+    await user.type(screen.getByRole('textbox', { name: 'Search all backups' }), 'tax')
+
+    await user.click(screen.getByRole('button', { name: 'Close search' }))
+
+    expect(screen.queryByRole('textbox', { name: 'Search all backups' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Search all backups' }))
+    expect(screen.getByRole('textbox', { name: 'Search all backups' })).toHaveValue('')
+  })
+
   it('is hidden without access to archives', () => {
     tabs.archives = false
     renderWithProviders(<HeaderSearchField />)
