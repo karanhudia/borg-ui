@@ -1279,12 +1279,17 @@ def group_search_rows(rows) -> list[dict]:
                 "archive_count": 0,
                 "series": series,
                 "last_change": change,
+                "restore_archive_id": None,
             },
         )
         entry["archive_count"] += 1
         entry["last_seen_archive_id"] = archive_id
         entry["last_seen"] = start
         entry["last_change"] = change
+        # The newest archive that still holds the path: past a removal, the
+        # last one before it.
+        if change != "removed":
+            entry["restore_archive_id"] = archive_id
     results = list(grouped.values())
     for entry in results:
         entry["present_in_latest"] = entry.pop("last_change") != "removed"

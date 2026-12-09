@@ -97,6 +97,39 @@ describe('usePermissions', () => {
     expect(result.current.canDo(99, 'view')).toBe(false) // repo 99 has no permission
   })
 
+  it('stays loading until the authorization model arrives', async () => {
+    const { useAuth } = await import('../useAuth')
+    vi.mocked(useAuth).mockReturnValue({
+      user: { role: 'operator', global_permissions: [] },
+      hasGlobalPermission: () => false,
+    } as never)
+    const { authAPI, permissionsAPI } = await import('../../services/api')
+    const model = vi.mocked(authAPI.getAuthorizationModel)
+    const original = model.getMockImplementation()
+    let release: () => void = () => {}
+    model.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(original!() as never)
+        }) as never
+    )
+    vi.mocked(permissionsAPI.getMyPermissions).mockResolvedValue({
+      data: [{ id: 1, user_id: 2, repository_id: 10, role: 'operator', created_at: '' }],
+    } as never)
+
+    const { result } = renderHook(() => usePermissions(), { wrapper: makeWrapper() })
+
+    // My permissions are in; without the rules canDo still says no, so the
+    // hook must not report done yet.
+    await waitFor(() => expect(permissionsAPI.getMyPermissions).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(result.current.isLoading).toBe(true)
+
+    release()
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    expect(result.current.canDo(10, 'restore')).toBe(true)
+  })
+
   it('viewer cannot do operator-level actions', async () => {
     const { useAuth } = await import('../useAuth')
     vi.mocked(useAuth).mockReturnValue({

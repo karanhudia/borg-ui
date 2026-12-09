@@ -152,7 +152,7 @@ function Results({
                 repositoryName: repo.name,
                 path,
                 newestArchiveId: locked
-                  ? repo.results.find((r) => r.path === path)?.last_seen_archive_id
+                  ? (repo.results.find((r) => r.path === path)?.restore_archive_id ?? undefined)
                   : undefined,
               })
             }
@@ -176,7 +176,8 @@ export function SearchContent({ canRestore }: { canRestore: CanRestore }) {
   const [selection, setSelection] = useState<Selection | null>(null)
   const { trackArchive, EventAction } = useAnalytics()
   const { plan } = usePlan()
-  const tracked = useRef<string | null>(null)
+  // One event per distinct term in this visit, revisits included.
+  const tracked = useRef(new Set<string>())
 
   useEffect(() => {
     setDraft(q)
@@ -190,8 +191,8 @@ export function SearchContent({ canRestore }: { canRestore: CanRestore }) {
   })
 
   useEffect(() => {
-    if (!data || tracked.current === data.query) return
-    tracked.current = data.query
+    if (!data || tracked.current.has(data.query)) return
+    tracked.current.add(data.query)
     trackArchive(EventAction.SEARCH, undefined, {
       surface: 'universal_search',
       plan,

@@ -4,7 +4,7 @@ source-guard, 6.4). The index tables do not depend on the Borg version, so
 Borg 1 and Borg 2 repositories are searched alike."""
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import case, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 
 from app.api.archive_index import (
@@ -75,11 +75,13 @@ def _page_rows(db: Session, pages: dict[int, list[str]]) -> dict[int, list[dict]
     """The entries of every repository's page of paths, summed in the
     database: per path, the row count and its first and last rows by
     (start, archive id), so a path changed in 10,000 archives returns two
-    rows here, not 10,000."""
+    rows here, not 10,000 (three when the last change is a removal: the
+    newest row before it is the archive a restore reads)."""
     wanted = {(rid, path) for rid, paths in pages.items() for path in paths}
     if not wanted:
         return {rid: [] for rid in pages}
     part = (Archive.repository_id, ArchiveChange.path)
+    gone = ArchiveChange.change == "removed"
     ranked = (
         db.query(
             Archive.repository_id.label("rid"),
@@ -95,6 +97,12 @@ def _page_rows(db: Session, pages: dict[int, list[str]]) -> dict[int, list[dict]
             func.row_number()
             .over(partition_by=part, order_by=(Archive.start.desc(), Archive.id.desc()))
             .label("last"),
+            func.row_number()
+            .over(
+                partition_by=(*part, gone),
+                order_by=(Archive.start.desc(), Archive.id.desc()),
+            )
+            .label("newest_of_kind"),
         )
         .join(Archive, Archive.id == ArchiveChange.archive_id)
         .filter(
@@ -105,11 +113,18 @@ def _page_rows(db: Session, pages: dict[int, list[str]]) -> dict[int, list[dict]
         .subquery()
     )
     ends: dict[tuple, dict] = {}
-    for row in db.query(ranked).filter(or_(ranked.c.first == 1, ranked.c.last == 1)):
+    held = and_(ranked.c.newest_of_kind == 1, ranked.c.change != "removed")
+    for row in db.query(ranked).filter(
+        or_(ranked.c.first == 1, ranked.c.last == 1, held)
+    ):
         key = (row.rid, row.path)
         if key not in wanted:
             continue
-        entry = ends.setdefault(key, {"path": row.path, "archive_count": row.n})
+        entry = ends.setdefault(
+            key, {"path": row.path, "archive_count": row.n, "restore_archive_id": None}
+        )
+        if row.newest_of_kind == 1 and row.change != "removed":
+            entry["restore_archive_id"] = row.aid
         if row.first == 1:
             entry.update(
                 first_seen_archive_id=row.aid, first_seen=row.start, series=row.series

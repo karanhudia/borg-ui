@@ -57,6 +57,7 @@ function row(path: string, extra: Partial<SearchResult> = {}): SearchResult {
     archive_count: 3,
     series: 'daily',
     present_in_latest: true,
+    restore_archive_id: 3,
     ...extra,
   }
 }
@@ -198,6 +199,30 @@ describe('Search page', () => {
     })
   })
 
+  it('restores a removed file from the last archive that held it', async () => {
+    const base = response({ detail_locked: true })
+    serve({
+      ...base,
+      repositories: [
+        {
+          ...base.repositories[0],
+          results: [
+            row('docs/invoice-old.pdf', { present_in_latest: false, restore_archive_id: 2 }),
+          ],
+        },
+      ],
+    })
+    const user = userEvent.setup()
+    renderWithProviders(<Search />, { initialRoute: '/search?q=invoice' })
+
+    await user.click(await screen.findByTestId('search-result-docs/invoice-old.pdf'))
+    await user.click(await screen.findByRole('button', { name: 'Restore newest version' }))
+
+    await waitFor(() =>
+      expect(new URLSearchParams(window.location.search).get('restore_archive')).toBe('2')
+    )
+  })
+
   it('offers Pro no extra restore button beside the history', async () => {
     serve(response())
     const user = userEvent.setup()
@@ -269,6 +294,26 @@ describe('Search page', () => {
       })
     )
     expect(JSON.stringify(trackArchive.mock.calls)).not.toContain('invoice')
+  })
+
+  it('tracks each distinct term once, even when the user comes back to it', async () => {
+    vi.mocked(apiModule.searchAPI.all).mockImplementation(
+      (q: string) => Promise.resolve({ data: response({ query: q }) }) as never
+    )
+    const user = userEvent.setup()
+    renderWithProviders(<Search />, { initialRoute: '/search?q=invoice' })
+    await waitFor(() => expect(trackArchive).toHaveBeenCalledTimes(1))
+
+    for (const term of ['tax', 'invoice']) {
+      const box = screen.getAllByRole('textbox')[0]
+      await user.clear(box)
+      await user.type(box, `${term}{Enter}`)
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe(term))
+      await screen.findAllByText('Kitchen')
+    }
+
+    await waitFor(() => expect(apiModule.searchAPI.all).toHaveBeenCalledWith('invoice', 5))
+    expect(trackArchive).toHaveBeenCalledTimes(2)
   })
 
   it('asks for a term and sends nothing without one', async () => {

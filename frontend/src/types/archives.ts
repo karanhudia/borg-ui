@@ -211,6 +211,9 @@ export interface SearchResult {
   last_change?: ChangeType
   /** False when the file's last recorded change removed it. */
   present_in_latest?: boolean
+  /** The newest archive that still holds the path: `last_seen_archive_id`
+   *  unless the last change removed it. */
+  restore_archive_id?: number | null
 }
 
 export interface SearchResponse {

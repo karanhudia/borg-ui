@@ -147,6 +147,37 @@ class TestUniversalSearch:
         assert body["repositories"] == []
         assert body["not_indexed"] == [{"id": repo.id, "name": "attic"}]
 
+    def test_a_removed_file_restores_from_the_last_archive_holding_it(
+        self, test_client, test_db, admin_headers
+    ):
+        """The last change of invoice-2023 is its removal, so the newest
+        archive that still holds it is the one before. Community restores
+        from here, its history being locked."""
+        _seed_two_repos(test_db)
+        k1 = test_db.query(Archive).filter_by(name="k1").one()
+        k2 = test_db.query(Archive).filter_by(name="k2").one()
+
+        body = _search(test_client, admin_headers, "invoice-202")
+        rows = {r["path"]: r for r in body["repositories"][0]["results"]}
+
+        assert rows["docs/invoice-2023.pdf"]["restore_archive_id"] == k1.id
+        assert rows["docs/invoice-2024.pdf"]["restore_archive_id"] == k2.id
+
+    def test_rows_past_the_budget_agree_on_the_restore_archive(self, test_db):
+        from app.api.search import _page_rows
+
+        kitchen = _seed_two_repos(test_db)
+        k1 = test_db.query(Archive).filter_by(name="k1").one()
+        k2 = test_db.query(Archive).filter_by(name="k2").one()
+        paths = ["docs/invoice-2023.pdf", "docs/invoice-2024.pdf"]
+
+        rows = {
+            r["path"]: r for r in _page_rows(test_db, {kitchen.id: paths})[kitchen.id]
+        }
+
+        assert rows["docs/invoice-2023.pdf"]["restore_archive_id"] == k1.id
+        assert rows["docs/invoice-2024.pdf"]["restore_archive_id"] == k2.id
+
     def test_counts_indexed_repositories_for_the_empty_state(
         self, test_client, test_db, admin_headers
     ):

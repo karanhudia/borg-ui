@@ -10,6 +10,7 @@ export function storyRow(path: string, extra: Partial<SearchResult> = {}): Searc
     archive_count: 18,
     series: 'nightly',
     present_in_latest: true,
+    restore_archive_id: 12,
     ...extra,
   }
 }
@@ -29,7 +30,10 @@ export const storyResponse: UniversalSearchResponse = {
       match_count_capped: false,
       results: [
         storyRow('home/alex/docs/invoice-2024.pdf', { archive_count: 12 }),
-        storyRow('home/alex/docs/invoice-2023.pdf', { present_in_latest: false }),
+        storyRow('home/alex/docs/invoice-2023.pdf', {
+          present_in_latest: false,
+          restore_archive_id: 11,
+        }),
         storyRow('home/alex/docs/invoices/march-invoice.xlsx'),
         storyRow('home/alex/docs/invoices/april-invoice.xlsx'),
         storyRow('home/alex/docs/invoices/may-invoice.xlsx'),

@@ -56,10 +56,16 @@ function Mocks({ body, children }: { body: UniversalSearchResponse; children: Re
     ])
     mock.onGet(/\/archives(\?|$)/).reply(200, { archives: [], series: [] })
     // Show all: the repository's own search route.
-    mock.onGet(/\/repositories\/\d+\/search/).reply(200, {
-      query: body.query,
-      results: body.repositories.flatMap((repo) => repo.results),
-      truncated: false,
+    mock.onGet(/\/repositories\/\d+\/search/).reply((config) => {
+      const id = Number(/\/repositories\/(\d+)\//.exec(config.url ?? '')?.[1])
+      return [
+        200,
+        {
+          query: body.query,
+          results: body.repositories.find((repo) => repo.id === id)?.results ?? [],
+          truncated: false,
+        },
+      ]
     })
     return mock
   })

@@ -9,12 +9,13 @@ import { useTabEnablement } from '../../context/AppContext'
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 /** The header's way into universal search (spec 6.5): Enter opens
- *  /search?q=, ⌘K or Ctrl+K focuses it from anywhere. Below `sm` it is an
- *  icon button that opens the field. */
+ *  /search?q=, ⌘K or Ctrl+K focuses it from anywhere. Below `lg` it is an
+ *  icon button that opens the field: under that width the sidebar, target
+ *  switcher and buttons leave the header no room for a fixed 300px field. */
 export function HeaderSearchFieldControl({ enabled = true }: { enabled?: boolean }) {
   const { t } = useTranslation()
   const theme = useTheme()
-  const compact = useMediaQuery(theme.breakpoints.down('sm'))
+  const compact = useMediaQuery(theme.breakpoints.down('lg'))
   const navigate = useNavigate()
   const inputRef = useRef<HTMLInputElement>(null)
   const [value, setValue] = useState('')
@@ -67,7 +68,8 @@ export function HeaderSearchFieldControl({ enabled = true }: { enabled?: boolean
       component="form"
       role="search"
       onSubmit={submit}
-      sx={{ flex: { xs: 1, sm: 'none' }, minWidth: 0, width: { sm: 240, md: 300 }, mr: 1.5 }}
+      // Opened from the icon it takes whatever the header has left.
+      sx={compact ? { flex: 1, minWidth: 0, mr: 1 } : { width: 300, mr: 1.5 }}
     >
       <SearchBox
         value={value}
