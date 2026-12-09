@@ -237,6 +237,8 @@ async def test_the_command_stays_out_of_the_remote_process_list(remote, monkeypa
     # The remote host shows ssh's command line to every user.
     assert not any("s3cr3t" in part for part in started[0])
     assert result["stdout"] == "s3cr3t"
+    # A terminal from the ssh config would echo or alter what arrives on stdin.
+    assert "-T" in started[0][: started[0].index("--")]
 
 
 @pytest.mark.unit

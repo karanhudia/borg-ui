@@ -887,6 +887,9 @@ class RemoteBackupService:
                     "ServerAliveInterval=60",
                     "-o",
                     "ServerAliveCountMax=3",
+                    # No terminal, whatever the ssh config says: the command
+                    # arrives on stdin byte for byte.
+                    "-T",
                     "-p",
                     str(ssh_connection.port),
                     "--",
