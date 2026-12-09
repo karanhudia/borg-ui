@@ -1,24 +1,23 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { Box } from '@mui/material'
+import { Box, Button, Chip, Toolbar } from '@mui/material'
+import { userEvent, within } from 'storybook/test'
 import { HeaderSearchFieldControl } from './HeaderSearchField'
 
 const meta = {
   title: 'Components/Search/HeaderSearchField',
   component: HeaderSearchFieldControl,
   decorators: [
+    // A crowded header like the app's: the field must stay usable beside
+    // the target switcher and the account button at every width.
     (Story) => (
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          p: 2,
-          borderBottom: 1,
-          borderColor: 'divider',
-        }}
-      >
+      <Toolbar sx={{ borderBottom: 1, borderColor: 'divider', px: { xs: 2, sm: 3 } }}>
         <Box sx={{ flexGrow: 1 }} />
         <Story />
-      </Box>
+        <Chip label="This server" sx={{ mr: 1, maxWidth: 180 }} />
+        <Button variant="outlined" size="small" sx={{ whiteSpace: 'nowrap' }}>
+          Alex Example
+        </Button>
+      </Toolbar>
     ),
   ],
 } satisfies Meta<typeof HeaderSearchFieldControl>
@@ -27,3 +26,11 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
+
+/** Below lg the field is an icon; opened, it covers the toolbar. */
+export const CompactOpen: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(await canvas.findByRole('button', { name: 'Search all backups' }))
+  },
+}

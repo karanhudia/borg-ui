@@ -20,7 +20,8 @@ export function HeaderSearchFieldControl({ enabled = true }: { enabled?: boolean
   const inputRef = useRef<HTMLInputElement>(null)
   const [value, setValue] = useState('')
   const [open, setOpen] = useState(false)
-  const showField = !compact || open
+  // A field in use stays open across the breakpoint.
+  const showField = !compact || open || value !== ''
 
   useEffect(() => {
     if (!enabled) return
@@ -68,15 +69,36 @@ export function HeaderSearchFieldControl({ enabled = true }: { enabled?: boolean
       component="form"
       role="search"
       onSubmit={submit}
-      // Opened from the icon it takes whatever the header has left.
-      sx={compact ? { flex: 1, minWidth: 0, mr: 1 } : { width: 300, mr: 1.5 }}
+      onFocus={() => setOpen(true)}
+      onKeyDown={(event: React.KeyboardEvent) => {
+        if (event.key !== 'Escape') return
+        setValue('')
+        setOpen(false)
+        inputRef.current?.blur()
+      }}
+      // Opened from the icon it covers the toolbar, so its width never
+      // depends on what the other header controls leave over.
+      sx={
+        compact
+          ? {
+              position: 'absolute',
+              inset: 0,
+              px: { xs: 2, sm: 3 },
+              display: 'flex',
+              alignItems: 'center',
+              zIndex: 1,
+              bgcolor: 'background.default',
+              '& > *': { flex: 1 },
+            }
+          : { width: 300, mr: 1.5 }
+      }
     >
       <SearchBox
         value={value}
         onChange={setValue}
         placeholder={t('search.placeholder')}
         inputRef={inputRef}
-        onBlur={() => compact && !value && setOpen(false)}
+        onBlur={() => !value && setOpen(false)}
         endAdornment={
           compact ? null : (
             <Box

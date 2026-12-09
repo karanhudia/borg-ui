@@ -64,6 +64,30 @@ describe('HeaderSearchField', () => {
     expect(screen.getByRole('textbox', { name: 'Search all backups' })).toHaveFocus()
   })
 
+  it('keeps a field in use open when the screen narrows', async () => {
+    const user = userEvent.setup()
+    const { rerender } = renderWithProviders(<HeaderSearchField />)
+    await user.type(screen.getByRole('textbox', { name: 'Search all backups' }), 'tax')
+
+    mobile.value = true
+    rerender(<HeaderSearchField />)
+
+    const box = screen.getByRole('textbox', { name: 'Search all backups' })
+    expect(box).toHaveValue('tax')
+    expect(box).toHaveFocus()
+  })
+
+  it('closes the opened field on Escape', async () => {
+    mobile.value = true
+    const user = userEvent.setup()
+    renderWithProviders(<HeaderSearchField />)
+    await user.click(screen.getByRole('button', { name: 'Search all backups' }))
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('textbox', { name: 'Search all backups' })).not.toBeInTheDocument()
+  })
+
   it('is hidden without access to archives', () => {
     tabs.archives = false
     renderWithProviders(<HeaderSearchField />)
