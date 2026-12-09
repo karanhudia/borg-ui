@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest'
+import {
+  PEEK_MAX_BYTES,
+  decodePeekText,
+  peekArchiveRef,
+  peekState,
+  previousVersion,
+} from '../filePeek'
+import type { HistoryEntry } from '../../../types/archives'
+
+let nextId = 1
+function entry(overrides: Partial<HistoryEntry> = {}): HistoryEntry {
+  const id = nextId++
+  return {
+    archive_id: id,
+    archive_name: `nightly-${id}`,
+    borg_id: `ab12${id}`,
+    series: 'nightly',
+    start: `2026-09-0${id % 10}T02:00:00`,
+    change: 'modified',
+    size_before: 10,
+    size_after: 20,
+    mode_changed: false,
+    owner_changed: false,
+    ...overrides,
+  }
+}
+
+const bytes = (values: number[]) => new Uint8Array(values).buffer
+
+describe('peekState', () => {
+  it('allows a version exactly at the cap', () => {
+    expect(PEEK_MAX_BYTES).toBe(262144)
+    expect(peekState(entry({ size_after: 262144 }))).toBe('ok')
+  })
+
+  it('blocks a version one byte over the cap', () => {
+    expect(peekState(entry({ size_after: 262145 }))).toBe('too_large')
+  })
+
+  it('blocks a version with no recorded size', () => {
+    expect(peekState(entry({ size_after: null }))).toBe('size_unknown')
+  })
+
+  it('offers nothing for removed and summary rows', () => {
+    expect(peekState(entry({ change: 'removed' }))).toBe('none')
+    expect(peekState(entry({ change: 'summary' }))).toBe('none')
+  })
+})
+
+describe('previousVersion', () => {
+  it('picks the nearest older added or modified entry of the same series', () => {
+    const oldest = entry({ change: 'added', start: '2026-09-01T02:00:00' })
+    const middle = entry({ start: '2026-09-02T02:00:00' })
+    const newest = entry({ start: '2026-09-03T02:00:00' })
+    expect(previousVersion([newest, oldest, middle], newest)).toBe(middle)
+  })
+
+  it('skips an entry of another series', () => {
+    const own = entry({ start: '2026-09-01T02:00:00' })
+    const other = entry({ series: 'weekly', start: '2026-09-02T02:00:00' })
+    const newest = entry({ start: '2026-09-03T02:00:00' })
+    expect(previousVersion([own, other, newest], newest)).toBe(own)
+  })
+
+  it('returns null for the oldest version', () => {
+    const oldest = entry({ change: 'added', start: '2026-09-01T02:00:00' })
+    const newest = entry({ start: '2026-09-02T02:00:00' })
+    expect(previousVersion([oldest, newest], oldest)).toBeNull()
+  })
+
+  it('returns null when the file was removed in between', () => {
+    const before = entry({ start: '2026-09-01T02:00:00' })
+    const removed = entry({ change: 'removed', start: '2026-09-02T02:00:00' })
+    const readded = entry({ change: 'added', start: '2026-09-03T02:00:00' })
+    expect(previousVersion([before, removed, readded], readded)).toBeNull()
+  })
+
+  it('breaks a start tie by the smaller archive id', () => {
+    const first = entry({ start: '2026-09-01T02:00:00' })
+    const second = entry({ start: '2026-09-01T02:00:00' })
+    expect(previousVersion([second, first], second)).toBe(first)
+  })
+})
+
+describe('peekArchiveRef', () => {
+  it('addresses a Borg 2 archive by id', () => {
+    const e = entry({ borg_id: 'ab12cd' })
+    expect(peekArchiveRef({ borg_version: 2 }, e)).toBe('aid:ab12cd')
+  })
+
+  it('addresses a Borg 1 archive by name', () => {
+    const e = entry({ archive_name: 'nightly-7' })
+    expect(peekArchiveRef({ borg_version: 1 }, e)).toBe('nightly-7')
+    expect(peekArchiveRef({}, e)).toBe('nightly-7')
+  })
+})
+
+describe('decodePeekText', () => {
+  it('decodes UTF-8 text', () => {
+    expect(decodePeekText(new TextEncoder().encode('hello\n').buffer)).toBe('hello\n')
+  })
+
+  it('treats a NUL byte as binary', () => {
+    expect(decodePeekText(bytes([0x68, 0x00, 0x69]))).toBeNull()
+  })
+
+  it('treats invalid UTF-8 as binary', () => {
+    expect(decodePeekText(bytes([0xff, 0xfe, 0x41]))).toBeNull()
+  })
+
+  it('treats UTF-16 text as binary', () => {
+    expect(decodePeekText(bytes([0x68, 0x00, 0x69, 0x00]))).toBeNull()
+  })
+
+  it('decodes an empty file as empty text', () => {
+    expect(decodePeekText(new ArrayBuffer(0))).toBe('')
+  })
+})
