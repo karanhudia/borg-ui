@@ -342,3 +342,90 @@ async def test_a_pipe_another_coroutine_still_reads_does_not_fail_the_stop(
         reader.cancel()
         if process.returncode is None:
             process.kill()
+
+
+async def _a_child_that_ignores_sigterm():
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print(flush=True)\n"
+        "time.sleep(30)",
+        stdout=asyncio.subprocess.PIPE,
+    )
+    # the handler is in place once the child has written its first line
+    await process.stdout.readline()
+    return process
+
+
+@pytest.mark.unit
+async def test_a_second_cancellation_does_not_skip_the_sigkill(monkeypatch):
+    """A job's task is cancelled while its stop waits out the grace period.
+    The stop goes on to SIGKILL; a Borg that ignores SIGTERM would otherwise
+    live on, holding its repository lock."""
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.2)
+    process = await _a_child_that_ignores_sigterm()
+    try:
+        stop = asyncio.ensure_future(terminate_process(process, 7, "prune"))
+        await asyncio.sleep(0.05)
+        stop.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stop
+
+        await asyncio.wait_for(process.wait(), 5)
+        assert process.returncode == -signal.SIGKILL
+    finally:
+        if process.returncode is None:
+            process.kill()
+
+
+@pytest.mark.unit
+async def test_a_pipe_nobody_reads_does_not_hold_the_stop(monkeypatch):
+    """A caller that gave up reading (a timed-out `communicate`) stops the
+    process. Borg ignores SIGTERM and goes on writing: asyncio reports its
+    exit only once the pipes are closed, and they are not while the unread
+    output sits in them, so each wait is bounded."""
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.2)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "print(flush=True)\n"
+        "while True: sys.stderr.write('x' * 65535 + '\\n')",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        # a small buffer: the first write leaves the pipe unread
+        limit=1024,
+    )
+    try:
+        # the handler is in place once the child has written its first line
+        await process.stdout.readline()
+        started = time.monotonic()
+        result = await asyncio.wait_for(terminate_process(process, 7, "backup"), 10)
+
+        assert result is True
+        assert time.monotonic() - started < 5
+        assert process.returncode == -signal.SIGKILL
+    finally:
+        if process.returncode is None:
+            process.kill()
+        await asyncio.wait_for(process.communicate(), 5)
+
+
+@pytest.mark.unit
+async def test_a_process_still_running_after_sigkill_is_false(monkeypatch):
+    """A Borg stuck in uninterruptible I/O outlives SIGKILL for a while; the
+    stop says so rather than report it ended, and `cancel_watcher` polls
+    again."""
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.01)
+    process = MagicMock()
+    process.pid = 666
+    process.returncode = None
+
+    async def wait():
+        await asyncio.Event().wait()
+
+    process.wait = wait
+
+    assert await terminate_process(process, 7, "check") is False
+    process.kill.assert_called_once()

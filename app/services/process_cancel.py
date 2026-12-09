@@ -36,28 +36,64 @@ async def terminate_process(process, job_id: int, label: str) -> bool:
     The services call this from inside their own run, where the process is a
     local; `terminate_tracked_process` is the same thing reached through the
     `running_processes` map, which is what an outside canceller has.
+
+    The escalation runs shielded: a second cancellation of the caller while it
+    waits out the grace period must not skip the SIGKILL. Each wait is bounded
+    because asyncio reports the exit only once both pipes are closed, and a
+    pipe nobody reads any more stays open after the process is gone. The
+    pipes are not drained here: the caller's own reader may still be reading
+    them, and a pipe takes one reader at a time.
     """
     try:
         process.terminate()
         logger.info(
             "Sent SIGTERM to process", job_id=job_id, kind=label, pid=process.pid
         )
-        try:
-            await asyncio.wait_for(process.wait(), timeout=_GRACE_SECONDS)
-        except asyncio.TimeoutError:
-            logger.warning(
-                "Process did not terminate, sending SIGKILL",
-                job_id=job_id,
-                kind=label,
-                pid=process.pid,
-            )
-            process.kill()
-            await process.wait()
-        return True
+        stop = asyncio.ensure_future(_kill_after_grace(process, job_id, label))
+        _stops.add(stop)
+        stop.add_done_callback(_stops.discard)
+        return await asyncio.shield(stop)
     except Exception as e:
         logger.error(
             "Failed to cancel process", job_id=job_id, kind=label, error=str(e)
         )
+        return False
+
+
+# The shielded escalations a cancelled caller has stopped waiting for.
+_stops: set = set()
+
+
+async def _kill_after_grace(process, job_id: int, label: str) -> bool:
+    """True once the process has exited; an exited process whose pipes are
+    still open has its return code."""
+    if await _exited_within(process, _GRACE_SECONDS):
+        return True
+    logger.warning(
+        "Process did not terminate, sending SIGKILL",
+        job_id=job_id,
+        kind=label,
+        pid=process.pid,
+    )
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
+    if not await _exited_within(process, _GRACE_SECONDS):
+        logger.warning(
+            "Killed process still holds its pipes open",
+            job_id=job_id,
+            kind=label,
+            pid=process.pid,
+        )
+    return process.returncode is not None
+
+
+async def _exited_within(process, seconds: float) -> bool:
+    try:
+        await asyncio.wait_for(process.wait(), seconds)
+        return True
+    except asyncio.TimeoutError:
         return False
 
 
