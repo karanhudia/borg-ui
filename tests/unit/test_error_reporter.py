@@ -1014,3 +1014,10 @@ def test_disallowed_origin_gets_no_allow_origin_on_500(test_db, sent):
         response = client.get("/api/__cors", headers={"Origin": "https://evil.test"})
     assert response.status_code == 500
     assert "access-control-allow-origin" not in response.headers
+
+
+def test_a_report_left_in_the_queue_never_reaches_the_real_ingest(monkeypatch):
+    import requests
+
+    with pytest.raises(RuntimeError, match="must not post analytics"):
+        requests.post("https://t.borgui.com/e", data="{}", timeout=3)
