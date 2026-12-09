@@ -105,19 +105,20 @@ _END_SECONDS = 10.0
 
 # What ssh runs on the remote host; the command itself follows on stdin, its
 # length in bytes first (it may hold newlines), so it never shows in the
-# host's process list. A final "." shows the whole command arrived: a part
-# of it could still be a valid command. Without a PTY the host sends no signal when the
-# connection closes, and a Borg that prints nothing for a while would keep
-# running with the repository locked. stdin stays open until the local ssh
-# ends; `cat` then sees EOF and the remote process group is hung up. `cat`
+# host's process list. It runs only once all those bytes arrived, since a
+# part of it could still be a valid command; a final "." keeps any trailing
+# newline of it. Without a PTY the host sends no signal when the connection
+# closes, and a Borg that prints nothing for a while would keep running with
+# the repository locked. stdin stays open until the local ssh ends; `cat`
+# then sees EOF and the remote process group is hung up. `cat`
 # rather than `read`, which a shell TMOUT would end early; it holds no
 # output, so it never keeps the channel open. The command starts with SIGHUP
 # ignored: Borg sets its own handler and releases its lock, while a wrapper
 # script around Borg lives on to undo what it did before Borg started.
 _REMOTE_SHELL = (
     "sh -c 'read -r n && c=$(dd bs=1 count=$n 2>/dev/null) && "
-    '[ "${c%.}" != "$c" ] || { echo "Could not read the remote command" >&2; '
-    "exit 2; }; c=${c%.}; "
+    '[ $(printf %s "$c" | wc -c) -eq $n ] || '
+    '{ echo "Could not read the remote command" >&2; exit 2; }; c=${c%.}; '
     "exec 3<&0 </dev/null; { cat <&3 >/dev/null; kill -HUP 0; } >/dev/null 2>&1 & "
     'exec 3<&-; trap "" HUP; eval "$c"\''
 )

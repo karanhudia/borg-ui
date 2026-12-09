@@ -172,20 +172,22 @@ async def test_cancel_ends_a_quiet_remote_borg(remote, tmp_path, wrapped):
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "dd",
+    ("dd", "command"),
     [
-        "exit 1",
-        # The connection lost while the command arrives: only a part of it.
-        "head -c 4",
+        ("exit 1", "echo ran"),
+        # The connection lost while the command arrives: only a part of it,
+        # here one that ends in a "." as the whole command does.
+        ("head -c 4", "echo ran"),
+        ("head -c 12", "echo /data/. /important"),
     ],
 )
-async def test_a_command_that_cannot_be_read_fails(remote, tmp_path, dd):
+async def test_a_command_that_cannot_be_read_fails(remote, tmp_path, dd, command):
     service, connection, job_id, session = remote
     fake_dd = tmp_path / "bin" / "dd"
     fake_dd.write_text(f"#!/bin/sh\n{dd}\n")
     fake_dd.chmod(fake_dd.stat().st_mode | stat.S_IXUSR)
 
-    result = await service._execute_ssh_command(connection, "echo ran", job_id, session)
+    result = await service._execute_ssh_command(connection, command, job_id, session)
 
     # Not an empty or shortened command that ends well.
     assert result["returncode"] == 2
@@ -252,13 +254,21 @@ async def test_a_shell_read_timeout_does_not_end_the_command(remote, monkeypatch
 
 
 @pytest.mark.unit
-async def test_a_command_with_a_newline_runs_whole(remote):
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A quoted argument may hold a newline, a source path for one.
+        "first\nsecond",
+        # Its length is counted in bytes.
+        "grüße",
+    ],
+)
+async def test_a_command_runs_whole(remote, text):
     service, connection, job_id, session = remote
 
-    # A quoted argument may hold a newline, a source path for one.
     result = await service._execute_ssh_command(
-        connection, "printf '%s' 'first\nsecond'", job_id, session
+        connection, f"printf '%s' '{text}'", job_id, session
     )
 
     assert result["returncode"] == 0
-    assert result["stdout"] == "first\nsecond"
+    assert result["stdout"] == text
