@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Body
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Optional, Dict, Any
 from datetime import datetime
@@ -906,6 +907,12 @@ async def quick_ssh_setup(
 ):
     """Quick setup: Generate SSH key and optionally deploy to remote server"""
     try:
+        if db.query(SSHKey).filter(SSHKey.name == setup_data.name).first():
+            raise HTTPException(
+                status_code=400,
+                detail={"key": "backend.errors.ssh.keyNameAlreadyExists"},
+            )
+
         # Step 1: Generate SSH key
         key_result = await generate_ssh_key_pair(setup_data.key_type)
         if not key_result["success"]:
@@ -931,7 +938,17 @@ async def quick_ssh_setup(
         )
 
         db.add(ssh_key)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # Another request took the name while this key was generated.
+            db.rollback()
+            if db.query(SSHKey).filter(SSHKey.name == setup_data.name).first():
+                raise HTTPException(
+                    status_code=400,
+                    detail={"key": "backend.errors.ssh.keyNameAlreadyExists"},
+                )
+            raise
         db.refresh(ssh_key)
 
         # Step 2: Deploy to remote server (if not skipped)

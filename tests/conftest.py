@@ -112,6 +112,27 @@ pytest_plugins = [
 ]
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_real_analytics_posts():
+    """The analytics sender posts from a daemon thread, so an event a test
+    queued can still go out after that test's requests.post mock is undone
+    (the 'kaboom' reports from CI on the dashboard). Tests that mock
+    requests.post restore this guard, never the real function."""
+    import requests
+
+    real_post = requests.post
+
+    def guarded(url, *args, **kwargs):
+        if "borgui.com" in str(url):
+            raise RuntimeError(f"tests must not post analytics to {url}")
+        return real_post(url, *args, **kwargs)
+
+    # Never restored: the sender's daemon thread can still post while the
+    # interpreter shuts down after the session ends.
+    requests.post = guarded
+    yield
+
+
 @pytest.fixture(scope="session")
 def event_loop():
     """Create an event loop for the entire test session.

@@ -1471,6 +1471,11 @@ class TestSshLoginRelativeRetryBoundaries:
         ),
         ("ssh: connect to host h port 22: Connection timed out", 422),
         ("ssh: connect to host h port 22: Network is unreachable", 422),
+        (
+            "Connection timed out during banner exchange\n"
+            "Connection to 192.0.2.1 port 8022 timed out",
+            422,
+        ),
         ("ssh: Could not resolve hostname grid: Name or service not known", 422),
         # The same words in a missing remote path are not a transport failure.
         (

@@ -390,7 +390,9 @@ _SSH_AUTH_REFUSAL = re.compile(
 _SSH_UNREACHABLE = re.compile(
     r"^ssh: (?:connect to host \S+ port \d+: "
     r"(?:no route to host|connection timed out|network is unreachable)"
-    r"|could not resolve hostname )",
+    r"|could not resolve hostname )"
+    # The port answered but no SSH banner came (dashboard c7259768dd11be26).
+    r"|^connection timed out during banner exchange",
     re.MULTILINE,
 )
 

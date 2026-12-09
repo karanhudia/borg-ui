@@ -12,6 +12,50 @@ from app.utils.redaction import install_log_redaction
 install_log_redaction()
 
 
+def normalize_no_proxy(value: str) -> str:
+    """Rewrite NO_PROXY entries that httpx 0.28 cannot parse.
+
+    httpx builds a URL pattern for every NO_PROXY entry when any client is
+    created, so one bracketed IPv6 entry ("[::1]") or IPv6 range ("::1/128")
+    makes every outbound request fail with InvalidURL ("Invalid port: ':1]'"),
+    OIDC sign-in included. Brackets are dropped; an IPv6 range keeps only its
+    address, since httpx matches no ranges anyway. Only httpx sees the result.
+    """
+    entries = []
+    for entry in value.split(","):
+        entry = entry.strip()
+        if entry.startswith("[") and entry.endswith("]"):
+            entry = entry[1:-1]
+        if ":" in entry and "/" in entry and "://" not in entry:
+            entry = entry.split("/", 1)[0]
+        entries.append(entry)
+    return ",".join(entries)
+
+
+def _install_httpx_no_proxy_fix() -> None:
+    """Normalize NO_PROXY for httpx alone. os.environ stays as set, so rclone
+    and other subprocesses keep IPv6 ranges they can match."""
+    try:
+        import httpx._utils as httpx_utils
+    except ImportError:
+        return
+    original = getattr(httpx_utils, "getproxies", None)
+    if original is None or getattr(original, "_borg_ui_no_proxy", False):
+        return
+
+    def getproxies() -> dict:
+        proxies = original()
+        if proxies.get("no"):
+            proxies = {**proxies, "no": normalize_no_proxy(proxies["no"])}
+        return proxies
+
+    getproxies._borg_ui_no_proxy = True
+    httpx_utils.getproxies = getproxies
+
+
+_install_httpx_no_proxy_fix()
+
+
 def _packaged_version() -> str:
     """Read the version from VERSION, the one place it is written down.
 
