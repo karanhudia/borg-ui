@@ -160,10 +160,11 @@ class PruneV2Service:
                 repository_id=repository_id,
             )
 
+            # It reads the setting in a session of its own: before this one
+            # holds a connection again, so it never waits for a second one.
+            borg_cmd = await run_off_loop(_get_borg2_binary)
             await check_out_off_loop(db)
             env, temp_key_file = build_repository_borg_env(repo, db, keepalive=True)
-            # it reads the setting in a session of its own
-            borg_cmd = await run_off_loop(_get_borg2_binary)
             ensure_borg2_repository_url(repo.path)
             # the remote Borg command is in env (BORG_REMOTE_PATH)
             cmd = [borg_cmd, "-r", repo.path, "prune", "--list"]
