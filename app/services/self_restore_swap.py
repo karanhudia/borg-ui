@@ -9,12 +9,15 @@ Spec: docs/engineering/specs/2026-11-20-this-machine.md, section 4 (step 6).
 import contextlib
 import errno
 import json
+import logging
 import os
 import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Literal, Optional
+
+log = logging.getLogger("borg_ui.self_restore_swap")
 
 PENDING = "restore-pending"
 ROLLBACK = "restore-rollback"
@@ -362,11 +365,12 @@ def apply_pending_restore(
             try:
                 server_database.set_paused(paused_before)
             except Exception:
-                # The restore outcome stands; the next start gives the
-                # pause back.
-                with contextlib.suppress(OSError):
-                    record_pause(data_dir, paused_before)
-                return result
+                # The restore outcome stands. Not tried again at a later
+                # start: by then the setting may be the user's newer choice.
+                log.warning(
+                    "Background work is still paused from the restore; "
+                    "resume it from Activity"
+                )
     if result.status != "incomplete":
         record.unlink(missing_ok=True)
     return result

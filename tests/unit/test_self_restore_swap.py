@@ -803,32 +803,21 @@ def test_server_restore_that_fails_changes_nothing(tmp_path):
     assert server.paused == ["backup"]
 
 
-def test_a_pause_the_server_cannot_take_back_is_given_back_at_the_next_start(
-    tmp_path,
-):
+def test_a_pause_the_server_cannot_take_back_is_not_replayed_later(tmp_path):
+    """A later start would write it over what the user chose since."""
     data = _server_instance(tmp_path)
     _stage_server(data, {"paused_before": ["backup"]})
     server = FakeServer(fail_restore=RuntimeError("lock timeout"))
-    swap = server.swap()
-    busy = dataclasses.replace(swap, set_paused=Mock(side_effect=RuntimeError("busy")))
-
-    def apply(server_database):
-        return sr.apply_pending_restore(
-            data,
-            db_path=None,
-            secret_key_file=data / ".secret_key",
-            ssh_keys_dir=data / "ssh_keys",
-            upgrade=lambda: None,
-            server_database=server_database,
-        )
-
-    assert apply(busy).status == "rolled_back"
-    assert server.paused is None
-
-    assert apply(swap).status == "none"
-    assert server.paused == ["backup"]
-    assert apply(swap).status == "none"
+    working = server.swap
+    server.swap = lambda: dataclasses.replace(
+        working(), set_paused=Mock(side_effect=RuntimeError("busy"))
+    )
+    assert _apply_server(data, server).status == "rolled_back"
     assert not (data / sr_swap.PAUSE_RECORD).exists()
+
+    server.swap = working
+    assert _apply_server(data, server).status == "none"
+    assert server.paused is None
 
 
 def test_server_restore_with_an_unknown_outcome_loads_the_saved_copy_back(tmp_path):
