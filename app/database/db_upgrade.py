@@ -97,7 +97,8 @@ class UpgradeReport:
 def _alembic_config(url: str) -> Config:
     cfg = Config()
     cfg.set_main_option("script_location", str(Path(__file__).parent / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", url)
+    # The config interpolates "%", and a quoted password brings "%xx" escapes.
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
     return cfg
 
 

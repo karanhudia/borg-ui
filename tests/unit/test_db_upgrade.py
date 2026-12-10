@@ -6,19 +6,23 @@ setval, so the sequence step can only ever be proven against Postgres.
 """
 
 import os
+import uuid
 from datetime import datetime
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.database.database import Base
 from app.database.legacy_job_tables import create_legacy_job_tables
 from app.database.db_upgrade import (
     _TRANSFORM_SENTINELS,
+    _alembic_config,
     _catch_up_source,
     _finalise,
     _unresolved_transforms,
+    _upgrade_to,
     alembic_init,
 )
 from app.database.models import BackupPlanRun, BackupPlanRunRepository
@@ -1119,3 +1123,46 @@ def test_the_path_search_index_is_rebuilt_not_copied_to_postgres(tmp_path, caplo
         if t.startswith("archive_changes_path_fts")
     ]
     engine.dispose()
+
+
+@pytest.mark.unit
+def test_alembic_config_keeps_a_percent_escaped_url():
+    """resolve_database_url quotes the password, so "@" reaches the URL as "%40".
+    Alembic's config interpolates "%", which made the start-up migration fail."""
+    url = "postgresql+psycopg://borg:p%40ss%25word@db:5432/borg"
+
+    assert _alembic_config(url).get_main_option("sqlalchemy.url") == url
+
+
+@pytest.mark.unit
+@requires_postgres
+def test_migration_connects_with_a_password_that_needs_quoting():
+    """Alembic opens its own engine from the configured URL, so the password must
+    arrive unchanged."""
+    base = make_url(POSTGRES_URL)
+    suffix = uuid.uuid4().hex[:8]
+    role, database = f"borg_pct_{suffix}", f"borg_pct_{suffix}"
+    password = "p@ss%w:rd/+"
+    url = base.set(username=role, password=password, database=database)
+    url = url.render_as_string(hide_password=False)
+    assert "%40" in url and "%25" in url
+    admin = create_engine(base, isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            # DDL takes no bind parameters; the literal holds no quote.
+            conn.execute(text(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'"))
+            conn.execute(text(f"CREATE DATABASE {database} OWNER {role}"))
+
+        _upgrade_to(url, "head")
+
+        engine = create_engine(url)
+        with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar()
+        engine.dispose()
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {database} WITH (FORCE)"))
+            conn.execute(text(f"DROP ROLE IF EXISTS {role}"))
+        admin.dispose()
