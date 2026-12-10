@@ -39,8 +39,12 @@ where the user can act (a lock, a dependent object, ownership). The server's
 own text can quote rows and goes to the log only. The folder is created 0700
 and its files 0600, whatever the umask.
 
-No superuser, no extension, no client/server version coupling. The role only
-has to own Borg UI's tables, which it does because the migrations created them.
+No superuser, no extension, no client/server version coupling. The dump only
+reads. The restore needs a role that owns Borg UI's tables and may create
+tables in their schema, which it does and may when the migrations created them.
+Sequence positions are recorded for the dumped tables' own sequences only. The
+restore sets `synchronous_commit` on for its transaction where it is off: the
+swap moves the key on once the commit returns.
 
 Wiring:
 
@@ -53,7 +57,10 @@ Wiring:
 - `self_restore_swap`: a `ServerDatabase` (dump, restore, set_paused) replaces
   the file moves for the database. The key and key folders keep using the
   journal. Before anything moves, the current database is dumped to
-  `restore-rollback/<ts>/payload/db.pg/`. A restore that raises changed nothing.
+  `restore-rollback/<ts>/payload/db.pg/`. A restore that raises changed nothing,
+  except when the commit itself fails: the server may have applied it without
+  the answer arriving (`CommitOutcomeUnknown`), and the swap then loads the
+  dump back before it reports the previous state.
   A process that dies after the restore committed and before the journal says
   so is undone at the next start: the files go back and the dump is loaded
   back, so the old key never meets the restored rows.

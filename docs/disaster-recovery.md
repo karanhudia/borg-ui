@@ -322,7 +322,11 @@ its database (`DATABASE_URL` or `DB_HOST`); the restore replaces Borg UI's
 tables there in one transaction, so it applies completely or not at all. The
 PostgreSQL server version may differ from the old one. A session that keeps
 one of Borg UI's tables locked makes the restore give up after a few seconds;
-it then changes nothing.
+it then changes nothing. The backup only reads. The restore drops and creates
+Borg UI's tables, so its database role has to own them and be allowed to create
+tables in their schema, as it is when Borg UI created them itself. Privileges
+on these tables that were granted to other roles are not part of a snapshot;
+grant them again after a restore.
 
 From a running Borg UI, **Restore Borg UI settings** on the This machine card
 does the same from this machine's own repositories, with no kit. It replaces
