@@ -4040,8 +4040,10 @@ async def create_repository(
                         },
                     )
 
-                # Verify parent directory is writable
-                if not os.access(parent_dir, os.W_OK):
+                # Startup prepares the This machine repository for the app user
+                # under a root-owned parent. Only a new directory needs write
+                # access to its parent; Borg validates an existing directory.
+                if not os.path.isdir(repo_path) and not os.access(parent_dir, os.W_OK):
                     logger.error(
                         "Parent directory is not writable", parent_dir=parent_dir
                     )

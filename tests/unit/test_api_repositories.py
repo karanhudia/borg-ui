@@ -472,6 +472,71 @@ class TestRepositoriesCreate:
 
         assert response.status_code == 200
 
+    @pytest.mark.parametrize(
+        ("directory_exists", "parent_writable", "expected_status"),
+        [(True, False, 200), (False, False, 400), (False, True, 200)],
+        ids=[
+            "prepared-directory",
+            "missing-directory-denied",
+            "missing-directory-allowed",
+        ],
+    )
+    def test_create_host_repository_parent_permissions(
+        self,
+        test_client: TestClient,
+        admin_headers,
+        test_db,
+        monkeypatch,
+        directory_exists,
+        parent_writable,
+        expected_status,
+    ):
+        repo_path = "/local/var/backups/borg-ui"
+        parent_dir = "/local/var/backups"
+        real_isdir, real_access, real_makedirs = os.path.isdir, os.access, os.makedirs
+        monkeypatch.setattr(
+            os.path,
+            "isdir",
+            lambda path: directory_exists if path == repo_path else real_isdir(path),
+        )
+        monkeypatch.setattr(
+            os,
+            "access",
+            lambda path, mode: (
+                parent_writable if path == parent_dir else real_access(path, mode)
+            ),
+        )
+        monkeypatch.setattr(
+            os,
+            "makedirs",
+            lambda path, **kwargs: (
+                None if path == parent_dir else real_makedirs(path, **kwargs)
+            ),
+        )
+        with (
+            patch(
+                "app.api.repositories.initialize_borg_repository",
+                new=AsyncMock(return_value={"success": True}),
+            ),
+            patch("app.api.repositories.mqtt_service.sync_state_with_db"),
+        ):
+            response = test_client.post(
+                "/api/repositories/",
+                json=_base_repository_payload(path=repo_path),
+                headers=admin_headers,
+            )
+
+        assert response.status_code == expected_status, response.json()
+        repository = test_db.query(Repository).filter_by(path=repo_path).one_or_none()
+        if expected_status == 200:
+            assert repository is not None
+        else:
+            assert repository is None
+            assert response.json()["detail"] == {
+                "key": "backend.errors.repo.parentDirectoryNotWritable",
+                "params": {"path": parent_dir},
+            }
+
     def test_create_local_repository_persists_upload_ratelimit_default(
         self, test_client: TestClient, admin_headers, test_db
     ):
