@@ -37,6 +37,7 @@ from app.services.self_restore_swap import (  # noqa: F401  (re-exported)
     last_restore,
     pending_dir,
     unfinished_rollback,
+    write_private,
 )
 
 MAX_ARCHIVES = 50
@@ -371,7 +372,8 @@ async def stage_restore(
     work = Path(data_dir) / "restore-pending.tmp"
     for leftover in (pending, work):
         shutil.rmtree(leftover, ignore_errors=True)
-    work.mkdir(parents=True)
+    # Owner-only: it holds a database and secret key until the restart.
+    work.mkdir(parents=True, mode=0o700)
     try:
         extract = work / "extract"
         extract.mkdir()
@@ -408,7 +410,7 @@ async def stage_restore(
         if after_restart != restored.rstrip("\n"):
             raise RestoreSecretKeyOverride()
         out = work / "pending"
-        out.mkdir()
+        out.mkdir(mode=0o700)
         os.replace(
             database, out / (SERVER_DATABASE if kind == "postgresql" else "borg.db")
         )
@@ -572,7 +574,7 @@ def settle_restored_run(db, data_dir: Path) -> int:
         settled += 1
     db.commit()
     report["settled"] = True
-    path.write_text(json.dumps(report))
+    write_private(path, json.dumps(report))
     return settled
 
 
