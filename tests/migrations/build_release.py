@@ -165,6 +165,13 @@ def seed(request):
         for table in db.sorted_tables:
             if table.name in ("alembic_version", "sqlite_sequence"):
                 continue
+            # The filename search index (from 2.4.12) is derived data: its
+            # migration writes the one state row, id 1, and the FTS5 table
+            # and its shadow tables are filled from archive_changes.
+            if table.name == "path_search_index" or table.name.startswith(
+                "archive_changes_path_fts"
+            ):
+                continue
             counter += 1
             row = add(conn, table, row_values(table, {}, counter))
             first[table.name] = row["key"]
