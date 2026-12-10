@@ -23,6 +23,7 @@ from app.services import self_restore
 from app.services import this_machine as tm
 from app.services import this_machine_status as tms
 from app.services.operations.vocab import STAGES
+from app.services.self_backup import SUPPORTED_DATABASES
 
 router = APIRouter(
     prefix="/this-machine",
@@ -286,9 +287,8 @@ async def restore(
         # A previous restore's originals are still waiting to be put back;
         # the next start would deal with those first and drop this one.
         raise _restore_error(409, "restoreUnfinished")
-    # The swap at start-up replaces a SQLite file; Postgres installs restore
-    # their database with Postgres tools.
-    if not self_restore.settings.database_url.startswith("sqlite"):
+    # The swap at start-up knows SQLite and PostgreSQL.
+    if self_restore.database_kind() not in SUPPORTED_DATABASES:
         raise _restore_error(409, "restoreUnsupported")
     lock = self_restore.stage_lock()
     if lock.locked() or self_restore.restart_pending():
@@ -329,6 +329,8 @@ async def _stage_and_restart(
         )
     except self_restore.RestoreIncompatible as exc:
         raise _restore_error(409, "newerBackup", version=exc.version)
+    except self_restore.RestoreOtherDatabase as exc:
+        raise _restore_error(409, "restoreOtherDatabase", database=exc.database)
     except self_restore.RestoreIncomplete:
         raise _restore_error(422, "restoreIncomplete")
     except self_restore.RestoreSecretKeyOverride:

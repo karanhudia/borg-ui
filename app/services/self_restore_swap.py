@@ -6,6 +6,7 @@ application is imported, so it uses the standard library only.
 Spec: docs/engineering/specs/2026-11-20-this-machine.md, section 4 (step 6).
 """
 
+import contextlib
 import errno
 import json
 import os
@@ -23,6 +24,8 @@ FAILED_REPORT = "restore-failed.json"
 PAUSE_RECORD = "restore-pause.json"
 # Rollback payloads sit apart from the journal, whatever the files are named.
 PAYLOAD = "payload"
+# A staged or kept copy of a server database: a folder, not a file.
+SERVER_DATABASE = "db.pg"
 # Filesystems that cannot sync a directory say so with these.
 UNSUPPORTED = {errno.EINVAL, errno.ENOTSUP, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP)}
 
@@ -35,6 +38,19 @@ class SwapResult:
     error: Optional[str] = None
     recovery_error: Optional[str] = None
     rollback_dir: Optional[str] = None
+
+
+@dataclass
+class ServerDatabase:
+    """A database on a server instead of in a file (PostgreSQL). It cannot be
+    moved aside: the current one is saved to a folder first, and an undo loads
+    that folder back. `restore` changes everything or, when it raises,
+    nothing; an exception with a true `outcome_unknown` says it cannot
+    tell (the commit failed on the way)."""
+
+    dump: Callable[[Path], object]
+    restore: Callable[[Path], object]
+    set_paused: Callable[[list], object]
 
 
 def pending_dir(data_dir: Path) -> Path:
@@ -166,7 +182,9 @@ def _move_aside(live: Path, dest: Path) -> None:
     _fsync_dir(dest.parent)
 
 
-def _undo(rollback: Path) -> Optional[str]:
+def _undo(
+    rollback: Path, server_database: Optional[ServerDatabase] = None
+) -> Optional[str]:
     """Put back what the journal says moved. Each step is recorded, so an
     undo that is itself interrupted resumes without touching what it already
     put back. Returns what could not be put back; the rollback folder is then
@@ -178,6 +196,21 @@ def _undo(rollback: Path) -> Optional[str]:
         _write_journal(rollback, journal.get("archive"), entries)
 
     problems = []
+    for entry in entries:
+        # A server database whose restore began and is not known to have
+        # failed (the process died): it may hold the restored rows, which
+        # belong to the restored key. The saved copy goes back in.
+        if not entry.get("restoring") or entry.get("restored"):
+            continue
+        try:
+            if server_database is None:
+                raise RuntimeError("the database is no longer a server database")
+            server_database.restore(rollback / entry["database_dump"])
+        except Exception as exc:
+            problems.append(f"database: {type(exc).__name__}: {exc}")
+            continue
+        entry["restored"] = True
+        save()
     # A restored item that would not go: its original stays in the rollback
     # folder rather than being mistaken for the original itself.
     stuck: set[str] = set()
@@ -243,7 +276,9 @@ def _failed(
     return SwapResult("rolled_back", error)
 
 
-def _recover_interrupted(data_dir: Path) -> Optional[SwapResult]:
+def _recover_interrupted(
+    data_dir: Path, server_database: Optional[ServerDatabase] = None
+) -> Optional[SwapResult]:
     """A swap that never finished (the process died mid-way): undo it before
     anything else touches the data folder."""
     root = data_dir / ROLLBACK
@@ -260,7 +295,7 @@ def _recover_interrupted(data_dir: Path) -> Optional[SwapResult]:
             # Everything was in place; only the clean-up was left.
             result = _commit(data_dir, rollback, archive, datetime.now(timezone.utc))
             continue
-        recovery_error = _undo(rollback)
+        recovery_error = _undo(rollback, server_database)
         result = _failed(
             data_dir,
             "The last restore was interrupted; the previous state was put back.",
@@ -296,14 +331,18 @@ def _restore_pause(db_path: Path, paused_before: Optional[list]) -> None:
 
 def apply_pending_restore(
     data_dir: Path,
-    db_path: Path,
+    db_path: Optional[Path],
     secret_key_file: Path,
     ssh_keys_dir: Path,
     upgrade: Callable[[], object],
+    server_database: Optional[ServerDatabase] = None,
 ) -> SwapResult:
     """See _apply_pending_restore. Afterwards, a restore that did not take
     gives back the pause state it found, as does one that never got as far
-    as staging (the process died while extracting)."""
+    as staging (the process died while extracting).
+
+    With `server_database` the database is not the file `db_path` (pass
+    None) and `upgrade` is not called: its `restore` upgrades as well."""
     data_dir = Path(data_dir)
     record = data_dir / PAUSE_RECORD
     paused_before = None
@@ -314,10 +353,16 @@ def apply_pending_restore(
         except (OSError, ValueError):
             continue
     result = _apply_pending_restore(
-        data_dir, Path(db_path), secret_key_file, ssh_keys_dir, upgrade
+        data_dir, db_path, secret_key_file, ssh_keys_dir, upgrade, server_database
     )
     if result.status in ("rolled_back", "none"):
-        _restore_pause(Path(db_path), paused_before)
+        if server_database is None:
+            _restore_pause(Path(db_path), paused_before)
+        elif paused_before is not None:
+            try:
+                server_database.set_paused(paused_before)
+            except Exception:
+                pass  # Resume it from Activity; the restore outcome still stands.
     if result.status != "incomplete":
         record.unlink(missing_ok=True)
     return result
@@ -340,17 +385,18 @@ def clear_pause_record(data_dir: Path) -> None:
 
 def _apply_pending_restore(
     data_dir: Path,
-    db_path: Path,
+    db_path: Optional[Path],
     secret_key_file: Path,
     ssh_keys_dir: Path,
     upgrade: Callable[[], object],
+    server_database: Optional[ServerDatabase] = None,
 ) -> SwapResult:
     """Put the staged database, secret key and keys in place and upgrade the
     database. On any failure, every original file is put back exactly and
     restore-failed.json says why. Each step is journaled, so a swap the
     process never finished is undone at the next start."""
     data_dir = Path(data_dir)
-    recovered = _recover_interrupted(data_dir)
+    recovered = _recover_interrupted(data_dir, server_database)
     pending = pending_dir(data_dir)
     ready = pending / "READY"
     if not ready.is_file():
@@ -361,7 +407,11 @@ def _apply_pending_restore(
         archive = None
 
     now = datetime.now(timezone.utc)
-    if not ((pending / "borg.db").is_file() and (pending / ".secret_key").is_file()):
+    if server_database is None:
+        database_staged = (pending / "borg.db").is_file()
+    else:
+        database_staged = (pending / SERVER_DATABASE).is_dir()
+    if not (database_staged and (pending / ".secret_key").is_file()):
         return _failed(
             data_dir, "The staged restore is incomplete.", archive, now, None, None
         )
@@ -395,26 +445,40 @@ def _apply_pending_restore(
         return _failed(
             data_dir, f"{type(exc).__name__}: {exc}", archive, now, None, None
         )
-    db_path = Path(db_path)
     # (live location, name in the rollback folder, staged item)
     # Fixed slots under payload/: a live file named like the journal must
     # not land on it.
     aside = [
-        *(
-            (f, f"{PAYLOAD}/db{suffix}")
-            for f, suffix in zip(_sqlite_files(db_path), ("", "-wal", "-shm"))
-        ),
         (Path(secret_key_file), f"{PAYLOAD}/secret_key"),
         (Path(ssh_keys_dir), f"{PAYLOAD}/ssh_keys"),
         (data_dir / "borg_keys", f"{PAYLOAD}/borg_keys"),
     ]
     staged = [
-        (db_path, pending / "borg.db"),
         (Path(secret_key_file), pending / ".secret_key"),
         (Path(ssh_keys_dir), pending / "ssh_keys"),
         (data_dir / "borg_keys", pending / "borg_keys"),
     ]
+    if server_database is None:
+        db_path = Path(db_path)
+        aside = [
+            *(
+                (f, f"{PAYLOAD}/db{suffix}")
+                for f, suffix in zip(_sqlite_files(db_path), ("", "-wal", "-shm"))
+            ),
+            *aside,
+        ]
+        staged = [(db_path, pending / "borg.db"), *staged]
+    database_entry: dict = {}
     try:
+        if server_database is not None:
+            # Before anything moves: what an undo loads back.
+            database_entry["database_dump"] = f"{PAYLOAD}/{SERVER_DATABASE}"
+            entries.append(database_entry)
+            _write_journal(rollback, archive, entries)
+            kept = rollback / PAYLOAD / SERVER_DATABASE
+            server_database.dump(kept)
+            _fsync_tree(kept)
+            _fsync_dir(kept.parent)
         # Aside first, byte for byte: the app is not running, nothing holds
         # the database open, and an old write-ahead log must never sit beside
         # the restored database.
@@ -439,7 +503,22 @@ def _apply_pending_restore(
                 )
                 _write_journal(rollback, archive, entries)
                 _move(item, live)
-        upgrade()
+        if server_database is None:
+            upgrade()
+        else:
+            database_entry["restoring"] = True
+            _write_journal(rollback, archive, entries)
+            try:
+                server_database.restore(pending / SERVER_DATABASE)
+            except Exception as exc:
+                if not getattr(exc, "outcome_unknown", False):
+                    # One transaction: it did not commit, nothing to load
+                    # back. If this cannot be recorded, the undo loads the
+                    # saved copy back, which is as good.
+                    database_entry["restoring"] = False
+                    with contextlib.suppress(OSError):
+                        _write_journal(rollback, archive, entries)
+                raise
         # What is now in place is on disk before the journal says committed.
         for live, _ in staged:
             if live.exists():
@@ -447,7 +526,7 @@ def _apply_pending_restore(
                 _fsync_dir(live.parent)
     except BaseException as exc:
         try:
-            recovery_error = _undo(rollback)
+            recovery_error = _undo(rollback, server_database)
         except Exception as undo_exc:
             # The original failure stays the one reported.
             recovery_error = f"{type(undo_exc).__name__}: {undo_exc}"

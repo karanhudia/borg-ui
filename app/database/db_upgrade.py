@@ -787,26 +787,31 @@ def _reset_sequences(engine: Engine) -> int:
     sqlite_sequence by itself. The asymmetry is why a SQLite-only test can never
     catch a missing setval.
     """
-    n = 0
     with engine.begin() as conn:
-        for table in Base.metadata.sorted_tables:
-            pk = list(table.primary_key.columns)
-            if len(pk) != 1:
-                continue
-            seq = conn.execute(
-                text("SELECT pg_get_serial_sequence(:t, :c)"),
-                {"t": table.name, "c": pk[0].name},
-            ).scalar()
-            if not seq:
-                continue
-            conn.execute(
-                text(
-                    f'SELECT setval(:s, COALESCE((SELECT MAX("{pk[0].name}") '
-                    f'FROM "{table.name}"), 1))'
-                ),
-                {"s": seq},
-            )
-            n += 1
+        return _reset_sequences_on(conn, Base.metadata.sorted_tables)
+
+
+def _reset_sequences_on(conn, tables) -> int:
+    """`_reset_sequences` on an open connection, for the given tables."""
+    n = 0
+    for table in tables:
+        pk = list(table.primary_key.columns)
+        if len(pk) != 1:
+            continue
+        seq = conn.execute(
+            text("SELECT pg_get_serial_sequence(:t, :c)"),
+            {"t": table.name, "c": pk[0].name},
+        ).scalar()
+        if not seq:
+            continue
+        conn.execute(
+            text(
+                f'SELECT setval(:s, COALESCE((SELECT MAX("{pk[0].name}") '
+                f'FROM "{table.name}"), 1))'
+            ),
+            {"s": seq},
+        )
+        n += 1
     return n
 
 
@@ -852,12 +857,34 @@ def run_startup_upgrade():
 def apply_pending_restore_from_settings():
     """Swap a staged Borg UI restore in, upgrading the restored database.
 
-    SQLite only: self-backup does not cover Postgres installs.
+    SQLite and PostgreSQL: self-backup covers no other database.
     """
     from app.config import resolve_secret_key_file, settings
-    from app.services.self_restore_swap import SwapResult, apply_pending_restore
+    from app.services.self_restore_swap import (
+        ServerDatabase,
+        SwapResult,
+        apply_pending_restore,
+    )
 
     url = make_url(settings.database_url)
+    if url.get_backend_name() == "postgresql":
+        from app.database import pg_snapshot
+
+        database_url = settings.database_url
+        return apply_pending_restore(
+            Path(settings.data_dir),
+            db_path=None,
+            secret_key_file=resolve_secret_key_file(settings.data_dir),
+            ssh_keys_dir=Path(settings.ssh_keys_dir),
+            upgrade=upgrade_from_settings,
+            server_database=ServerDatabase(
+                dump=lambda dest: pg_snapshot.dump(database_url, dest),
+                restore=lambda src: pg_snapshot.restore(database_url, src),
+                set_paused=lambda stages: pg_snapshot.set_paused_stages(
+                    database_url, stages
+                ),
+            ),
+        )
     if url.get_backend_name() != "sqlite" or not url.database:
         return SwapResult("none")
     return apply_pending_restore(

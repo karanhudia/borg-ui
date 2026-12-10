@@ -27,7 +27,11 @@ from app.database.models import (
     User,
 )
 from app.services import this_machine as tm
-from app.services.self_backup import WARNING_PREFIX
+from app.services.self_backup import (
+    SUPPORTED_DATABASES,
+    WARNING_PREFIX,
+    database_kind,
+)
 from app.services.self_restore_swap import last_restore
 
 PREVIOUS_HOST_REPOSITORY_NAME = "This machine (local, previous host)"
@@ -234,7 +238,7 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
         "next_snapshot_at": plan.next_run if plan else None,
         "space_used_bytes": repository.total_size_bytes if repository else None,
         "last_restore_check": _last_restore_check(db, repository),
-        "self_backup_supported": settings.database_url.startswith("sqlite"),
+        "self_backup_supported": database_kind() in SUPPORTED_DATABASES,
         "self_backup_included_last_run": False,
         "read_all_access": read_all,
         "skipped_paths": [],

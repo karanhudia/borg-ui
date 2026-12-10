@@ -372,6 +372,23 @@ def test_status_reports_whether_the_feature_is_enabled(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "url, supported",
+    [
+        ("sqlite:////data/borg.db", True),
+        ("postgresql+psycopg://u:p@h/db", True),
+        ("postgresql://u:p@h/db", True),
+        ("mysql://u:p@h/db", False),
+    ],
+)
+def test_self_backup_is_supported_on_sqlite_and_postgresql(
+    test_db, host, monkeypatch, url, supported
+):
+    monkeypatch.setattr(tms.settings, "database_url", url)
+    assert tms.build_status(test_db, now=NOW)["self_backup_supported"] is supported
+
+
+@pytest.mark.unit
 def test_status_hides_archives_from_users_without_access(
     test_client, admin_headers, auth_headers, test_db, host, monkeypatch
 ):

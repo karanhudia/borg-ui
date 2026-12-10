@@ -182,7 +182,8 @@ UI's own state with it. Every snapshot of that plan contains:
 
 | Item | What it is |
 | --- | --- |
-| `borg-ui-db.sqlite` | A consistent copy of the database, taken with SQLite's backup API. The live `borg.db`, `-wal` and `-shm` files are never backed up. |
+| `borg-ui-db.sqlite` | SQLite installs: a consistent copy of the database, taken with SQLite's backup API. The live `borg.db`, `-wal` and `-shm` files are never backed up. |
+| `borg-ui-db.pg/` | PostgreSQL installs: a consistent copy of the database, one file per table, read in a single snapshot |
 | `config.export` | A borgmatic-compatible export of repositories and schedules |
 | `secret-key` | The secret key in use when the snapshot was taken (`SECRET_KEY` if set, else the `.secret_key` file). It decrypts the SSH keys and script secrets in the database; a restore puts it back as `.secret_key`, or set it as `SECRET_KEY` |
 | `ssh_keys/` | The SSH keys Borg UI uses |
@@ -194,8 +195,10 @@ They are staged in `/data/self-backup/staging/` just before each run and
 removed after it. If staging fails, the run still backs up the machine's files
 and ends with a warning that Borg UI's settings were not included.
 
-Self-backup covers SQLite installs. Installs that use Postgres back up their
-database with Postgres tools.
+Self-backup covers SQLite and PostgreSQL installs. On PostgreSQL, Borg UI
+reads its tables over its own database connection: it needs no `pg_dump`, no
+extra rights beyond owning its tables, and works with any server version. The
+copy holds Borg UI's tables only, nothing else in that database or server.
 
 In a container the host is whatever host root is mounted into it (the default
 Compose file mounts `/` at `/local`); the container's own filesystem is never
@@ -311,6 +314,15 @@ If the swap fails (for example a database upgrade error), Borg UI puts back
 exactly what it had before, starts as it was, and the dashboard says what went
 wrong. The previous state of the last successful restore is kept in
 `restore-rollback/` in the data folder.
+
+A snapshot goes back into the kind of database it was made from: one from a
+SQLite install is restored on a SQLite install, one from a PostgreSQL install
+on a PostgreSQL install. On PostgreSQL the new Borg UI must already point at
+its database (`DATABASE_URL` or `DB_HOST`); the restore replaces Borg UI's
+tables there in one transaction, so it applies completely or not at all. The
+PostgreSQL server version may differ from the old one. A session that keeps
+one of Borg UI's tables locked makes the restore give up after a few seconds;
+it then changes nothing.
 
 From a running Borg UI, **Restore Borg UI settings** on the This machine card
 does the same from this machine's own repositories, with no kit. It replaces

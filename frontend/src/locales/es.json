@@ -1011,7 +1011,7 @@
       "addDatabase": "Añadirla a este equipo",
       "moved": "Las carpetas de este equipo no están en este host.",
       "repoint": "Apuntar este equipo a este host",
-      "selfBackupUnsupported": "Los ajustes de Borg UI no se copian en instalaciones con PostgreSQL. Para ellas, sigue la guía de recuperación ante desastres.",
+      "selfBackupUnsupported": "Los ajustes de Borg UI solo se copian en instalaciones con SQLite o PostgreSQL. Para otras bases de datos, sigue la guía de recuperación ante desastres.",
       "selfBackupMissed": "La última instantánea no incluyó los ajustes de Borg UI.",
       "attachFailed": "Este equipo no puede hacer copias ahí. El repositorio se creó; añádelo a Este equipo desde Planes de copia.",
       "restoreSettings": "Restaurar ajustes de Borg UI",
@@ -6583,9 +6583,10 @@
         "newerBackup": "Creado con Borg UI {{version}}. Actualiza este Borg UI para restaurarlo.",
         "restoreIncomplete": "Esta instantánea no contiene los ajustes de Borg UI. Elige otra.",
         "restoreInProgress": "Ya hay una restauración en curso. Borg UI se reiniciará cuando esté lista.",
-        "restoreUnsupported": "Borg UI solo restaura sus propios ajustes en instalaciones con SQLite. Restaura una base de datos Postgres con herramientas de Postgres.",
+        "restoreUnsupported": "Borg UI solo restaura sus propios ajustes en instalaciones con SQLite o PostgreSQL.",
         "secretKeyOverride": "SECRET_KEY está definido en el entorno de esta instalación y no coincide con la clave de la copia, así que las contraseñas y claves restauradas no se podrían leer. Quita SECRET_KEY o ponle el valor antiguo, reinicia y vuelve a intentarlo.",
         "restoreUnfinished": "Una restauración anterior dejó archivos pendientes de devolver a su sitio. Reinicia Borg UI para terminar eso primero, o cópialos a mano, y vuelve a intentarlo.",
+        "restoreOtherDatabase": "Esta instantánea contiene una base de datos {{database}}. Solo se puede restaurar en un Borg UI que use {{database}}.",
         "restoreSourceChanged": "Los repositorios de Este equipo cambiaron desde que se listaron las instantáneas. Vuelve atrás y elige la instantánea de nuevo."
       }
     },
