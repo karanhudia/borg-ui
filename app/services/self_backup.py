@@ -26,14 +26,26 @@ logger = structlog.get_logger()
 MANIFEST_FORMAT = 1
 # Not "borg.db": the plan excludes every live borg.db by name.
 SNAPSHOT_NAME = "borg-ui-db.sqlite"
+# On PostgreSQL the copy is a folder (app/database/pg_snapshot.py).
+PG_SNAPSHOT_NAME = "borg-ui-db.pg"
+SUPPORTED_DATABASES = ("sqlite", "postgresql")
 # The key in use (SECRET_KEY wins over the .secret_key file), not the file.
 SECRET_KEY_NAME = "secret-key"
 WARNING_PREFIX = "Borg UI settings were not included in this snapshot"
 
 
 class SelfBackupUnsupported(RuntimeError):
-    """Self-backup copies SQLite only; Postgres installs back up their database
-    with Postgres tools."""
+    """Self-backup copies SQLite and PostgreSQL databases only."""
+
+
+def database_kind() -> str:
+    """The kind of database Borg UI runs on: "sqlite", "postgresql", ..."""
+    return make_url(settings.database_url).get_backend_name()
+
+
+def snapshot_name(kind: str) -> str:
+    """What the database copy is called in the staging folder."""
+    return PG_SNAPSHOT_NAME if kind == "postgresql" else SNAPSHOT_NAME
 
 
 # Archive comment key: marks archives that carry Borg UI's own state.
@@ -50,6 +62,8 @@ def self_backup_comment(db: Session) -> str:
             COMMENT_KEY: MANIFEST_FORMAT,
             "borg_ui_version": get_runtime_app_version(),
             "alembic_revision": _alembic_revision(db),
+            # A copy goes back into the kind of database it came from.
+            "database": database_kind(),
             "data_dir": str(Path(settings.data_dir)),
             "ssh_keys_dir": str(Path(settings.ssh_keys_dir)),
         },
@@ -61,9 +75,11 @@ def with_self_backup_comment(flags: list[str], db: Session) -> list[str]:
     """This machine archives say they carry Borg UI's own state. Last, so it
     wins over a --comment in the user's custom flags."""
     staging = staging_dir(Path(settings.data_dir))
-    if not (
-        (staging / SNAPSHOT_NAME).is_file() and (staging / SECRET_KEY_NAME).is_file()
-    ):
+    if database_kind() == "postgresql":
+        snapshot = (staging / PG_SNAPSHOT_NAME / "manifest.json").is_file()
+    else:
+        snapshot = (staging / SNAPSHOT_NAME).is_file()
+    if not (snapshot and (staging / SECRET_KEY_NAME).is_file()):
         # Staging failed: the files are still backed up (with the warning),
         # but the archive is not offered for a Borg UI restore.
         return list(flags or [])
@@ -258,16 +274,23 @@ def write_staging(
     host_root: Optional[Path] = None,
 ) -> list[str]:
     """Fill the staging folder from scratch. Returns the paths Borg backs up."""
-    from app.database.db_upgrade import _snapshot_sqlite
-
     url = make_url(settings.database_url)
-    if url.get_backend_name() != "sqlite" or not url.database:
-        raise SelfBackupUnsupported("self-backup supports SQLite databases only")
-    database = Path(url.database)
+    kind = url.get_backend_name()
+    if kind not in SUPPORTED_DATABASES or (kind == "sqlite" and not url.database):
+        raise SelfBackupUnsupported(
+            "self-backup supports SQLite and PostgreSQL databases only"
+        )
     staging = staging_dir(data_dir)
     clear_staging(data_dir)
     _make_staging(staging)
-    _snapshot_sqlite(database, staging / SNAPSHOT_NAME)
+    if kind == "postgresql":
+        from app.database import pg_snapshot
+
+        pg_snapshot.dump(settings.database_url, staging / PG_SNAPSHOT_NAME)
+    else:
+        from app.database.db_upgrade import _snapshot_sqlite
+
+        _snapshot_sqlite(Path(url.database), staging / SNAPSHOT_NAME)
     key_file = staging / SECRET_KEY_NAME
     key_file.write_text(settings.secret_key)
     key_file.chmod(0o600)

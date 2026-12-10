@@ -502,7 +502,7 @@ def test_an_undo_that_raises_keeps_the_original_error(tmp_path, monkeypatch):
     data = _instance(tmp_path)
     _stage(data)
 
-    def undo_breaks(rollback):
+    def undo_breaks(rollback, server_database=None):
         raise OSError("journal unwritable")
 
     monkeypatch.setattr(sr_swap, "_undo", undo_breaks)
@@ -697,3 +697,228 @@ def test_the_applied_report_says_where_the_archive_came_from(tmp_path):
     report = json.loads((data / "restore-applied.json").read_text())
     assert report["repository_path"] == "/local/var/backups/borg-ui"
     assert report["archive_created_at"] == "2026-12-02T06:37:36"
+
+
+# --- a database on a server (PostgreSQL): saved to a folder, not moved ---
+
+
+class FakeServer:
+    """A database whose whole content is one value."""
+
+    def __init__(self, content="OLD-ROWS", fail_restore=None, fail_dump=None):
+        self.content = content
+        self.fail_restore = fail_restore
+        self.fail_dump = fail_dump
+        self.restores = []
+        self.paused = None
+
+    def dump(self, dest):
+        if self.fail_dump:
+            raise self.fail_dump
+        dest.mkdir()
+        (dest / "rows").write_text(self.content)
+
+    def restore(self, src):
+        self.restores.append(src.name)
+        if self.fail_restore:
+            raise self.fail_restore
+        self.content = (src / "rows").read_text()
+
+    def swap(self):
+        return sr_swap.ServerDatabase(
+            dump=self.dump,
+            restore=self.restore,
+            set_paused=lambda stages: setattr(self, "paused", stages),
+        )
+
+
+def _server_instance(root: Path):
+    data = _instance(root)
+    # A PostgreSQL install can still hold the SQLite file it moved from.
+    (data / "borg.db").write_bytes(b"KEPT-SQLITE")
+    return data
+
+
+def _stage_server(data: Path, ready=None):
+    _stage(data)
+    pending = sr.pending_dir(data)
+    (pending / "borg.db").unlink()
+    (pending / "db.pg").mkdir()
+    (pending / "db.pg/rows").write_text("NEW-ROWS")
+    (pending / "READY").write_text(json.dumps({"archive": "a", **(ready or {})}))
+
+
+def _apply_server(data: Path, server: FakeServer):
+    def no_upgrade():
+        raise AssertionError("the server restore upgrades by itself")
+
+    return sr.apply_pending_restore(
+        data,
+        db_path=None,
+        secret_key_file=data / ".secret_key",
+        ssh_keys_dir=data / "ssh_keys",
+        upgrade=no_upgrade,
+        server_database=server.swap(),
+    )
+
+
+def test_server_database_applied(tmp_path):
+    data = _server_instance(tmp_path)
+    _stage_server(data)
+    server = FakeServer()
+    assert _apply_server(data, server).status == "applied"
+    assert server.content == "NEW-ROWS"
+    assert (data / ".secret_key").read_text() == "NEW-SECRET"
+    assert (data / "ssh_keys/id").read_text() == "NEW-KEY"
+    # Not this install's database: left alone.
+    assert (data / "borg.db").read_bytes() == b"KEPT-SQLITE"
+    assert (data / "borg.db-wal").read_bytes() == b"OLD-WAL"
+    assert not sr.pending_dir(data).exists()
+    (rollback,) = (data / "restore-rollback").iterdir()
+    # What was there before is kept, like the files.
+    assert (rollback / "payload/db.pg/rows").read_text() == "OLD-ROWS"
+    assert (rollback / "payload/secret_key").read_text() == "OLD-SECRET"
+    assert json.loads((data / "restore-applied.json").read_text())["archive"] == "a"
+
+
+def test_server_restore_that_fails_changes_nothing(tmp_path):
+    data = _server_instance(tmp_path)
+    _stage_server(data, {"paused_before": ["backup"]})
+    server = FakeServer(fail_restore=RuntimeError("lock timeout"))
+    result = _apply_server(data, server)
+    assert result.status == "rolled_back"
+    assert "lock timeout" in result.error
+    assert server.content == "OLD-ROWS"
+    # The failed restore changed nothing, so the saved copy is not loaded.
+    assert server.restores == ["db.pg"]
+    assert (data / ".secret_key").read_text() == "OLD-SECRET"
+    assert (data / "ssh_keys/id").read_text() == "OLD-KEY"
+    assert not (data / "borg_keys").exists()
+    assert not (data / "restore-rollback").exists() or not any(
+        (data / "restore-rollback").iterdir()
+    )
+    # The pause the restore had set goes back to the user's own.
+    assert server.paused == ["backup"]
+
+
+def test_server_restore_with_an_unknown_outcome_loads_the_saved_copy_back(tmp_path):
+    """The commit failed on the way: the server may have applied it."""
+    data = _server_instance(tmp_path)
+    _stage_server(data)
+    server = FakeServer()
+    real_restore = server.restore
+
+    class Unknown(RuntimeError):
+        outcome_unknown = True
+
+    def restore(src):
+        real_restore(src)
+        if src.parent.name == "restore-pending":
+            raise Unknown("connection lost during commit")
+
+    server.restore = restore
+    result = _apply_server(data, server)
+    assert result.status == "rolled_back"
+    assert server.restores == ["db.pg", "db.pg"]
+    assert server.content == "OLD-ROWS"
+    assert (data / ".secret_key").read_text() == "OLD-SECRET"
+
+
+def test_server_dump_that_fails_moves_nothing(tmp_path):
+    data = _server_instance(tmp_path)
+    _stage_server(data)
+    server = FakeServer(fail_dump=OSError("disk full"))
+    result = _apply_server(data, server)
+    assert result.status == "rolled_back"
+    assert "disk full" in result.error
+    assert server.restores == []
+    assert (data / ".secret_key").read_text() == "OLD-SECRET"
+
+
+def test_crash_after_the_server_restore_loads_the_saved_copy_back(
+    tmp_path, monkeypatch
+):
+    """The process dies after the database took the restored rows and before
+    the swap was recorded as finished. The next start puts the files back, so
+    the database must go back too: restored rows cannot be read with the old
+    key."""
+    data = _server_instance(tmp_path)
+    _stage_server(data)
+    server = FakeServer()
+
+    class Died(BaseException):
+        pass
+
+    def die(*_args, **_kwargs):
+        raise Died()
+
+    with monkeypatch.context() as crash:
+        crash.setattr(sr_swap, "_undo", die)
+        real_restore = server.restore
+
+        def restore(src):
+            real_restore(src)
+            # The first step after the restore: syncing what was placed.
+            crash.setattr(sr_swap, "_fsync_tree", die)
+
+        server.restore = restore
+        with pytest.raises(Died):
+            _apply_server(data, server)
+        server.restore = real_restore
+    assert server.content == "NEW-ROWS"
+    assert (data / ".secret_key").read_text() == "NEW-SECRET"
+
+    result = _apply_server(data, server)
+    assert result.status == "rolled_back"
+    assert server.content == "OLD-ROWS"
+    assert (data / ".secret_key").read_text() == "OLD-SECRET"
+    assert (data / "ssh_keys/id").read_text() == "OLD-KEY"
+    assert (
+        "interrupted" in json.loads((data / "restore-failed.json").read_text())["error"]
+    )
+
+
+def test_saved_copy_that_will_not_load_back_stops_the_start(tmp_path, monkeypatch):
+    data = _server_instance(tmp_path)
+    _stage_server(data)
+    server = FakeServer()
+
+    class Died(BaseException):
+        pass
+
+    def die(*_args, **_kwargs):
+        raise Died()
+
+    with monkeypatch.context() as crash:
+        crash.setattr(sr_swap, "_undo", die)
+        real_restore = server.restore
+
+        def restore(src):
+            real_restore(src)
+            raise Died()
+
+        server.restore = restore
+        with pytest.raises(Died):
+            _apply_server(data, server)
+        server.restore = real_restore
+    server.fail_restore = RuntimeError("server gone")
+
+    result = _apply_server(data, server)
+    assert result.status == "incomplete"
+    assert "server gone" in result.recovery_error
+    assert sr.unfinished_rollback(data)
+    # The next start, with the server back, finishes the undo.
+    server.fail_restore = None
+    assert _apply_server(data, server).status == "rolled_back"
+    assert server.content == "OLD-ROWS"
+    assert not sr.unfinished_rollback(data)
+
+
+def test_a_staged_file_database_is_not_for_a_server(tmp_path):
+    data = _server_instance(tmp_path)
+    _stage(data)  # holds borg.db, no db.pg
+    server = FakeServer()
+    result = _apply_server(data, server)
+    assert result.status == "rolled_back"
+    assert "incomplete" in result.error
+    assert server.content == "OLD-ROWS" and server.restores == []
