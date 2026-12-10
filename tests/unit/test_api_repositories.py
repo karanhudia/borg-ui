@@ -473,10 +473,16 @@ class TestRepositoriesCreate:
         assert response.status_code == 200
 
     @pytest.mark.parametrize(
-        ("directory_exists", "parent_writable", "expected_status"),
-        [(True, False, 200), (False, False, 400), (False, True, 200)],
+        ("directory_exists", "directory_writable", "parent_writable", "denied"),
+        [
+            (True, True, False, None),
+            (True, False, True, "directory"),
+            (False, False, False, "parent"),
+            (False, False, True, None),
+        ],
         ids=[
             "prepared-directory",
+            "prepared-directory-unwritable",
             "missing-directory-denied",
             "missing-directory-allowed",
         ],
@@ -488,11 +494,13 @@ class TestRepositoriesCreate:
         test_db,
         monkeypatch,
         directory_exists,
+        directory_writable,
         parent_writable,
-        expected_status,
+        denied,
     ):
         repo_path = "/local/var/backups/borg-ui"
         parent_dir = "/local/var/backups"
+        writable = {repo_path: directory_writable, parent_dir: parent_writable}
         real_isdir, real_access, real_makedirs = os.path.isdir, os.access, os.makedirs
         monkeypatch.setattr(
             os.path,
@@ -502,9 +510,7 @@ class TestRepositoriesCreate:
         monkeypatch.setattr(
             os,
             "access",
-            lambda path, mode: (
-                parent_writable if path == parent_dir else real_access(path, mode)
-            ),
+            lambda path, mode: writable.get(path, real_access(path, mode)),
         )
         monkeypatch.setattr(
             os,
@@ -526,6 +532,61 @@ class TestRepositoriesCreate:
                 headers=admin_headers,
             )
 
+        repository = test_db.query(Repository).filter_by(path=repo_path).one_or_none()
+        if denied is None:
+            assert response.status_code == 200, response.json()
+            assert repository is not None
+        else:
+            assert response.status_code == 400, response.json()
+            assert repository is None
+            key, path = {
+                "directory": ("directoryNotWritable", repo_path),
+                "parent": ("parentDirectoryNotWritable", parent_dir),
+            }[denied]
+            assert response.json()["detail"] == {
+                "key": f"backend.errors.repo.{key}",
+                "params": {"path": path},
+            }
+
+    @pytest.mark.parametrize(
+        ("existing_mode", "expected_status"),
+        [("none", 400), ("repokey", 200)],
+        ids=["mode-mismatch-rejected", "mode-match-accepted"],
+    )
+    def test_create_over_existing_repository_checks_encryption_mode(
+        self,
+        test_client: TestClient,
+        admin_headers,
+        test_db,
+        tmp_path,
+        existing_mode,
+        expected_status,
+    ):
+        repo_path = str(tmp_path / "existing")
+        with (
+            patch(
+                "app.api.repositories.initialize_borg_repository",
+                new=AsyncMock(return_value={"success": True, "already_existed": True}),
+            ),
+            patch(
+                "app.api.repositories.verify_existing_repository",
+                new=AsyncMock(
+                    return_value={
+                        "success": True,
+                        "info": {"encryption": {"mode": existing_mode}},
+                    }
+                ),
+            ),
+            patch("app.api.repositories.mqtt_service.sync_state_with_db"),
+        ):
+            response = test_client.post(
+                "/api/repositories/",
+                json=_base_repository_payload(
+                    path=repo_path, encryption="repokey", passphrase="secret"
+                ),
+                headers=admin_headers,
+            )
+
         assert response.status_code == expected_status, response.json()
         repository = test_db.query(Repository).filter_by(path=repo_path).one_or_none()
         if expected_status == 200:
@@ -533,8 +594,12 @@ class TestRepositoriesCreate:
         else:
             assert repository is None
             assert response.json()["detail"] == {
-                "key": "backend.errors.repo.parentDirectoryNotWritable",
-                "params": {"path": parent_dir},
+                "key": "backend.errors.repo.existingEncryptionMismatch",
+                "params": {
+                    "path": repo_path,
+                    "existing": "none",
+                    "requested": "repokey",
+                },
             }
 
     def test_create_local_repository_persists_upload_ratelimit_default(

@@ -6100,6 +6100,8 @@
         "pathExists": "Repository-Pfad bereits vorhanden",
         "repositoryDirNotExist": "Repository-Verzeichnis existiert nicht: {{path}}",
         "notValidBorgRepository": "Kein gültiges Borg-Repository: {{path}}",
+        "directoryNotWritable": "Repository-Verzeichnis ist nicht beschreibbar: {{path}}. Geben Sie dem Borg-UI-Benutzer Schreibrechte darauf.",
+        "existingEncryptionMismatch": "{{path}} enthält bereits ein Repository mit {{existing}}-Verschlüsselung statt {{requested}}. Importieren Sie es stattdessen oder wählen Sie ein leeres Verzeichnis.",
         "parentDirectoryNotWritable": "Übergeordnetes Verzeichnis ist nicht beschreibbar: {{path}}. Bitte stellen Sie sicher, dass das Verzeichnis mit den richtigen Berechtigungen vorhanden ist.",
         "permissionDeniedCreateDirectory": "Zugriff verweigert: Verzeichnis kann nicht unter '{{path}}' erstellt werden. Um Repositories auf Ihrem Host-Rechner zu speichern, verwenden Sie Pfade, die mit '/local/' beginnen.",
         "failedToCreateDirectory": "Verzeichnis kann nicht unter '{{path}}' erstellt werden: {{reason}}",

@@ -4040,10 +4040,23 @@ async def create_repository(
                         },
                     )
 
-                # Startup prepares the This machine repository for the app user
-                # under a root-owned parent. Only a new directory needs write
-                # access to its parent; Borg validates an existing directory.
-                if not os.path.isdir(repo_path) and not os.access(parent_dir, os.W_OK):
+                # Only a new directory needs a writable parent. An existing one
+                # (prepared at startup under root-owned /var/backups, say) must
+                # be writable itself.
+                if os.path.isdir(repo_path):
+                    if not os.access(repo_path, os.W_OK):
+                        logger.error(
+                            "Repository directory is not writable",
+                            repo_path=repo_path,
+                        )
+                        raise HTTPException(
+                            status_code=400,
+                            detail={
+                                "key": "backend.errors.repo.directoryNotWritable",
+                                "params": {"path": repo_path},
+                            },
+                        )
+                elif not os.access(parent_dir, os.W_OK):
                     logger.error(
                         "Parent directory is not writable", parent_dir=parent_dir
                     )
@@ -4093,6 +4106,23 @@ async def create_repository(
                             "params": {"error": error_msg},
                         }
                     ),
+                )
+            # An unencrypted repository opens with any passphrase, so a
+            # passing verify does not prove the requested mode.
+            existing_mode = (
+                (verify_result.get("info") or {}).get("encryption") or {}
+            ).get("mode")
+            if existing_mode and existing_mode != repo_data.encryption:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "key": "backend.errors.repo.existingEncryptionMismatch",
+                        "params": {
+                            "path": repo_path,
+                            "existing": existing_mode,
+                            "requested": repo_data.encryption,
+                        },
+                    },
                 )
 
         (

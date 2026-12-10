@@ -6100,6 +6100,8 @@
         "pathExists": "Repository path already exists",
         "repositoryDirNotExist": "Repository directory does not exist: {{path}}",
         "notValidBorgRepository": "Not a valid Borg repository: {{path}}",
+        "directoryNotWritable": "Repository directory is not writable: {{path}}. Give the Borg UI user write access to it.",
+        "existingEncryptionMismatch": "{{path}} already holds a repository with {{existing}} encryption, not {{requested}}. Import it instead, or choose an empty directory.",
         "parentDirectoryNotWritable": "Parent directory is not writable: {{path}}. Please ensure the directory exists with correct permissions.",
         "permissionDeniedCreateDirectory": "Permission denied: cannot create directory at '{{path}}'. To store repositories on your host machine, use paths starting with '/local/'.",
         "failedToCreateDirectory": "Cannot create directory at '{{path}}': {{reason}}",

@@ -6100,6 +6100,8 @@
         "pathExists": "La ruta del repositorio ya existe",
         "repositoryDirNotExist": "El directorio del repositorio no existe: {{path}}",
         "notValidBorgRepository": "No es un repositorio Borg válido: {{path}}",
+        "directoryNotWritable": "El directorio del repositorio no tiene permisos de escritura: {{path}}. Conceda al usuario de Borg UI permisos de escritura.",
+        "existingEncryptionMismatch": "{{path}} ya contiene un repositorio con cifrado {{existing}}, no {{requested}}. Impórtelo o elija un directorio vacío.",
         "parentDirectoryNotWritable": "El directorio padre no tiene permisos de escritura: {{path}}. Asegúrese de que el directorio exista con los permisos correctos.",
         "permissionDeniedCreateDirectory": "Permiso denegado: no se puede crear el directorio en '{{path}}'. Para almacenar repositorios en su máquina anfitriona, use rutas que comiencen con '/local/'.",
         "failedToCreateDirectory": "No se puede crear el directorio en '{{path}}': {{reason}}",
