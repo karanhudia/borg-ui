@@ -26,9 +26,13 @@ const mockSettings = (settings: SystemSettings) => () => {
       headers: {},
       config: {},
     }) as Awaited<ReturnType<typeof settingsAPI.getSystemSettings>>
+  const { getSystemSettings, updateSystemSettings } = settingsAPI
   settingsAPI.getSystemSettings = response
   settingsAPI.updateSystemSettings = response
-  return {}
+  return () => {
+    settingsAPI.getSystemSettings = getSystemSettings
+    settingsAPI.updateSystemSettings = updateSystemSettings
+  }
 }
 
 const meta = {
@@ -45,9 +49,9 @@ type Story = StoryObj<typeof meta>
 
 // Connection settings without a Retain toggle: state topics are always retained.
 export const Enabled: Story = {
-  loaders: [mockSettings(connectedSettings)],
+  beforeEach: [mockSettings(connectedSettings)],
 }
 
 export const Disabled: Story = {
-  loaders: [mockSettings({ ...connectedSettings, mqtt_enabled: false })],
+  beforeEach: [mockSettings({ ...connectedSettings, mqtt_enabled: false })],
 }
