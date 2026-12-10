@@ -178,6 +178,11 @@ its repository links, then edit plans that exceed the intended access:
 - Remove or narrow sources and roots outside the intended mount points or
   covering the application or data directory. Review existing agent paths with
   the administrator responsible for that host.
+- Look for stored sources that reach the data directory by another path: the
+  host directory behind the `DATA_DIR` volume when it lies inside a tree
+  mounted at a local mount point, or a source that contains it (such as the
+  whole mount point). New selections of such paths by non-admins are refused
+  on Linux; stored ones keep running.
 
 These are selection-time checks, not complete filesystem confinement. A path
 that is safe when selected can later be replaced by a symlink; execution does

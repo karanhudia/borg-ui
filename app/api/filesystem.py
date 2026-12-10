@@ -27,7 +27,11 @@ from app.config import settings
 from app.utils.ssh_host_keys import host_key_ssh_opts_for_host
 from app.utils.datetime_utils import serialize_datetime
 from app.utils.ssh_utils import resolve_ssh_key_file_by_id, ssh_key_auth_args
-from app.utils.local_paths import is_within_local_mount, mount_entries_below
+from app.utils.local_paths import (
+    is_inside_reserved_dir,
+    is_within_local_mount,
+    mount_entries_below,
+)
 from app.utils.ssh_host_validation import (
     normalize_ssh_host,
     normalize_ssh_username,
@@ -58,9 +62,12 @@ def _confined(user) -> bool:
 
 
 def _require_local_mount_path(path: str, user) -> str:
-    """Resolve a local path and refuse it unless it is inside a mount point."""
+    """Resolve a local path and refuse it unless it is inside a mount point
+    and outside the application and its data directory."""
     resolved = os.path.realpath(path)
-    if _confined(user) and not is_within_local_mount(resolved):
+    if _confined(user) and (
+        not is_within_local_mount(resolved) or is_inside_reserved_dir(resolved)
+    ):
         raise HTTPException(
             status_code=403,
             detail={
@@ -533,6 +540,15 @@ async def browse_local_filesystem(path: str, confine: bool = True) -> BrowseResp
     # mount point (such as "/") list only the entries leading down to it.
     path = os.path.realpath(path)
     visible_entries = None
+    if confine and is_inside_reserved_dir(path):
+        # The data directory, also through a second mount inside a mount point.
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "key": "backend.errors.filesystem.permissionDenied",
+                "params": {"path": path},
+            },
+        )
     if confine and not is_within_local_mount(path):
         visible_entries = mount_entries_below(path)
         if not visible_entries:

@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from pydantic import field_validator, model_validator
 
 from app.core.borg_major import borg_major
-from app.utils.local_paths import is_within_local_mount
+from app.utils.local_paths import is_inside_reserved_dir, is_within_local_mount
 
 # Options whose value is a file borg reads on the machine it runs on.
 FILE_READ_FLAGS = frozenset({"--patterns-from", "--exclude-from"})
@@ -233,10 +233,15 @@ def parse_borg_flags(
         if not name.startswith("--") and flag_value.startswith("-"):
             raise ValueError(f"Invalid value for borg {command} flag {name}")
         if local_paths and name in FILE_READ_FLAGS:
-            if not os.path.isabs(flag_value) or not is_within_local_mount(flag_value):
+            if (
+                not os.path.isabs(flag_value)
+                or not is_within_local_mount(flag_value)
+                or is_inside_reserved_dir(flag_value)
+            ):
                 raise ValueError(
                     f"Borg {command} flag {name} must point to a file inside a "
-                    f"local mount point: {flag_value}"
+                    f"local mount point and outside the data directory: "
+                    f"{flag_value}"
                 )
         if name.startswith("--"):
             result.append(f"{name}={flag_value}")

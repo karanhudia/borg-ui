@@ -123,6 +123,22 @@ must be absolute, contain no `..`, and avoid the application and data directorie
 in both directions. They can be outside `LOCAL_MOUNT_POINTS`, so the defaults
 under `/var/tmp/borg-ui` remain usable.
 
+On Linux the application and data directories are also recognised by a second
+path when their filesystem is mounted more than once, such as a data volume
+whose host directory lies inside the tree mounted at `/local`. A non-admin
+source, metadata path or restore destination that is inside such a path, or
+contains it, is refused in the same way, and non-admins cannot browse it or
+create folders inside it. Source discovery scans are not restricted by it. A mount point that contains the data directory can
+therefore no longer be selected as a whole by a non-admin; its other
+subdirectories can. Borg file options such as `--patterns-from` cannot name a
+file inside it, for any user.
+
+Mounts are matched by device and source. A directory reached through another
+filesystem layer is not recognised: a union or pooling filesystem over the same
+disks, a second export of one network share, a desktop virtual machine's file
+sharing, or the image layers behind `/app`. Keep the host directory behind
+`DATA_DIR` out of the trees mounted for non-admin use where you can.
+
 Restoring an agent repository requires a global administrator; operators receive
 a permission error before a restore is queued. Server restores retain their
 local mount-point restrictions. SSH destinations, restore checks, previews, and

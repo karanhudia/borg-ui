@@ -129,6 +129,21 @@ pytest_plugins = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _no_host_mount_table(tmp_path_factory):
+    """Path checks read the process's mount table on Linux; tests get an empty
+    one, so the machine they run on does not decide what is refused. Set by
+    hand: asking for `monkeypatch` here would move its undo behind every
+    test's own fixtures."""
+    from app.utils import local_paths
+
+    table = tmp_path_factory.getbasetemp() / "empty-mountinfo"
+    table.touch()
+    real, local_paths._MOUNT_TABLE = local_paths._MOUNT_TABLE, str(table)
+    yield
+    local_paths._MOUNT_TABLE = real
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _no_real_analytics_posts():
     """The analytics sender posts from a daemon thread, so an event a test
