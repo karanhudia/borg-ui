@@ -353,7 +353,7 @@ jobs:
           fail_ci_if_error: false
 
   backend-migration-paths:
-    name: Backend / Migration Upgrade Paths (${{ matrix.shard }}/2)
+    name: Backend / Migration Upgrade Paths (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: prepare
@@ -361,7 +361,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     permissions:
       contents: read
 
@@ -402,12 +402,12 @@ jobs:
       # Every matrix entry owns a separate runner, Postgres service and temp
       # directory, and each xdist worker gets its own database (tests/conftest.py).
       # Checked-in per-file seconds, never test counts, keep assignments stable
-      # if a new release tag expands parameter counts between the two runners.
+      # if a new release tag expands parameter counts between the runners.
       - name: Select complete migration file shard
         run: |
           python -m pytest tests/migrations --collect-only -q -o addopts='' > .pytest-migration-nodes.txt
           python scripts/ci/select_pytest_shard.py \
-            --shard-index "${{ matrix.shard }}" --shard-total 2 --balance-by weights \
+            --shard-index "${{ matrix.shard }}" --shard-total 3 --balance-by weights \
             --durations-file scripts/ci/migration-weights.json \
             < .pytest-migration-nodes.txt > .pytest-migration-shard.txt
           test -s .pytest-migration-shard.txt
