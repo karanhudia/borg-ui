@@ -196,7 +196,8 @@ class Jobs:
         if reads is None:
             # Borg 2's prune reads Borg's output when it has ended: wait for
             # its first heartbeat instead (the test shortens the interval).
-            await until(lambda: self.heartbeats or task.done(), "the job runs")
+            # The job's first read of the row, at its start, comes before.
+            await until(lambda: len(self.heartbeats) > 1 or task.done(), "the job runs")
         else:
             await until(
                 lambda: reads.asked == 1 or task.done(), "the job reads Borg's output"

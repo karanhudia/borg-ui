@@ -7,7 +7,12 @@ import structlog
 
 from app.config import settings
 from app.core.borg2 import _get_borg2_binary, borg2, ensure_borg2_repository_url
-from app.database.database import JobSessionTurns, SessionLocal
+from app.database.database import (
+    JobSessionTurns,
+    SessionLocal,
+    check_out_off_loop,
+    run_off_loop,
+)
 from app.database.models import Repository
 from app.services.operations.job_facade import (
     claim_running,
@@ -90,6 +95,10 @@ class PruneV2Service:
         db = SessionLocal()
         temp_key_file = None
         try:
+            # The session's reads before Borg and after it run on the loop:
+            # after each commit their connection is checked out in a thread,
+            # where a full pool waits.
+            await check_out_off_loop(db)
             job = resolve_maintenance_job(db, job_id, "prune")
             if not job:
                 logger.error("Borg2 prune job not found", job_id=job_id)
@@ -135,6 +144,7 @@ class PruneV2Service:
                     job_id=job_id,
                 )
                 return
+            await check_out_off_loop(db)
             refresh_job(db, job)
 
             def persist_progress_state():
@@ -150,8 +160,11 @@ class PruneV2Service:
                 repository_id=repository_id,
             )
 
+            # It reads the setting in a session of its own: before this one
+            # holds a connection again, so it never waits for a second one.
+            borg_cmd = await run_off_loop(_get_borg2_binary)
+            await check_out_off_loop(db)
             env, temp_key_file = build_repository_borg_env(repo, db, keepalive=True)
-            borg_cmd = _get_borg2_binary()
             ensure_borg2_repository_url(repo.path)
             # the remote Borg command is in env (BORG_REMOTE_PATH)
             cmd = [borg_cmd, "-r", repo.path, "prune", "--list"]
@@ -236,10 +249,13 @@ class PruneV2Service:
             combined_output = "\n".join(
                 part for part in [stdout, stderr] if part
             ).strip()
-
+            log_file = self.log_dir / f"prune_job_{job_id}.log"
             if combined_output:
-                log_file = self.log_dir / f"prune_job_{job_id}.log"
+                # kept also when the wait for a connection below fails
                 log_file.write_text(combined_output)
+
+            await check_out_off_loop(db)
+            if combined_output:
                 job.log_file_path = str(log_file)
                 job.has_logs = True
 
