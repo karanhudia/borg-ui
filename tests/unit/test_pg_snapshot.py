@@ -216,6 +216,52 @@ def test_a_snapshot_with_a_table_the_revision_lacks_is_refused(tmp_path):
         assert fingerprint(url) == before
 
 
+def test_a_snapshot_that_lacks_a_column_is_refused(tmp_path):
+    """COPY would fill it with the default and report nothing."""
+    with postgres_schema() as url:
+        build_at_head(url)
+        add_rows(url)
+        folder = tmp_path / "db.pg"
+        pg_snapshot.dump(url, folder)
+        manifest = json.loads((folder / "manifest.json").read_text())
+        manifest["tables"]["system_settings"].remove("paused_stages")
+        (folder / "manifest.json").write_text(json.dumps(manifest))
+        before = fingerprint(url)
+
+        with pytest.raises(pg_snapshot.SnapshotInvalid, match="columns"):
+            pg_snapshot.restore(url, folder)
+
+        assert fingerprint(url) == before
+
+
+def test_the_restore_commits_to_disk_whatever_the_role_default(tmp_path):
+    with postgres_schema() as url:
+        build_at_head(url)
+        add_rows(url)
+        pg_snapshot.dump(url, tmp_path / "db.pg")
+        parsed = make_url(url)
+        lazy = parsed.update_query_dict(
+            {"options": parsed.query["options"] + " -c synchronous_commit=off"}
+        ).render_as_string(hide_password=False)
+        engine = _engine(lazy)
+        with engine.connect() as conn:
+            assert conn.execute(text("SHOW synchronous_commit")).scalar() == "off"
+        engine.dispose()
+        seen = []
+        real_upgrade = pg_snapshot.command.upgrade
+
+        def upgrade(config, revision):
+            connection = config.attributes["connection"]
+            seen.append(connection.execute(text("SHOW synchronous_commit")).scalar())
+            real_upgrade(config, revision)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(pg_snapshot.command, "upgrade", upgrade)
+            pg_snapshot.restore(lazy, tmp_path / "db.pg")
+
+        assert seen == ["on", "on"]
+
+
 def test_a_snapshot_that_lacks_a_table_is_refused(tmp_path):
     """It would restore as an empty table and look like a success."""
     with postgres_schema() as url:
@@ -245,6 +291,8 @@ def test_tables_of_others_in_the_schema_are_left_alone(tmp_path):
             conn.execute(text("INSERT INTO someone_elses (x) VALUES (7)"))
         manifest = pg_snapshot.dump(url, tmp_path / "db.pg")
         assert "someone_elses" not in manifest["tables"]
+        assert "someone_elses_id_seq" not in manifest["sequences"]
+        assert "users_id_seq" in manifest["sequences"]
         assert not (tmp_path / "db.pg/someone_elses.copy").exists()
         with engine.begin() as conn:
             conn.execute(text("SELECT setval('someone_elses_id_seq', 100)"))

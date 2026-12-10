@@ -43,6 +43,14 @@ _SEQUENCES = (
     "SELECT sequencename, last_value FROM pg_sequences "
     "WHERE schemaname = current_schema()"
 )
+# Each sequence of a column (serial or identity) with the column's table.
+_COLUMN_SEQUENCES = (
+    "SELECT s.relname, t.relname FROM pg_class s "
+    "JOIN pg_depend d ON d.objid = s.oid AND d.deptype IN ('a', 'i') "
+    "AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass "
+    "JOIN pg_class t ON t.oid = d.refobjid "
+    "WHERE s.relkind = 'S' AND s.relnamespace = current_schema()::regnamespace"
+)
 # COPY writes and reads text by these session settings: the same on both
 # sides, whatever the server, database or role defaults to (as pg_dump does).
 _TEXT_FORMAT = (
@@ -203,7 +211,12 @@ def dump(url: str, dest: Path) -> dict:
                 tables[name] = columns
                 rows[name] = cursor.rowcount
             # Where each sequence stands: ids of deleted rows are not reused.
-            sequences = {name: value for name, value in conn.execute(text(_SEQUENCES))}
+            position = dict(conn.execute(text(_SEQUENCES)).all())
+            sequences = {
+                name: position.get(name)
+                for name, table in conn.execute(text(_COLUMN_SEQUENCES))
+                if table in tables
+            }
     finally:
         engine.dispose()
     manifest = {
@@ -280,7 +293,10 @@ def restore(url: str, src: Path) -> None:
             try:
                 _restore(conn, url, src, manifest)
             except BaseException:
-                transaction.rollback()
+                # The error to report is the restore's, also when the
+                # connection is gone and the rollback fails with it.
+                with contextlib.suppress(Exception):
+                    transaction.rollback()
                 raise
             try:
                 transaction.commit()
@@ -299,6 +315,10 @@ def _restore(conn: Connection, url: str, src: Path, manifest: dict) -> None:
     conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
     for setting in _TEXT_FORMAT:
         conn.execute(text(setting))
+    # The swap moves the key on once this commits: the commit has to be on
+    # disk by then, also where the server or role answers before it is.
+    if conn.execute(text("SHOW synchronous_commit")).scalar() == "off":
+        conn.execute(text("SET LOCAL synchronous_commit = 'on'"))
     quote = conn.dialect.identifier_preparer.quote
     existing = conn.execute(text(_TABLES)).scalars().all()
     owned = [name for name in existing if _owned(name)]
@@ -335,12 +355,10 @@ def _restore(conn: Connection, url: str, src: Path, manifest: dict) -> None:
     cursor = _driver(conn).cursor()
     for name, table in built.items():
         columns = manifest["tables"][name]
-        extra = set(columns) - {c.name for c in table.columns}
-        if extra:
-            raise SnapshotInvalid(
-                f"{name}: columns the revision does not have: "
-                f"{', '.join(sorted(extra))}"
-            )
+        # All of them, in the snapshot's order: COPY would fill a column
+        # the snapshot leaves out with its default.
+        if sorted(columns) != sorted(c.name for c in table.columns):
+            raise SnapshotInvalid(f"{name}: not the columns of its revision")
         statement = sql.SQL("COPY {table} ({cols}) FROM STDIN").format(
             table=sql.Identifier(name),
             cols=sql.SQL(", ").join(map(sql.Identifier, columns)),

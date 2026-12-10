@@ -362,7 +362,11 @@ def apply_pending_restore(
             try:
                 server_database.set_paused(paused_before)
             except Exception:
-                pass  # Resume it from Activity; the restore outcome still stands.
+                # The restore outcome stands; the next start gives the
+                # pause back.
+                with contextlib.suppress(OSError):
+                    record_pause(data_dir, paused_before)
+                return result
     if result.status != "incomplete":
         record.unlink(missing_ok=True)
     return result
