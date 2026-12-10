@@ -52,6 +52,7 @@ class LastRestore(BaseModel):
 
 
 class ThisMachineStatus(BaseModel):
+    enabled: bool
     configured: bool
     plan_id: Optional[int] = None
     repository_id: Optional[int] = None

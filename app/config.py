@@ -310,6 +310,10 @@ class Settings(BaseSettings):
     rclone_default_transfers: int = 4
     rclone_default_checkers: int = 8
 
+    # Whether "This machine" (host protection, first-start welcome, recovery
+    # kit) is offered. False hides it; an existing plan stays an ordinary plan.
+    this_machine_enabled: bool = True
+
     # Health check settings
     health_check_interval: int = 30
     health_check_timeout: int = 10

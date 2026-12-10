@@ -225,6 +225,7 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
     else:
         _, _, _, in_data_volume = tm.plan_sources()
     status = {
+        "enabled": settings.this_machine_enabled,
         "configured": plan is not None,
         "plan_id": plan.id if plan else None,
         "repository_id": repository.id if repository else None,
