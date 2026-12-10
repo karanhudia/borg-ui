@@ -5843,7 +5843,6 @@
     "clientIdHelper": "MQTT client identifier",
     "qosLevelLabel": "QoS Level",
     "qosLevelHelper": "0 = at most once, 1 = at least once, 2 = exactly once",
-    "retainMessages": "Retain messages",
     "tlsConfigTitle": "TLS/SSL Configuration",
     "tlsConfigDescription": "Configure TLS/SSL for secure MQTT connections. Required for encrypted MQTT brokers.",
     "enableTls": "Enable TLS/SSL",

@@ -35,7 +35,6 @@ const MqttSettingsTab: React.FC = () => {
   const [mqttPassword, setMqttPassword] = useState('')
   const [mqttClientId, setMqttClientId] = useState('borg-ui')
   const [mqttQos, setMqttQos] = useState(1)
-  const [mqttRetain, setMqttRetain] = useState(false)
   const [mqttTlsEnabled, setMqttTlsEnabled] = useState(false)
   const [mqttTlsCaCert, setMqttTlsCaCert] = useState('')
   const [mqttTlsClientCert, setMqttTlsClientCert] = useState('')
@@ -64,7 +63,6 @@ const MqttSettingsTab: React.FC = () => {
       setMqttUsername(systemSettings.mqtt_username || '')
       setMqttClientId(systemSettings.mqtt_client_id || 'borg-ui')
       setMqttQos(systemSettings.mqtt_qos || 1)
-      setMqttRetain(systemSettings.mqtt_retain || false)
       setMqttTlsEnabled(systemSettings.mqtt_tls_enabled || false)
       setMqttTlsCaCert(systemSettings.mqtt_tls_ca_cert || '')
       setMqttTlsClientCert(systemSettings.mqtt_tls_client_cert || '')
@@ -84,7 +82,6 @@ const MqttSettingsTab: React.FC = () => {
         mqttUsername !== (systemSettings.mqtt_username || '') ||
         mqttClientId !== (systemSettings.mqtt_client_id || 'borg-ui') ||
         mqttQos !== (systemSettings.mqtt_qos || 1) ||
-        mqttRetain !== (systemSettings.mqtt_retain || false) ||
         mqttTlsEnabled !== (systemSettings.mqtt_tls_enabled || false) ||
         mqttTlsCaCert !== (systemSettings.mqtt_tls_ca_cert || '') ||
         mqttTlsClientCert !== (systemSettings.mqtt_tls_client_cert || '') ||
@@ -100,7 +97,6 @@ const MqttSettingsTab: React.FC = () => {
     mqttUsername,
     mqttClientId,
     mqttQos,
-    mqttRetain,
     mqttTlsEnabled,
     mqttTlsCaCert,
     mqttTlsClientCert,
@@ -120,7 +116,6 @@ const MqttSettingsTab: React.FC = () => {
         mqtt_password: passwordChanged ? mqttPassword : undefined,
         mqtt_client_id: mqttClientId,
         mqtt_qos: mqttQos,
-        mqtt_retain: mqttRetain,
         mqtt_tls_enabled: mqttTlsEnabled,
         mqtt_tls_ca_cert: mqttTlsCaCert || null,
         mqtt_tls_client_cert: mqttTlsClientCert || null,
@@ -137,7 +132,6 @@ const MqttSettingsTab: React.FC = () => {
         enabled: mqttEnabled,
         tls_enabled: mqttTlsEnabled,
         qos: mqttQos,
-        retain: mqttRetain,
       })
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -348,18 +342,6 @@ const MqttSettingsTab: React.FC = () => {
                     }}
                   />
                 </Box>
-
-                <FormControlLabel
-                  sx={{ ml: -1 }}
-                  control={
-                    <Checkbox
-                      checked={mqttRetain}
-                      onChange={(e) => setMqttRetain(e.target.checked)}
-                      color="primary"
-                    />
-                  }
-                  label={t('mqtt.retainMessages')}
-                />
               </>
             )}
           </Stack>

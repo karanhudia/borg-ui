@@ -1727,7 +1727,8 @@ class SystemSettings(Base):
     mqtt_qos = Column(
         Integer, default=1, nullable=False
     )  # Quality of Service (0, 1, or 2)
-    mqtt_retain = Column(Boolean, default=False, nullable=False)  # Retain messages
+    # Unused: state topics are always retained (Home Assistant needs them).
+    mqtt_retain = Column(Boolean, default=False, nullable=False)
     mqtt_tls_enabled = Column(Boolean, default=False, nullable=False)  # Enable TLS
     mqtt_tls_ca_cert = Column(String, nullable=True)  # Path to CA certificate file
     mqtt_tls_client_cert = Column(
