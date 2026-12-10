@@ -807,6 +807,7 @@ def test_a_pause_the_server_cannot_take_back_is_not_replayed_later(tmp_path):
     """A later start would write it over what the user chose since."""
     data = _server_instance(tmp_path)
     _stage_server(data, {"paused_before": ["backup"]})
+    sr_swap.record_pause(data, ["backup"])
     server = FakeServer(fail_restore=RuntimeError("lock timeout"))
     working = server.swap
     server.swap = lambda: dataclasses.replace(
