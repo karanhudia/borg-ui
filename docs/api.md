@@ -14,6 +14,14 @@ The examples use `X-Borg-Authorization` because Borg UI gives that header
 precedence when both headers are present. The legacy `Authorization: Bearer
 TOKEN` header is still accepted for compatibility.
 
+Send the token in a header, also for downloads. A URL ends up in reverse-proxy
+logs and in the browser history, so the web UI never puts an access token into
+one: for the event stream and for downloads it asks `POST /api/auth/url-token`
+for a token that is valid for 60 seconds and only for those routes, and sends
+that as `?token=`. It ends with the login session it was issued for. A personal
+access token cannot request one. An access token in `?token=` still works, but
+is deprecated and logged as a warning.
+
 ## Create an access token
 
 For local username/password auth, create a short-lived bearer token with the

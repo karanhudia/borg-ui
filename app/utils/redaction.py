@@ -71,6 +71,9 @@ _AUTHORIZATION = re.compile(
 )
 
 _SECRET_NAME = re.compile(rf"(?i){_SECRET_KEY}")
+# Query parameters that carry a login token under a name without a secret
+# word: `?token=` and the remote-client proxy's `&target_token=`.
+_TOKEN_QUERY_NAMES = frozenset({"token", "target_token"})
 # ?key=value / &key=value. The key is decoded before the name check because
 # URL parsers (redis-py included) decode it too: `pass%77ord` is `password`.
 _QUERY_KEY = re.compile(r"""[?&]([^?=&\s"'#]+)=""")
@@ -102,7 +105,8 @@ def _redact_query(text: str) -> str:
     while match := _QUERY_KEY.search(text, pos):
         out.append(text[pos : match.end()])
         pos = match.end()
-        if _SECRET_NAME.fullmatch(unquote_plus(match.group(1))):
+        name = unquote_plus(match.group(1))
+        if _SECRET_NAME.fullmatch(name) or name.lower() in _TOKEN_QUERY_NAMES:
             value = _QUERY_VALUE.match(text, pos)
             out.append(_mask(value.group()))
             pos = value.end()

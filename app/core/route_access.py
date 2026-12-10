@@ -72,6 +72,7 @@ ROUTE_ACCESS_REGISTRY: dict[tuple[str, str], AccessLevel] = {
     ("DELETE", "/api/auth/passkeys/{passkey_id}"): "authenticated",
     ("POST", "/api/auth/password-setup/skip"): "authenticated",
     ("POST", "/api/auth/refresh"): "authenticated",
+    ("POST", "/api/auth/url-token"): "authenticated",
     ("GET", "/api/auth/totp"): "authenticated",
     ("POST", "/api/auth/totp/disable"): "authenticated",
     ("POST", "/api/auth/totp/enable"): "authenticated",

@@ -116,9 +116,23 @@ const formatProviderTemplate = (provider: RcloneProvider, customProvider = '') =
   return template
 }
 
-const browserAuthorizationUrl = (url: string | null | undefined) => {
-  if (!url) return null
-  return url.startsWith('/rclone/') ? buildDownloadUrl(url) : url
+// The URL of an authorization page served by this app needs a token from the
+// server. The tab is opened first, while a click still counts as a user
+// gesture. Without a tab (popup blocked) the dialog's link is there to click.
+const openBrowserAuthorizationUrl = async (url: string) => {
+  if (!url.startsWith('/rclone/')) {
+    window.open(url, '_blank', 'noopener,noreferrer')
+    return
+  }
+  const tab = window.open('', '_blank')
+  if (!tab) return
+  tab.opener = null
+  try {
+    tab.location.href = await buildDownloadUrl(url)
+  } catch (error) {
+    tab.close()
+    throw error
+  }
 }
 
 function ProviderDocsLink({ href, label }: { href: string; label: string }) {
@@ -307,9 +321,10 @@ export default function RcloneRemoteDialog({
   }
 
   const openAuthorizationUrl = (url: string | null | undefined) => {
-    const browserUrl = browserAuthorizationUrl(url)
-    if (!browserUrl) return
-    window.open(browserUrl, '_blank', 'noopener,noreferrer')
+    if (!url) return
+    openBrowserAuthorizationUrl(url).catch(() =>
+      setOauthError(t('wizard.location.rcloneOAuthFailed'))
+    )
   }
 
   const applyOAuthConfig = useCallback(

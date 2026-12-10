@@ -4,10 +4,12 @@ import { renderWithProviders, screen, userEvent, waitFor } from '../../test/test
 import BackupJobsTable from '../BackupJobsTable'
 import { QueryClient } from '@tanstack/react-query'
 
-const { toastSuccess, toastError, buildDownloadUrlMock, repositoriesListMock } = vi.hoisted(() => ({
+const { toastSuccess, toastError, startDownloadMock, repositoriesListMock } = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
-  buildDownloadUrlMock: vi.fn((path: string) => `https://example.test${path}`),
+  startDownloadMock: vi.fn(async (path: string, _params: object, open: (url: string) => void) =>
+    open(`https://example.test${path}`)
+  ),
   repositoriesListMock: vi.fn(),
 }))
 const { cancelJobMock, deleteJobMock } = vi.hoisted(() => ({
@@ -174,7 +176,7 @@ vi.mock('../../utils/downloadArchiveFile', () => ({
 }))
 
 vi.mock('../../utils/downloadUrl', () => ({
-  buildDownloadUrl: buildDownloadUrlMock,
+  startDownload: startDownloadMock,
 }))
 
 describe('BackupJobsTable action internals', () => {
@@ -236,8 +238,14 @@ describe('BackupJobsTable action internals', () => {
 
     await user.click(screen.getByRole('button', { name: /download logs/i }))
 
-    expect(buildDownloadUrlMock).toHaveBeenCalledWith('/activity/backup/10/logs/download')
-    expect(anchor.href).toBe('https://example.test/activity/backup/10/logs/download')
+    expect(startDownloadMock).toHaveBeenCalledWith(
+      '/activity/backup/10/logs/download',
+      {},
+      expect.any(Function)
+    )
+    await waitFor(() =>
+      expect(anchor.href).toBe('https://example.test/activity/backup/10/logs/download')
+    )
     expect(anchor.download).toBe('backup-10-logs.txt')
     expect(clickSpy).toHaveBeenCalled()
     expect(appendSpy).toHaveBeenCalled()

@@ -4,8 +4,7 @@ import {
   getActiveBackendTarget,
   subscribeRemoteBackendStorage,
 } from '../services/remoteBackends/storage'
-import { buildApiUrl } from '../services/remoteBackends/gateway'
-import { getBackendTargetTokenParams } from '../services/authHeaders'
+import { buildApiUrl, fetchUrlTokenParams } from '../services/remoteBackends/gateway'
 import type { OperationItem, OperationProgressEvent } from '../types/operations'
 
 type RawEvent = {
@@ -27,6 +26,8 @@ type Handlers = {
 const subscribers = new Set<{ current: Handlers }>()
 let source: EventSource | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+// A URL token for the next stream is being fetched.
+let opening = false
 let openTargetId: string | null = null
 let unsubscribeTargetChanges: (() => void) | null = null
 // Set once the stream has failed, cleared when it opens again. The stream has
@@ -67,6 +68,10 @@ function handleError(): void {
   if (!source || source.readyState !== 2 /* CLOSED */) return
   source.close()
   source = null
+  scheduleReconnect()
+}
+
+function scheduleReconnect(): void {
   if (subscribers.size === 0 || reconnectTimer) return
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null
@@ -86,18 +91,40 @@ function handleOpen(): void {
   void queryClient?.invalidateQueries()
 }
 
+/**
+ * EventSource cannot send headers, so the stream's URL carries a short-lived
+ * URL token, fetched for every open. The browser's own retry of a dropped
+ * stream reuses the URL; once its token has expired that retry is refused,
+ * the source closes and `handleError` opens a new one with a new token.
+ */
 function openSource(): void {
-  if (source || typeof EventSource === 'undefined') return
+  if (source || opening || typeof EventSource === 'undefined') return
   const target = getActiveBackendTarget()
   // The stream must follow the active backend target, like every axios call
   // does, or the board would merge the local machine's events into a remote
   // machine's queue.
-  const url = buildApiUrl('/events/stream', getBackendTargetTokenParams(target.id))
   openTargetId = target.id
-  source = new EventSource(url)
-  source.onopen = handleOpen
-  source.onmessage = handleMessage
-  source.onerror = handleError
+  opening = true
+  fetchUrlTokenParams(target).then(
+    (tokenParams) => {
+      opening = false
+      if (subscribers.size === 0 || source) return
+      if (getActiveBackendTarget().id !== target.id) {
+        // The target changed while the token was fetched.
+        openSource()
+        return
+      }
+      source = new EventSource(buildApiUrl('/events/stream', tokenParams, target))
+      source.onopen = handleOpen
+      source.onmessage = handleMessage
+      source.onerror = handleError
+    },
+    () => {
+      opening = false
+      connectionLost = true
+      scheduleReconnect()
+    }
+  )
 }
 
 /**

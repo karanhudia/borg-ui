@@ -59,9 +59,12 @@ from app.core.oidc import (
     verify_id_token,
     verify_oidc_state_token,
 )
+from app.api.remote_clients import REMOTE_TARGET_AUTH_HEADER
 from app.core.security import (
     authenticate_user,
     BcryptPassword,
+    create_url_token,
+    URL_TOKEN_EXPIRE_SECONDS,
     create_login_challenge_token,
     create_totp_setup_token,
     get_current_user,
@@ -134,6 +137,15 @@ class Token(BaseModel):
     must_change_password: bool = False
     totp_required: bool = False
     login_challenge_token: Optional[str] = None
+
+
+class UrlTokenRequest(BaseModel):
+    remote_client_id: Optional[str] = None
+
+
+class UrlTokenResponse(BaseModel):
+    token: str
+    expires_in: int
 
 
 class AuthConfig(BaseModel):
@@ -2269,6 +2281,31 @@ async def refresh_token(
         "access_token": access_token,
         "token_type": "bearer",
         "expires_in": expires_in,
+    }
+
+
+@router.post("/url-token", response_model=UrlTokenResponse)
+def issue_url_token(
+    request: Request,
+    payload: Optional[UrlTokenRequest] = None,
+    current_user: User = Depends(require_browser_session),
+):
+    """A short-lived token for URLs the browser opens without headers: the
+    event stream and downloads. It belongs to the caller's login session and
+    ends with it. For a remote client it carries the client's authorization
+    from this request's header, so that never enters a URL."""
+    remote_client_id = payload.remote_client_id if payload else None
+    remote_authorization = (
+        request.headers.get(REMOTE_TARGET_AUTH_HEADER) if remote_client_id else None
+    )
+    return {
+        "token": create_url_token(
+            current_user.username,
+            session_id=current_session_id(request),
+            remote_client_id=remote_client_id,
+            remote_authorization=remote_authorization,
+        ),
+        "expires_in": URL_TOKEN_EXPIRE_SECONDS,
     }
 
 

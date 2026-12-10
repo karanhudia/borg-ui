@@ -199,10 +199,14 @@ const setDesktopViewport = () => {
 }
 
 const openSpy = vi.fn()
+// The tab window.open returns; the authorization page is loaded into it.
+const openedTab = { opener: {}, location: { href: '' }, close: vi.fn() }
 
 describe('CloudStorage', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    openedTab.location.href = ''
+    openSpy.mockReturnValue(openedTab)
     mockPlanCan.mockImplementation((_feature: string) => true)
     setDesktopViewport()
     Object.defineProperty(window, 'open', {
@@ -506,11 +510,7 @@ describe('CloudStorage', () => {
       })
     })
     await waitFor(() => {
-      expect(openSpy).toHaveBeenCalledWith(
-        '/api/rclone/oauth/sessions/oauth-1/authorize',
-        '_blank',
-        'noopener,noreferrer'
-      )
+      expect(openedTab.location.href).toBe('/api/rclone/oauth/sessions/oauth-1/authorize')
     })
 
     await waitFor(() => {
@@ -781,11 +781,7 @@ describe('CloudStorage', () => {
       })
     })
     await waitFor(() => {
-      expect(openSpy).toHaveBeenCalledWith(
-        '/api/rclone/oauth/sessions/oauth-borg-ui/authorize',
-        '_blank',
-        'noopener,noreferrer'
-      )
+      expect(openedTab.location.href).toBe('/api/rclone/oauth/sessions/oauth-borg-ui/authorize')
     })
     await waitFor(() => {
       expect(rcloneAPI.getOAuthSession).toHaveBeenCalledWith('oauth-borg-ui')
@@ -871,11 +867,7 @@ describe('CloudStorage', () => {
       expect(rcloneAPI.startOAuthSession).toHaveBeenCalledTimes(1)
     })
     await waitFor(() => {
-      expect(openSpy).toHaveBeenCalledWith(
-        '/api/rclone/oauth/sessions/oauth-borg-ui/authorize',
-        '_blank',
-        'noopener,noreferrer'
-      )
+      expect(openedTab.location.href).toBe('/api/rclone/oauth/sessions/oauth-borg-ui/authorize')
     })
     await waitFor(() => {
       expect(rcloneAPI.getOAuthSession).toHaveBeenCalledWith('oauth-borg-ui')

@@ -83,19 +83,3 @@ export const getBackendTargetAccessHeaderValues = (
 
   return Object.keys(headerValues).length > 0 ? headerValues : undefined
 }
-
-export const getBackendTargetTokenParams = (
-  targetId?: string
-): { token?: string; target_token?: string } => {
-  if (!targetId || targetId === LOCAL_BACKEND_ID) {
-    const token = getAccessToken(targetId)
-    return token ? { token } : {}
-  }
-
-  const params: { token?: string; target_token?: string } = {}
-  const localToken = getAccessToken(LOCAL_BACKEND_ID)
-  const remoteToken = getAccessToken(targetId)
-  if (localToken) params.token = localToken
-  if (remoteToken) params.target_token = remoteToken
-  return params
-}

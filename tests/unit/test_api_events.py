@@ -185,10 +185,10 @@ class TestEventManagerInternals:
             failed = next(iter(manager.connections["1"]))
         healthy = newer if failed is older else older
 
-        async def fail_put(event):
+        def fail_put(event):
             raise RuntimeError("queue unavailable")
 
-        monkeypatch.setattr(failed, "put", fail_put)
+        monkeypatch.setattr(failed, "put_nowait", fail_put)
         await manager.broadcast_event("targeted", {}, user_id="1")
         await manager.broadcast_event("broadcast", {})
 
@@ -196,6 +196,81 @@ class TestEventManagerInternals:
             "targeted",
             "broadcast",
         ]
+
+    async def test_a_stream_that_fell_behind_is_closed_and_blocks_no_one(
+        self, monkeypatch
+    ):
+        from app.api import events
+
+        monkeypatch.setattr(events, "MAX_QUEUED_EVENTS", 3)
+        manager = events.EventManager()
+        stalled = await manager.add_connection("1")
+        reading = await manager.add_connection("1")
+        other_user = await manager.add_connection("2")
+
+        for number in range(4):
+            await asyncio.wait_for(
+                manager.broadcast_event("tick", {"number": number}), timeout=1
+            )
+            assert reading.get_nowait()["data"] == {"number": number}
+            assert other_user.get_nowait()["data"] == {"number": number}
+
+        # The fourth event did not fit: the stream is dropped, what it had
+        # not read is gone, and its generator is told to stop.
+        assert stalled.qsize() == 1
+        assert stalled.get_nowait() is events.CLOSE_STREAM
+        assert list(manager.connections["1"]) == [reading]
+        assert list(manager.connections["2"]) == [other_user]
+
+        await manager.broadcast_event("later", {})
+        assert stalled.empty()
+        assert reading.get_nowait()["type"] == "later"
+
+    async def test_a_stream_beyond_the_cap_closes_the_oldest_of_that_user_only(
+        self, monkeypatch
+    ):
+        from app.api import events
+
+        monkeypatch.setattr(events, "MAX_STREAMS_PER_USER", 2)
+        manager = events.EventManager()
+        other_user = await manager.add_connection("2")
+        first = await manager.add_connection("1")
+        second = await manager.add_connection("1")
+
+        third = await manager.add_connection("1")
+
+        assert first.get_nowait() is events.CLOSE_STREAM
+        assert list(manager.connections["1"]) == [second, third]
+        assert list(manager.connections["2"]) == [other_user]
+        assert second.empty() and third.empty() and other_user.empty()
+        # Removing the closed stream again, as its generator does, is harmless.
+        await manager.remove_connection("1", first)
+        assert await manager.get_connection_count() == 3
+
+    async def test_a_closed_stream_ends_its_generator(self, monkeypatch):
+        from app.api import events
+
+        monkeypatch.setattr(events, "MAX_STREAMS_PER_USER", 1)
+        manager = events.EventManager()
+        monkeypatch.setattr(events, "event_manager", manager)
+        older = events.event_generator("1")
+        newer = events.event_generator("1")
+
+        try:
+            assert "connection_established" in await older.__anext__()
+            # Opening the second stream closes the first.
+            assert "connection_established" in await newer.__anext__()
+
+            with pytest.raises(StopAsyncIteration):
+                await asyncio.wait_for(older.__anext__(), timeout=1)
+
+            await manager.broadcast_event("still_connected", {}, user_id="1")
+            event = await asyncio.wait_for(newer.__anext__(), timeout=1)
+            assert '"type": "still_connected"' in event
+            assert await manager.get_connection_count() == 1
+        finally:
+            await older.aclose()
+            await newer.aclose()
 
     async def test_connection_count_includes_each_stream_for_same_user(self):
         from app.api import events

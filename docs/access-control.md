@@ -88,7 +88,9 @@ OAuth, and remote management; remote client proxying; script testing and orphan
 cleanup; job history deletion; and Borg 2 repository creation/import and archive
 deletion, prune, compact, and check operations already had administrator checks.
 The additional guards preserve those policies. Download and proxy routes that
-accept query tokens continue to authenticate the token owner's role.
+accept query tokens continue to authenticate the token owner's role. The query
+token is a URL token from `POST /api/auth/url-token`: valid for 60 seconds, on
+GET, for the event stream and these routes only.
 
 ## Repository Roles
 

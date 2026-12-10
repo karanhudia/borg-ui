@@ -20,6 +20,7 @@ import base64
 from app.config import settings
 from app.core.forwarded import request_from_trusted_proxy, transport_peer
 from app.core.login_sessions import (
+    SESSION_CLAIM,
     SESSION_STATE_KEY,
     end_user_sessions,
     token_session_is_valid,
@@ -202,6 +203,74 @@ def verify_token(token: str) -> Optional[str]:
     """Verify and decode a JWT access token."""
     payload = verify_access_token(token)
     return payload["sub"] if payload else None
+
+
+# A URL token stands in for the access token where a browser cannot send a
+# header (EventSource, downloads). URLs end up in proxy logs and the browser
+# history, so it is short-lived and only the event stream and the download
+# routes accept it, on GET. Like an access token it counts only while its login
+# session does (`token_session_is_valid`).
+URL_TOKEN_PURPOSE = "url"
+URL_TOKEN_EXPIRE_SECONDS = 60
+
+
+def create_url_token(
+    username: str,
+    session_id: Optional[str] = None,
+    remote_client_id: Optional[str] = None,
+    remote_authorization: Optional[str] = None,
+) -> str:
+    """A URL token for `username`, bound to the login session it was asked for
+    with. With a remote client it also carries that client's authorization,
+    encrypted, for the remote-client proxy."""
+    payload = {
+        "sub": username,
+        "purpose": URL_TOKEN_PURPOSE,
+        "exp": datetime.utcnow() + timedelta(seconds=URL_TOKEN_EXPIRE_SECONDS),
+    }
+    if session_id:
+        payload[SESSION_CLAIM] = session_id
+    if remote_client_id and remote_authorization:
+        payload["remote_client"] = remote_client_id
+        payload["remote_auth"] = encrypt_secret(remote_authorization)
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
+
+
+def decode_url_token(token: Optional[str]) -> Optional[dict]:
+    """The payload of a valid URL token, else None."""
+    if not token:
+        return None
+    payload = decode_token(token)
+    if payload is None or payload.get("purpose") != URL_TOKEN_PURPOSE:
+        return None
+    if not isinstance(payload.get("sub"), str):
+        return None
+    return payload
+
+
+def url_token_remote_authorization(
+    token: Optional[str], remote_client_id: str
+) -> Optional[str]:
+    """The remote client's authorization a URL token carries for that client."""
+    payload = decode_url_token(token)
+    if payload is None or payload.get("remote_client") != remote_client_id:
+        return None
+    encrypted = payload.get("remote_auth")
+    if not encrypted:
+        return None
+    try:
+        return decrypt_secret(encrypted)
+    except Exception:
+        return None
+
+
+def warn_access_token_in_url(request: Request) -> None:
+    logger.warning(
+        "An access token was sent in the URL query string; this is deprecated. "
+        "Send it in the X-Borg-Authorization header, or use a URL token from "
+        "POST /api/auth/url-token",
+        path=request.url.path,
+    )
 
 
 def create_login_challenge_token(username: str) -> str:
@@ -687,8 +756,10 @@ def _get_active_user_from_token(
     db: Session,
     invalid_exception: HTTPException,
     request: Optional[Request] = None,
+    allow_url_token: bool = False,
 ) -> User:
-    """Resolve an active user from a JWT access token or a personal access token.
+    """Resolve an active user from a JWT access token or a personal access
+    token; with `allow_url_token` also from a URL token.
 
     A JWT is accepted only while its login session allows it; the session id
     is kept on `request.state` for logout, refresh and session revocation."""
@@ -701,6 +772,8 @@ def _get_active_user_from_token(
         user = _resolve_api_token_user(token, db)
     else:
         payload = verify_access_token(token)
+        if payload is None and allow_url_token:
+            payload = decode_url_token(token)
         if payload is None:
             raise invalid_exception
         user = db.query(User).filter(User.username == payload["sub"]).first()
@@ -773,17 +846,28 @@ def _authenticate_download_user(request: Request, db: Session) -> User:
         "Authorization"
     )
     token: Optional[str] = None
+    from_query = False
 
     if auth_header and auth_header.startswith("Bearer "):
         token = auth_header.split(" ")[1]
     else:
         token = request.query_params.get("token")
+        from_query = bool(token)
 
     invalid_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail={"key": "backend.errors.auth.invalidOrExpiredToken"},
     )
-    return _get_active_user_from_token(token, db, invalid_exception, request)
+    user = _get_active_user_from_token(
+        token,
+        db,
+        invalid_exception,
+        request,
+        allow_url_token=from_query and request.method == "GET",
+    )
+    if from_query and decode_url_token(token) is None:
+        warn_access_token_in_url(request)
+    return user
 
 
 async def get_current_active_user(

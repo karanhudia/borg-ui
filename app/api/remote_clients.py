@@ -16,6 +16,8 @@ from app.core.security import (
     get_current_admin_user,
     get_current_download_admin_user,
     require_any_role,
+    url_token_remote_authorization,
+    warn_access_token_in_url,
 )
 from app.database.database import get_db
 from app.database.models import RemoteBackendClient, User
@@ -227,14 +229,22 @@ def _compare_backend_versions(
     return "compatible", f"Borg UI {backend_version} is compatible with this frontend."
 
 
-def _extract_remote_target_auth(request: Request) -> Optional[str]:
+def _extract_remote_target_auth(request: Request, client_id: str) -> Optional[str]:
     header_value = request.headers.get(REMOTE_TARGET_AUTH_HEADER)
     if header_value:
         return header_value
 
+    # A URL token issued for this client carries the client's authorization.
+    carried = url_token_remote_authorization(
+        request.query_params.get("token"), client_id
+    )
+    if carried:
+        return carried
+
     token = request.query_params.get(REMOTE_TARGET_AUTH_QUERY_PARAM)
     if not token:
         return None
+    warn_access_token_in_url(request)
     return token if token.startswith("Bearer ") else f"Bearer {token}"
 
 
@@ -435,7 +445,7 @@ async def check_remote_client(
 ):
     client = _get_client_or_404(db, client_id)
     checked_at = datetime.now(timezone.utc)
-    remote_auth = _extract_remote_target_auth(request)
+    remote_auth = _extract_remote_target_auth(request, client_id)
 
     try:
         system_info = await _fetch_remote_system_info(client, remote_auth)
@@ -489,7 +499,7 @@ async def proxy_remote_client_request(
     require_any_role(current_user, "admin")
     client = _get_client_or_404(db, client_id)
     target_url = f"{client.web_base_url.rstrip('/')}/{path.lstrip('/')}"
-    remote_auth = _extract_remote_target_auth(request)
+    remote_auth = _extract_remote_target_auth(request, client_id)
     # Give the pooled connection back before waiting on the agent: each
     # in-flight proxy request held one and exhausted the pool (10 + 20).
     db.close()
