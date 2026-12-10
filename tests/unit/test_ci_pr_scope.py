@@ -353,7 +353,7 @@ def test_coverage_uploads_stay_on_producing_runners_and_migrations_are_isolated(
             for s in jobs[job_id]["steps"]
         )
     migrations = jobs["backend-migration-paths"]
-    assert migrations["strategy"]["matrix"]["shard"] == [1, 2]
+    assert migrations["strategy"]["matrix"]["shard"] == [1, 2, 3]
     assert migrations["services"]["postgres"]["env"]["POSTGRES_DB"] == "borg_test"
     assert migrations["strategy"]["fail-fast"] is False
     selection = next(
