@@ -48,6 +48,45 @@ def test_find_host_root_native_is_slash():
 
 
 @pytest.mark.unit
+def test_in_container_sees_kubernetes_pod(monkeypatch, tmp_path):
+    """Kubernetes runtimes create no /.dockerenv; the pod's environment tells."""
+    monkeypatch.setattr(tm.settings, "running_in_container", None)
+    monkeypatch.setattr(tm, "DOCKERENV", tmp_path / "missing")
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    assert tm.in_container() is False
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+    assert tm.in_container() is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("dockerenv", [True, False])
+def test_in_container_setting_overrides_detection(monkeypatch, tmp_path, dockerenv):
+    marker = tmp_path / "dockerenv"
+    if dockerenv:
+        marker.touch()
+    monkeypatch.setattr(tm, "DOCKERENV", marker)
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    monkeypatch.setattr(tm.settings, "running_in_container", None)
+    assert tm.in_container() is dockerenv
+    monkeypatch.setattr(tm.settings, "running_in_container", not dockerenv)
+    assert tm.in_container() is (not dockerenv)
+
+
+@pytest.mark.unit
+def test_plan_sources_in_pod_without_host_never_takes_the_pod_for_the_host(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(tm.settings, "running_in_container", None)
+    monkeypatch.setattr(tm, "DOCKERENV", tmp_path / "missing")
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+    monkeypatch.setattr(tm.settings, "local_mount_points", str(tmp_path / "local"))
+    monkeypatch.setattr(tm.settings, "data_dir", str(tmp_path / "data"))
+    sources, _, _, in_data_volume = tm.plan_sources()
+    assert sources == [str(tmp_path / "data" / "self-backup")]
+    assert in_data_volume is True
+
+
+@pytest.mark.unit
 def test_snapshot_location_host_and_fallback(tmp_path):
     host = _host(tmp_path)
     data = tmp_path / "data"
