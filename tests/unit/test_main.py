@@ -41,7 +41,6 @@ class TestStartupEvent:
         ):
             mock_settings = Mock()
             mock_settings.mqtt_enabled = True
-            mock_settings.mqtt_beta_enabled = True
             mock_settings.mqtt_broker_url = "mqtt://localhost:1883"
             mock_settings.borg2_binary_path = None
             mock_db.query.return_value.first.return_value = mock_settings
@@ -137,7 +136,6 @@ class TestStartupEvent:
         mock_settings.redis_url = None
         mock_settings.log_cleanup_on_startup = False
         mock_settings.mqtt_enabled = False
-        mock_settings.mqtt_beta_enabled = False
         mock_db.query.return_value.first.return_value = mock_settings
 
         captured_refresh_coro = None
@@ -198,7 +196,6 @@ class TestStartupEvent:
         mock_settings.redis_url = None
         mock_settings.log_cleanup_on_startup = False
         mock_settings.mqtt_enabled = False
-        mock_settings.mqtt_beta_enabled = False
         mock_db.query.return_value.first.return_value = mock_settings
 
         spawned_coro_names = []

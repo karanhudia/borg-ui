@@ -29,12 +29,16 @@ export const formatDate = (dateString: string | null | undefined): string => {
  * Format a date string to a shorter format
  * Example: "Oct 16, 2025"
  */
-export const formatDateShort = (dateString: string | null | undefined): string => {
+export const formatDateShort = (
+  dateString: string | null | undefined,
+  /** The UI language, where month names must match the rest of the screen. */
+  locale?: string
+): string => {
   if (!dateString) return 'Never'
 
   try {
     const date = parseBackendDate(dateString)
-    return date.toLocaleDateString(undefined, {
+    return date.toLocaleDateString(locale, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -807,4 +811,31 @@ export const formatScheduledInstantDisplay = (
     localTime,
     localTimeZone: localTime ? browserTimeZone : undefined,
   }
+}
+
+const RELATIVE_STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 365 * 24 * 3600],
+  ['month', 30 * 24 * 3600],
+  ['week', 7 * 24 * 3600],
+  ['day', 24 * 3600],
+  ['hour', 3600],
+  ['minute', 60],
+]
+
+/**
+ * "2 months ago", "yesterday", in the UI's language (date-fns' formatDistance
+ * only speaks English). Rounded to the largest whole unit.
+ */
+export const formatRelativeIntl = (
+  dateString: string | null | undefined,
+  language: string,
+  now: Date = new Date()
+): string => {
+  if (!dateString) return ''
+  const seconds = (parseBackendDate(dateString).getTime() - now.getTime()) / 1000
+  const format = new Intl.RelativeTimeFormat(language, { numeric: 'auto' })
+  for (const [unit, size] of RELATIVE_STEPS) {
+    if (Math.abs(seconds) >= size) return format.format(Math.round(seconds / size), unit)
+  }
+  return format.format(0, 'minute')
 }

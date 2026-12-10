@@ -1265,6 +1265,12 @@
       "unchanged": "Unchanged",
       "changed": "Changed",
       "restoreThis": "Restore this",
+      "latestVersion": "Latest",
+      "downloadVersion": "Download this version",
+      "inLatestBackup": "In latest backup",
+      "notInLatestBackup": "Not in latest backup",
+      "versionsSince_one": "{{count}} version since {{date}}",
+      "versionsSince_other": "{{count}} versions since {{date}}",
       "notPresent_one": "Not present in {{count}} older archive",
       "notPresent_other": "Not present in {{count}} older archives",
       "selected": "{{count}} selected ({{size}})",
@@ -1291,6 +1297,7 @@
       "historyCoverage_other": "{{indexed}} of {{count}} archives indexed",
       "historyEmptyIndexed": "None of the indexed archives contains this path.",
       "historyFailed": "This repository could not be indexed.",
+      "historyLoadFailed": "Could not load this file's history.",
       "peek": {
         "view": "View",
         "compare": "Compare with previous",
@@ -4257,13 +4264,7 @@
     "borg2FastBrowseTitle": "Fast Borg 2 Archive Browse",
     "enableBorg2FastBrowse": "Enable faster Borg 2 archive browsing",
     "borg2FastBrowseDescription": "Uses depth-limited browsing for Borg 2 repositories to reduce payload size and improve responsiveness on very large archives. Folder sizes are hidden in this mode because recursive totals are not available.",
-    "mqttIntegrationTitle": "MQTT Integration",
-    "enableMqtt": "Enable MQTT",
-    "mqttIntegrationDescription": "Activates MQTT integration in the UI.",
-    "failedToUpdateSetting": "Failed to update setting: {{message}}",
-    "mcpTitle": "MCP server (AI assistants)",
-    "enableMcp": "Enable MCP",
-    "mcpDescription": "Lets AI assistants such as Claude connect to Borg UI over MCP. Adds AI assistants (MCP) to Settings. Still experimental, so tools and access levels may change."
+    "failedToUpdateSetting": "Failed to update setting: {{message}}"
   },
   "exportImport": {
     "title": "Export / Import",
@@ -5842,7 +5843,6 @@
     "clientIdHelper": "MQTT client identifier",
     "qosLevelLabel": "QoS Level",
     "qosLevelHelper": "0 = at most once, 1 = at least once, 2 = exactly once",
-    "retainMessages": "Retain messages",
     "tlsConfigTitle": "TLS/SSL Configuration",
     "tlsConfigDescription": "Configure TLS/SSL for secure MQTT connections. Required for encrypted MQTT brokers.",
     "enableTls": "Enable TLS/SSL",
@@ -6563,8 +6563,7 @@
         "skipNeedsFull": "Skipping confirmations needs Full access.",
         "nameRequired": "Give the connection a name.",
         "connectionNotFound": "MCP connection not found.",
-        "levelNotAvailable": "This version of Borg UI has no {{level}} tools yet, so {{level}} access cannot be chosen.",
-        "betaDisabled": "MCP is an experimental feature. An administrator can turn it on under Settings > Advanced > Beta."
+        "levelNotAvailable": "This version of Borg UI has no {{level}} tools yet, so {{level}} access cannot be chosen."
       },
       "thisMachine": {
         "confirmDelete": "This is the plan or repository that protects this machine and Borg UI itself. Confirm to delete it anyway.",

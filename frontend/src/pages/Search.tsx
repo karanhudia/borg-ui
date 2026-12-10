@@ -18,12 +18,14 @@ import SearchBox from '../components/shared/SearchBox'
 import ResponsiveDialog from '../components/shared/ResponsiveDialog'
 import UpgradePrompt from '../components/UpgradePrompt'
 import FileHistoryPanel from '../components/archives/FileHistoryPanel'
+import HistoryPanePrompt from '../components/archives/HistoryPanePrompt'
 import RepositoryResultSection from '../components/search/RepositoryResultSection'
 import SearchIndexStateNotes from '../components/search/SearchIndexStateNotes'
 import SearchTeaserCounts from '../components/search/SearchTeaserCounts'
 import { formatCount, resultBucket } from '../components/search/format'
 import { searchAPI } from '../services/api'
 import { useAnalytics } from '../hooks/useAnalytics'
+import useFillViewport from '../hooks/useFillViewport'
 import { usePermissions } from '../hooks/usePermissions'
 import { usePlan } from '../hooks/usePlan'
 import { restoreSearchHitUrl } from '../utils/restorePaths'
@@ -54,19 +56,8 @@ function HistoryPane({ selection, canRestore }: { selection: Selection; canResto
     : undefined
   return (
     <>
-      <Typography
-        variant="body2"
-        sx={{
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-          wordBreak: 'break-all',
-        }}
-      >
-        {selection.path}
-      </Typography>
-      <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 1.5 }}>
-        {selection.repositoryName}
-      </Typography>
       <FileHistoryPanel
+        header={{ repositoryName: selection.repositoryName }}
         repositoryId={selection.repositoryId}
         repository={{ id: selection.repositoryId, borg_version: selection.borgVersion }}
         path={selection.path}
@@ -192,6 +183,10 @@ export function SearchContent({ canRestore }: { canRestore: CanRestore }) {
     queryFn: () => searchAPI.all(q, PER_REPO).then((res) => res.data),
     enabled: q.length > 0,
   })
+  // Desktop: the two panes fill the window and scroll on their own, so the
+  // picked file's history stays beside the list however far down it is.
+  const frameRef = useRef<HTMLDivElement>(null)
+  const frameHeight = useFillViewport(frameRef, 360, [data, isMobile])
 
   useEffect(() => {
     if (!data || tracked.current.has(data.query)) return
@@ -250,7 +245,9 @@ export function SearchContent({ canRestore }: { canRestore: CanRestore }) {
       )}
       {data && (
         <Box
+          ref={frameRef}
           sx={{
+            height: isMobile ? undefined : frameHeight,
             display: 'flex',
             border: 1,
             borderColor: 'divider',
@@ -263,6 +260,7 @@ export function SearchContent({ canRestore }: { canRestore: CanRestore }) {
             sx={{
               width: { xs: '100%', md: LIST_WIDTH },
               flexShrink: 0,
+              overflowY: { md: 'auto' },
               borderRight: { md: 1 },
               borderColor: { md: 'divider' },
             }}
@@ -270,13 +268,11 @@ export function SearchContent({ canRestore }: { canRestore: CanRestore }) {
             <Results data={data} selection={selection} onSelect={setSelection} />
           </Box>
           {!isMobile && (
-            <Box sx={{ flex: 1, minWidth: 0, px: 2.5, py: 2 }}>
+            <Box sx={{ flex: 1, minWidth: 0, overflowY: 'auto', px: 2.5, py: 2 }}>
               {selection ? (
                 <HistoryPane selection={selection} canRestore={canRestore} />
               ) : (
-                <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                  {t('search.selectPrompt')}
-                </Typography>
+                <HistoryPanePrompt message={t('search.selectPrompt')} />
               )}
             </Box>
           )}

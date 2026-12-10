@@ -1265,6 +1265,12 @@
       "unchanged": "Unverändert",
       "changed": "Geändert",
       "restoreThis": "Dies wiederherstellen",
+      "latestVersion": "Neueste",
+      "downloadVersion": "Diese Version herunterladen",
+      "inLatestBackup": "Im neuesten Backup",
+      "notInLatestBackup": "Nicht im neuesten Backup",
+      "versionsSince_one": "{{count}} Version seit {{date}}",
+      "versionsSince_other": "{{count}} Versionen seit {{date}}",
       "notPresent_one": "Nicht vorhanden in {{count}} älteren Archiv",
       "notPresent_other": "Nicht vorhanden in {{count}} älteren Archiven",
       "selected": "{{count}} ausgewählt ({{size}})",
@@ -1291,6 +1297,7 @@
       "historyCoverage_other": "{{indexed}} von {{count}} Archiven indiziert",
       "historyEmptyIndexed": "Keines der indizierten Archive enthält diesen Pfad.",
       "historyFailed": "Dieses Repository konnte nicht indiziert werden.",
+      "historyLoadFailed": "Der Verlauf dieser Datei konnte nicht geladen werden.",
       "peek": {
         "view": "Ansehen",
         "compare": "Mit vorheriger vergleichen",
@@ -4257,13 +4264,7 @@
     "borg2FastBrowseTitle": "Schnelles Borg-2-Archiv-Browsing",
     "enableBorg2FastBrowse": "Schnelleres Borg-2-Archiv-Browsing aktivieren",
     "borg2FastBrowseDescription": "Verwendet Browsing mit begrenzter Tiefe für Borg-2-Repositories, um die Payload-Größe zu reduzieren und die Reaktionsfähigkeit bei sehr großen Archiven zu verbessern. Ordnergrößen werden in diesem Modus ausgeblendet, da rekursive Gesamtgrößen nicht verfügbar sind.",
-    "mqttIntegrationTitle": "MQTT-Integration",
-    "enableMqtt": "MQTT aktivieren",
-    "mqttIntegrationDescription": "Aktiviert die MQTT-Integration in der Benutzeroberfläche.",
-    "failedToUpdateSetting": "Einstellung konnte nicht aktualisiert werden: {{message}}",
-    "mcpTitle": "MCP-Server (KI-Assistenten)",
-    "enableMcp": "MCP aktivieren",
-    "mcpDescription": "Ermöglicht KI-Assistenten wie Claude, sich über MCP mit Borg UI zu verbinden. Fügt KI-Assistenten (MCP) zu den Einstellungen hinzu. Noch experimentell, Werkzeuge und Zugriffsstufen können sich ändern."
+    "failedToUpdateSetting": "Einstellung konnte nicht aktualisiert werden: {{message}}"
   },
   "exportImport": {
     "title": "Export / Import",
@@ -5842,7 +5843,6 @@
     "clientIdHelper": "MQTT-Client-Kennung",
     "qosLevelLabel": "QoS-Stufe",
     "qosLevelHelper": "0 = höchstens einmal, 1 = mindestens einmal, 2 = genau einmal",
-    "retainMessages": "Nachrichten beibehalten",
     "tlsConfigTitle": "TLS/SSL-Konfiguration",
     "tlsConfigDescription": "TLS/SSL für sichere MQTT-Verbindungen konfigurieren. Erforderlich für verschlüsselte MQTT-Broker.",
     "enableTls": "TLS/SSL aktivieren",
@@ -6563,8 +6563,7 @@
         "skipNeedsFull": "Bestätigungen überspringen erfordert vollen Zugriff.",
         "nameRequired": "Geben Sie der Verbindung einen Namen.",
         "connectionNotFound": "MCP-Verbindung nicht gefunden.",
-        "levelNotAvailable": "Diese Version von Borg UI hat noch keine Werkzeuge für {{level}}, daher kann der Zugriff {{level}} nicht gewählt werden.",
-        "betaDisabled": "MCP ist eine experimentelle Funktion. Ein Administrator kann sie unter Einstellungen > Erweitert > Beta einschalten."
+        "levelNotAvailable": "Diese Version von Borg UI hat noch keine Werkzeuge für {{level}}, daher kann der Zugriff {{level}} nicht gewählt werden."
       },
       "thisMachine": {
         "confirmDelete": "Dieser Plan oder dieses Repository schützt diesen Rechner und Borg UI selbst. Bestätige, um es trotzdem zu löschen.",

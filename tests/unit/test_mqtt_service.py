@@ -15,6 +15,7 @@ from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock, patch
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 import paho.mqtt.client as mqtt
@@ -1115,7 +1116,6 @@ class TestMQTTServiceConfiguration:
         """Should build config from SystemSettings object."""
         settings = Mock()
         settings.mqtt_enabled = True
-        settings.mqtt_beta_enabled = True
         settings.mqtt_broker_url = "mqtt://test"
         settings.mqtt_broker_port = 1883
         settings.mqtt_username = "user"
@@ -1135,8 +1135,8 @@ class TestMQTTServiceConfiguration:
         assert config["password"] == "pass"
         assert config["tls_enabled"] is True
 
-    def test_build_mqtt_runtime_config_requires_both_flags(self):
-        """Should require both mqtt_enabled and mqtt_beta_enabled."""
+    def test_build_mqtt_runtime_config_ignores_the_old_beta_flag(self):
+        """MQTT left beta: mqtt_enabled alone turns publishing on."""
         settings = Mock()
         settings.mqtt_enabled = True
         settings.mqtt_beta_enabled = False
@@ -1153,7 +1153,7 @@ class TestMQTTServiceConfiguration:
 
         config = build_mqtt_runtime_config(settings)
 
-        assert config["enabled"] is False
+        assert config["enabled"] is True
 
 
 # =============================================================================
@@ -1422,6 +1422,35 @@ class TestMQTTServicePublishing:
 
         service.publish("topic", {"data": "value"})
 
+        assert service.client.publish.call_args[1]["retain"] is True
+
+    def test_state_stays_retained_when_legacy_retain_column_is_off(self):
+        """mqtt_retain is False on every install and no longer has a toggle.
+        It must not reach the publisher: Home Assistant needs retained state."""
+        settings_obj = SimpleNamespace(
+            mqtt_enabled=True,
+            mqtt_broker_url="mqtt://test",
+            mqtt_broker_port=1883,
+            mqtt_username=None,
+            mqtt_password=None,
+            mqtt_client_id="borg-ui",
+            mqtt_qos=1,
+            mqtt_retain=False,
+            mqtt_tls_enabled=False,
+            mqtt_tls_ca_cert=None,
+            mqtt_tls_client_cert=None,
+            mqtt_tls_client_key=None,
+        )
+        config = build_mqtt_runtime_config(settings_obj)
+        assert not any("retain" in key for key in config)
+
+        service = MQTTService()
+        service.config.update(config)
+        service.connected = True
+        service.client = Mock()
+        service.client.publish = Mock(return_value=Mock(rc=mqtt.MQTT_ERR_SUCCESS))
+
+        assert service.publish_repository_archives(7, 3)
         assert service.client.publish.call_args[1]["retain"] is True
 
     def test_publish_uses_custom_qos(self):

@@ -1711,7 +1711,7 @@ class SystemSettings(Base):
     )  # Use depth-limited Borg 2 archive browse and hide directory sizes
     mqtt_beta_enabled = Column(
         Boolean, default=False, nullable=False
-    )  # Expose MQTT under beta features
+    )  # Unused since MQTT left beta; kept so the schema does not change
 
     # MQTT settings
     mqtt_enabled = Column(
@@ -1727,7 +1727,8 @@ class SystemSettings(Base):
     mqtt_qos = Column(
         Integer, default=1, nullable=False
     )  # Quality of Service (0, 1, or 2)
-    mqtt_retain = Column(Boolean, default=False, nullable=False)  # Retain messages
+    # Unused: state topics are always retained (Home Assistant needs them).
+    mqtt_retain = Column(Boolean, default=False, nullable=False)
     mqtt_tls_enabled = Column(Boolean, default=False, nullable=False)  # Enable TLS
     mqtt_tls_ca_cert = Column(String, nullable=True)  # Path to CA certificate file
     mqtt_tls_client_cert = Column(
@@ -1788,7 +1789,7 @@ class SystemSettings(Base):
     mcp_max_access_level = Column(
         String(16), nullable=False, default="full", server_default="full"
     )
-    # Hides MCP until every phase is final; nothing works while it is off.
+    # Unused since MCP left beta; kept so the schema does not change.
     mcp_beta_enabled = Column(
         Boolean, nullable=False, default=False, server_default=sa_false()
     )

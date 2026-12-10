@@ -213,3 +213,33 @@ def test_module_settings_ssh_home_dir_derives_from_ssh_keys_dir():
 
     assert settings.ssh_keys_dir == "/opt/borg-ui/data/ssh_keys"
     assert settings.ssh_home_dir == settings.ssh_keys_dir
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["localhost,[::1]", "127.0.0.1,::1/128", "[fd00::1],example.com", "fd00::/8"],
+)
+def test_httpx_builds_a_client_with_any_no_proxy(monkeypatch, value):
+    import httpx
+    import app.config  # noqa: F401  installs the httpx fix
+
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", value)
+    httpx.Client().close()
+    # Subprocesses (rclone) still get the value as set, ranges included.
+    assert os.environ["NO_PROXY"] == value
+
+
+def test_normalize_no_proxy_rewrites_what_httpx_cannot_parse():
+    from app.config import normalize_no_proxy
+
+    assert normalize_no_proxy("localhost,[::1]") == "localhost,::1"
+    assert normalize_no_proxy("fd00::/8") == "fd00::"
+
+
+def test_normalize_no_proxy_keeps_valid_entries():
+    from app.config import normalize_no_proxy
+
+    assert normalize_no_proxy("localhost, .corp, 10.0.0.0/8, ::1, http://x") == (
+        "localhost,.corp,10.0.0.0/8,::1,http://x"
+    )

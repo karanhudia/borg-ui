@@ -32,7 +32,6 @@ describe('BetaFeaturesTab', () => {
       bypass_lock_on_list: false,
       lock_breaking_enabled: true,
       borg2_fast_browse_beta_enabled: false,
-      mqtt_beta_enabled: false,
     },
   }
 
@@ -110,13 +109,6 @@ describe('BetaFeaturesTab', () => {
       })
     })
 
-    it('renders MQTT integration toggle', async () => {
-      renderWithProviders(<BetaFeaturesTab />)
-      await waitFor(() => {
-        expect(screen.getByText('Enable MQTT')).toBeInTheDocument()
-      })
-    })
-
     it('renders Borg 2 fast browse toggle', async () => {
       renderWithProviders(<BetaFeaturesTab />)
       await waitFor(() => {
@@ -131,7 +123,6 @@ describe('BetaFeaturesTab', () => {
         expect(screen.getByText('Bypass Locks for List Commands')).toBeInTheDocument()
         expect(screen.getByText('Manual Lock Breaking')).toBeInTheDocument()
         expect(screen.getByText('Fast Borg 2 Archive Browse')).toBeInTheDocument()
-        expect(screen.getByText('MQTT Integration')).toBeInTheDocument()
       })
     })
   })
@@ -356,70 +347,6 @@ describe('BetaFeaturesTab', () => {
     })
   })
 
-  describe('MQTT Beta', () => {
-    it('toggle is initially unchecked', async () => {
-      renderWithProviders(<BetaFeaturesTab />)
-
-      await waitFor(() => {
-        expect(screen.getByText('Enable MQTT')).toBeInTheDocument()
-      })
-
-      const mqttSwitch = getSwitchByLabel('Enable MQTT')
-      expect(mqttSwitch).not.toBeChecked()
-    })
-
-    it('can enable MQTT', async () => {
-      const user = userEvent.setup()
-      vi.mocked(settingsAPI.updateSystemSettings).mockResolvedValue({} as AxiosResponse)
-
-      renderWithProviders(<BetaFeaturesTab />)
-
-      await waitFor(() => {
-        expect(screen.getByText('Enable MQTT')).toBeInTheDocument()
-      })
-
-      const mqttSwitch = getSwitchByLabel('Enable MQTT')
-      await user.click(mqttSwitch)
-
-      await waitFor(() => {
-        expect(settingsAPI.updateSystemSettings).toHaveBeenCalledWith({
-          mqtt_beta_enabled: true,
-        })
-      })
-    })
-
-    it('shows MQTT description', async () => {
-      renderWithProviders(<BetaFeaturesTab />)
-
-      await waitFor(() => {
-        expect(screen.getByText('Activates MQTT integration in the UI.')).toBeInTheDocument()
-      })
-    })
-  })
-
-  describe('MCP Beta', () => {
-    it('can enable MCP', async () => {
-      const user = userEvent.setup()
-      vi.mocked(settingsAPI.updateSystemSettings).mockResolvedValue({} as AxiosResponse)
-
-      renderWithProviders(<BetaFeaturesTab />)
-
-      await waitFor(() => {
-        expect(screen.getByText('Enable MCP')).toBeInTheDocument()
-      })
-
-      const mcpSwitch = getSwitchByLabel('Enable MCP')
-      expect(mcpSwitch).not.toBeChecked()
-      await user.click(mcpSwitch)
-
-      await waitFor(() => {
-        expect(settingsAPI.updateSystemSettings).toHaveBeenCalledWith({
-          mcp_beta_enabled: true,
-        })
-      })
-    })
-  })
-
   it('does not render managed CLI agents as a beta feature', async () => {
     renderWithProviders(<BetaFeaturesTab />)
 
@@ -468,8 +395,6 @@ describe('BetaFeaturesTab', () => {
           bypass_lock_on_list: true,
           lock_breaking_enabled: true,
           borg2_fast_browse_beta_enabled: true,
-          mqtt_beta_enabled: true,
-          mcp_beta_enabled: true,
         },
       }
 
@@ -499,7 +424,6 @@ describe('BetaFeaturesTab', () => {
         expect(getSwitchByLabel('Enable bypass-lock for all borg list commands')).not.toBeChecked()
         expect(getSwitchByLabel('Allow manual repository lock breaking')).toBeChecked()
         expect(getSwitchByLabel('Enable faster Borg 2 archive browsing')).not.toBeChecked()
-        expect(getSwitchByLabel('Enable MQTT')).not.toBeChecked()
       })
     })
   })
@@ -546,35 +470,22 @@ describe('BetaFeaturesTab', () => {
       renderWithProviders(<BetaFeaturesTab />)
 
       await waitFor(() => {
-        expect(screen.getByText('Enable MQTT')).toBeInTheDocument()
+        expect(screen.getByText('Enable faster Borg 2 archive browsing')).toBeInTheDocument()
       })
 
-      const mqttSwitch = getSwitchByLabel('Enable MQTT')
+      const fastBrowseSwitch = getSwitchByLabel('Enable faster Borg 2 archive browsing')
 
-      // Enable
-      await user.click(mqttSwitch)
+      await user.click(fastBrowseSwitch)
       await waitFor(() => {
         expect(settingsAPI.updateSystemSettings).toHaveBeenCalledWith({
-          mqtt_beta_enabled: true,
+          borg2_fast_browse_beta_enabled: true,
         })
       })
 
-      // Mock updated settings
-      vi.mocked(settingsAPI.getSystemSettings).mockResolvedValue({
-        data: {
-          settings: {
-            ...mockSystemSettings.settings,
-            borg2_fast_browse_beta_enabled: false,
-            mqtt_beta_enabled: true,
-          },
-        },
-      } as AxiosResponse)
-
-      // Disable
-      await user.click(mqttSwitch)
+      await user.click(fastBrowseSwitch)
       await waitFor(() => {
         expect(settingsAPI.updateSystemSettings).toHaveBeenCalledWith({
-          mqtt_beta_enabled: false,
+          borg2_fast_browse_beta_enabled: false,
         })
       })
     })

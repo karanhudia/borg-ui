@@ -110,7 +110,7 @@ Built-in integrations include:
 - Prometheus metrics at `/metrics`
 - OIDC login
 - reverse-proxy trusted-header auth
-- MQTT/Home Assistant, behind the MQTT beta flag
+- MQTT/Home Assistant, off until an admin turns on publishing
 - pre/post-backup script hooks
 
 ## Security Boundaries

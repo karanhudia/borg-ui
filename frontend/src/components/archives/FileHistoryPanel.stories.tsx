@@ -363,3 +363,41 @@ export const WithPeek: Story = {
     </SeededCoverage>
   ),
 }
+
+// The search panes: the file's header, then the version timeline with View,
+// Compare, Download and Restore.
+export const WithHeader: Story = {
+  parameters: { systemInfo: proSystemInfo },
+  args: {
+    header: { repositoryName: 'Downloads Backup' },
+    repository: { id: repositoryId, borg_version: 1 },
+  },
+}
+
+const imagePath = 'home/alex/Pictures/passport-scan.jpg'
+
+// An image never reads as text, so its versions offer no View or Compare:
+// Download and Restore only.
+export const ImageFile: Story = {
+  parameters: { systemInfo: proSystemInfo },
+  decorators: [
+    (Story) => (
+      <SeededCoverage
+        storyPath={imagePath}
+        response={{
+          ...history,
+          path: imagePath,
+          entries: history.entries.slice(0, 2),
+          present_in_latest: true,
+        }}
+      >
+        <Story />
+      </SeededCoverage>
+    ),
+  ],
+  args: {
+    path: imagePath,
+    header: { repositoryName: 'Downloads Backup' },
+    repository: { id: repositoryId, borg_version: 1 },
+  },
+}
