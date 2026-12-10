@@ -13,7 +13,7 @@ from app.api.archive_index import (
     group_search_rows,
     path_matches,
 )
-from app.core.security import get_current_user
+from app.core.security import app_state_repository_ids, get_current_user
 from app.database.database import get_db
 from app.database.models import Archive, ArchiveChange, Repository, User
 from app.services.operations.followups import history_enabled
@@ -151,6 +151,13 @@ def universal_search(
     from app.api.operations import accessible_repository_ids
 
     visible = accessible_repository_ids(db, current_user)
+    if current_user.role != "admin":
+        # File listings of archives with Borg UI's own state are for admins.
+        hidden = app_state_repository_ids(db)
+        if hidden:
+            if visible is None:
+                visible = {row[0] for row in db.query(Repository.id)}
+            visible = set(visible) - hidden
     pro = history_enabled(db)  # commits; before the archive rows load
 
     use_index = index_serves(db, q)

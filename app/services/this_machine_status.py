@@ -463,6 +463,9 @@ async def adopt_repository(db: Session, user: User, repository_id: int) -> dict:
         await _activate_restore_check(db, user, repository)
         tm._ensure_repository_excluded(db, plan, repository)
         repository.system_role = tm.THIS_MACHINE_ROLE
+        # For good, like a run: it may hold archives from before, and
+        # re-point takes the role away again when its disk is unplugged.
+        repository.holds_app_state = True
         db.commit()
         return {"plan_id": plan.id, "repository_id": repository.id}
 

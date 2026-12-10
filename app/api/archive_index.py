@@ -16,7 +16,7 @@ from app.api.dashboard import resolve_timezone
 from app.api.maintenance_jobs import get_repository_with_access
 from app.core.borg_errors import repository_failure_status
 from app.core.features import require_feature, require_feature_access
-from app.core.security import get_current_user
+from app.core.security import get_current_user, require_archive_contents_access
 from app.database.database import ends_read_on_return, get_db
 from app.database.models import (
     Archive,
@@ -480,6 +480,8 @@ async def prune_preview(
     from app.services import prune_preview as service
 
     repository = _repo(db, current_user, repo_id, role="operator")
+    # The preview names the files a prune would lose.
+    require_archive_contents_access(db, current_user, repository)
     retention = service.Retention(
         keep_hourly=body.keep_hourly,
         keep_daily=body.keep_daily,
@@ -549,6 +551,7 @@ def prune_comparison_preview(
     from app.services import prune_preview as service
 
     repository = _repo(db, current_user, repo_id)
+    require_archive_contents_access(db, current_user, repository)
     row = (
         db.query(PruneComparison)
         .filter(
@@ -934,6 +937,7 @@ def archive_changes(
     archive of the same series with the intermediate deltas folded (spec
     9.2). `cursor` is an offset into the filtered, path-ordered result."""
     repository = _repo(db, current_user, repo_id)
+    require_archive_contents_access(db, current_user, repository)
     history = history_enabled(db)  # commits; before the archive rows load
     target = _archive_or_404(db, repository, archive_id)
     predecessor = predecessor_of(db, target)
@@ -1056,6 +1060,7 @@ def path_history(
     db: Session = Depends(get_db),
 ):
     repository = _repo(db, current_user, repo_id)
+    require_archive_contents_access(db, current_user, repository)
     history = history_enabled(db)  # commits; before the archive rows load
     rows = (
         db.query(ArchiveChange, Archive)
@@ -1266,6 +1271,7 @@ def search_paths(
     """Filename search over archive_changes.path, grouped by path (spec
     9.2). Case-insensitive LIKE; FTS5 is a listed follow-up."""
     repository = _repo(db, current_user, repo_id)
+    require_archive_contents_access(db, current_user, repository)
     pro = history_enabled(db)  # commits; before the archive rows load
     if not pro:
         limit = TEASER_SEARCH_ROWS

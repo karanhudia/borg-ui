@@ -871,6 +871,56 @@ def has_repo_access(db: Session, user: User, repo, required_role: str) -> bool:
     return repository_role_allows(user, perm.role if perm else None, required_role)
 
 
+def repository_holds_app_state(db: Session, repo) -> bool:
+    """True when the repository's archives carry Borg UI's own database and
+    secret key: a system repository, one the system plan is linked to, or one
+    a run of it has started on, whatever became of the plan since."""
+    from app.database.models import BackupPlan, BackupPlanRepository
+
+    if getattr(repo, "system_role", None) is not None or getattr(
+        repo, "holds_app_state", False
+    ):
+        return True
+    linked = (
+        db.query(BackupPlanRepository.id)
+        .join(BackupPlan, BackupPlan.id == BackupPlanRepository.backup_plan_id)
+        .filter(
+            BackupPlanRepository.repository_id == repo.id,
+            BackupPlan.system_role.isnot(None),
+        )
+        .first()
+    )
+    return linked is not None
+
+
+def app_state_repository_ids(db: Session) -> set[int]:
+    """The ids of every repository `repository_holds_app_state` is true for."""
+    from app.database.models import BackupPlan, BackupPlanRepository, Repository
+
+    own = db.query(Repository.id).filter(
+        Repository.system_role.isnot(None) | Repository.holds_app_state.is_(True)
+    )
+    linked = (
+        db.query(BackupPlanRepository.repository_id)
+        .join(BackupPlan, BackupPlan.id == BackupPlanRepository.backup_plan_id)
+        .filter(BackupPlan.system_role.isnot(None))
+    )
+    return {row[0] for row in own} | {row[0] for row in linked}
+
+
+def require_archive_contents_access(db: Session, user: User, repo) -> None:
+    """Raise HTTP 403 when a non-admin asks for the contents of archives that
+    carry Borg UI's own state. The secret key in them signs sign-in tokens, so
+    reading it is as good as being an admin. Call it after the role check."""
+    if user.role == "admin":
+        return
+    if repository_holds_app_state(db, repo):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"key": "backend.errors.thisMachine.archivesAdminOnly"},
+        )
+
+
 def repository_role_allows(
     user: User, permission_role: Optional[str], required_role: str
 ) -> bool:

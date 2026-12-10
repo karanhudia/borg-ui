@@ -9,7 +9,7 @@ import structlog
 from app.database.models import User, Repository, SystemSettings, AgentJob
 from app.database.database import end_read_loaded, get_db
 from app.api.auth import get_current_user
-from app.core.security import check_repo_access
+from app.core.security import check_repo_access, require_archive_contents_access
 from app.core.borg_router import BorgRouter
 from app.services.agent_job_dispatcher import dispatch_agent_job_best_effort
 from app.services.archive_browse_service import (
@@ -217,6 +217,7 @@ async def browse_archive_contents(
         # Browsing an archive exposes its file tree and per-file metadata, so it
         # needs the same repo-scoped gate as the archive/repository endpoints.
         check_repo_access(db, current_user, repository, "viewer")
+        require_archive_contents_access(db, current_user, repository)
 
         # Get memory limit settings from database
         settings = db.query(SystemSettings).first()

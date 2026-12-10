@@ -571,6 +571,7 @@
     },
     "thisMachine": {
       "adminRequired": "Only an admin can change what the This machine plan backs up.",
+      "archivesAdminOnly": "Only an admin can read archives that hold Borg UI's own data.",
       "cannotAdopt": "Only a Borg repository on this machine that the This machine plan backs up to can be This machine's own.",
       "confirmDelete": "This is the plan or repository that protects this machine and Borg UI itself. Confirm to delete it anyway.",
       "hasRepository": "This machine already has its own repository.",

@@ -18,6 +18,7 @@ from app.core.permissions import REPOSITORY_ACTION_RULES
 from app.core.security import (
     get_current_user,
     check_repo_access,
+    require_archive_contents_access,
     require_repository_access_by_path,
 )
 from app.services.log_policy import get_log_save_policy, job_has_logs_by_policy
@@ -271,6 +272,7 @@ async def preview_restore(
             restore_request.repository,
             RESTORE_ROLE,
         )
+        require_archive_contents_access(db, current_user, repo)
         if is_agent_executor(repo):
             # The preview is Borg's extract dry run: on the agent, never on
             # the server.
@@ -335,6 +337,7 @@ def start_restore(
                 detail={"key": "backend.errors.restore.repositoryNotFound"},
             )
         check_repo_access(db, current_user, repository, RESTORE_ROLE)
+        require_archive_contents_access(db, current_user, repository)
         _require_allowed_local_destination(restore_request, repository, current_user)
 
         # Determine execution_mode based on repository_type + destination_type

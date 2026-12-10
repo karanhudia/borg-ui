@@ -59,7 +59,7 @@ from app.services.self_backup import (
     with_self_backup_paths,
 )
 from app.services.this_machine import (
-    STAGING_EXCLUDE,
+    APP_STATE_EXCLUDES,
     THIS_MACHINE_ROLE,
     compact_due,
 )
@@ -2217,6 +2217,11 @@ class BackupPlanExecutionService:
                 raise ValueError("Backup plan has no enabled repositories")
 
             context, repositories = self._run_context(plan, enabled_links)
+            if plan.system_role == THIS_MACHINE_ROLE:
+                # Before the first archive is written: from here on these
+                # repositories hold Borg UI's database and secret key.
+                for link in enabled_links:
+                    link.repository.holds_app_state = True
             run.status = "running"
             run.started_at = datetime.utcnow()
             plan.last_run = run.started_at
@@ -2307,10 +2312,16 @@ class BackupPlanExecutionService:
             context = replace(
                 context, source_directories=directories, source_locations=locations
             )
-        elif STAGING_EXCLUDE not in context.exclude_patterns:
-            context = replace(
-                context, exclude_patterns=[*context.exclude_patterns, STAGING_EXCLUDE]
-            )
+        else:
+            missing = [
+                pattern
+                for pattern in APP_STATE_EXCLUDES
+                if pattern not in context.exclude_patterns
+            ]
+            if missing:
+                context = replace(
+                    context, exclude_patterns=[*context.exclude_patterns, *missing]
+                )
         repositories = []
         for link in enabled_links:
             base_upload_ratelimit_kib = (

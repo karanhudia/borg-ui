@@ -342,6 +342,10 @@ class Repository(Base):
     # server_default only, like index_mode: a Python default would put the
     # column into every INSERT, including ones against older schemas.
     passphrase_unsaved = Column(Boolean, server_default=sa_false(), nullable=False)
+    # Set when a run of the system plan starts here or an admin adopts it: its
+    # archives carry Borg UI's database and secret key. Never cleared, they
+    # outlive the plan.
+    holds_app_state = Column(Boolean, server_default=sa_false(), nullable=False)
     source_directories = Column(
         Text, nullable=True
     )  # JSON array of directories to backup

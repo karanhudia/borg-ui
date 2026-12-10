@@ -24,6 +24,7 @@ from app.core.security import (
     check_repo_access,
     get_current_download_user,
     get_current_user,
+    require_archive_contents_access,
     require_repository_access_by_path,
 )
 from app.database.database import end_read_loaded, ends_read_on_return, get_db
@@ -678,6 +679,8 @@ async def get_archive_info(
     try:
         # Validate repository exists
         repo = require_repository_access_by_path(db, current_user, repository, "viewer")
+        if include_files:
+            require_archive_contents_access(db, current_user, repo)
         agent = is_agent_executor(repo)
         if agent:
             archive_id = _archive_extract_selector(archive_id, repo)
@@ -857,6 +860,7 @@ async def get_archive_contents(
     try:
         # Validate repository exists
         repo = require_repository_access_by_path(db, current_user, repository, "viewer")
+        require_archive_contents_access(db, current_user, repo)
         if is_agent_executor(repo):
             try:
                 result = await _agent_read_result(
@@ -985,6 +989,7 @@ async def download_file_from_archive(
             "viewer",
             detail_key="backend.errors.archives.repositoryNotFound",
         )
+        require_archive_contents_access(db, current_user, repo)
 
         # Borg 2: address the archive by id (aid:) so extract targets exactly one
         # archive in a series; a bare id would be read as a name → 0-byte file.
@@ -1065,6 +1070,7 @@ async def download_folder_from_archive(
             "viewer",
             detail_key="backend.errors.archives.repositoryNotFound",
         )
+        require_archive_contents_access(db, current_user, repo)
         archive = _archive_extract_selector(archive, repo)
         if is_agent_executor(repo):
             return await _stream_agent_archive_tar(db, repo, archive, directory_path)
