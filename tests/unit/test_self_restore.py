@@ -14,16 +14,18 @@ HEAD = "head_rev"
 OLD_DATA = "/data"
 
 
-def _comment(revision=HEAD, version="2.5.0", data_dir=OLD_DATA):
-    return json.dumps(
-        {
-            sb.COMMENT_KEY: 1,
-            "borg_ui_version": version,
-            "alembic_revision": revision,
-            "data_dir": data_dir,
-            "ssh_keys_dir": f"{data_dir}/ssh_keys",
-        }
-    )
+def _comment(revision=HEAD, version="2.5.0", data_dir=OLD_DATA, database=None):
+    comment = {
+        sb.COMMENT_KEY: 1,
+        "borg_ui_version": version,
+        "alembic_revision": revision,
+        "data_dir": data_dir,
+        "ssh_keys_dir": f"{data_dir}/ssh_keys",
+    }
+    if database:
+        # Archives from before the comment named the database have no key.
+        comment["database"] = database
+    return json.dumps(comment)
 
 
 class FakeBorg:
@@ -60,7 +62,12 @@ class FakeBorg:
             root = Path(cwd)
             staging = root / OLD_DATA.lstrip("/") / "self-backup/staging"
             staging.mkdir(parents=True)
-            (staging / "borg-ui-db.sqlite").write_bytes(b"DB")
+            if any(path.endswith(sb.PG_SNAPSHOT_NAME) for path in cmd):
+                (staging / sb.PG_SNAPSHOT_NAME).mkdir()
+                (staging / sb.PG_SNAPSHOT_NAME / "manifest.json").write_text("{}")
+                (staging / sb.PG_SNAPSHOT_NAME / "users.copy").write_bytes(b"ROWS")
+            else:
+                (staging / "borg-ui-db.sqlite").write_bytes(b"DB")
             (staging / "secret-key").write_text("SECRET")
             (root / "data/ssh_keys").mkdir()
             (root / "data/ssh_keys/id_ed25519").write_text("KEY")
@@ -219,6 +226,7 @@ def test_comment_says_where_borg_ui_state_sits(test_db, monkeypatch, tmp_path):
     comment = json.loads(flags[3].replace("{{", "{").replace("}}", "}"))
     assert comment[sb.COMMENT_KEY] == 1
     assert comment["data_dir"] == str(data)
+    assert comment["database"] == "sqlite"
     assert "alembic_revision" in comment and "borg_ui_version" in comment
 
 
@@ -384,8 +392,10 @@ def test_one_restore_at_a_time(test_client, admin_headers, routes):
 
 
 @pytest.mark.unit
-def test_restore_refused_on_postgres(test_client, admin_headers, routes, monkeypatch):
-    monkeypatch.setattr(sr.settings, "database_url", "postgresql://u@h/db")
+def test_restore_refused_on_another_database(
+    test_client, admin_headers, routes, monkeypatch
+):
+    monkeypatch.setattr(sr.settings, "database_url", "mysql://u@h/db")
     response = test_client.post(
         RESTORE,
         data={"path": "/repo", "passphrase": "pw", "archive": "a"},
@@ -762,3 +772,130 @@ async def test_ready_records_the_resolved_location_of_a_typed_path(
     await sr.stage_restore([repo], 0, "a", data_dir=tmp_path / "d", runner=borg)
     ready = json.loads((sr.pending_dir(tmp_path / "d") / "READY").read_text())
     assert ready["repository_path"] == str(tmp_path / "repo")
+
+
+# --- PostgreSQL installs ---
+
+
+@pytest.fixture
+def on_postgres(monkeypatch):
+    monkeypatch.setattr(sr.settings, "database_url", "postgresql+psycopg://u@h/db")
+
+
+PG = [("a", "2026-12-01T10:00:00", _comment(database="postgresql"))]
+
+
+@pytest.mark.asyncio
+async def test_stage_on_postgres_takes_the_snapshot_folder(
+    known, on_postgres, tmp_path
+):
+    borg = FakeBorg({"/repo": PG})
+    await sr.stage_restore(_kit("/repo"), 0, "a", data_dir=tmp_path, runner=borg)
+    pending = sr.pending_dir(tmp_path)
+    assert (pending / "db.pg/manifest.json").is_file()
+    assert (pending / "db.pg/users.copy").read_bytes() == b"ROWS"
+    assert not (pending / "borg.db").exists()
+    assert (pending / ".secret_key").read_text() == "SECRET"
+    assert (pending / "READY").is_file()
+    extract = next(c for c in borg.calls if c[0][1] == "extract")[0]
+    assert "data/self-backup/staging/borg-ui-db.pg" in extract
+    assert "data/self-backup/staging/borg-ui-db.sqlite" not in extract
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "archived, url, label",
+    [
+        (None, "postgresql+psycopg://u@h/db", "SQLite"),
+        ("sqlite", "postgresql+psycopg://u@h/db", "SQLite"),
+        ("postgresql", "sqlite:////data/borg.db", "PostgreSQL"),
+    ],
+)
+async def test_a_snapshot_of_another_database_is_not_restored(
+    known, monkeypatch, tmp_path, archived, url, label
+):
+    monkeypatch.setattr(sr.settings, "database_url", url)
+    borg = FakeBorg(
+        {"/repo": [("a", "2026-12-01T10:00:00", _comment(database=archived))]}
+    )
+    (found,) = await sr.list_restorable(_kit("/repo"), runner=borg)
+    assert not found.compatible
+    assert found.reason_key == "backend.errors.thisMachine.restoreOtherDatabase"
+    assert found.reason_params == {"database": label}
+    with pytest.raises(sr.RestoreOtherDatabase):
+        await sr.stage_restore(_kit("/repo"), 0, "a", data_dir=tmp_path, runner=borg)
+    assert not sr.pending_dir(tmp_path).exists()
+    assert not any(c[0][1] == "extract" for c in borg.calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("planted", ["symlink", "folder", "no-manifest"])
+async def test_a_postgres_snapshot_must_be_plain_files(
+    known, on_postgres, tmp_path, planted
+):
+    fake = FakeBorg({"/repo": PG})
+
+    async def borg(cmd, env, cwd=None):
+        result = await fake(cmd, env, cwd)
+        if cmd[1] == "extract":
+            folder = Path(cwd) / "data/self-backup/staging" / sb.PG_SNAPSHOT_NAME
+            if planted == "symlink":
+                (folder / "users.copy").unlink()
+                (folder / "users.copy").symlink_to("/etc/hostname")
+            elif planted == "folder":
+                (folder / "nested").mkdir()
+            else:
+                (folder / "manifest.json").unlink()
+        return result
+
+    with pytest.raises(sr.RestoreIncomplete):
+        await sr.stage_restore(_kit("/repo"), 0, "a", data_dir=tmp_path, runner=borg)
+    assert not sr.pending_dir(tmp_path).exists()
+
+
+@pytest.mark.unit
+def test_restore_is_accepted_on_postgres(
+    test_client, admin_headers, routes, on_postgres, monkeypatch
+):
+    monkeypatch.setattr(sr, "_default_runner", FakeBorg({"/repo": PG}))
+    response = test_client.post(
+        RESTORE,
+        data={"path": "/repo", "passphrase": "pw", "archive": "a"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 202, response.text
+    assert routes == [True]
+    assert (sr.pending_dir(Path(sr.settings.data_dir)) / "db.pg").is_dir()
+
+
+@pytest.mark.unit
+def test_restore_of_a_sqlite_snapshot_is_refused_on_postgres(
+    test_client, admin_headers, routes, on_postgres
+):
+    response = test_client.post(
+        RESTORE,
+        data={"path": "/repo", "passphrase": "pw", "archive": "a"},
+        headers=admin_headers,
+    )
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["key"] == "backend.errors.thisMachine.restoreOtherDatabase"
+    assert detail["params"] == {"database": "SQLite"}
+    assert routes == []
+
+
+def test_comment_on_postgres_needs_the_snapshot_folder(
+    test_db, tmp_path, monkeypatch, on_postgres
+):
+    monkeypatch.setattr(sb.settings, "data_dir", str(tmp_path))
+    staging = sb.staging_dir(tmp_path)
+    staging.mkdir(parents=True)
+    (staging / sb.SECRET_KEY_NAME).write_text("K")
+    # A SQLite copy is not what a PostgreSQL install stages.
+    (staging / sb.SNAPSHOT_NAME).write_bytes(b"DB")
+    assert sb.with_self_backup_comment(["--x"], test_db) == ["--x"]
+    (staging / sb.PG_SNAPSHOT_NAME).mkdir()
+    (staging / sb.PG_SNAPSHOT_NAME / "manifest.json").write_text("{}")
+    flags = sb.with_self_backup_comment(["--x"], test_db)
+    comment = json.loads(flags[-1].replace("{{", "{").replace("}}", "}"))
+    assert comment["database"] == "postgresql"

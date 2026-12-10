@@ -40,8 +40,10 @@ config and `.secret_key`, so it cannot restore an instance.
 - Rebuild of a fresh OS from a backup (v2, own spec, Pro).
 - Proxmox VM and LXC backup (own spec, Pro).
 - Vault hosted storage (own spec, Pro).
-- Self-backup of Borg UI installs that use Postgres. The card says so and
-  points to the disaster recovery docs. (Builder's call to revisit if cheap.)
+- Self-backup of Borg UI installs that use a database other than SQLite or
+  PostgreSQL. The card says so and points to the disaster recovery docs.
+  (PostgreSQL was a non-goal at first; added by
+  `docs/engineering/plans/2026-12-10-this-machine-postgresql-self-backup.md`.)
 - A new scheduler, retention model or destination type. Everything rides on
   existing plans, repositories and rclone sync.
 

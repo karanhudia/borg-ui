@@ -22,8 +22,14 @@ from pydantic import BaseModel
 
 from app.config import settings
 from app.services.recovery_kit import KitRepository
-from app.services.self_backup import COMMENT_KEY, SECRET_KEY_NAME, SNAPSHOT_NAME
+from app.services.self_backup import (
+    COMMENT_KEY,
+    SECRET_KEY_NAME,
+    database_kind,
+    snapshot_name,
+)
 from app.services.self_restore_swap import (  # noqa: F401  (re-exported)
+    SERVER_DATABASE,
     SwapResult,
     apply_pending_restore,
     clear_pause_record,
@@ -61,6 +67,15 @@ class RestoreIncomplete(Exception):
     """The archive does not hold Borg UI's database and key."""
 
 
+class RestoreOtherDatabase(Exception):
+    """The archive holds a copy of another kind of database than this install
+    runs on."""
+
+    def __init__(self, database: str):
+        super().__init__(database)
+        self.database = database
+
+
 class RestoreSecretKeyOverride(Exception):
     """SECRET_KEY in the environment differs from the restored key; it would
     win, and the restored secrets could not be read."""
@@ -78,6 +93,15 @@ class RestorableArchive(BaseModel):
     reason_key: Optional[str] = None
     reason_params: dict[str, str] = {}
     manifest: dict = {}
+
+
+DATABASE_LABELS = {"sqlite": "SQLite", "postgresql": "PostgreSQL"}
+
+
+def _archived_database(manifest: dict) -> str:
+    """The kind of database an archive's copy came from. Archives from before
+    the comment said so are SQLite."""
+    return str(manifest.get("database") or "sqlite")
 
 
 def known_revision(revision: str) -> bool:
@@ -175,7 +199,14 @@ def _archive(index: int, entry: dict, path: str = "") -> Optional[RestorableArch
         return None
     version = str(manifest.get("borg_ui_version") or "")
     revision = str(manifest.get("alembic_revision") or "")
-    compatible = known_revision(revision)
+    database = _archived_database(manifest)
+    reason_key, reason_params = None, {}
+    if database != database_kind():
+        reason_key = "backend.errors.thisMachine.restoreOtherDatabase"
+        reason_params = {"database": DATABASE_LABELS.get(database, database)}
+    elif not known_revision(revision):
+        reason_key = "backend.errors.thisMachine.newerBackup"
+        reason_params = {"version": version}
     return RestorableArchive(
         repository_index=index,
         repository_path=path,
@@ -183,9 +214,9 @@ def _archive(index: int, entry: dict, path: str = "") -> Optional[RestorableArch
         created_at=entry.get("start") or entry.get("time") or "",
         borg_ui_version=version,
         alembic_revision=revision,
-        compatible=compatible,
-        reason_key=None if compatible else "backend.errors.thisMachine.newerBackup",
-        reason_params={} if compatible else {"version": version},
+        compatible=reason_key is None,
+        reason_key=reason_key,
+        reason_params=reason_params,
         manifest=manifest,
     )
 
@@ -292,6 +323,18 @@ def _inside(root: Path, path: Path) -> bool:
     return True
 
 
+def _is_database_copy(path: Path, kind: str) -> bool:
+    """A SQLite file, or a PostgreSQL copy: a folder of plain files with a
+    manifest."""
+    if kind != "postgresql":
+        return path.is_file()
+    return (
+        path.is_dir()
+        and (path / "manifest.json").is_file()
+        and all(item.is_file() for item in path.iterdir())
+    )
+
+
 async def stage_restore(
     repositories: list[KitRepository],
     repository_index: int,
@@ -307,8 +350,12 @@ async def stage_restore(
     chosen = next((a for a in listed if a.archive == archive), None)
     if chosen is None:
         raise RestoreIncomplete(archive)
+    kind = _archived_database(chosen.manifest)
+    if kind != database_kind():
+        raise RestoreOtherDatabase(DATABASE_LABELS.get(kind, kind))
     if not chosen.compatible:
         raise RestoreIncompatible(chosen.borg_ui_version)
+    snapshot = snapshot_name(kind)
 
     old_data = _archive_path(chosen.manifest.get("data_dir"), "/data")
     old_keys = _archive_path(
@@ -331,7 +378,7 @@ async def stage_restore(
                     "borg",
                     "extract",
                     f"{_location(repo)}::{archive}",
-                    f"{staging}/{SNAPSHOT_NAME}",
+                    f"{staging}/{snapshot}",
                     f"{staging}/{SECRET_KEY_NAME}",
                     old_keys,
                     f"{old_data}/borg_keys",
@@ -339,12 +386,12 @@ async def stage_restore(
                 env,
                 str(extract),
             )
-        database = extract / staging / SNAPSHOT_NAME
+        database = extract / staging / snapshot
         secret = extract / staging / SECRET_KEY_NAME
         if result["return_code"] not in (0, *WARNING_CODES) or not (
             _inside(extract, database)
             and _inside(extract, secret)
-            and database.is_file()
+            and _is_database_copy(database, kind)
             and secret.is_file()
         ):
             raise RestoreIncomplete(result.get("stderr", "").strip() or archive)
@@ -357,7 +404,9 @@ async def stage_restore(
             raise RestoreSecretKeyOverride()
         out = work / "pending"
         out.mkdir()
-        os.replace(database, out / "borg.db")
+        os.replace(
+            database, out / (SERVER_DATABASE if kind == "postgresql" else "borg.db")
+        )
         os.replace(secret, out / ".secret_key")
         for source, name in (
             (extract / old_keys, "ssh_keys"),

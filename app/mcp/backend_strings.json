@@ -575,11 +575,12 @@
       "notSetUp": "This machine isn't set up yet.",
       "restoreInProgress": "A restore is already under way. Borg UI restarts when it's ready.",
       "restoreIncomplete": "This snapshot doesn't hold Borg UI's settings. Pick another one.",
+      "restoreOtherDatabase": "This snapshot holds a {{database}} database. It can only be restored on a Borg UI that uses {{database}}.",
       "restoreSourceChanged": "This machine's repositories changed since the snapshots were listed. Go back and pick the snapshot again.",
       "restoreSourceMissing": "Choose a recovery kit, or enter a repository and its passphrase.",
       "restoreUnfinished": "A previous restore left files waiting to be put back. Restart Borg UI to finish that first, or copy them back by hand, then try again.",
       "restoreUnreachable": "Couldn't open the repository: {{error}}",
-      "restoreUnsupported": "Borg UI restores its own settings on SQLite installs only. Restore a Postgres database with Postgres tools.",
+      "restoreUnsupported": "Borg UI restores its own settings on SQLite and PostgreSQL installs only.",
       "secretKeyOverride": "SECRET_KEY is set in this install's environment and differs from the key in the backup, so the restored passwords and keys couldn't be read. Remove SECRET_KEY or set it to the old value, restart, and try again.",
       "setupInProgress": "Protection for this machine is already being set up. Refresh in a moment.",
       "useGuidedChange": "This machine's location, passphrase and SSH connection are in your recovery kit. Change them from the repository's edit form, which ends with saving a new kit."

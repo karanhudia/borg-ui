@@ -1011,7 +1011,7 @@
       "addDatabase": "Aggiungilo a questa macchina",
       "moved": "Le cartelle di questa macchina non sono su questo host.",
       "repoint": "Punta questa macchina a questo host",
-      "selfBackupUnsupported": "Le impostazioni di Borg UI non vengono salvate nelle installazioni con PostgreSQL. Per queste segui la guida al ripristino di emergenza.",
+      "selfBackupUnsupported": "Le impostazioni di Borg UI vengono salvate solo nelle installazioni con SQLite o PostgreSQL. Per altri database segui la guida al ripristino di emergenza.",
       "selfBackupMissed": "L'ultimo snapshot non includeva le impostazioni di Borg UI.",
       "attachFailed": "Questa macchina non può eseguire il backup lì. Il repository è stato creato; aggiungilo a Questa macchina da Piani di backup.",
       "restoreSettings": "Ripristina le impostazioni di Borg UI",
@@ -6583,9 +6583,10 @@
         "newerBackup": "Creato con Borg UI {{version}}. Aggiorna questo Borg UI per ripristinarlo.",
         "restoreIncomplete": "Questo snapshot non contiene le impostazioni di Borg UI. Scegline un altro.",
         "restoreInProgress": "Un ripristino è già in corso. Borg UI si riavvia quando è pronto.",
-        "restoreUnsupported": "Borg UI ripristina le proprie impostazioni solo nelle installazioni SQLite. Ripristina un database Postgres con gli strumenti di Postgres.",
+        "restoreUnsupported": "Borg UI ripristina le proprie impostazioni solo nelle installazioni con SQLite o PostgreSQL.",
         "secretKeyOverride": "SECRET_KEY è impostato nell'ambiente di questa installazione ed è diverso dalla chiave nel backup, quindi password e chiavi ripristinate non sarebbero leggibili. Rimuovi SECRET_KEY o impostalo al vecchio valore, riavvia e riprova.",
         "restoreUnfinished": "Un ripristino precedente ha lasciato file da rimettere al loro posto. Riavvia Borg UI per completarlo prima, oppure ricopiali a mano, poi riprova.",
+        "restoreOtherDatabase": "Questo snapshot contiene un database {{database}}. Può essere ripristinato solo su un Borg UI che usa {{database}}.",
         "restoreSourceChanged": "I repository di Questa macchina sono cambiati da quando sono stati elencati gli snapshot. Torna indietro e scegli di nuovo lo snapshot."
       }
     },

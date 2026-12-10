@@ -1011,7 +1011,7 @@
       "addDatabase": "Add it to This machine",
       "moved": "This machine's folders aren't on this host.",
       "repoint": "Re-point This machine to this host",
-      "selfBackupUnsupported": "Borg UI settings are not backed up on PostgreSQL installs. Follow the disaster recovery guide for those.",
+      "selfBackupUnsupported": "Borg UI settings are not backed up on this database, only on SQLite and PostgreSQL. Follow the disaster recovery guide instead.",
       "selfBackupMissed": "The last snapshot did not include Borg UI's settings.",
       "attachFailed": "This machine could not back up there. The repository was created; add it to This machine from Backup plans.",
       "restoreSettings": "Restore Borg UI settings",
@@ -6583,9 +6583,10 @@
         "newerBackup": "Made by Borg UI {{version}}. Update this Borg UI to restore it.",
         "restoreIncomplete": "This snapshot doesn't hold Borg UI's settings. Pick another one.",
         "restoreInProgress": "A restore is already under way. Borg UI restarts when it's ready.",
-        "restoreUnsupported": "Borg UI restores its own settings on SQLite installs only. Restore a Postgres database with Postgres tools.",
+        "restoreUnsupported": "Borg UI restores its own settings on SQLite and PostgreSQL installs only.",
         "secretKeyOverride": "SECRET_KEY is set in this install's environment and differs from the key in the backup, so the restored passwords and keys couldn't be read. Remove SECRET_KEY or set it to the old value, restart, and try again.",
         "restoreUnfinished": "A previous restore left files waiting to be put back. Restart Borg UI to finish that first, or copy them back by hand, then try again.",
+        "restoreOtherDatabase": "This snapshot holds a {{database}} database. It can only be restored on a Borg UI that uses {{database}}.",
         "restoreSourceChanged": "This machine's repositories changed since the snapshots were listed. Go back and pick the snapshot again."
       }
     },

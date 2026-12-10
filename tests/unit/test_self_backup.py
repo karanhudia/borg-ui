@@ -60,10 +60,11 @@ def test_write_staging_empties_leftovers(test_db, data_dir):
 
 
 @pytest.mark.unit
-def test_write_staging_refuses_postgres(test_db, data_dir, monkeypatch):
-    monkeypatch.setattr(sb.settings, "database_url", "postgresql://u:p@h/db")
+def test_write_staging_refuses_other_databases(test_db, data_dir, monkeypatch):
+    monkeypatch.setattr(sb.settings, "database_url", "mysql://u:p@h/db")
     with pytest.raises(sb.SelfBackupUnsupported):
         _write(test_db, data_dir)
+    assert not sb.staging_dir(data_dir).exists()
 
 
 @pytest.mark.unit

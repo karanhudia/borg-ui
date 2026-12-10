@@ -1011,7 +1011,7 @@
       "addDatabase": "Zu diesem Rechner hinzufügen",
       "moved": "Die Ordner dieses Rechners gibt es auf diesem Host nicht.",
       "repoint": "Auf diesen Host umstellen",
-      "selfBackupUnsupported": "Bei PostgreSQL-Installationen werden die Einstellungen von Borg UI nicht gesichert. Folge dafür der Anleitung zur Notfallwiederherstellung.",
+      "selfBackupUnsupported": "Die Einstellungen von Borg UI werden nur bei SQLite- und PostgreSQL-Installationen gesichert. Folge bei anderen Datenbanken der Anleitung zur Notfallwiederherstellung.",
       "selfBackupMissed": "Der letzte Snapshot enthielt die Einstellungen von Borg UI nicht.",
       "attachFailed": "Dieser Rechner kann dort nicht sichern. Das Repository wurde angelegt; füge es unter Backup-Pläne zu Dieser Rechner hinzu.",
       "restoreSettings": "Borg UI Einstellungen wiederherstellen",
@@ -6583,9 +6583,10 @@
         "newerBackup": "Erstellt mit Borg UI {{version}}. Aktualisiere dieses Borg UI, um es wiederherzustellen.",
         "restoreIncomplete": "Dieser Snapshot enthält keine Borg UI Einstellungen. Wähle einen anderen.",
         "restoreInProgress": "Eine Wiederherstellung läuft bereits. Borg UI startet neu, sobald sie fertig ist.",
-        "restoreUnsupported": "Borg UI stellt seine eigenen Einstellungen nur bei SQLite-Installationen wieder her. Eine Postgres-Datenbank stellst du mit Postgres-Werkzeugen wieder her.",
+        "restoreUnsupported": "Borg UI stellt seine eigenen Einstellungen nur bei SQLite- und PostgreSQL-Installationen wieder her.",
         "secretKeyOverride": "SECRET_KEY ist in der Umgebung dieser Installation gesetzt und weicht vom Schlüssel in der Sicherung ab, die wiederhergestellten Passwörter und Schlüssel wären also nicht lesbar. Entferne SECRET_KEY oder setze den alten Wert, starte neu und versuch es noch einmal.",
         "restoreUnfinished": "Eine frühere Wiederherstellung hat Dateien hinterlassen, die noch zurückgelegt werden müssen. Starte Borg UI neu, um das zuerst abzuschließen, oder kopiere sie von Hand zurück, und versuch es dann noch einmal.",
+        "restoreOtherDatabase": "Dieser Snapshot enthält eine {{database}}-Datenbank. Er lässt sich nur auf einem Borg UI wiederherstellen, das {{database}} verwendet.",
         "restoreSourceChanged": "Die Repositories von „Dieser Rechner“ haben sich geändert, seit die Snapshots aufgelistet wurden. Geh zurück und wähle den Snapshot erneut."
       }
     },
