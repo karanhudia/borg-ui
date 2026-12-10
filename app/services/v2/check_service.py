@@ -233,7 +233,9 @@ class CheckV2Service:
                 try:
                     async for line in process.stderr:
                         if cancelled:
-                            break
+                            # Read on to the end: the exit is only reported once
+                            # the pipe is closed.
+                            continue
                         line_str = line.decode("utf-8", errors="replace").strip()
                         log_buffer.append(line_str)
                         if len(log_buffer) > MAX_BUFFER:
