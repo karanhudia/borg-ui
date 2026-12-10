@@ -3,8 +3,10 @@
 SQLite hands the id of a deleted newest row to the next insert unless the
 table is AUTOINCREMENT. The models declare it, but tables a revision created
 and tables a batch rebuilt came out without it. From every release, the
-upgrade gives the tables the declaration the models have, keeps their rows
-and indexes, and a fresh install matches the models as well.
+upgrade gives the tables the declaration the models have and keeps their
+indexes and columns, and a fresh install matches the models as well. That the
+rows survive, and that PostgreSQL upgrades as before, test_upgrade_paths.py
+checks for every release already.
 """
 
 import pytest
@@ -13,7 +15,7 @@ from sqlalchemy import create_engine, text
 from app.database.database import Base
 from app.database.db_upgrade import _upgrade_to_head
 from tests.migrations import upgrade_paths
-from tests.migrations.conftest import DIALECTS, require_releases
+from tests.migrations.conftest import require_releases
 
 REVISION = "a8c1d5e9f3b7"
 RELEASES = upgrade_paths.releases_before(REVISION) or ["no-release-tags"]
@@ -51,17 +53,19 @@ def _columns(engine, table) -> list[tuple]:
     return [tuple(row[1:]) for row in rows]
 
 
-@pytest.fixture
-def from_models(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'models.db'}")
+# Read-only reference schemas, built once for the module.
+@pytest.fixture(scope="module")
+def from_models(tmp_path_factory):
+    path = tmp_path_factory.mktemp("models") / "models.db"
+    engine = create_engine(f"sqlite:///{path}")
     Base.metadata.create_all(engine)
     yield engine
     engine.dispose()
 
 
-@pytest.fixture
-def fresh(tmp_path):
-    url = f"sqlite:///{tmp_path / 'fresh.db'}"
+@pytest.fixture(scope="module")
+def fresh(tmp_path_factory):
+    url = f"sqlite:///{tmp_path_factory.mktemp('fresh') / 'fresh.db'}"
     _upgrade_to_head(url)
     engine = create_engine(url)
     yield engine
@@ -91,7 +95,6 @@ def test_the_upgrade_declares_autoincrement_like_the_models(
     assert _indexes(db.engine) == _indexes(fresh)
     for table in expected:
         assert _columns(db.engine, table) == _columns(fresh, table), table
-    upgrade_paths.assert_upgrade_kept_the_data(db.source, db.url)
 
     # what the declaration is for: a deleted newest id is not handed out again
     insert = text(
@@ -104,11 +107,3 @@ def test_the_upgrade_declares_autoincrement_like_the_models(
         newest = conn.execute(insert).lastrowid
         conn.execute(text("DELETE FROM operations WHERE id = :id"), {"id": newest})
         assert conn.execute(insert).lastrowid > newest
-
-
-@pytest.mark.parametrize("release", RELEASES)
-def test_postgresql_is_left_alone(release, upgraded_from):
-    require_releases()
-    db = upgraded_from(release, dialect=DIALECTS[1])
-
-    upgrade_paths.assert_upgrade_kept_the_data(db.source, db.url)
