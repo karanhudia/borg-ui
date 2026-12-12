@@ -361,6 +361,12 @@ def test_free_snapshot_location_falls_back_to_the_data_volume(
         data / "this-machine",
         True,
     )
+    # A taken folder is never handed back, there either.
+    _left_behind(data / "this-machine")
+    assert tm.free_snapshot_location(test_db, host, data) == (
+        data / "this-machine-2",
+        True,
+    )
 
 
 @pytest.mark.unit
@@ -370,9 +376,12 @@ async def test_setup_in_data_volume_excludes_the_old_and_new_folders(
 ):
     import json
 
+    from tests.unit.test_this_machine_review_fixes import _borg_fm_excluded
+
     data = tmp_path / "data"
     monkeypatch.setattr(tm.settings, "data_dir", str(data))
     _left_behind(data / "this-machine")
+    _left_behind(data / "this-machine-2")
     host = _host(tmp_path)
     monkeypatch.setattr(
         tm, "snapshot_location", lambda *_: (data / "this-machine", True)
@@ -382,7 +391,13 @@ async def test_setup_in_data_volume_excludes_the_old_and_new_folders(
         result = await tm.setup_this_machine(test_db, admin_user)
 
     repo = test_db.get(Repository, result.repository_id)
-    assert repo.path == str(data / "this-machine-2")
+    assert repo.path == str(data / "this-machine-3")
     assert result.in_data_volume is True
     excludes = json.loads(test_db.get(BackupPlan, result.plan_id).exclude_patterns)
-    assert {repo.path, "**/this-machine", "**/this-machine-2"} <= set(excludes)
+    assert repo.path in excludes
+    # The host sees the data volume under docker/volumes at a path we cannot
+    # predict: every folder setup made there, old or new, stays out.
+    volume = host / "var/lib/docker/volumes/borg_data/_data"
+    for name in ("this-machine", "this-machine-2", "this-machine-3"):
+        assert _borg_fm_excluded(str(volume / name / "data"), excludes)
+    assert not _borg_fm_excluded(str(host / "home/alex/this-machine-notes"), excludes)
