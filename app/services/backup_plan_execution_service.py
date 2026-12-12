@@ -85,6 +85,7 @@ from app.services.job_admission import (
     READ_WORK_CANCELLED,
     admit_repository_with_read_work_wait,
     lock_backup_plan_scope,
+    refused_by_write_work,
 )
 from app.services.repository_executor import (
     TERMINAL_AGENT_STATUSES,
@@ -167,6 +168,9 @@ POST_BACKUP_AGENT_HOOK_TIMEOUT_SECONDS = 3600
 # backup the restart left running has ended.
 AGENT_BACKUP_END_POLL_SECONDS = 5.0
 RESTORE_CHECK_CANCEL_POLL_SECONDS = 2
+# How often a plan's backup asks again for a repository that another plan
+# run, or other write work, still holds (#1706).
+REPOSITORY_TURN_POLL_SECONDS = 5.0
 
 
 class RunEndedBeforeStart(Exception):
@@ -3142,21 +3146,7 @@ class BackupPlanExecutionService:
                 else None
             )
 
-            # Read work on the repository (an agent listing, a repository
-            # info, the history index's `repository.diff`) refuses a write
-            # at admission. Failing the repository for work that is about
-            # to finish turns a late backup into a failed one, so wait it
-            # out first, as the plan's prune and compact already do. The
-            # refusal still reaches the `except` below once the budget is
-            # spent.
-            admission = await admit_repository_with_read_work_wait(
-                db,
-                repo,
-                OPERATION_BACKUP,
-                timeout_seconds=PLAN_BACKUP_READ_WAIT_SECONDS,
-                transient_only=False,
-                is_cancelled=lambda: self._is_run_cancelled(run_id),
-            )
+            admission = await self._admit_repository_backup(db, run_id, repo)
             if admission == READ_WORK_CANCELLED:
                 child.status = "cancelled"
                 child.completed_at = datetime.utcnow()
@@ -3201,9 +3191,10 @@ class BackupPlanExecutionService:
             backup_job.source_ssh_connection_id = source_ssh_connection_id
 
             # `cancel_run` may have closed this row while the backup was
-            # being prepared -- a window the read-work wait above can hold
-            # open for minutes. It closes a child it finds without a linked
-            # operation and has nothing to cancel, so claiming the row
+            # being prepared -- a window the wait for the repository above
+            # holds open for minutes, or for hours behind another plan. It
+            # closes a child it finds without a linked operation and has
+            # nothing to cancel, so claiming the row
             # unconditionally would resurrect a cancelled repository and
             # hand the runner a backup no one can stop. Claim it only while
             # it is still open; the database re-checks the condition against
@@ -3304,6 +3295,97 @@ class BackupPlanExecutionService:
             return "failed"
         finally:
             db.close()
+
+    @staticmethod
+    def _run_holding_repository(
+        db: Session, run_id: int, repository_id: int
+    ) -> Optional[int]:
+        """The id of another live plan run whose backup of the repository,
+        or the maintenance that follows it, is not over yet. The run's
+        repository row stays `running` from the moment its backup is queued
+        until its prune, compact and checks have ended; the backup operation
+        alone ends before them."""
+        row = (
+            db.query(BackupPlanRunRepository.backup_plan_run_id)
+            .join(
+                BackupPlanRun,
+                BackupPlanRun.id == BackupPlanRunRepository.backup_plan_run_id,
+            )
+            .filter(
+                BackupPlanRunRepository.repository_id == repository_id,
+                BackupPlanRunRepository.backup_plan_run_id != run_id,
+                BackupPlanRunRepository.status == "running",
+                BackupPlanRun.status.in_(tuple(ACTIVE_PLAN_RUN_STATUSES)),
+            )
+            .first()
+        )
+        return row[0] if row else None
+
+    async def _admit_repository_backup(
+        self, db: Session, run_id: int, repo: Repository
+    ) -> str:
+        """Admit the run's backup of `repo`, queueing behind whatever holds
+        the repository instead of failing on it (#1706).
+
+        Read work on the repository (an agent listing, a repository info,
+        the history index's `repository.diff`) refuses a write at
+        admission. Failing the repository for work that is about to finish
+        turns a late backup into a failed one, so it is waited out, as the
+        plan's prune and compact already do; read work that outlives the
+        budget still fails the repository.
+
+        Write work (another plan's backup, a prune, a check) and another
+        plan run still busy with the repository are waited out for as long
+        as they last, as a queued operation waits for the repository lane:
+        two plans scheduled on one repository at the same time run one
+        after the other. The other run's maintenance counts, because it
+        starts only once that run's backup operation has ended. Asked under
+        the admission's repository lock, so a run admitted meanwhile is
+        seen. A cancel of the run ends the wait.
+
+        Returns `READ_WORK_ADMITTED` with the admission's lock still held,
+        or `READ_WORK_CANCELLED`.
+        """
+        waiting_for: Optional[str] = None
+        while True:
+            try:
+                admission = await admit_repository_with_read_work_wait(
+                    db,
+                    repo,
+                    OPERATION_BACKUP,
+                    timeout_seconds=PLAN_BACKUP_READ_WAIT_SECONDS,
+                    transient_only=False,
+                    is_cancelled=lambda: self._is_run_cancelled(run_id),
+                )
+            except HTTPException as exc:
+                if not refused_by_write_work(exc):
+                    raise
+                # the refusal released the admission's lock
+                params = exc.detail.get("params") or {}
+                holder = (
+                    f"{params.get('active_operation')} "
+                    f"{params.get('active_job_table')}:{params.get('active_job_id')}"
+                )
+            else:
+                if admission == READ_WORK_CANCELLED:
+                    return admission
+                other_run_id = self._run_holding_repository(db, run_id, repo.id)
+                if other_run_id is None:
+                    return admission
+                # let the admission's lock go while this run waits its turn
+                db.rollback()
+                holder = f"backup plan run {other_run_id}"
+            if holder != waiting_for:
+                logger.info(
+                    "Backup plan repository waits for its turn on the repository",
+                    run_id=run_id,
+                    repository_id=repo.id,
+                    holder=holder,
+                )
+                waiting_for = holder
+            if self._is_run_cancelled(run_id):
+                return READ_WORK_CANCELLED
+            await asyncio.sleep(REPOSITORY_TURN_POLL_SECONDS)
 
     async def _see_repository_backup_through(
         self,

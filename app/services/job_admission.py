@@ -579,6 +579,25 @@ def refused_by_read_work(exc: BaseException, *, transient_only: bool = True) -> 
     return not transient_only or active in TRANSIENT_READ_OPERATIONS
 
 
+def refused_by_write_work(exc: BaseException) -> bool:
+    """True for the admission's 409 whose blocker is write work: another
+    backup (the same operation), a prune, a compact, a check, a wipe. Such
+    work holds the repository for as long as it runs, and a caller that
+    queues behind it rather than failing waits for it to end."""
+    if getattr(exc, "status_code", None) != status.HTTP_409_CONFLICT:
+        return False
+    detail = getattr(exc, "detail", None)
+    if (
+        not isinstance(detail, dict)
+        or detail.get("key") != REPOSITORY_OPERATION_ACTIVE_KEY
+    ):
+        return False
+    params = detail.get("params")
+    if not isinstance(params, dict):
+        return False
+    return params.get("active_operation_class") == OPERATION_CLASS_REPOSITORY_WRITE
+
+
 # What `wait_for_read_work_to_clear` came back with.
 READ_WORK_CLEARED = "cleared"  # no read work left
 READ_WORK_BLOCKED = "blocked"  # read work that will not clear on its own

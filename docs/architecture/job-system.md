@@ -97,6 +97,14 @@ A run that waits in the queue keeps nothing stopped meanwhile, and a run
 cancelled before any of its backups was dispatched runs neither its pre- nor
 its post-backup scripts.
 
+A plan run's backup waits for its turn on a busy repository instead of
+failing (#1706). Two plans scheduled on one repository at the same time run
+one after the other: the second waits until the first plan's backup and the
+prune, compact and checks after it are over, since those start only once
+that backup's operation has ended. Other write work on the repository (a
+manual backup, a check, a prune) is waited out the same way, and read work
+for up to 17 minutes. Cancelling the run ends the wait.
+
 There are two execution paths. A server backup runs
 `backup_service.execute_backup`, which covers a local source, an SSHFS
 source, and a remote direct backup through `remote_backup_service`. An agent
