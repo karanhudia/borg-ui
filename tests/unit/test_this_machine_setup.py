@@ -400,4 +400,30 @@ async def test_setup_in_data_volume_excludes_the_old_and_new_folders(
     volume = host / "var/lib/docker/volumes/borg_data/_data"
     for name in ("this-machine", "this-machine-2", "this-machine-3"):
         assert _borg_fm_excluded(str(volume / name / "data"), excludes)
-    assert not _borg_fm_excluded(str(host / "home/alex/this-machine-notes"), excludes)
+    for name in ("this-machine-notes", "this-machine-7"):
+        assert not _borg_fm_excluded(str(host / "home/alex" / name), excludes)
+
+
+@pytest.mark.unit
+def test_data_volume_excludes_cover_numbered_folders_of_any_length(tmp_path):
+    data = tmp_path / "data"
+    for name in ("this-machine", "this-machine-2", "this-machine-100", "other"):
+        (data / name).mkdir(parents=True)
+    assert tm.data_volume_excludes(data / "this-machine-101") == [
+        "**/this-machine",
+        "**/this-machine-100",
+        "**/this-machine-2",
+        "**/this-machine-101",
+    ]
+
+
+@pytest.mark.unit
+def test_free_snapshot_location_stops_when_no_folder_can_be_used(
+    test_db, tmp_path, monkeypatch
+):
+    """Folders that cannot be read count as taken; the search ends with an
+    error instead of running on."""
+    monkeypatch.setattr(tm, "_folder_taken", lambda *_: True)
+    with pytest.raises(tm.HTTPException) as raised:
+        tm.free_snapshot_location(test_db, _host(tmp_path), tmp_path / "data")
+    assert raised.value.status_code == 409

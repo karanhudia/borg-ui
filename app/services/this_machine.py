@@ -5,9 +5,9 @@ Spec: docs/engineering/specs/2026-11-20-this-machine.md
 
 import asyncio
 import fnmatch
-import itertools
 import json
 import os
+import re
 import secrets
 import time
 from contextvars import ContextVar
@@ -61,6 +61,8 @@ LIVE_DATABASE_EXCLUDES = ("**/borg.db", "**/borg.db-wal", "**/borg.db-shm")
 # staging folder (a database copy and config export).
 STAGING_EXCLUDE = "**/self-backup/staging"
 HOST_EXCLUDES = ("var/lib/docker/overlay2", "var/lib/docker/image")
+# How many folders (borg-ui, borg-ui-2, ...) setup looks at before it gives up.
+MAX_SNAPSHOT_FOLDERS = 100
 COMPACT_INTERVAL = timedelta(hours=24)
 
 
@@ -191,17 +193,20 @@ def exclude_patterns(
 
 
 def data_volume_excludes(repo_path: Path) -> list[str]:
-    """Name patterns for the fallback repository. The default folder and the
-    numbered ones beside it stay excluded whichever one setup used, since a
-    repository removed from Borg UI leaves its folder behind."""
-    names = dict.fromkeys(
-        (
-            DATA_VOLUME_SNAPSHOT_DIR,
-            f"{DATA_VOLUME_SNAPSHOT_DIR}-[0-9]",
-            f"{DATA_VOLUME_SNAPSHOT_DIR}-[0-9][0-9]",
-            repo_path.name,
+    """Name patterns for the fallback repository. A repository removed from
+    Borg UI leaves its folder behind, so the default folder and every numbered
+    one beside it stay excluded too. Exact names only: a same-named folder
+    elsewhere would be excluded as well."""
+    numbered = re.compile(rf"{re.escape(DATA_VOLUME_SNAPSHOT_DIR)}-\d+")
+    try:
+        siblings = sorted(
+            entry.name
+            for entry in os.scandir(repo_path.parent)
+            if numbered.fullmatch(entry.name)
         )
-    )
+    except OSError:
+        siblings = []
+    names = dict.fromkeys((DATA_VOLUME_SNAPSHOT_DIR, *siblings, repo_path.name))
     return [f"**/{name}" for name in names]
 
 
@@ -267,14 +272,16 @@ def _first_free_folder(
     base: Path, recorded: set[str], need_writable: bool
 ) -> Optional[Path]:
     """The default folder or the first free numbered one beside it
-    (borg-ui-2, ...). None when need_writable and that one cannot be made."""
-    for number in itertools.count(1):
+    (borg-ui-2, ...). None when need_writable and that one cannot be made, or
+    when every folder looked at is taken or cannot be read."""
+    for number in range(1, MAX_SNAPSHOT_FOLDERS + 1):
         candidate = base if number == 1 else base.with_name(f"{base.name}-{number}")
         if _folder_taken(candidate, recorded):
             continue
         if need_writable and number > 1 and not _writable(candidate):
             return None
         return candidate
+    return None
 
 
 def free_snapshot_location(
@@ -287,7 +294,7 @@ def free_snapshot_location(
     re-create a repository there (#1717). Setup takes the default folder when
     it is free, else the next free numbered one beside it, else the data
     volume. A taken folder is never returned, and the old one is left as it
-    is."""
+    is. Setup stops with an error when no folder is free."""
     recorded = {path for (path,) in db.query(Repository.path).all()}
     base, in_data_volume = snapshot_location(host_root, data_dir)
     if not in_data_volume:
@@ -295,7 +302,13 @@ def free_snapshot_location(
         if found is not None:
             return found, False
         base = data_dir / DATA_VOLUME_SNAPSHOT_DIR
-    return _first_free_folder(base, recorded, need_writable=False), True
+    found = _first_free_folder(base, recorded, need_writable=False)
+    if found is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"key": "backend.errors.thisMachine.nameTaken"},
+        )
+    return found, True
 
 
 def system_plan(db: Session) -> Optional[BackupPlan]:
