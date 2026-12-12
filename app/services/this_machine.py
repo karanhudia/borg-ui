@@ -35,6 +35,7 @@ _setup_lock = asyncio.Lock()
 PLAN_NAME = "This machine"
 REPOSITORY_NAME = "This machine (local)"
 HOST_SNAPSHOT_DIR = "var/backups/borg-ui"
+DOCKERENV = Path("/.dockerenv")
 DATA_VOLUME_SNAPSHOT_DIR = "this-machine"
 SCHEDULE_CRON = "0 * * * *"
 RESTORE_CHECK_CRON = "0 4 * * 0"
@@ -99,6 +100,17 @@ def _same_inode(a: Path, b: Path) -> bool:
     return (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino)
 
 
+def in_container() -> bool:
+    """Whether Borg UI runs in a container, whose `/` is not the host's.
+
+    Docker leaves `/.dockerenv`; Kubernetes runtimes do not, but every pod
+    gets KUBERNETES_SERVICE_HOST. RUNNING_IN_CONTAINER settles it for
+    runtimes that show neither."""
+    if settings.running_in_container is not None:
+        return settings.running_in_container
+    return DOCKERENV.exists() or bool(os.environ.get("KUBERNETES_SERVICE_HOST"))
+
+
 def find_host_root(
     mount_points: list[str],
     container_root: Path = Path("/"),
@@ -106,12 +118,12 @@ def find_host_root(
 ) -> Optional[Path]:
     """The folder where the host's own `/` is visible to Borg UI, if any.
 
-    Native installs run on the host, so it is `/`. In Docker it is the first
-    configured mount point that looks like a Linux root and is not the
+    Native installs run on the host, so it is `/`. In a container it is the
+    first configured mount point that looks like a Linux root and is not the
     container's own root (the default compose file mounts host `/` at
     `/local`)."""
     if in_docker is None:
-        in_docker = Path("/.dockerenv").exists()
+        in_docker = in_container()
     if not in_docker:
         return Path("/")
     for mount in mount_points:

@@ -23,6 +23,7 @@ Most configuration is available in the UI under Settings. Use environment variab
 | `INITIAL_ADMIN_PASSWORD` | `admin123` | Password for the first `admin` user, used on first start only. Empty or whitespace-only counts as unset; surrounding whitespace is dropped |
 | `LOG_LEVEL` | `INFO` | Backend log level |
 | `LOCAL_MOUNT_POINTS` | `/local` | Comma-separated container paths shown as local mounts in the file browser. Limits non-admin local browsing, server restore destinations, and newly selected server backup sources and pattern roots; admins are not limited |
+| `RUNNING_IN_CONTAINER` | detected | Whether Borg UI runs in a container. Docker and Kubernetes are detected; set `true` for a container runtime that is not, or `false` to treat the install as native. Decides what [This machine](disaster-recovery#borg-ui-backs-up-itself) takes for the host |
 | `BASE_PATH` | empty | Sub-path deployment, for example `/borg-ui` |
 
 `PUID` and `PGID` set the Borg UI process's primary identity. If a source is

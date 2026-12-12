@@ -197,6 +197,12 @@ and ends with a warning that Borg UI's settings were not included.
 Self-backup covers SQLite installs. Installs that use Postgres back up their
 database with Postgres tools.
 
+In a container the host is whatever host root is mounted into it (the default
+Compose file mounts `/` at `/local`); the container's own filesystem is never
+taken for the host. Without such a mount the plan covers only Borg UI's own
+state, and the snapshots stay in the data volume. Docker and Kubernetes are
+detected; for another container runtime set `RUNNING_IN_CONTAINER=true`.
+
 The plan and its repository, **This machine (local)**, are ordinary: add
 another repository or a cloud copy to the plan the usual way. Both carry a
 **System** chip in their lists. Deleting either asks for an extra

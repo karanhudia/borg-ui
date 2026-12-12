@@ -319,6 +319,12 @@ class Settings(BaseSettings):
     # Used to highlight these paths in the file browser (like SSH mount points)
     local_mount_points: str = "/local"
 
+    # Whether Borg UI runs in a container. Unset: detected (Docker,
+    # Kubernetes). In a container, "This machine" protects the host only
+    # through a mounted host root and never takes the container's own
+    # filesystem for it. Set it where the detection is wrong.
+    running_in_container: Optional[bool] = None
+
     class Config:
         env_file = ".env"
         case_sensitive = False
