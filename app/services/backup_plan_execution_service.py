@@ -3358,13 +3358,18 @@ class BackupPlanExecutionService:
         waiting_for: Optional[str] = None
         while True:
             try:
+                # the wait for read work ends on a stand-down too, and the
+                # cancel and the stand-down are told apart below
                 admission = await admit_repository_with_read_work_wait(
                     db,
                     repo,
                     OPERATION_BACKUP,
                     timeout_seconds=PLAN_BACKUP_READ_WAIT_SECONDS,
                     transient_only=False,
-                    is_cancelled=lambda: self._is_run_cancelled(run_id),
+                    is_cancelled=lambda: (
+                        self._is_run_cancelled(run_id)
+                        or self._backups_stood_down(run_id)
+                    ),
                 )
             except HTTPException as exc:
                 if not refused_by_write_work(exc):
@@ -3377,7 +3382,16 @@ class BackupPlanExecutionService:
                 )
             else:
                 if admission == READ_WORK_CANCELLED:
-                    return admission
+                    if self._is_run_cancelled(run_id):
+                        return READ_WORK_CANCELLED
+                    if self._backups_stood_down(run_id):
+                        return REPOSITORY_WAIT_STOOD_DOWN
+                    return READ_WORK_CANCELLED
+                if self._backups_stood_down(run_id):
+                    # the scripts stood the run down while this admission
+                    # passed: no backup may start, so let its lock go
+                    db.rollback()
+                    return REPOSITORY_WAIT_STOOD_DOWN
                 other_run_id = self._run_holding_repository(db, run_id, repo.id)
                 if other_run_id is None:
                     return admission
@@ -3394,10 +3408,15 @@ class BackupPlanExecutionService:
                 waiting_for = holder
             if self._is_run_cancelled(run_id):
                 return READ_WORK_CANCELLED
-            gate = self._pre_hook_gates.get(run_id)
-            if gate is not None and gate.stood_down():
+            if self._backups_stood_down(run_id):
                 return REPOSITORY_WAIT_STOOD_DOWN
             await asyncio.sleep(REPOSITORY_TURN_POLL_SECONDS)
+
+    def _backups_stood_down(self, run_id: int) -> bool:
+        """Whether the run's pre-backup scripts ended with a verdict that
+        lets none of its backups start."""
+        gate = self._pre_hook_gates.get(run_id)
+        return gate is not None and gate.stood_down()
 
     async def _see_repository_backup_through(
         self,

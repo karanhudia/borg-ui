@@ -24,7 +24,10 @@ from sqlalchemy.orm import sessionmaker
 
 import app.services.backup_plan_execution_service as plan_module
 from app.database.database import Base
+from app.core.security import get_password_hash
 from app.database.models import (
+    AgentJob,
+    AgentMachine,
     BackupPlan,
     BackupPlanRun,
     BackupPlanRunRepository,
@@ -480,3 +483,135 @@ async def test_a_repository_stood_down_while_waiting_is_skipped(
             .count()
             == 0
         )
+
+
+def _agent_repository_with_a_running_diff(factory) -> int:
+    """A repository whose agent runs a diff on it: read work, which the
+    backup's admission waits out for up to 17 minutes."""
+    with factory() as db:
+        agent = AgentMachine(
+            name="agent-diffing",
+            agent_id="agt_diffing",
+            token_hash=get_password_hash("agent-secret"),
+            token_prefix="agent-secret",
+            status="online",
+        )
+        db.add(agent)
+        db.flush()
+        repo = Repository(
+            name="diffing",
+            path="/repos/diffing",
+            encryption="none",
+            repository_type="local",
+            executor_type="agent",
+            agent_machine_id=agent.id,
+        )
+        db.add(repo)
+        db.flush()
+        db.add(
+            AgentJob(
+                agent_machine_id=agent.id,
+                job_type="repository",
+                status="running",
+                payload={
+                    "schema_version": 1,
+                    "job_kind": "repository.diff",
+                    "repository": {"id": repo.id, "path": repo.path},
+                },
+            )
+        )
+        db.commit()
+        return repo.id
+
+
+def _fast_read_wait(attempts: _Attempts):
+    """The admission with its read-work polling cut to test speed."""
+
+    async def admit(*args, **kwargs):
+        kwargs["poll_interval_seconds"] = POLL
+        kwargs["retry_pause_seconds"] = 0.0
+        return await attempts.admit(*args, **kwargs)
+
+    return admit
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_stand_down_ends_the_wait_for_read_work(factory):
+    """The scripts may stand the run down while this repository waits out
+    read work: that wait ends too, with no backup admitted."""
+    repo_id = _agent_repository_with_a_running_diff(factory)
+    run_id, _ = _run(factory, repo_id, "reading")
+    gate = _stood_down_gate("failed")
+    db = factory()
+    attempts = _Attempts()
+    try:
+        with (
+            patch.object(plan_module, "SessionLocal", factory),
+            patch.object(
+                plan_module,
+                "admit_repository_with_read_work_wait",
+                _fast_read_wait(attempts),
+            ),
+            patch.dict(backup_plan_execution_service._pre_hook_gates),
+        ):
+            backup_plan_execution_service._pre_hook_gates[run_id] = gate
+            task = asyncio.ensure_future(
+                backup_plan_execution_service._admit_repository_backup(
+                    db, run_id, db.get(Repository, repo_id)
+                )
+            )
+            # one call to the admission, still waiting out the diff
+            await asyncio.sleep(POLL * 10)
+            assert not task.done()
+            assert attempts.count == 1
+
+            await gate.enter()
+            assert await asyncio.wait_for(task, 5) == REPOSITORY_WAIT_STOOD_DOWN
+            assert attempts.count == 1
+    finally:
+        db.rollback()
+        db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_stand_down_as_admission_passes_admits_nothing(factory):
+    """The verdict can land between the last check and the admission
+    passing: the admission is let go, not returned."""
+    repo_id = _repository(factory)
+    run_id, _ = _run(factory, repo_id, "racing")
+
+    class _StandsDownAfterFirstLook:
+        def __init__(self) -> None:
+            self.looks = 0
+
+        def stood_down(self) -> bool:
+            self.looks += 1
+            return self.looks > 1
+
+    db = factory()
+    try:
+        with (
+            patch.object(plan_module, "SessionLocal", factory),
+            patch.dict(backup_plan_execution_service._pre_hook_gates),
+        ):
+            backup_plan_execution_service._pre_hook_gates[run_id] = (
+                _StandsDownAfterFirstLook()
+            )
+            outcome = await asyncio.wait_for(
+                backup_plan_execution_service._admit_repository_backup(
+                    db, run_id, db.get(Repository, repo_id)
+                ),
+                5,
+            )
+        assert outcome == REPOSITORY_WAIT_STOOD_DOWN
+        # the admission's repository lock is gone: another writer gets in
+        with factory() as other:
+            other.query(Repository).filter(Repository.id == repo_id).update(
+                {"name": "still-free"}
+            )
+            other.commit()
+    finally:
+        db.rollback()
+        db.close()
