@@ -427,3 +427,45 @@ def test_free_snapshot_location_stops_when_no_folder_can_be_used(
     with pytest.raises(tm.HTTPException) as raised:
         tm.free_snapshot_location(test_db, _host(tmp_path), tmp_path / "data")
     assert raised.value.status_code == 409
+
+
+@pytest.mark.unit
+def test_data_volume_excludes_when_the_folder_cannot_be_listed(tmp_path, monkeypatch):
+    """A data folder that can be entered but not listed still has its old
+    numbered folders excluded."""
+    data = tmp_path / "data"
+    for name in ("this-machine", "this-machine-2", "this-machine-100"):
+        (data / name).mkdir(parents=True)
+
+    real_scandir = tm.os.scandir
+
+    def unlistable(path):
+        if Path(path) == data:
+            raise PermissionError("cannot list")
+        return real_scandir(path)
+
+    monkeypatch.setattr(tm.os, "scandir", unlistable)
+    assert tm.data_volume_excludes(data / "this-machine-3") == [
+        "**/this-machine",
+        "**/this-machine-2",
+        "**/this-machine-100",
+        "**/this-machine-3",
+    ]
+
+
+@pytest.mark.unit
+def test_free_snapshot_location_passes_over_an_unwritable_numbered_folder(
+    test_db, tmp_path, monkeypatch
+):
+    """An empty borg-ui-2 that cannot be written does not push setup into the
+    data volume while borg-ui-3 can be made."""
+    host = _host(tmp_path)
+    default = host / "var/backups/borg-ui"
+    _left_behind(default)
+    blocked = default.with_name("borg-ui-2")
+    blocked.mkdir()
+    monkeypatch.setattr(tm, "_writable", lambda path: path != blocked)
+    assert tm.free_snapshot_location(test_db, host, tmp_path / "data") == (
+        default.with_name("borg-ui-3"),
+        False,
+    )

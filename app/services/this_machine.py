@@ -205,9 +205,25 @@ def data_volume_excludes(repo_path: Path) -> list[str]:
             if numbered.fullmatch(entry.name)
         )
     except OSError:
-        siblings = []
+        # The folder can be entered but not listed: look each numbered name
+        # up instead, as far as setup ever numbers them.
+        siblings = [
+            name
+            for name in (
+                f"{DATA_VOLUME_SNAPSHOT_DIR}-{number}"
+                for number in range(2, MAX_SNAPSHOT_FOLDERS + 1)
+            )
+            if _present(repo_path.parent / name)
+        ]
     names = dict.fromkeys((DATA_VOLUME_SNAPSHOT_DIR, *siblings, repo_path.name))
     return [f"**/{name}" for name in names]
+
+
+def _present(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
 
 
 def compact_due(
@@ -272,14 +288,15 @@ def _first_free_folder(
     base: Path, recorded: set[str], need_writable: bool
 ) -> Optional[Path]:
     """The default folder or the first free numbered one beside it
-    (borg-ui-2, ...). None when need_writable and that one cannot be made, or
-    when every folder looked at is taken or cannot be read."""
+    (borg-ui-2, ...). With need_writable, a numbered folder that cannot be
+    written is passed over. None when every folder looked at is taken, cannot
+    be read or, with need_writable, cannot be written."""
     for number in range(1, MAX_SNAPSHOT_FOLDERS + 1):
         candidate = base if number == 1 else base.with_name(f"{base.name}-{number}")
         if _folder_taken(candidate, recorded):
             continue
         if need_writable and number > 1 and not _writable(candidate):
-            return None
+            continue
         return candidate
     return None
 
