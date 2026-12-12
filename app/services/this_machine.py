@@ -275,9 +275,7 @@ def free_snapshot_location(
         bases.append((data_dir / DATA_VOLUME_SNAPSHOT_DIR, True))
     for base, in_data_volume in bases:
         for number in range(1, MAX_SNAPSHOT_FOLDERS + 1):
-            candidate = (
-                base if number == 1 else base.with_name(f"{base.name}-{number}")
-            )
+            candidate = base if number == 1 else base.with_name(f"{base.name}-{number}")
             if _folder_taken(candidate, recorded):
                 continue
             if number > 1 and not _writable(candidate):
