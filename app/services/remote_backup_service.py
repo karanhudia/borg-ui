@@ -103,6 +103,27 @@ _LINE_LEFT_OUT = b"[a line of more than 1 MiB was left out]"
 _END_SECONDS = 10.0
 
 
+# What ssh runs on the remote host; the command itself follows on stdin, its
+# length in bytes first (it may hold newlines), so it never shows in the
+# host's process list. It runs only once all those bytes arrived, since a
+# part of it could still be a valid command; a final "." keeps any trailing
+# newline of it. Without a PTY the host sends no signal when the connection
+# closes, and a Borg that prints nothing for a while would keep running with
+# the repository locked. stdin stays open until the local ssh ends; `cat`
+# then sees EOF and the remote process group is hung up. `cat`
+# rather than `read`, which a shell TMOUT would end early; it holds no
+# output, so it never keeps the channel open. The command starts with SIGHUP
+# ignored: Borg sets its own handler and releases its lock, while a wrapper
+# script around Borg lives on to undo what it did before Borg started.
+_REMOTE_SHELL = (
+    "sh -c 'read -r n && c=$(dd bs=1 count=$n 2>/dev/null) && "
+    '[ $(printf %s "$c" | wc -c) -eq $n ] || '
+    '{ echo "Could not read the remote command" >&2; exit 2; }; c=${c%.}; '
+    "exec 3<&0 </dev/null; { cat <&3 >/dev/null; kill -HUP 0; } >/dev/null 2>&1 & "
+    'exec 3<&-; trap "" HUP; eval "$c"\''
+)
+
+
 def _keep_final_state(unfinished: bytes) -> bytes:
     """Of a line that is still overwritten with \\r, the last state that
     shows something and what follows it: what `_collapse_carriage_returns`
@@ -866,11 +887,14 @@ class RemoteBackupService:
                     "ServerAliveInterval=60",
                     "-o",
                     "ServerAliveCountMax=3",
+                    # No terminal, whatever the ssh config says: the command
+                    # arrives on stdin byte for byte.
+                    "-T",
                     "-p",
                     str(ssh_connection.port),
                     "--",
                     ssh_destination(ssh_connection.username, ssh_connection.host),
-                    command,
+                    _REMOTE_SHELL,
                 ]
 
                 logger.info(
@@ -880,9 +904,13 @@ class RemoteBackupService:
                 # Execute command
                 process = await asyncio.create_subprocess_exec(
                     *ssh_cmd,
+                    stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
+                # Left open: it closes when ssh or this process ends.
+                script = command.encode() + b"."
+                process.stdin.write(b"%d\n" % len(script) + script)
 
                 self.running_processes[job_id] = process
 
@@ -980,7 +1008,7 @@ class RemoteBackupService:
                 returncode = await process.wait()
 
                 # Clean up
-                del self.running_processes[job_id]
+                self.running_processes.pop(job_id, None)
 
                 # Return transport facts only; whether a non-zero exit is a
                 # borg warning or a failure is decided by the caller, which
@@ -1213,7 +1241,8 @@ class RemoteBackupService:
                     process.kill()
                     await process.wait()
 
-                del self.running_processes[job_id]
+                # The command may have ended and stopped tracking it meanwhile.
+                self.running_processes.pop(job_id, None)
 
                 # Update job status
                 db = SessionLocal()

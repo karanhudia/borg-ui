@@ -13,7 +13,7 @@ BORG_TEST_POSTGRES_URL set, on PostgreSQL.
 
 import asyncio
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy.orm import Session
@@ -78,6 +78,8 @@ class RemoteBackups:
         self.session = None
 
     def ssh(self, *command, **kwargs) -> Process:
+        # The remote command goes to ssh's stdin.
+        self.process.stdin = MagicMock()
         return self.process
 
     async def start(self):
