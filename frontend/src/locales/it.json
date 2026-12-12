@@ -5133,6 +5133,8 @@
       "restoreDestination": "Destinazione Ripristino",
       "destinationType": "Tipo Destinazione",
       "borgUiServer": "Server Borg UI",
+      "managedAgent": "Agente gestito",
+      "managedAgentWithName": "Agente gestito: {{agent}}",
       "remoteMachine": "Macchina Remota",
       "sshConnection": "Connessione SSH",
       "restoreStrategy": "Strategia Ripristino",
