@@ -7,14 +7,15 @@ are both real:
 
 1. A source on the repository's own connection backs up directly on that
    machine (`remote_direct`), with no hidden per-connection gate (#834).
-2. Two plans on one repository: the second is refused with "active on the
-   repository" at once, and the API keeps answering meanwhile. The refusal
-   used to hold SQLite's write lock while recording the failure through a
-   second session, freezing the whole server for about two minutes.
-3. A single file on another machine, entered as an absolute path that only
-   exists relative to the login directory, is pulled over SSHFS. The file
-   check once missed that fallback, judged the file a directory and failed
-   the mount with "Not a directory".
+2. Two plans on one repository: the second waits its turn, queueing
+   nothing while the first backs up, and the API keeps answering meanwhile.
+   It used to be refused with "active on the repository" (#1706), and that
+   refusal once held SQLite's write lock while recording the failure
+   through a second session, freezing the whole server for two minutes.
+3. The waiting plan then backs up a single file on another machine, entered
+   as an absolute path that only exists relative to the login directory,
+   pulled over SSHFS. The file check once missed that fallback, judged the
+   file a directory and failed the mount with "Not a directory".
 4. Optionally, the same file through an SFTP-only account, whose file check
    runs over sftp: that fallback once asked for an `sftp stat` OpenSSH does
    not have and called everything a file.
@@ -53,13 +54,13 @@ TERMINAL_RUN_STATUSES = {
     "partial",
     "cancelled",
 }
-# A refused plan repository is recorded within a second or two; the frozen
-# server took four busy timeouts (two minutes) to get there.
-REFUSAL_DEADLINE_SECONDS = 20
+# How long the second plan is watched waiting behind the first; the frozen
+# server took four busy timeouts (two minutes) to answer again.
+QUEUED_WATCH_SECONDS = 20
 # Any single request slower than this means the event loop was blocked.
 RESPONSIVE_REQUEST_SECONDS = 5
-# About 48s of upload at the rate limit below: over twice the refusal
-# deadline, so the first backup is still running when the check looks.
+# About 48s of upload at the rate limit below: over twice the watch, so the
+# first backup is still running while the second plan is watched.
 BLOCKER_SIZE_MB = 6
 BLOCKER_RATELIMIT_KIB = 128
 
@@ -250,6 +251,25 @@ class PlanRoutesSmoke:
                 raise SmokeFailure(f"Backup of plan run {run_id} never started: {run}")
             time.sleep(0.25)
 
+    def expect_waiting(self, run_id: int, *, seconds: float) -> dict:
+        """The run stays live with its repository pending and no backup
+        queued, for `seconds`; every look must answer promptly."""
+        deadline = time.monotonic() + seconds
+        while True:
+            run = self._get(f"/api/backup-plans/runs/{run_id}")
+            child = self.only_repository(run)
+            if (
+                run["status"] in TERMINAL_RUN_STATUSES
+                or child["status"] != "pending"
+                or child.get("backup_job")
+            ):
+                raise SmokeFailure(
+                    f"Expected plan run {run_id} to wait for the repository: {run}"
+                )
+            if time.monotonic() > deadline:
+                return run
+            time.sleep(0.5)
+
     @staticmethod
     def only_repository(run: dict) -> dict:
         repositories = run.get("repositories") or []
@@ -330,7 +350,7 @@ class PlanRoutesSmoke:
         )
         client.log("Direct backup on the repository host passed")
 
-        # 2. Two plans on one repository.
+        # 2. Two plans on one repository: the second waits its turn (#1706).
         blocker_plan = self.create_plan(
             "Blocker",
             repository_id=repo["id"],
@@ -347,34 +367,26 @@ class PlanRoutesSmoke:
         self.wait_repository_idle(repo["id"])
         blocker_run = self.start_run(blocker_plan)
         self.wait_backup_running(blocker_run)
-        refused_started = time.monotonic()
-        refused = self.wait_run(
-            self.start_run(file_plan), timeout=REFUSAL_DEADLINE_SECONDS
-        )
-        refused_child = self.only_repository(refused)
-        if refused["status"] != "failed" or "active" not in (
-            refused_child.get("error_message") or ""
-        ):
-            raise SmokeFailure(f"Expected a refusal for the busy repository: {refused}")
+        queued_run = self.start_run(file_plan)
+        self.expect_waiting(queued_run, seconds=QUEUED_WATCH_SECONDS)
         # The first backup was still running through all of that.
         blocker_now = self._get(f"/api/backup-plans/runs/{blocker_run}")
         if blocker_now["status"] in TERMINAL_RUN_STATUSES:
             raise SmokeFailure(
-                "The blocking backup ended before the refusal; raise "
+                "The blocking backup ended before the watch did; raise "
                 f"BLOCKER_SIZE_MB or lower BLOCKER_RATELIMIT_KIB: {blocker_now}"
             )
         client.log(
-            "Second plan on a busy repository refused in "
-            f"{time.monotonic() - refused_started:.1f}s, server responsive"
+            "Second plan on a busy repository waited its turn, server responsive"
         )
         self.expect_completed(
             self.wait_run(blocker_run, timeout=300),
             route="server_sshfs_pull_then_borg_ssh",
         )
 
-        # 3. The file, on another machine, through the login-relative path.
-        self.wait_repository_idle(repo["id"])
-        run = self.wait_run(self.start_run(file_plan), timeout=180)
+        # 3. The waiting plan: the file, on another machine, through the
+        # login-relative path.
+        run = self.wait_run(queued_run, timeout=300)
         archive = self.expect_completed(run, route="server_sshfs_pull_then_borg_ssh")
         self.expect_archived(
             repo_path, archive, login_relative_file.lstrip("/"), file_body
