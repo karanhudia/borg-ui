@@ -174,6 +174,23 @@ def _patched(factory, attempts: _Attempts):
     )
 
 
+class _AsyncioRecordingSleeps:
+    """The module's `asyncio`, whose `sleep` records whether the session
+    holds a transaction while the wait sleeps: it must hold none, or it
+    keeps a pooled connection, and on SQLite a lock, for the whole wait."""
+
+    def __init__(self, db) -> None:
+        self._db = db
+        self.in_transaction: list[bool] = []
+
+    async def sleep(self, seconds):
+        self.in_transaction.append(self._db.in_transaction())
+        await asyncio.sleep(seconds)
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+
 def _stood_down_gate(status: str) -> _PreHookGate:
     async def scripts() -> PreHookVerdict:
         return PreHookVerdict(status=status, message="pre-backup script failed")
@@ -222,9 +239,10 @@ async def test_second_plan_waits_for_the_first_plans_backup_and_maintenance(
     ids = first_plan_holds_the_repository
     db = factory()
     attempts = _Attempts()
+    sleeps = _AsyncioRecordingSleeps(db)
     sessions, poll, admit = _patched(factory, attempts)
     try:
-        with sessions, poll, admit:
+        with sessions, poll, admit, patch.object(plan_module, "asyncio", sleeps):
             task = asyncio.ensure_future(
                 backup_plan_execution_service._admit_repository_backup(
                     db, ids["second_run"], db.get(Repository, ids["repo_id"])
@@ -245,6 +263,10 @@ async def test_second_plan_waits_for_the_first_plans_backup_and_maintenance(
                 status="completed",
             )
             assert await asyncio.wait_for(task, 5) == READ_WORK_ADMITTED
+        # it slept behind the backup and behind the prune, never in a
+        # transaction
+        assert sleeps.in_transaction
+        assert not any(sleeps.in_transaction)
     finally:
         db.rollback()
         db.close()

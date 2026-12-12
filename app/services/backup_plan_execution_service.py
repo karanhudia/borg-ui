@@ -3356,6 +3356,9 @@ class BackupPlanExecutionService:
         `READ_WORK_CANCELLED`, or `REPOSITORY_WAIT_STOOD_DOWN`.
         """
         waiting_for: Optional[str] = None
+        # The refusal and the rollbacks below expire `repo`: reading its id
+        # then would open a transaction this wait holds while it sleeps.
+        repository_id = repo.id
         while True:
             try:
                 # the wait for read work ends on a stand-down too, and the
@@ -3392,7 +3395,7 @@ class BackupPlanExecutionService:
                     # passed: no backup may start, so let its lock go
                     db.rollback()
                     return REPOSITORY_WAIT_STOOD_DOWN
-                other_run_id = self._run_holding_repository(db, run_id, repo.id)
+                other_run_id = self._run_holding_repository(db, run_id, repository_id)
                 if other_run_id is None:
                     return admission
                 # let the admission's lock go while this run waits its turn
@@ -3402,7 +3405,7 @@ class BackupPlanExecutionService:
                 logger.info(
                     "Backup plan repository waits for its turn on the repository",
                     run_id=run_id,
-                    repository_id=repo.id,
+                    repository_id=repository_id,
                     holder=holder,
                 )
                 waiting_for = holder
