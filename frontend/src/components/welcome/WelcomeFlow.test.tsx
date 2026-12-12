@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithProviders } from '../../test/test-utils'
+import { notSetUpStatus } from '../../pages/dashboard-v3/thisMachineFixtures'
 import { backupPlansAPI, thisMachineAPI } from '../../services/api'
 import { QuickStartProvider } from '../quick-start/QuickStartProvider'
 import { WelcomeFlow } from './WelcomeFlow'
@@ -35,6 +36,7 @@ describe('first start', () => {
     vi.restoreAllMocks()
     trackEventMock.mockClear()
     perms.system = true
+    vi.spyOn(thisMachineAPI, 'status').mockResolvedValue({ data: notSetUpStatus } as never)
     vi.spyOn(thisMachineAPI, 'estimate').mockResolvedValue({
       data: { bytes: 4_500_000_000, complete: true, in_data_volume: false },
     } as never)
@@ -59,6 +61,59 @@ describe('first start', () => {
     )
     expect(await screen.findByText('quick-start-open:auto')).toBeInTheDocument()
     expect(screen.queryByText('Welcome to Borg UI')).not.toBeInTheDocument()
+  })
+
+  it('opens Quick Start for admins when This machine is off', async () => {
+    vi.spyOn(thisMachineAPI, 'status').mockResolvedValue({
+      data: { ...notSetUpStatus, enabled: false },
+    } as never)
+    renderWithProviders(
+      <QuickStartProvider allowAutoOpen>
+        <div />
+      </QuickStartProvider>
+    )
+    expect(await screen.findByText('quick-start-open:auto')).toBeInTheDocument()
+    expect(screen.queryByText('Welcome to Borg UI')).not.toBeInTheDocument()
+  })
+
+  it('opens nothing for admins until the This machine status is known', async () => {
+    let answer: (value: unknown) => void = () => {}
+    vi.spyOn(thisMachineAPI, 'status').mockReturnValue(
+      new Promise((resolve) => (answer = resolve)) as never
+    )
+    renderWithProviders(
+      <QuickStartProvider allowAutoOpen>
+        <div />
+      </QuickStartProvider>
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByText(/quick-start-open/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Welcome to Borg UI')).not.toBeInTheDocument()
+    answer({ data: notSetUpStatus })
+    expect(await screen.findByText('Welcome to Borg UI')).toBeInTheDocument()
+  })
+
+  it('welcomes admins when an older server does not report enabled', async () => {
+    const older = { ...notSetUpStatus, enabled: undefined }
+    vi.spyOn(thisMachineAPI, 'status').mockResolvedValue({ data: older } as never)
+    renderWithProviders(
+      <QuickStartProvider allowAutoOpen>
+        <div />
+      </QuickStartProvider>
+    )
+    expect(await screen.findByText('Welcome to Borg UI')).toBeInTheDocument()
+    expect(screen.queryByText(/quick-start-open/)).not.toBeInTheDocument()
+  })
+
+  it('still welcomes admins when the This machine status cannot be read', async () => {
+    vi.spyOn(thisMachineAPI, 'status').mockRejectedValue(new Error('offline'))
+    renderWithProviders(
+      <QuickStartProvider allowAutoOpen>
+        <div />
+      </QuickStartProvider>
+    )
+    expect(await screen.findByText('Welcome to Borg UI')).toBeInTheDocument()
+    expect(screen.queryByText(/quick-start-open/)).not.toBeInTheDocument()
   })
 
   const mockSetup = () => {

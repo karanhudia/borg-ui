@@ -29,13 +29,14 @@ export function ThisMachinePanel() {
   useLastRestoreNotice(status.data?.last_restore)
   // Opens by itself when the first off-machine copy is added while the
   // dashboard is open; otherwise the card's prompt stays until a kit is saved.
-  const kitPrompt = status.data?.kit_prompt
+  const off = status.data?.enabled === false
+  const kitPrompt = !off && status.data?.kit_prompt
   const lastPrompt = useRef(kitPrompt)
   useEffect(() => {
     if (canManage && lastPrompt.current === false && kitPrompt) setKitOpen(true)
     lastPrompt.current = kitPrompt
   }, [kitPrompt, canManage])
-  if (!status.data) return null
+  if (!status.data || off) return null
   const repositoryId = status.data.repository_id
   const toRepositories = (thisMachine: ThisMachineRepositoryIntent) =>
     navigate('/repositories', { state: { thisMachine } })

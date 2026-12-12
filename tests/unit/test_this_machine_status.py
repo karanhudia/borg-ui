@@ -357,6 +357,21 @@ def test_status_endpoint(test_client, admin_headers, test_db, host):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("enabled", [True, False])
+def test_status_reports_whether_the_feature_is_enabled(
+    test_client, admin_headers, test_db, host, monkeypatch, enabled
+):
+    monkeypatch.setattr(tms.settings, "this_machine_enabled", enabled)
+    _system(test_db, host)
+    response = test_client.get("/api/this-machine", headers=admin_headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["enabled"] is enabled
+    # An existing plan is still reported: it stays an ordinary plan.
+    assert body["configured"] is True
+
+
+@pytest.mark.unit
 def test_status_hides_archives_from_users_without_access(
     test_client, admin_headers, auth_headers, test_db, host, monkeypatch
 ):

@@ -12,6 +12,7 @@ export const fixtureTimeline = Array.from({ length: 48 }, (_, i) => ({
 }))
 
 export const protectedStatus: ThisMachineStatus = {
+  enabled: true,
   configured: true,
   plan_id: 1,
   repository_id: 2,

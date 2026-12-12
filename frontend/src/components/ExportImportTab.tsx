@@ -223,7 +223,7 @@ const ExportImportTab: React.FC = () => {
 
   return (
     <Box>
-      {canManageSystem && thisMachine?.configured && (
+      {canManageSystem && thisMachine?.enabled !== false && thisMachine?.configured && (
         <RecoveryKitSection
           downloadedAt={thisMachine.kit_downloaded_at}
           current={thisMachine.kit_current}

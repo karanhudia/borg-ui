@@ -12,6 +12,9 @@ export interface ThisMachineSnapshot {
 }
 
 export interface ThisMachineStatus {
+  /** False when the server turns the feature off (THIS_MACHINE_ENABLED).
+   *  Older servers leave it out: only an explicit false turns it off. */
+  enabled?: boolean
   configured: boolean
   plan_id: number | null
   repository_id: number | null
@@ -51,14 +54,19 @@ export interface ThisMachineEstimate {
 
 const KEY = ['this-machine']
 
+/** The status query, shared with the first start (QuickStartProvider). */
+export const thisMachineStatusQuery = {
+  queryKey: KEY,
+  queryFn: (): Promise<ThisMachineStatus> => thisMachineAPI.status().then((r) => r.data),
+}
+
 export function useThisMachine({ canManage }: { canManage: boolean }) {
   const queryClient = useQueryClient()
   const status = useQuery<ThisMachineStatus>({
-    queryKey: KEY,
-    queryFn: () => thisMachineAPI.status().then((r) => r.data),
+    ...thisMachineStatusQuery,
     refetchInterval: 30_000,
   })
-  const notSetUp = status.data ? !status.data.configured : false
+  const notSetUp = status.data ? status.data.enabled !== false && !status.data.configured : false
   const estimate = useQuery<ThisMachineEstimate>({
     queryKey: [...KEY, 'estimate'],
     queryFn: () => thisMachineAPI.estimate().then((r) => r.data),

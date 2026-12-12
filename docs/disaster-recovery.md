@@ -209,6 +209,13 @@ another repository or a cloud copy to the plan the usual way. Both carry a
 confirmation, because Borg UI then no longer protects the machine or itself.
 Extra repositories on this plan stay free on every plan.
 
+Set `THIS_MACHINE_ENABLED=false` where This machine has nothing to protect.
+Borg UI then shows no This machine card, no first-start welcome (an empty
+install opens Quick Start, so **Restore from a Borg UI backup** is not offered
+either) and no recovery kit under **Settings > Export/Import**. A This machine
+plan set up earlier keeps running as an ordinary plan; delete it or its
+schedule if it is no longer wanted.
+
 ### The This machine card
 
 The **This machine** card at the top of the Dashboard shows whether the machine
