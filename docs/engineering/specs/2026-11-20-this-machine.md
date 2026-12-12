@@ -92,6 +92,11 @@ and database discovery.
     at `/local`). On a native install it is `/var/backups/borg-ui` directly.
   - Fallback when no host-root mount is found: `$DATA_DIR/this-machine`. The
     card and nudge then say the snapshots die with the Borg UI volume.
+  - A folder that is not empty or that another repository record uses is
+    never set up again: removing the repository from Borg UI keeps its folder
+    and drops the passphrase that opens it (#1717). Setup takes the next free
+    numbered folder beside it (`borg-ui-2`, ...), or the data volume when that
+    parent is not writable, and leaves the old folder as it is.
   - Host-root detection (builder's call on the exact rule): a
     `LOCAL_MOUNT_POINTS` entry that contains `etc/os-release` and differs from
     the container's own root. Native installs use `/`.
