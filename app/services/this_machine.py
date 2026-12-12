@@ -7,6 +7,7 @@ import asyncio
 import fnmatch
 import json
 import os
+import re
 import secrets
 import time
 from contextvars import ContextVar
@@ -60,6 +61,8 @@ LIVE_DATABASE_EXCLUDES = ("**/borg.db", "**/borg.db-wal", "**/borg.db-shm")
 # staging folder (a database copy and config export).
 STAGING_EXCLUDE = "**/self-backup/staging"
 HOST_EXCLUDES = ("var/lib/docker/overlay2", "var/lib/docker/image")
+# How many folders (borg-ui, borg-ui-2, ...) setup looks at before it gives up.
+MAX_SNAPSHOT_FOLDERS = 100
 COMPACT_INTERVAL = timedelta(hours=24)
 
 
@@ -185,8 +188,42 @@ def exclude_patterns(
         # ponytail: a data volume under /var/lib/docker/volumes shows the
         # fallback repository at a host path we cannot predict, so exclude it
         # by name. Only in fallback mode; a host repository has an exact path.
-        patterns.append(f"**/{DATA_VOLUME_SNAPSHOT_DIR}")
+        patterns += data_volume_excludes(repo_path)
     return patterns
+
+
+def data_volume_excludes(repo_path: Path) -> list[str]:
+    """Name patterns for the fallback repository. A repository removed from
+    Borg UI leaves its folder behind, so the default folder and every numbered
+    one beside it stay excluded too. Exact names only: a same-named folder
+    elsewhere would be excluded as well."""
+    numbered = re.compile(rf"{re.escape(DATA_VOLUME_SNAPSHOT_DIR)}-\d+")
+    try:
+        siblings = sorted(
+            entry.name
+            for entry in os.scandir(repo_path.parent)
+            if numbered.fullmatch(entry.name)
+        )
+    except OSError:
+        # The folder can be entered but not listed: look each numbered name
+        # up instead, as far as setup ever numbers them.
+        siblings = [
+            name
+            for name in (
+                f"{DATA_VOLUME_SNAPSHOT_DIR}-{number}"
+                for number in range(2, MAX_SNAPSHOT_FOLDERS + 1)
+            )
+            if _present(repo_path.parent / name)
+        ]
+    names = dict.fromkeys((DATA_VOLUME_SNAPSHOT_DIR, *siblings, repo_path.name))
+    return [f"**/{name}" for name in names]
+
+
+def _present(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:
+        return False
 
 
 def compact_due(
@@ -233,6 +270,62 @@ def repository_in_data_volume(repository: Repository) -> bool:
     data_dir = Path(settings.data_dir).resolve()
     path = Path(repository.path).resolve()
     return path == data_dir or data_dir in path.parents
+
+
+def _folder_taken(path: Path, recorded: set[str]) -> bool:
+    """A repository record points at it, or something is already in it."""
+    if str(path) in recorded:
+        return True
+    try:
+        if not path.exists():
+            return False
+        return not path.is_dir() or any(path.iterdir())
+    except OSError:
+        return True
+
+
+def _first_free_folder(
+    base: Path, recorded: set[str], need_writable: bool
+) -> Optional[Path]:
+    """The default folder or the first free numbered one beside it
+    (borg-ui-2, ...). With need_writable, a numbered folder that cannot be
+    written is passed over. None when every folder looked at is taken, cannot
+    be read or, with need_writable, cannot be written."""
+    for number in range(1, MAX_SNAPSHOT_FOLDERS + 1):
+        candidate = base if number == 1 else base.with_name(f"{base.name}-{number}")
+        if _folder_taken(candidate, recorded):
+            continue
+        if need_writable and number > 1 and not _writable(candidate):
+            continue
+        return candidate
+    return None
+
+
+def free_snapshot_location(
+    db: Session, host_root: Optional[Path], data_dir: Path
+) -> tuple[Path, bool]:
+    """Where a new "This machine (local)" repository can be created.
+
+    Removing the repository from Borg UI keeps its folder, and the passphrase
+    that opens it goes with the record, so a new setup must not open or
+    re-create a repository there (#1717). Setup takes the default folder when
+    it is free, else the next free numbered one beside it, else the data
+    volume. A taken folder is never returned, and the old one is left as it
+    is. Setup stops with an error when no folder is free."""
+    recorded = {path for (path,) in db.query(Repository.path).all()}
+    base, in_data_volume = snapshot_location(host_root, data_dir)
+    if not in_data_volume:
+        found = _first_free_folder(base, recorded, need_writable=True)
+        if found is not None:
+            return found, False
+        base = data_dir / DATA_VOLUME_SNAPSHOT_DIR
+    found = _first_free_folder(base, recorded, need_writable=False)
+    if found is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"key": "backend.errors.thisMachine.nameTaken"},
+        )
+    return found, True
 
 
 def system_plan(db: Session) -> Optional[BackupPlan]:
@@ -394,7 +487,7 @@ def _ensure_repository_excluded(
     current = json.loads(plan.exclude_patterns) if plan.exclude_patterns else []
     needed = [repository.path]
     if repository_in_data_volume(repository):
-        needed.append(f"**/{DATA_VOLUME_SNAPSHOT_DIR}")
+        needed += data_volume_excludes(Path(repository.path))
     missing = [p for p in needed if p not in current]
     if missing:
         plan.exclude_patterns = json.dumps([*current, *missing])
@@ -477,8 +570,11 @@ async def _setup(db: Session, user: User) -> SetupResult:
         repository = system_repository(db) or (plan and _linked_repository(db, plan))
         created_plan = created_repository = False
         if repository is None:
-            _refuse_taken_names(db, repo_path, need_plan=plan is None)
-            repository = await _create_repository(db, user, repo_path)
+            new_repo_path, _ = free_snapshot_location(
+                db, host_root, Path(settings.data_dir)
+            )
+            _refuse_taken_names(db, new_repo_path, need_plan=plan is None)
+            repository = await _create_repository(db, user, new_repo_path)
             created_repository = True
         elif plan is None:
             _refuse_taken_names(db, Path(repository.path), need_plan=True)
