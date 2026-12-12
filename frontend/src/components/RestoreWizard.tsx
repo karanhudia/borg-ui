@@ -118,6 +118,22 @@ const RestoreWizard = ({
   // Borg 2.0.0b25 extracts only into an empty directory, so a Borg 2 restore
   // starts on a custom path and asks what to do with existing files (#1261).
   const isBorg2 = repository.borg_version === 2
+  const isAgentRepository =
+    repository.executor_type === 'agent' ||
+    repository.execution_target === 'agent' ||
+    repository.storage_backend === 'agent_local' ||
+    repository.agent_machine_id != null
+  const agentName = isAgentRepository
+    ? (typeof repository.agent_machine_name === 'string'
+        ? repository.agent_machine_name.trim()
+        : '') ||
+      (typeof repository.rclone_storage?.agent_machine_name === 'string'
+        ? repository.rclone_storage.agent_machine_name.trim()
+        : '') ||
+      (repository.agent_machine_id != null
+        ? t('backupPlans.sourceChooser.agentFallback', { id: repository.agent_machine_id })
+        : '')
+    : ''
 
   // Step definitions
   const steps = useMemo(
@@ -374,6 +390,8 @@ const RestoreWizard = ({
             selectedFiles={selectedFiles}
             sshConnections={sshConnections}
             archiveName={archive.name}
+            isAgentRepository={isAgentRepository}
+            agentName={agentName}
           />
         )
 
