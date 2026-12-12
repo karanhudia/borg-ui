@@ -6,7 +6,8 @@ repository" and its repository failed, though the job system serialises
 exclusive work on one repository. The second plan's backup now waits for
 its turn: for the first plan's backup, and for the prune, compact and
 checks that follow it, which start only once that backup's operation has
-ended. A cancel of the waiting run ends the wait.
+ended. A cancel of the waiting run ends the wait, and so does a verdict of the
+run's pre-backup scripts that stands its backups down.
 
 The shared test engine is one in-memory connection, where no lock is ever
 contended, so these tests use a file database with real connections, as
@@ -31,7 +32,10 @@ from app.database.models import (
     Repository,
 )
 from app.services.backup_plan_execution_service import (
+    REPOSITORY_WAIT_STOOD_DOWN,
+    PreHookVerdict,
     RepositoryRunContext,
+    _PreHookGate,
     backup_plan_execution_service,
 )
 from app.services.job_admission import (
@@ -116,9 +120,29 @@ def _set(factory, model, row_id: int, **values) -> None:
         db.commit()
 
 
-async def _still_waiting(task: asyncio.Task) -> bool:
-    await asyncio.sleep(POLL * 10)
-    return not task.done()
+class _Attempts:
+    """Counts the wait's admission attempts, so a test knows the wait has
+    looked at the repository again since the test changed it."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self._admit = plan_module.admit_repository_with_read_work_wait
+
+    async def admit(self, *args, **kwargs):
+        self.count += 1
+        return await self._admit(*args, **kwargs)
+
+
+async def _still_waiting(task: asyncio.Task, attempts: _Attempts) -> bool:
+    """True when the wait has tried the repository twice more since now and
+    is still waiting: the second attempt started after the state the test
+    set, whatever the first one saw."""
+    seen = attempts.count
+    for _ in range(500):
+        if task.done() or attempts.count >= seen + 2:
+            break
+        await asyncio.sleep(POLL)
+    return attempts.count >= seen + 2 and not task.done()
 
 
 @pytest.fixture
@@ -137,11 +161,21 @@ def first_plan_holds_the_repository(factory):
     }
 
 
-def _patched(factory):
+def _patched(factory, attempts: _Attempts):
     return (
         patch.object(plan_module, "SessionLocal", factory),
         patch.object(plan_module, "REPOSITORY_TURN_POLL_SECONDS", POLL),
+        patch.object(
+            plan_module, "admit_repository_with_read_work_wait", attempts.admit
+        ),
     )
+
+
+def _stood_down_gate(status: str) -> _PreHookGate:
+    async def scripts() -> PreHookVerdict:
+        return PreHookVerdict(status=status, message="pre-backup script failed")
+
+    return _PreHookGate(scripts)
 
 
 @pytest.mark.unit
@@ -184,20 +218,21 @@ async def test_second_plan_waits_for_the_first_plans_backup_and_maintenance(
 ):
     ids = first_plan_holds_the_repository
     db = factory()
-    sessions, poll = _patched(factory)
+    attempts = _Attempts()
+    sessions, poll, admit = _patched(factory, attempts)
     try:
-        with sessions, poll:
+        with sessions, poll, admit:
             task = asyncio.ensure_future(
                 backup_plan_execution_service._admit_repository_backup(
                     db, ids["second_run"], db.get(Repository, ids["repo_id"])
                 )
             )
             # the first plan's backup is running: no refusal, a wait
-            assert await _still_waiting(task)
+            assert await _still_waiting(task, attempts)
 
             # its backup is over, but its prune runs after it: still waiting
             _set(factory, Operation, ids["first_backup"], status="completed")
-            assert await _still_waiting(task)
+            assert await _still_waiting(task, attempts)
 
             # the first plan is done with the repository: the second's turn
             _set(
@@ -217,15 +252,90 @@ async def test_second_plan_waits_for_the_first_plans_backup_and_maintenance(
 async def test_a_cancel_ends_the_wait(factory, first_plan_holds_the_repository):
     ids = first_plan_holds_the_repository
     db = factory()
-    sessions, poll = _patched(factory)
+    attempts = _Attempts()
+    sessions, poll, admit = _patched(factory, attempts)
     try:
-        with sessions, poll:
+        with sessions, poll, admit:
             task = asyncio.ensure_future(
                 backup_plan_execution_service._admit_repository_backup(
                     db, ids["second_run"], db.get(Repository, ids["repo_id"])
                 )
             )
-            assert await _still_waiting(task)
+            assert await _still_waiting(task, attempts)
+            _set(factory, BackupPlanRun, ids["second_run"], status="cancelled")
+            assert await asyncio.wait_for(task, 5) == READ_WORK_CANCELLED
+    finally:
+        db.rollback()
+        db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", ["failed", "skipped"])
+async def test_pre_backup_scripts_standing_down_end_the_wait(
+    factory, first_plan_holds_the_repository, verdict
+):
+    """In a parallel run another repository's backup runs the pre-backup
+    scripts while this one waits; when they stand the run down, the wait
+    ends at once instead of holding the run's cleanup behind the other
+    plan."""
+    ids = first_plan_holds_the_repository
+    gate = _stood_down_gate(verdict)
+    db = factory()
+    attempts = _Attempts()
+    sessions, poll, admit = _patched(factory, attempts)
+    try:
+        with (
+            sessions,
+            poll,
+            admit,
+            patch.dict(backup_plan_execution_service._pre_hook_gates),
+        ):
+            backup_plan_execution_service._pre_hook_gates[ids["second_run"]] = gate
+            task = asyncio.ensure_future(
+                backup_plan_execution_service._admit_repository_backup(
+                    db, ids["second_run"], db.get(Repository, ids["repo_id"])
+                )
+            )
+            # the scripts have not ended: the wait goes on
+            assert await _still_waiting(task, attempts)
+
+            await gate.enter()
+            assert await asyncio.wait_for(task, 5) == REPOSITORY_WAIT_STOOD_DOWN
+    finally:
+        db.rollback()
+        db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_scripts_that_let_backups_go_ahead_keep_the_wait(
+    factory, first_plan_holds_the_repository
+):
+    ids = first_plan_holds_the_repository
+
+    async def scripts() -> PreHookVerdict:
+        return PreHookVerdict()
+
+    gate = _PreHookGate(scripts)
+    await gate.enter()
+    db = factory()
+    attempts = _Attempts()
+    sessions, poll, admit = _patched(factory, attempts)
+    try:
+        with (
+            sessions,
+            poll,
+            admit,
+            patch.dict(backup_plan_execution_service._pre_hook_gates),
+        ):
+            backup_plan_execution_service._pre_hook_gates[ids["second_run"]] = gate
+            task = asyncio.ensure_future(
+                backup_plan_execution_service._admit_repository_backup(
+                    db, ids["second_run"], db.get(Repository, ids["repo_id"])
+                )
+            )
+            assert await _still_waiting(task, attempts)
             _set(factory, BackupPlanRun, ids["second_run"], status="cancelled")
             assert await asyncio.wait_for(task, 5) == READ_WORK_CANCELLED
     finally:
@@ -243,9 +353,9 @@ async def test_a_repository_row_of_an_ended_run_does_not_hold_the_repository(
     _set(factory, BackupPlanRun, ended_run, status="failed")
     run_id, _ = _run(factory, repo_id, "next")
     db = factory()
-    sessions, poll = _patched(factory)
+    sessions, poll, admit = _patched(factory, _Attempts())
     try:
-        with sessions, poll:
+        with sessions, poll, admit:
             outcome = await asyncio.wait_for(
                 backup_plan_execution_service._admit_repository_backup(
                     db, run_id, db.get(Repository, repo_id)
@@ -272,9 +382,12 @@ async def test_second_plan_backs_up_after_the_first_instead_of_failing(
         _set(factory, Operation, operation_id, status="completed")
         return "completed"
 
+    attempts = _Attempts()
+    sessions, poll, admit = _patched(factory, attempts)
     with (
-        patch.object(plan_module, "SessionLocal", factory),
-        patch.object(plan_module, "REPOSITORY_TURN_POLL_SECONDS", POLL),
+        sessions,
+        poll,
+        admit,
         patch.object(plan_module, "wake_runner", lambda: woke.append(True)),
         patch.object(plan_module, "wait_out_backup_operation", backup_completes),
     ):
@@ -293,7 +406,7 @@ async def test_second_plan_backs_up_after_the_first_instead_of_failing(
                 ),
             )
         )
-        assert await _still_waiting(task)
+        assert await _still_waiting(task, attempts)
         with factory() as check:
             waiting = check.get(BackupPlanRunRepository, ids["second_child"])
             assert waiting.status == "pending"
@@ -315,3 +428,55 @@ async def test_second_plan_backs_up_after_the_first_instead_of_failing(
         done = check.get(BackupPlanRunRepository, ids["second_child"])
         assert done.status == "completed"
         assert done.backup_operation_id is not None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_repository_stood_down_while_waiting_is_skipped(
+    factory, first_plan_holds_the_repository
+):
+    """Like a repository that reaches admission after the scripts stood the
+    run down: skipped, with no backup made and the run not cancelled."""
+    ids = first_plan_holds_the_repository
+    gate = _stood_down_gate("failed")
+    attempts = _Attempts()
+    sessions, poll, admit = _patched(factory, attempts)
+    with (
+        sessions,
+        poll,
+        admit,
+        patch.dict(backup_plan_execution_service._pre_hook_gates),
+        patch.object(plan_module, "wake_runner", lambda: None),
+    ):
+        backup_plan_execution_service._pre_hook_gates[ids["second_run"]] = gate
+        task = asyncio.ensure_future(
+            backup_plan_execution_service._execute_repository(
+                ids["second_run"],
+                _plan_run_context(plan_id=2, plan_name="second"),
+                RepositoryRunContext(
+                    repository_id=ids["repo_id"],
+                    repository_name="shared",
+                    execution_order=0,
+                    compression="lz4",
+                    custom_flags=None,
+                    upload_ratelimit_kib=None,
+                    failure_behavior="continue",
+                ),
+            )
+        )
+        assert await _still_waiting(task, attempts)
+        await gate.enter()
+        status = await asyncio.wait_for(task, 5)
+
+    assert status == "skipped"
+    with factory() as check:
+        assert check.get(BackupPlanRun, ids["second_run"]).status == "running"
+        child = check.get(BackupPlanRunRepository, ids["second_child"])
+        assert child.status == "pending"
+        assert child.backup_operation_id is None
+        assert (
+            check.query(Operation)
+            .filter(Operation.backup_plan_run_id == ids["second_run"])
+            .count()
+            == 0
+        )

@@ -171,6 +171,9 @@ RESTORE_CHECK_CANCEL_POLL_SECONDS = 2
 # How often a plan's backup asks again for a repository that another plan
 # run, or other write work, still holds (#1706).
 REPOSITORY_TURN_POLL_SECONDS = 5.0
+# What that wait returns when the run's pre-backup scripts stood it down
+# meanwhile: no backup of the run may start any more.
+REPOSITORY_WAIT_STOOD_DOWN = "stood_down"
 
 
 class RunEndedBeforeStart(Exception):
@@ -3147,6 +3150,9 @@ class BackupPlanExecutionService:
             )
 
             admission = await self._admit_repository_backup(db, run_id, repo)
+            if admission == REPOSITORY_WAIT_STOOD_DOWN:
+                # as above: the run records the repositories still pending
+                return "skipped"
             if admission == READ_WORK_CANCELLED:
                 child.status = "cancelled"
                 child.completed_at = datetime.utcnow()
@@ -3341,10 +3347,13 @@ class BackupPlanExecutionService:
         after the other. The other run's maintenance counts, because it
         starts only once that run's backup operation has ended. Asked under
         the admission's repository lock, so a run admitted meanwhile is
-        seen. A cancel of the run ends the wait.
+        seen. A cancel of the run ends the wait, and so does a verdict of
+        the run's pre-backup scripts that stands it down: in a parallel run
+        another repository's backup may run them while this one waits, and
+        the run's cleanup must not wait on this repository's blocker.
 
         Returns `READ_WORK_ADMITTED` with the admission's lock still held,
-        or `READ_WORK_CANCELLED`.
+        `READ_WORK_CANCELLED`, or `REPOSITORY_WAIT_STOOD_DOWN`.
         """
         waiting_for: Optional[str] = None
         while True:
@@ -3385,6 +3394,9 @@ class BackupPlanExecutionService:
                 waiting_for = holder
             if self._is_run_cancelled(run_id):
                 return READ_WORK_CANCELLED
+            gate = self._pre_hook_gates.get(run_id)
+            if gate is not None and gate.stood_down():
+                return REPOSITORY_WAIT_STOOD_DOWN
             await asyncio.sleep(REPOSITORY_TURN_POLL_SECONDS)
 
     async def _see_repository_backup_through(

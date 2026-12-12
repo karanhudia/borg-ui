@@ -103,7 +103,10 @@ one after the other: the second waits until the first plan's backup and the
 prune, compact and checks after it are over, since those start only once
 that backup's operation has ended. Other write work on the repository (a
 manual backup, a check, a prune) is waited out the same way, and read work
-for up to 17 minutes. Cancelling the run ends the wait.
+for up to 17 minutes. Cancelling the run ends the wait, and so does a verdict
+of the run's pre-backup scripts that stands its backups down (another of its
+repositories may run them while this one waits): the repository is then
+skipped, like one that reaches admission after that verdict.
 
 There are two execution paths. A server backup runs
 `backup_service.execute_backup`, which covers a local source, an SSHFS
