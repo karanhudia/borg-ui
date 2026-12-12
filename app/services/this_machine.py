@@ -60,6 +60,9 @@ LIVE_DATABASE_EXCLUDES = ("**/borg.db", "**/borg.db-wal", "**/borg.db-shm")
 # staging folder (a database copy and config export).
 STAGING_EXCLUDE = "**/self-backup/staging"
 HOST_EXCLUDES = ("var/lib/docker/overlay2", "var/lib/docker/image")
+# How many numbered folders (borg-ui-2, borg-ui-3, ...) setup tries when the
+# default one is taken.
+MAX_SNAPSHOT_FOLDERS = 20
 COMPACT_INTERVAL = timedelta(hours=24)
 
 
@@ -185,8 +188,16 @@ def exclude_patterns(
         # ponytail: a data volume under /var/lib/docker/volumes shows the
         # fallback repository at a host path we cannot predict, so exclude it
         # by name. Only in fallback mode; a host repository has an exact path.
-        patterns.append(f"**/{DATA_VOLUME_SNAPSHOT_DIR}")
+        patterns += data_volume_excludes(repo_path)
     return patterns
+
+
+def data_volume_excludes(repo_path: Path) -> list[str]:
+    """Name patterns for the fallback repository. The default folder stays
+    excluded when setup had to use a numbered one, since a repository removed
+    from Borg UI leaves its folder behind."""
+    names = dict.fromkeys((DATA_VOLUME_SNAPSHOT_DIR, repo_path.name))
+    return [f"**/{name}" for name in names]
 
 
 def compact_due(
@@ -233,6 +244,46 @@ def repository_in_data_volume(repository: Repository) -> bool:
     data_dir = Path(settings.data_dir).resolve()
     path = Path(repository.path).resolve()
     return path == data_dir or data_dir in path.parents
+
+
+def _folder_taken(path: Path, recorded: set[str]) -> bool:
+    """A repository record points at it, or something is already in it."""
+    if str(path) in recorded:
+        return True
+    try:
+        if not path.exists():
+            return False
+        return not path.is_dir() or any(path.iterdir())
+    except OSError:
+        return True
+
+
+def free_snapshot_location(
+    db: Session, host_root: Optional[Path], data_dir: Path
+) -> tuple[Path, bool]:
+    """Where a new "This machine (local)" repository can be created.
+
+    Removing the repository from Borg UI keeps its folder, and the passphrase
+    that opens it goes with the record, so a new setup must not open or
+    re-create a repository there (#1717). Setup takes the default folder when
+    it is free, else the next free numbered one beside it (borg-ui-2, ...),
+    else the data volume. The old folder is left as it is."""
+    recorded = {path for (path,) in db.query(Repository.path).all()}
+    default = snapshot_location(host_root, data_dir)
+    bases = [default]
+    if not default[1]:
+        bases.append((data_dir / DATA_VOLUME_SNAPSHOT_DIR, True))
+    for base, in_data_volume in bases:
+        for number in range(1, MAX_SNAPSHOT_FOLDERS + 1):
+            candidate = (
+                base if number == 1 else base.with_name(f"{base.name}-{number}")
+            )
+            if _folder_taken(candidate, recorded):
+                continue
+            if number > 1 and not _writable(candidate):
+                break
+            return candidate, in_data_volume
+    return default
 
 
 def system_plan(db: Session) -> Optional[BackupPlan]:
@@ -394,7 +445,7 @@ def _ensure_repository_excluded(
     current = json.loads(plan.exclude_patterns) if plan.exclude_patterns else []
     needed = [repository.path]
     if repository_in_data_volume(repository):
-        needed.append(f"**/{DATA_VOLUME_SNAPSHOT_DIR}")
+        needed += data_volume_excludes(Path(repository.path))
     missing = [p for p in needed if p not in current]
     if missing:
         plan.exclude_patterns = json.dumps([*current, *missing])
@@ -477,8 +528,11 @@ async def _setup(db: Session, user: User) -> SetupResult:
         repository = system_repository(db) or (plan and _linked_repository(db, plan))
         created_plan = created_repository = False
         if repository is None:
-            _refuse_taken_names(db, repo_path, need_plan=plan is None)
-            repository = await _create_repository(db, user, repo_path)
+            new_repo_path, _ = free_snapshot_location(
+                db, host_root, Path(settings.data_dir)
+            )
+            _refuse_taken_names(db, new_repo_path, need_plan=plan is None)
+            repository = await _create_repository(db, user, new_repo_path)
             created_repository = True
         elif plan is None:
             _refuse_taken_names(db, Path(repository.path), need_plan=True)

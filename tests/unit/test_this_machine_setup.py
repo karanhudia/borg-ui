@@ -284,3 +284,105 @@ async def test_setup_keeps_existing_repo_the_passphrase_opens(
     with init, verify, mqtt, patch.object(tm, "_host_root", return_value=host):
         result = await tm.setup_this_machine(test_db, admin_user)
     assert test_db.get(Repository, result.repository_id) is not None
+
+
+def _left_behind(path: Path) -> None:
+    """What removing a repository from Borg UI leaves on disk."""
+    (path / "data").mkdir(parents=True)
+    (path / "config").write_text("[repository]\n")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_setup_again_after_removing_plan_and_repository(
+    test_db, admin_user, tmp_path
+):
+    """#1717: the removed repository's folder stays and its passphrase is
+    gone, so setting up again must not try to open it."""
+    host = _host(tmp_path)
+    default = host / "var/backups/borg-ui"
+    init, mqtt = _patches()
+    with init as init_mock, mqtt, patch.object(tm, "_host_root", return_value=host):
+        first = await tm.setup_this_machine(test_db, admin_user)
+        _left_behind(default)
+        test_db.delete(test_db.get(BackupPlan, first.plan_id))
+        test_db.delete(test_db.get(Repository, first.repository_id))
+        test_db.commit()
+        again = await tm.setup_this_machine(test_db, admin_user)
+
+    assert (again.created_plan, again.created_repository) == (True, True)
+    repo = test_db.get(Repository, again.repository_id)
+    assert repo.path == str(host / "var/backups/borg-ui-2")
+    assert init_mock.await_args.args[0] == repo.path
+    assert (default / "config").read_text() == "[repository]\n"
+
+
+@pytest.mark.unit
+def test_free_snapshot_location_reuses_an_empty_default_folder(test_db, tmp_path):
+    host = _host(tmp_path, "var/backups/borg-ui")
+    assert tm.free_snapshot_location(test_db, host, tmp_path / "data") == (
+        host / "var/backups/borg-ui",
+        False,
+    )
+
+
+@pytest.mark.unit
+def test_free_snapshot_location_skips_folders_borg_ui_records(test_db, tmp_path):
+    host = _host(tmp_path)
+    _left_behind(host / "var/backups/borg-ui")
+    test_db.add(
+        Repository(
+            name="Someone's repository",
+            path=str(host / "var/backups/borg-ui-2"),
+            encryption="none",
+            repository_type="local",
+            mode="full",
+        )
+    )
+    test_db.commit()
+    assert tm.free_snapshot_location(test_db, host, tmp_path / "data") == (
+        host / "var/backups/borg-ui-3",
+        False,
+    )
+
+
+@pytest.mark.unit
+def test_free_snapshot_location_falls_back_to_the_data_volume(
+    test_db, tmp_path, monkeypatch
+):
+    """An existing default folder can be writable under a parent that is not
+    (prepared at start-up under root-owned /var/backups)."""
+    host = _host(tmp_path)
+    default = host / "var/backups/borg-ui"
+    _left_behind(default)
+    monkeypatch.setattr(tm, "_writable", lambda path: path == default)
+    data = tmp_path / "data"
+    assert tm.free_snapshot_location(test_db, host, data) == (
+        data / "this-machine",
+        True,
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_setup_in_data_volume_excludes_the_old_and_new_folders(
+    test_db, admin_user, tmp_path, monkeypatch
+):
+    import json
+
+    data = tmp_path / "data"
+    monkeypatch.setattr(tm.settings, "data_dir", str(data))
+    _left_behind(data / "this-machine")
+    host = _host(tmp_path)
+    monkeypatch.setattr(
+        tm, "snapshot_location", lambda *_: (data / "this-machine", True)
+    )
+    init, mqtt = _patches()
+    with init, mqtt, patch.object(tm, "_host_root", return_value=host):
+        result = await tm.setup_this_machine(test_db, admin_user)
+
+    repo = test_db.get(Repository, result.repository_id)
+    assert repo.path == str(data / "this-machine-2")
+    assert result.in_data_volume is True
+    excludes = json.loads(test_db.get(BackupPlan, result.plan_id).exclude_patterns)
+    assert {repo.path, "**/this-machine", "**/this-machine-2"} <= set(excludes)
