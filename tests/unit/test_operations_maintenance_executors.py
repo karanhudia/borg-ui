@@ -135,6 +135,28 @@ async def test_check_reports_failure_with_the_services_message(
 
 
 @pytest.mark.asyncio
+async def test_prune_reports_warnings_with_the_services_message(
+    db, repository, monkeypatch
+):
+    # the runner writes the row's error_message from the outcome
+    from app.services.operations.executors import maintenance
+
+    op = _operation(db, repository, kind="prune")
+    ctx = FakeContext(db, op)
+    message = "Prune completed with warnings (exit code 107)"
+    monkeypatch.setattr(
+        "app.core.borg_router.BorgRouter.prune",
+        _completing(db, status="completed_with_warnings", error=message),
+        raising=True,
+    )
+
+    outcome = await maintenance.run_prune(ctx)
+
+    assert outcome.status == "completed_with_warnings"
+    assert outcome.error_message == message
+
+
+@pytest.mark.asyncio
 async def test_check_fails_when_the_service_records_no_verdict(
     db, repository, monkeypatch
 ):

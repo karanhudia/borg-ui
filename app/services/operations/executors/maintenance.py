@@ -710,6 +710,11 @@ def _verdict(
         return Outcome(
             status=status,
             result=result,
+            # the runner writes the row's message from the outcome: the
+            # service's warning text has to travel through it
+            error_message=(
+                job.error_message if status == "completed_with_warnings" else None
+            ),
             # the agent's report ended the row and stamped the repository
             # with it: a cancel accepted while it ran does not unsay that
             settled=(
