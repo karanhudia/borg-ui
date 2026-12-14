@@ -156,6 +156,25 @@ async def test_prune_reports_warnings_with_the_services_message(
     assert outcome.error_message == message
 
 
+def test_a_cancelled_run_does_not_carry_the_warning_message(db, repository):
+    # the runner ends this row as cancelled: the warning text would not fit
+    from app.services.operations.executors import maintenance
+
+    op = _operation(db, repository, kind="prune")
+    job = MaintenanceJobFacade(db, op)
+    job.status = "completed_with_warnings"
+    job.error_message = "Prune completed with warnings (exit code 107)"
+    db.commit()
+
+    outcome = maintenance._verdict(
+        FakeContext(db, op), repository, False, None, cancel_requested=True
+    )
+
+    assert outcome.status == "completed_with_warnings"
+    assert outcome.settled is False
+    assert outcome.error_message is None
+
+
 @pytest.mark.asyncio
 async def test_check_fails_when_the_service_records_no_verdict(
     db, repository, monkeypatch

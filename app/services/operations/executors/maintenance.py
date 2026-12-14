@@ -707,22 +707,25 @@ def _verdict(
             # `result["stats"]` (spec 6.1); the runner writes the row's
             # result from this outcome, so it has to travel through it.
             result["stats"] = job.stats
+        # the agent's report ended the row and stamped the repository
+        # with it: a cancel accepted while it ran does not unsay that
+        settled = (
+            cancel_requested
+            and ran_on is not None
+            and repository is not None
+            and _agent_finished(ctx.db, repository, operation, ran_on)
+        )
+        # The runner writes the row's message from the outcome, so the
+        # service's warning text has to travel through it; not where the
+        # runner ends the row as cancelled instead.
+        error_message = None
+        if status == "completed_with_warnings" and (settled or not cancel_requested):
+            error_message = job.error_message
         return Outcome(
             status=status,
             result=result,
-            # the runner writes the row's message from the outcome: the
-            # service's warning text has to travel through it
-            error_message=(
-                job.error_message if status == "completed_with_warnings" else None
-            ),
-            # the agent's report ended the row and stamped the repository
-            # with it: a cancel accepted while it ran does not unsay that
-            settled=(
-                cancel_requested
-                and ran_on is not None
-                and repository is not None
-                and _agent_finished(ctx.db, repository, operation, ran_on)
-            ),
+            error_message=error_message,
+            settled=settled,
         )
     if status == "failed" and cancelled:
         # A killed process is a failure to the service: the row never read
