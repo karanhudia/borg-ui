@@ -5133,6 +5133,8 @@
       "restoreDestination": "Wiederherstellungsziel",
       "destinationType": "Zieltyp",
       "borgUiServer": "Borg-UI-Server",
+      "managedAgent": "Verwalteter Agent",
+      "managedAgentWithName": "Verwalteter Agent: {{agent}}",
       "remoteMachine": "Remote-Maschine",
       "sshConnection": "SSH-Verbindung",
       "restoreStrategy": "Wiederherstellungsstrategie",

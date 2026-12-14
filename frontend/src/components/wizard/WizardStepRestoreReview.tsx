@@ -46,6 +46,8 @@ interface WizardStepRestoreReviewProps {
   selectedFiles: ArchiveFile[]
   sshConnections: SSHConnection[]
   archiveName: string
+  isAgentRepository?: boolean
+  agentName?: string | null
 }
 
 // SummaryRow component
@@ -82,8 +84,17 @@ export default function WizardStepRestoreReview({
   selectedFiles,
   sshConnections,
   archiveName,
+  isAgentRepository = false,
+  agentName = null,
 }: WizardStepRestoreReviewProps) {
   const { t } = useTranslation()
+  const trimmedAgentName = agentName?.trim() || ''
+  const runsOnManagedAgent = Boolean(isAgentRepository || trimmedAgentName)
+  const localDestinationLabel = runsOnManagedAgent
+    ? trimmedAgentName
+      ? t('wizard.restoreReview.managedAgentWithName', { agent: trimmedAgentName })
+      : t('wizard.restoreReview.managedAgent')
+    : t('wizard.restoreReview.borgUiServer')
 
   // Get destination connection details
   const destinationConnection =
@@ -169,7 +180,7 @@ export default function WizardStepRestoreReview({
             <Chip
               label={
                 data.destinationType === 'local'
-                  ? t('wizard.restoreReview.borgUiServer')
+                  ? localDestinationLabel
                   : t('wizard.restoreReview.remoteMachine')
               }
               size="small"

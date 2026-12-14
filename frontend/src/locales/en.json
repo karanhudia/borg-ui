@@ -5133,6 +5133,8 @@
       "restoreDestination": "Restore Destination",
       "destinationType": "Destination Type",
       "borgUiServer": "Borg UI Server",
+      "managedAgent": "Managed Agent",
+      "managedAgentWithName": "Managed Agent: {{agent}}",
       "remoteMachine": "Remote Machine",
       "sshConnection": "SSH Connection",
       "restoreStrategy": "Restore Strategy",

@@ -68,4 +68,99 @@ describe('WizardStepRestoreReview', () => {
       expect(screen.getByText(label)).toBeInTheDocument()
     }
   )
+
+  it('shows Borg UI Server for a local-server restore', () => {
+    renderWithProviders(
+      <WizardStepRestoreReview
+        data={{
+          destinationType: 'local',
+          destinationConnectionId: '',
+          restoreStrategy: 'original',
+          customPath: '',
+          restoreLayout: 'preserve_path',
+        }}
+        selectedFiles={[]}
+        sshConnections={[]}
+        archiveName="archive-1"
+      />
+    )
+
+    expect(screen.getByText('Destination Type')).toBeInTheDocument()
+    expect(screen.getByText('Borg UI Server')).toBeInTheDocument()
+  })
+
+  it('names the managed agent for a local restore on a managed-agent repository', () => {
+    renderWithProviders(
+      <WizardStepRestoreReview
+        data={{
+          destinationType: 'local',
+          destinationConnectionId: '',
+          restoreStrategy: 'original',
+          customPath: '',
+          restoreLayout: 'preserve_path',
+        }}
+        selectedFiles={[]}
+        sshConnections={[]}
+        archiveName="archive-1"
+        isAgentRepository
+        agentName="workstation.local"
+      />
+    )
+
+    expect(screen.getByText('Managed Agent: workstation.local')).toBeInTheDocument()
+    expect(screen.queryByText('Borg UI Server')).not.toBeInTheDocument()
+  })
+
+  it('falls back to Managed Agent when an agent repository has no agent name', () => {
+    renderWithProviders(
+      <WizardStepRestoreReview
+        data={{
+          destinationType: 'local',
+          destinationConnectionId: '',
+          restoreStrategy: 'original',
+          customPath: '',
+          restoreLayout: 'preserve_path',
+        }}
+        selectedFiles={[]}
+        sshConnections={[]}
+        archiveName="archive-1"
+        isAgentRepository
+        agentName="   "
+      />
+    )
+
+    expect(screen.getByText('Managed Agent')).toBeInTheDocument()
+    expect(screen.queryByText('Borg UI Server')).not.toBeInTheDocument()
+  })
+
+  it('keeps Remote Machine when restoring to an SSH destination', () => {
+    renderWithProviders(
+      <WizardStepRestoreReview
+        data={{
+          destinationType: 'ssh',
+          destinationConnectionId: 7,
+          restoreStrategy: 'custom',
+          customPath: '/tmp/restore',
+          restoreLayout: 'preserve_path',
+        }}
+        selectedFiles={[]}
+        sshConnections={[
+          {
+            id: 7,
+            host: 'backup.example.com',
+            username: 'borg',
+            port: 22,
+            ssh_key_id: 1,
+            status: 'connected',
+          },
+        ]}
+        archiveName="archive-1"
+        isAgentRepository
+        agentName="workstation.local"
+      />
+    )
+
+    expect(screen.getByText('Remote Machine')).toBeInTheDocument()
+    expect(screen.queryByText('Managed Agent: workstation.local')).not.toBeInTheDocument()
+  })
 })
