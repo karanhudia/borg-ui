@@ -357,6 +357,9 @@ class DeleteArchiveService:
         process = self.running_processes.get(job_id)
         if process is not None and process.returncode is None:
             self.cancel_requested.add(job_id)
+            # Nothing is read here: the caller's connection goes back to the
+            # pool for the wait on Borg.
+            db.rollback()
             return await terminate_tracked_process(
                 self.running_processes, job_id, "delete_archive"
             )

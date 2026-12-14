@@ -3,6 +3,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, mock_open, patch
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.database.models import Repository
@@ -308,15 +309,18 @@ async def test_cancel_delete_ends_borg_before_the_job_reads_cancelled(
         _other_session(db_session_commit),
     )
     try:
+        # the caller hands over a session that holds a connection
+        canceller.execute(text("SELECT 1"))
         cancel_task = asyncio.create_task(
             delete_service.cancel_delete(job_id, canceller)
         )
         await asyncio.sleep(0.2)
 
         # Borg has the signal and still runs: neither the cancel nor the row
-        # says it is over.
+        # says it is over, and the wait holds no connection.
         assert process.signals == ["TERM"]
         assert not cancel_task.done()
+        assert not canceller.in_transaction()
         assert _status(reader, job_id) == "running"
 
         process.exit(-15)
