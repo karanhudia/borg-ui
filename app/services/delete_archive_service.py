@@ -22,6 +22,7 @@ from app.services.process_cancel import (
     end_unread_process,
     heartbeats_while_running,
     terminate_process,
+    terminate_tracked_process,
 )
 
 logger = structlog.get_logger()
@@ -36,6 +37,8 @@ class DeleteArchiveService:
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.running_processes = {}  # Track running processes by job_id
+        # Jobs whose process `cancel_delete` is ending or has ended.
+        self.cancel_requested = set()
 
     async def execute_delete(
         self, job_id: int, repository_id: int, archive_name: str, db: Session = None
@@ -217,6 +220,15 @@ class DeleteArchiveService:
             # Clean up process tracking
             self.running_processes.pop(job_id, None)
 
+            # A Borg that `cancel_delete` ended. One that finished before
+            # the signal reached it keeps its own verdict.
+            if (
+                job_id in self.cancel_requested
+                and process.returncode != 0
+                and not is_borg_warning_exit_code(process.returncode)
+            ):
+                cancelled = True
+
             # Handle process completion
             if cancelled:
                 job.status = "cancelled"
@@ -328,14 +340,34 @@ class DeleteArchiveService:
             except:
                 pass
         finally:
+            self.cancel_requested.discard(job_id)
             cleanup_temp_key_file(temp_key_file)
             db.close()
 
-    async def cancel_delete(self, job_id: int, db: Session):
-        """Cancel a running delete job"""
+    async def cancel_delete(self, job_id: int, db: Session) -> bool:
+        """Cancel a running delete job.
+
+        A tracked Borg is ended first, and `execute_delete` writes
+        `cancelled` once it is gone: a row that reads `cancelled` no longer
+        has a Borg holding the repository lock. True when the process has
+        ended. With nothing tracked yet the row is marked and False is
+        returned: the run's heartbeat reads the mark, and a caller that asks
+        again ends the process once it is tracked.
+        """
+        process = self.running_processes.get(job_id)
+        if process is not None and process.returncode is None:
+            self.cancel_requested.add(job_id)
+            return await terminate_tracked_process(
+                self.running_processes, job_id, "delete_archive"
+            )
+
         job = resolve_maintenance_job(db, job_id, "delete_archive")
         if not job:
             raise ValueError(f"Delete job {job_id} not found")
+
+        if job.status == "cancelled":
+            # marked by an earlier call, and still nothing to end
+            return False
 
         if job.status != "running":
             raise ValueError(
@@ -347,6 +379,7 @@ class DeleteArchiveService:
         db.commit()
 
         logger.info("Delete job marked for cancellation", job_id=job_id)
+        return False
 
 
 # Global service instance
