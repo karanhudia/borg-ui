@@ -223,11 +223,19 @@ echo "Should not reach here"
         started = tmp_path / "started"
         script = f'echo "$$ $0" > "{started}"\nexec sleep 30\n'
 
+        async def script_started() -> None:
+            while not started.exists() or not started.read_text().endswith("\n"):
+                await asyncio.sleep(0.01)
+
         waiting = asyncio.ensure_future(
             execute_script(script=script, timeout=30.0, context="test")
         )
-        while not started.exists() or not started.read_text().endswith("\n"):
-            await asyncio.sleep(0.01)
+        try:
+            await asyncio.wait_for(script_started(), 10)
+        except BaseException:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+            raise
         pid, script_file = _read_started(started)
         try:
             waiting.cancel()

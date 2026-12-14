@@ -63,7 +63,11 @@ async def _start(service, job, repo, hooks: _Hooks, *patches):
             *patches,
         )
     )
-    await asyncio.wait_for(hooks.started.wait(), 5)
+    try:
+        await asyncio.wait_for(hooks.started.wait(), 5)
+    except BaseException:
+        await _stop(backup)
+        raise
     return backup, borg
 
 

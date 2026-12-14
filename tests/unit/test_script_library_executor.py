@@ -294,8 +294,10 @@ async def test_cancelled_library_script_closes_its_execution_record(
                 repository_id=repository.id, hook_type="pre-backup"
             )
         )
-        await running.wait()
-        hooks.cancel()
+        try:
+            await asyncio.wait_for(running.wait(), 10)
+        finally:
+            hooks.cancel()
         with pytest.raises(asyncio.CancelledError):
             await hooks
 
