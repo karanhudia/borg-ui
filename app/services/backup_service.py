@@ -235,6 +235,10 @@ class BackupService:
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.running_processes = {}  # Track running backup processes by job_id
+        # The pre-backup hooks a backup waits for, as a task by job_id, and
+        # the jobs whose task a cancel has stopped.
+        self.pre_hook_tasks = {}
+        self.cancelled_pre_hooks = set()
         self.error_msgids = {}  # Track error message IDs by job_id
         self.log_buffers = {}  # Track in-memory log buffers by job_id (for running jobs)
         self.ssh_mounts = {}  # Track SSH mount IDs by job_id: {job_id: [mount_id, ...]}
@@ -2210,12 +2214,54 @@ class BackupService:
                 )
                 # a hook may have started before an error the call raises
                 pre_hooks_ran = True
-                hook_result = await self._execute_hooks(
-                    db=db,
-                    repo_record=repo_record,
-                    hook_type="pre-backup",
-                    job_id=job_id,
+                # as a task, so that `cancel_backup` can end them
+                pre_hooks = asyncio.ensure_future(
+                    self._execute_hooks(
+                        db=db,
+                        repo_record=repo_record,
+                        hook_type="pre-backup",
+                        job_id=job_id,
+                    )
                 )
+                self.pre_hook_tasks[job_id] = pre_hooks
+                try:
+                    hook_result = await pre_hooks
+                except asyncio.CancelledError:
+                    if (
+                        job_id not in self.cancelled_pre_hooks
+                        or asyncio.current_task().cancelling()
+                    ):
+                        # this task itself was cancelled
+                        raise
+                    hook_result = None
+                finally:
+                    del self.pre_hook_tasks[job_id]
+                    self.cancelled_pre_hooks.discard(job_id)
+
+                if hook_result is None:
+                    logger.info(
+                        "Backup cancelled during its pre-backup hooks",
+                        job_id=job_id,
+                        repository_id=repo_record.id,
+                    )
+                    # the cancelled hooks may have left the session mid-write
+                    db.rollback()
+                    post_hooks_ran = True
+                    post_hook_error = await self._run_post_hooks_after_early_exit(
+                        db, repo_record, job_id, hook_logs
+                    )
+                    # the cancel wrote the row while the hooks ended
+                    refresh_backup_job(db, job)
+                    if post_hook_error:
+                        job.error_message = (
+                            job.error_message + post_hook_error
+                            if job.error_message
+                            else post_hook_error.lstrip("\n")
+                        )
+                    job.logs = "\n".join(hook_logs)
+                    db.commit()
+                    return
+
                 pre_hooks_ran = hook_result["scripts_executed"] > 0
 
                 # Add hook logs
@@ -3816,7 +3862,17 @@ class BackupService:
                 db.close()
 
     async def cancel_backup(self, job_id: int) -> bool:
-        """Cancel a running backup job by terminating its tracked process."""
+        """Cancel a running backup job by terminating its tracked process,
+        or, before Borg has started, by ending the pre-backup hooks it waits
+        for. Post-backup hooks are never stopped."""
+        pre_hooks = self.pre_hook_tasks.get(job_id)
+        if pre_hooks is not None and not pre_hooks.done():
+            # once: a second cancellation would cut the end of the script short
+            if job_id not in self.cancelled_pre_hooks:
+                self.cancelled_pre_hooks.add(job_id)
+                pre_hooks.cancel()
+                logger.info("Cancelled pre-backup hooks", job_id=job_id)
+            return True
         return await terminate_tracked_process(self.running_processes, job_id, "backup")
 
 

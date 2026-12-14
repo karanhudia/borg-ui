@@ -10,6 +10,7 @@ Handles execution of scripts from the script library, including:
 - Passing backup context via environment variables
 """
 
+import asyncio
 from typing import List, Dict, Optional, Literal
 from sqlalchemy.orm import Session, joinedload
 from datetime import datetime
@@ -555,6 +556,24 @@ class ScriptLibraryExecutor:
                 "logs": logs,
                 "execution_id": execution.id,
             }
+
+        except asyncio.CancelledError:
+            # the script was ended with the caller that waited for it
+            execution.status = "failed"
+            execution.completed_at = datetime.utcnow()
+            execution.execution_time = time.time() - start_time
+            execution.error_message = "Cancelled"
+            try:
+                self.db.commit()
+            except Exception as e:
+                # the cancellation is what the caller has to see
+                self.db.rollback()
+                logger.warning(
+                    "Could not close the cancelled script execution",
+                    script_id=script.id,
+                    error=str(e),
+                )
+            raise
 
         except Exception as e:
             # Record execution failure

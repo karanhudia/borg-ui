@@ -1,8 +1,15 @@
+import asyncio
 from unittest.mock import patch
 
 import pytest
 
-from app.database.models import Repository, RepositoryScript, SSHConnection, Script
+from app.database.models import (
+    Repository,
+    RepositoryScript,
+    ScriptExecution,
+    SSHConnection,
+    Script,
+)
 from app.services.script_library_executor import ScriptLibraryExecutor, build_script_env
 
 
@@ -243,3 +250,57 @@ async def test_execute_inline_script_returns_failure_result_when_runner_raises(
     assert result["stderr"] == "interpreter missing"
     assert "STATUS: FAILED (Exception)" in result["logs"]
     assert "ERROR: interpreter missing" in result["logs"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_cancelled_library_script_closes_its_execution_record(
+    db_session, tmp_path
+):
+    """A script that is cancelled while it runs is not left `running`."""
+    repository = Repository(
+        name="Repo", path="/backups/repo", encryption="none", repository_type="local"
+    )
+    script = Script(name="Stop DB", file_path="stop-db.sh", category="custom")
+    db_session.add_all([repository, script])
+    db_session.commit()
+    repo_script = RepositoryScript(
+        repository_id=repository.id,
+        script_id=script.id,
+        hook_type="pre-backup",
+        execution_order=1,
+        enabled=True,
+    )
+    db_session.add(repo_script)
+    db_session.commit()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "stop-db.sh").write_text("sleep 600\n")
+    running = asyncio.Event()
+
+    async def never_ending_script(script, timeout, env, context):
+        running.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch("app.services.script_library_executor.settings") as conf,
+        patch(
+            "app.services.script_library_executor.execute_script",
+            new=never_ending_script,
+        ),
+    ):
+        conf.data_dir = str(tmp_path)
+        hooks = asyncio.ensure_future(
+            ScriptLibraryExecutor(db_session).execute_hooks(
+                repository_id=repository.id, hook_type="pre-backup"
+            )
+        )
+        await running.wait()
+        hooks.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await hooks
+
+    db_session.expire_all()
+    execution = db_session.query(ScriptExecution).one()
+    assert execution.status == "failed"
+    assert execution.completed_at is not None
+    assert execution.error_message == "Cancelled"

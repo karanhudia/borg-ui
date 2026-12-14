@@ -12,6 +12,8 @@ import time
 from typing import Dict, Optional
 import structlog
 
+from app.services.process_cancel import communicate_or_kill
+
 logger = structlog.get_logger()
 
 
@@ -68,16 +70,11 @@ async def execute_script(
             env=script_env,
         )
 
-        # Wait for completion with timeout
+        # Wait for completion; a timeout or a cancelled caller ends the script
         try:
-            stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=timeout
-            )
+            stdout, stderr = await communicate_or_kill(process, timeout=timeout)
             exit_code = process.returncode
         except asyncio.TimeoutError:
-            # Kill the process if it times out
-            process.kill()
-            await process.wait()
             execution_time = time.time() - start_time
 
             logger.error(
