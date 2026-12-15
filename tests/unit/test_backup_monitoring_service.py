@@ -510,11 +510,12 @@ def test_build_backup_report_notes_retention_shorter_than_window(db_session):
 
 
 @pytest.mark.unit
-def test_build_backup_report_survives_a_huge_retention(db_session):
+@pytest.mark.parametrize("days", [1_000_000, 2_147_483_647])
+def test_build_backup_report_survives_a_huge_retention(db_session, days):
     now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
     settings = SystemSettings(
         backup_reports_include_restore_checks=True,
-        cleanup_retention_days=1_000_000,
+        cleanup_retention_days=days,
     )
     db_session.add(settings)
     db_session.commit()
