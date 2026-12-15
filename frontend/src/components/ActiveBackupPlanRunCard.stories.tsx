@@ -220,3 +220,31 @@ export const BackupInProgressWithMixedTotals: Story = {
     run: runWithMixedTotals,
   },
 }
+
+// The run's stored message: each key line shows translated, a plain line (here
+// a hook's own output) shows as it is, and the line breaks stay.
+export const FailedWithStoredMessage: Story = {
+  args: {
+    run: {
+      ...runWithBackupInProgress,
+      id: 354,
+      status: 'failed',
+      error_message: [
+        '{"key": "backend.errors.service.containerRestartedDuringBackup"}',
+        'stop-services.sh: unit app-worker.service did not stop within 30 s',
+      ].join('\n'),
+    },
+  },
+}
+
+// A cancelled run stores a single key and shows as a warning.
+export const CancelledByUser: Story = {
+  args: {
+    run: {
+      ...runWithBackupInProgress,
+      id: 355,
+      status: 'cancelled',
+      error_message: '{"key": "backend.errors.backup.cancelledByUser"}',
+    },
+  },
+}
