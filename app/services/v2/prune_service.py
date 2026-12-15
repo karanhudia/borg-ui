@@ -7,6 +7,7 @@ import structlog
 
 from app.config import settings
 from app.core.borg2 import _get_borg2_binary, borg2, ensure_borg2_repository_url
+from app.core.borg_errors import is_borg_warning_exit_code
 from app.database.database import (
     JobSessionTurns,
     SessionLocal,
@@ -265,6 +266,17 @@ class PruneV2Service:
                 job.status = "completed"
                 job.progress = 100
                 job.progress_message = "Prune completed successfully"
+            elif is_borg_warning_exit_code(process.returncode):
+                # the prune ran to completion (legacy exit 1, modern 100-127)
+                job.status = "completed_with_warnings"
+                job.progress = 100
+                job.progress_message = (
+                    f"Prune completed with warnings (exit code {process.returncode})"
+                )
+                job.error_message = job.progress_message
+                logger.warning(
+                    "Borg2 prune warnings", job_id=job_id, exit_code=process.returncode
+                )
             else:
                 job.status = "failed"
                 job.progress_message = "Prune failed"
