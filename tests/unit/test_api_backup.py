@@ -1619,6 +1619,39 @@ class TestBackupCancel:
             )
             mock_cancel.assert_awaited_once_with(job.id)
 
+    def test_cancel_keeps_the_verdict_of_a_borg_that_finished_first(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """Borg finished before the signal reached it, and the backup wrote
+        its own verdict while the route waited for the process (#1727): the
+        archive exists, so the route leaves the row as it is."""
+        from sqlalchemy.orm import Session
+
+        job = seed_job_operation(
+            test_db,
+            "backup",
+            repository="/test/repo",
+            status="running",
+            started_at=datetime.now(),
+        )
+        test_db.commit()
+
+        async def _borg_finished_first(job_id):
+            with Session(test_db.get_bind()) as service_db:
+                resolve_backup_job(service_db, job_id).status = "completed"
+                service_db.commit()
+            return True
+
+        with patch("app.api.backup.backup_service.cancel_backup", _borg_finished_first):
+            response = test_client.post(
+                f"/api/backup/cancel/{job.id}", headers=admin_headers
+            )
+
+        assert response.status_code == 200
+        test_db.expire_all()
+        job = resolve_backup_job(test_db, job.id)
+        assert (job.status, job.error_message) == ("completed", None)
+
     def test_cancel_queued_agent_backup_cancels_agent_job(
         self, test_client: TestClient, admin_headers, test_db
     ):

@@ -29,7 +29,8 @@ from tests.utils.operations import seed_job_operation
 # Prints one line and marks itself ready once it handles SIGTERM, then waits
 # to be stopped; on SIGTERM it writes far more than a pipe and the
 # StreamReader buffer hold to the stream the job reads (fd argv[2]) before it
-# exits.
+# exits with argv[3]: 143 is how Borg reports a SIGTERM, 0 a Borg that had
+# finished before the signal reached it.
 _LOUD_ON_SIGTERM = textwrap.dedent(
     """
     import os, signal, sys, time
@@ -38,7 +39,7 @@ _LOUD_ON_SIGTERM = textwrap.dedent(
         chunk = b"x" * 1023 + b"\\n"
         for _ in range(1024):
             os.write(int(sys.argv[2]), chunk)
-        sys.exit(0)
+        sys.exit(int(sys.argv[3]))
 
     signal.signal(signal.SIGTERM, stop)
     os.write(int(sys.argv[2]), b"started\\n")
@@ -60,6 +61,7 @@ class LoudBorgs:
         # the stream the job reads: stdout, or stderr for the services that
         # read only that one
         self.fd = 1
+        self.exit_code = 143
 
     async def start(self, *_command, **kwargs):
         kwargs.pop("cwd", None)
@@ -70,6 +72,7 @@ class LoudBorgs:
             _LOUD_ON_SIGTERM,
             str(ready),
             str(self.fd),
+            str(self.exit_code),
             **kwargs,
         )
         process.ready = ready
@@ -117,10 +120,8 @@ async def backups(database, mqtt, tmp_path, monkeypatch):  # noqa: F811
         yield backups
 
 
-@pytest.mark.unit
-async def test_a_cancelled_backup_ends_when_borg_writes_on_while_it_stops(
-    database, backups, loud_borgs, tmp_path, monkeypatch
-):
+async def _start_backup(database, backups, loud_borgs, tmp_path, monkeypatch):
+    """A backup whose Borg runs and handles SIGTERM, and the task running it."""
     monkeypatch.setattr(
         backup_module.asyncio, "create_subprocess_exec", loud_borgs.start
     )
@@ -153,13 +154,53 @@ async def test_a_cancelled_backup_ends_when_borg_writes_on_while_it_stops(
     task = asyncio.ensure_future(service.execute_backup(job_id, str(repo_path), None))
     loud_borgs.tasks.append(task)
     process = await loud_borgs.ready(task)
-    database.set_status(job_id, "cancelled")
+    return job_id, task, process
 
+
+async def _ended(task, process):
     await until(lambda: process.returncode is not None, "Borg has been stopped")
     done, _ = await asyncio.wait({task}, timeout=5)
     assert done, "the cancelled backup still waits for its Borg"
     task.result()
+
+
+@pytest.mark.unit
+async def test_a_cancelled_backup_ends_when_borg_writes_on_while_it_stops(
+    database, backups, loud_borgs, tmp_path, monkeypatch
+):
+    job_id, task, process = await _start_backup(
+        database, backups, loud_borgs, tmp_path, monkeypatch
+    )
+    database.set_status(job_id, "cancelled")
+
+    await _ended(task, process)
     assert database.job(job_id)["status"] == "cancelled"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "exit_code, status",
+    [(143, "cancelled"), (0, "completed"), (107, "completed_with_warnings")],
+)
+@pytest.mark.parametrize("cancel", ["route", "heartbeat"])
+async def test_a_cancelled_backup_ends_as_borg_exit_code_says(
+    database, backups, loud_borgs, tmp_path, monkeypatch, exit_code, status, cancel
+):
+    """Only a Borg the signal stopped makes a cancelled backup (#1727). One
+    that had finished before the signal reached it, with or without a
+    warning, has written its archive, and the row says so."""
+    loud_borgs.exit_code = exit_code
+    job_id, task, process = await _start_backup(
+        database, backups, loud_borgs, tmp_path, monkeypatch
+    )
+    if cancel == "route":
+        # the cancel route ends the tracked Borg before it writes anything
+        assert await backups.service.cancel_backup(job_id) is True
+    else:
+        database.set_status(job_id, "cancelled")
+
+    await _ended(task, process)
+    assert database.job(job_id)["status"] == status
 
 
 _MAINTENANCE = [

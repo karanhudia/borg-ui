@@ -34,6 +34,8 @@ from app.services.script_library_executor import (
 from app.services.mqtt_service import mqtt_service
 from app.services.mount_service import stable_sshfs_temp_root
 from app.services.operations.backup_facade import (
+    CANCEL_MESSAGES,
+    CANCELLED_BY_USER,
     backup_result_summary,
     refresh_backup_job,
     resolve_backup_job,
@@ -239,6 +241,8 @@ class BackupService:
         # the jobs whose task a cancel has stopped.
         self.pre_hook_tasks = {}
         self.cancelled_pre_hooks = set()
+        # Jobs whose Borg `cancel_backup` is ending or has ended.
+        self.cancel_requested = set()
         self.error_msgids = {}  # Track error message IDs by job_id
         self.log_buffers = {}  # Track in-memory log buffers by job_id (for running jobs)
         self.ssh_mounts = {}  # Track SSH mount IDs by job_id: {job_id: [mount_id, ...]}
@@ -3115,7 +3119,9 @@ class BackupService:
                 await process_wait_task
 
             # No turn runs any more: the rows are the loop's again, with the
-            # last progress on them whether or not its turn got through.
+            # last progress on them whether or not its turn got through. A
+            # cancel may have written the row meanwhile.
+            refresh_backup_job(db, job)
             live.apply_to(job)
 
             # The archive Borg made, by id, when the create command printed
@@ -3159,11 +3165,34 @@ class BackupService:
                     repository_id=repo_record.id if repo_record else None,
                 )
 
-            # Update job status using modern exit codes (if not already cancelled)
+            # A cancel makes a cancelled backup only when it stopped Borg. A
+            # Borg that finished before the signal reached it, with or without
+            # a warning, has written its archive, and keeps its verdict (#1727).
+            cancel_seen = (
+                cancelled
+                or job_id in self.cancel_requested
+                or job.status == "cancelled"
+            )
+            borg_stopped = actual_returncode != 0 and not is_borg_warning_exit_code(
+                actual_returncode
+            )
+            if cancel_seen and not borg_stopped:
+                logger.info(
+                    "Borg finished before the cancel reached it",
+                    job_id=job_id,
+                    returncode=actual_returncode,
+                )
+                if job.error_message in CANCEL_MESSAGES:
+                    job.error_message = None
+
+            # Update job status using modern exit codes
             # 0 = success, 1 = warning (legacy), 2 = error (legacy)
             # Modern: 0 = success, 3-99 = errors, 100-127 = warnings
-            if job.status == "cancelled":
+            if cancel_seen and borg_stopped:
                 logger.info("Backup job was cancelled", job_id=job_id)
+                job.status = "cancelled"
+                if job.error_message not in CANCEL_MESSAGES:
+                    job.error_message = CANCELLED_BY_USER
                 publish_terminal_state("backup cancelled")
                 if repo_record and not skip_hooks:
                     logger.info(
@@ -3801,6 +3830,7 @@ class BackupService:
                 except Exception:
                     pass
 
+            self.cancel_requested.discard(job_id)
             # Remove from running processes
             if job_id in self.running_processes:
                 del self.running_processes[job_id]
@@ -3873,6 +3903,10 @@ class BackupService:
                 pre_hooks.cancel()
                 logger.info("Cancelled pre-backup hooks", job_id=job_id)
             return True
+        process = self.running_processes.get(job_id)
+        if process is not None and process.returncode is None:
+            # the run decides from Borg's exit code whether this stopped it
+            self.cancel_requested.add(job_id)
         return await terminate_tracked_process(self.running_processes, job_id, "backup")
 
 
