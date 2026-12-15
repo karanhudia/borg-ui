@@ -29,6 +29,7 @@ import type { BackupJob, BackupPlan, BackupPlanRun, BackupPlanRunRepository } fr
 import { formatBytes, formatDurationSeconds, formatTimeRange } from '../utils/dateUtils'
 import { PlanRunScriptsSection, type BackupPlanRunLogJob } from './PlanRunScripts'
 import { canViewBackupJobLogs as canViewLogs } from './planRunScriptLogs'
+import { translateBackendKey } from '../utils/translateBackendKey'
 
 // Brand emerald is reserved for the live pulse dot (the only brand touch on
 // this otherwise neutral card). Everything else uses text.primary tints.
@@ -653,8 +654,14 @@ const ActiveBackupPlanRunCard: React.FC<ActiveBackupPlanRunCardProps> = ({
         )}
 
         {run.error_message && (
-          <Alert severity={run.status === 'cancelled' ? 'warning' : 'error'} sx={{ mt: 1.5 }}>
-            {run.error_message}
+          <Alert
+            severity={run.status === 'cancelled' ? 'warning' : 'error'}
+            sx={{ mt: 1.5, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}
+          >
+            {run.error_message
+              .split('\n')
+              .map((line) => translateBackendKey(line))
+              .join('\n')}
           </Alert>
         )}
       </Box>
