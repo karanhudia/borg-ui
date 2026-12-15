@@ -116,6 +116,15 @@ def _parse_created_archive_id(lines: list[str]) -> str | None:
     return archive_id if isinstance(archive_id, str) and archive_id else None
 
 
+def _warning_exit_code(json_msg) -> int | None:
+    """The exit code a Borg log record such as "terminating with warning
+    status, rc 105" reports, or None."""
+    if not isinstance(json_msg, dict) or json_msg.get("levelname") != "WARNING":
+        return None
+    match = re.search(r"rc\s+(\d+)", str(json_msg.get("message") or ""))
+    return int(match.group(1)) if match else None
+
+
 _CREATED_ARCHIVE_COUNTERS = (
     "original_size",
     "compressed_size",
@@ -2759,6 +2768,13 @@ class BackupService:
                             log_buffer.append(line_str)
                             if len(log_buffer) > MAX_BUFFER_SIZE:
                                 log_buffer.pop(0)
+                            if line_str.startswith("{"):
+                                try:
+                                    rc = _warning_exit_code(json.loads(line_str))
+                                except (json.JSONDecodeError, ValueError):
+                                    rc = None
+                                if rc is not None:
+                                    captured_exit_code = rc
                             continue
 
                         # Write to full log file (captures ALL logs for download)
@@ -3035,19 +3051,17 @@ class BackupService:
                                         )
 
                                     # Also capture exit code from warning messages (e.g., "terminating with warning status, rc 105")
-                                    if levelname == "WARNING" and "rc " in message:
-                                        rc_match = re.search(r"rc\s+(\d+)", message)
-                                        if rc_match:
-                                            captured_rc = int(rc_match.group(1))
-                                            # Store captured exit code for later status determination
-                                            # This will be used if process.returncode is 0 but borg actually exited with a warning
-                                            captured_exit_code = captured_rc
-                                            logger.info(
-                                                "Captured exit code from log message",
-                                                job_id=job_id,
-                                                exit_code=captured_rc,
-                                                message=message,
-                                            )
+                                    captured_rc = _warning_exit_code(json_msg)
+                                    if captured_rc is not None:
+                                        # Store captured exit code for later status determination
+                                        # This will be used if process.returncode is 0 but borg actually exited with a warning
+                                        captured_exit_code = captured_rc
+                                        logger.info(
+                                            "Captured exit code from log message",
+                                            job_id=job_id,
+                                            exit_code=captured_rc,
+                                            message=message,
+                                        )
 
                         except (json.JSONDecodeError, ValueError):
                             pass

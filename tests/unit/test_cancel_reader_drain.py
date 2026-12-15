@@ -51,15 +51,23 @@ _LOUD_ON_SIGTERM = textwrap.dedent(
 
 
 # A Borg that has finished as the cancel's SIGTERM lands: it prints the
-# `create --json` document and exits 0 (#1727).
+# `create --json` document, and a warning's exit code when asked, and exits
+# 0 (#1727).
 _ARCHIVE_ID = "a" * 64
 _FINISHES_ON_SIGTERM = textwrap.dedent(
     """
     import json, os, signal, sys, time
 
+    WARN = %(warn)r
+
     def stop(signum, frame):
-        document = {"archive": {"id": "%s", "stats": {"nfiles": 7}}}
-        os.write(int(sys.argv[2]), json.dumps(document, indent=4).encode() + b"\\n")
+        fd = int(sys.argv[2])
+        if WARN:
+            record = {"type": "log_message", "levelname": "WARNING",
+                      "message": "terminating with warning status, rc 107"}
+            os.write(fd, json.dumps(record).encode() + b"\\n")
+        document = {"archive": {"id": "%(archive_id)s", "stats": {"nfiles": 7}}}
+        os.write(fd, json.dumps(document, indent=4).encode() + b"\\n")
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, stop)
@@ -68,7 +76,6 @@ _FINISHES_ON_SIGTERM = textwrap.dedent(
     while True:
         time.sleep(0.05)
     """
-    % _ARCHIVE_ID
 )
 
 
@@ -199,18 +206,28 @@ async def test_a_cancelled_backup_ends_when_borg_writes_on_while_it_stops(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "warn, status", [(False, "completed"), (True, "completed_with_warnings")]
+)
 async def test_a_borg_that_finished_as_the_cancel_landed_keeps_its_result(
-    database, backups, loud_borgs, heartbeat_cancel, tmp_path, monkeypatch
+    database,
+    backups,
+    loud_borgs,
+    heartbeat_cancel,
+    tmp_path,
+    monkeypatch,
+    warn,
+    status,
 ):
     """The heartbeat's cancel reached a Borg that had finished: what it
     printed after the signal is read, so the backup keeps the counters of
-    its `create --json` document (#1727)."""
-    loud_borgs.script = _FINISHES_ON_SIGTERM
+    its `create --json` document and a warning it logged (#1727)."""
+    loud_borgs.script = _FINISHES_ON_SIGTERM % {"warn": warn, "archive_id": _ARCHIVE_ID}
     monkeypatch.setattr(backups.service, "_update_archive_stats", AsyncMock())
     job_id, repo_path = _seed_backup(database, tmp_path)
     await _cancel_while_borg_runs(database, backups, loud_borgs, job_id, repo_path)
     job = database.job(job_id)
-    assert (job["status"], job["nfiles"]) == ("completed", 7)
+    assert (job["status"], job["nfiles"]) == (status, 7)
 
 
 _MAINTENANCE = [
