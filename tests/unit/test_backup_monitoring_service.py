@@ -507,3 +507,19 @@ def test_build_backup_report_notes_retention_shorter_than_window(db_session):
         "- Note: job history is kept 7 day(s), shorter than this window; "
         "older checks are not counted"
     ) in body
+
+
+@pytest.mark.unit
+def test_build_backup_report_survives_a_huge_retention(db_session):
+    now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
+    settings = SystemSettings(
+        backup_reports_include_restore_checks=True,
+        cleanup_retention_days=1_000_000,
+    )
+    db_session.add(settings)
+    db_session.commit()
+
+    body = build_backup_report(db_session, settings, now).body
+
+    assert "Restore checks" in body
+    assert "job history is kept" not in body

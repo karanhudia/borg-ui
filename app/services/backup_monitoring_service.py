@@ -515,7 +515,7 @@ def _restore_check_lines(
             f"- Note: job history is kept {retention_days} day(s), shorter than "
             "this window; older checks are not counted"
         ]
-        if now - timedelta(days=retention_days) > period_start
+        if now - period_start > timedelta(days=retention_days)
         else []
     )
     return [
