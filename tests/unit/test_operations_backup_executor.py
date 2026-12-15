@@ -197,11 +197,12 @@ async def test_a_server_backup_cancelled_before_its_service_starts_runs_no_borg(
 
 
 @pytest.mark.asyncio
-async def test_a_server_backup_that_completed_under_a_cancel_stays_cancelled(
+async def test_a_server_backup_that_completed_under_a_cancel_keeps_its_verdict(
     db, repository, monkeypatch
 ):
-    """Only a backup its agent reported done keeps its verdict under a
-    cancel; the server's own Borg is the server's to stop."""
+    """The service writes `completed` only for a Borg that exited 0, so the
+    archive exists: a cancel that came too late does not unsay it (#1727),
+    as for a backup its agent reported done (#1649)."""
     load_default_executors()
     op = _operation(db, repository)
     ctx = FakeContext(db, op)
@@ -217,9 +218,8 @@ async def test_a_server_backup_that_completed_under_a_cancel_stays_cancelled(
     )
     outcome = await get_executor("backup")(ctx)
 
-    assert (outcome.status, outcome.settled) == ("failed", False)
-    assert db.get(Operation, op.id).status == "cancelled"
-    assert db.get(Operation, op.id).error_message == CANCELLED_BY_USER
+    assert (outcome.status, outcome.settled) == ("completed", True)
+    assert db.get(Operation, op.id).status == "completed"
 
 
 @pytest.mark.asyncio

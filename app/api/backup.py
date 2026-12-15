@@ -43,6 +43,7 @@ from app.services.operations.backup_facade import (
     is_backup_operation,
     list_backup_jobs,
     record_agent_outcome_applied,
+    refresh_backup_job,
     resolve_backup_job,
 )
 from app.services.operations.enqueue import wake_runner
@@ -718,11 +719,15 @@ async def cancel_backup_job(job_id: int, current_user: User, db: Session):
                 # process (the phase 7 restore pattern).
                 await operation_runner.request_cancel(job.id)
             process_killed = await backup_service.cancel_backup(job_id)
-            job.status = "cancelled"
-            job.completed_at = datetime.utcnow()
-            job.error_message = (
-                CANCELLED_BY_USER if process_killed else CANCELLED_PROCESS_NOT_FOUND
-            )
+            # Borg may have finished before the signal reached it, and its
+            # run already wrote what it came to: that stands (#1727).
+            refresh_backup_job(db, job)
+            if job.status == "running":
+                job.status = "cancelled"
+                job.completed_at = datetime.utcnow()
+                job.error_message = (
+                    CANCELLED_BY_USER if process_killed else CANCELLED_PROCESS_NOT_FOUND
+                )
         elif operation and job.status == "pending":
             # A queued backup is new in this phase (it waits for the lane);
             # the runner marks it cancelled directly.

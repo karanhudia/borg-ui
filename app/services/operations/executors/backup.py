@@ -827,17 +827,15 @@ def _verdict(ctx, executor: str, cancel_requested: bool) -> Outcome:
     job = BackupJobFacade(ctx.db, operation)
 
     status = operation.status
-    # A backup its agent reported done stands, whatever a cancel accepted
-    # while it ran: the archive exists, so the row says what became of it
-    # (with what the post-backup hooks made of it) and its chain follows.
+    # A backup whose Borg finished stands, whatever a cancel accepted while it
+    # ran: the archive exists, so the row says what became of it (with what
+    # the post-backup hooks made of it) and its chain follows. An agent's
+    # backup by its report (#1649); the server's own by the service, which
+    # writes these only for a Borg that exited 0 or with a warning (#1727).
     settled = (
-        executor == EXECUTOR_AGENT
-        and (
-            status in ("completed", "completed_with_warnings")
-            or failed_after_create(status, job.error_message)
-        )
-        and _agent_finished_backup(ctx.db, job)
-    )
+        status in ("completed", "completed_with_warnings")
+        or failed_after_create(status, job.error_message)
+    ) and (executor != EXECUTOR_AGENT or _agent_finished_backup(ctx.db, job))
     if cancel_requested and not settled:
         operation.status = "cancelled"
         if operation.error_message not in CANCEL_MESSAGES:

@@ -43,17 +43,28 @@ def main() -> int:
         if "cancel" not in str(payload).lower():
             raise SmokeFailure(f"Unexpected cancel response: {payload}")
 
+        # Borg can finish before the cancel reaches it (#1727): the backup
+        # then stands, with its archive. Either way the row and the
+        # repository have to agree.
+        finished = {"completed", "completed_with_warnings"}
         job_data = client.wait_for_job(
-            "/api/backup/status", job_id, expected={"cancelled"}, timeout=60
+            "/api/backup/status",
+            job_id,
+            expected={"cancelled"} | finished,
+            timeout=60,
         )
-        if job_data["status"] != "cancelled":
-            raise SmokeFailure(f"Expected cancelled backup job, got {job_data}")
-
         archives = client.list_archives(repo_path)
-        if archives:
+        if job_data["status"] == "cancelled" and archives:
             raise SmokeFailure(
                 f"Cancelled backup should not leave archives behind: {archives}"
             )
+        if job_data["status"] in finished and len(archives) != 1:
+            raise SmokeFailure(
+                f"A backup that finished under the cancel should keep its archive: "
+                f"{job_data['status']}, {archives}"
+            )
+        if job_data["status"] not in {"cancelled"} | finished:
+            raise SmokeFailure(f"Expected cancelled backup job, got {job_data}")
 
         running_jobs = client.request_ok(
             "GET", f"/api/repositories/{repo_id}/running-jobs"

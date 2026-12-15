@@ -598,8 +598,10 @@ at its next heartbeat, and Borg may have ended before it arrives. The
 archive then exists (or the check, prune, compact or archive deletion ran),
 so the executor returns its outcome as `settled` and the terminal write
 keeps the agent's verdict, with the follow-ups of a finished run. A report
-of a failure or of the cancel itself ends the row as before, and so does
-every operation the server runs itself.
+of a failure or of the cancel itself ends the row as before. A backup the
+server runs itself is settled the same way when its Borg exited 0 or with a
+warning before the signal reached it (#1727); every other operation the
+server runs ends `cancelled`.
 
 A shutdown requests cancellation of every running operation except those a
 managed agent is running: their tasks end without a terminal write and the

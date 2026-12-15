@@ -29,7 +29,7 @@ from tests.utils.operations import seed_job_operation
 # Prints one line and marks itself ready once it handles SIGTERM, then waits
 # to be stopped; on SIGTERM it writes far more than a pipe and the
 # StreamReader buffer hold to the stream the job reads (fd argv[2]) before it
-# exits.
+# exits 143, as Borg does on SIGTERM (exit 0 would mean it finished, #1727).
 _LOUD_ON_SIGTERM = textwrap.dedent(
     """
     import os, signal, sys, time
@@ -38,7 +38,7 @@ _LOUD_ON_SIGTERM = textwrap.dedent(
         chunk = b"x" * 1023 + b"\\n"
         for _ in range(1024):
             os.write(int(sys.argv[2]), chunk)
-        sys.exit(0)
+        sys.exit(143)
 
     signal.signal(signal.SIGTERM, stop)
     os.write(int(sys.argv[2]), b"started\\n")

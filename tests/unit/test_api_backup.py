@@ -344,6 +344,55 @@ class TestBackupStart:
             == "backend.errors.backup.cancelledByUser"
         )
 
+    def test_cancel_keeps_the_verdict_borg_wrote_before_the_signal(
+        self, test_client, admin_headers, test_db
+    ):
+        """Borg finished before the cancel reached it, and its run wrote the
+        verdict while the route waited: the route does not put `cancelled`
+        over it (#1727)."""
+        repo = Repository(
+            name="r", path="/test/repo", encryption="none", repository_type="local"
+        )
+        test_db.add(repo)
+        test_db.commit()
+        op = Operation(
+            repository_id=repo.id,
+            kind="backup",
+            category="backup",
+            status="running",
+            trigger="manual",
+            priority=0,
+            run_id="r1",
+            params={"executor": "server"},
+        )
+        test_db.add(op)
+        test_db.commit()
+        op_id = op.id
+
+        async def _request_cancel(operation_id):
+            return True
+
+        async def _finished_first(job_id):
+            test_db.query(Operation).filter(Operation.id == job_id).update(
+                {"status": "completed"}
+            )
+            test_db.commit()
+            return False
+
+        with (
+            patch("app.api.backup.operation_runner.request_cancel", _request_cancel),
+            patch("app.api.backup.backup_service.cancel_backup", _finished_first),
+        ):
+            response = test_client.post(
+                f"/api/backup/cancel/{op_id}", headers=admin_headers
+            )
+
+        assert response.status_code == 200
+        test_db.expire_all()
+        op = test_db.get(Operation, op_id)
+        assert op.status == "completed"
+        assert op.error_message is None
+
     def test_run_backup_alias_success(
         self, test_client: TestClient, admin_headers, test_db
     ):

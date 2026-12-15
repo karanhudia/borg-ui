@@ -560,6 +560,110 @@ async def test_execute_backup_runs_post_hook_on_cancel_as_failure(
     assert post_hook_calls[0].kwargs["backup_result"] == "failure"
 
 
+@pytest.mark.parametrize(
+    "returncode, status, hook_result_word",
+    [(0, "completed", "success"), (1, "completed_with_warnings", "warning")],
+)
+@pytest.mark.asyncio
+async def test_execute_backup_keeps_the_verdict_of_a_borg_that_finished_under_a_cancel(
+    backup_service_fixture,
+    mock_db_session,
+    tmp_path,
+    returncode,
+    status,
+    hook_result_word,
+):
+    """A cancel that reached the row after Borg had finished does not unsay
+    the archive Borg wrote (#1727): the exit code decides."""
+    from app.services.operations.backup_facade import CANCELLED_BY_USER
+
+    job_id = 1002
+    source_path = tmp_path / "data"
+    source_path.mkdir()
+    repo = Repository(
+        id=1,
+        path="/backups/repo",
+        source_directories=f'["{source_path}"]',
+        post_backup_script="echo post",
+    )
+    job = _mock_backup_job(id=job_id, status="pending", error_message=None)
+
+    def query_side_effect(model):
+        m = MagicMock()
+        if model == Operation:
+            m.filter.return_value.first.return_value = job
+        elif model == Repository:
+            m.filter.return_value.first.return_value = repo
+        elif model == SystemSettings:
+            m.first.return_value = SystemSettings()
+        elif model == RepositoryScript:
+            m.filter.return_value.count.return_value = 0
+        return m
+
+    mock_db_session.query.side_effect = query_side_effect
+
+    hook_result = {
+        "success": True,
+        "execution_logs": [],
+        "scripts_executed": 1,
+        "scripts_failed": 0,
+        "using_library": False,
+    }
+
+    mock_process = AsyncMock()
+    mock_process.returncode = returncode
+    mock_process.stdout = AsyncMock()
+    mock_process.stdout.__aiter__.return_value = iter([])
+
+    async def _borg_exits_as_the_cancel_lands():
+        # the cancel route's write, after Borg's last line
+        job.status = "cancelled"
+        job.error_message = CANCELLED_BY_USER
+        return returncode
+
+    mock_process.wait = AsyncMock(side_effect=_borg_exits_as_the_cancel_lands)
+
+    with (
+        patch(
+            "app.services.backup_service.asyncio.create_subprocess_exec",
+            return_value=mock_process,
+        ),
+        patch("app.services.backup_service.SessionLocal", return_value=mock_db_session),
+        patch(
+            "app.services.backup_service.BorgRouter.validate_local_repository_access",
+            return_value=None,
+        ),
+        patch(
+            "app.services.backup_service.notification_service",
+            _notification_service_mock(),
+        ),
+        patch.object(backup_service_fixture, "_update_archive_stats", new=AsyncMock()),
+        patch.object(
+            backup_service_fixture,
+            "_sync_rclone_after_borg",
+            new=AsyncMock(return_value=True),
+        ),
+        patch.object(
+            backup_service_fixture,
+            "_execute_hooks",
+            new=AsyncMock(return_value=hook_result),
+        ) as mock_hooks,
+    ):
+        await backup_service_fixture.execute_backup(
+            job_id, repo.path, db=mock_db_session
+        )
+
+    assert job.status == status
+    assert job.error_message != CANCELLED_BY_USER
+    post_hook_calls = [
+        call
+        for call in mock_hooks.await_args_list
+        if call.kwargs.get("hook_type") == "post-backup"
+    ]
+    assert len(post_hook_calls) == 1
+    assert post_hook_calls[0].kwargs["backup_result"] == hook_result_word
+
+
 @pytest.mark.asyncio
 async def test_calculate_source_size_local(backup_service_fixture):
     """Test local directory size calculation"""

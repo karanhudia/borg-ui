@@ -34,6 +34,7 @@ from app.services.script_library_executor import (
 from app.services.mqtt_service import mqtt_service
 from app.services.mount_service import stable_sshfs_temp_root
 from app.services.operations.backup_facade import (
+    CANCEL_MESSAGES,
     backup_result_summary,
     refresh_backup_job,
     resolve_backup_job,
@@ -3115,7 +3116,10 @@ class BackupService:
                 await process_wait_task
 
             # No turn runs any more: the rows are the loop's again, with the
-            # last progress on them whether or not its turn got through.
+            # last progress on them whether or not its turn got through. Read
+            # first, for a cancel written since the last heartbeat; no await
+            # follows before the verdict below is committed.
+            refresh_backup_job(db, job)
             live.apply_to(job)
 
             # The archive Borg made, by id, when the create command printed
@@ -3159,10 +3163,24 @@ class BackupService:
                     repository_id=repo_record.id if repo_record else None,
                 )
 
+            # A cancel can reach the row after Borg has finished (#1727): the
+            # archive exists then, so Borg's exit code decides, not the mark.
+            borg_finished = actual_returncode == 0 or is_borg_warning_exit_code(
+                actual_returncode
+            )
+            if job.status == "cancelled" and borg_finished:
+                logger.info(
+                    "Backup finished before the cancel reached Borg",
+                    job_id=job_id,
+                    exit_code=actual_returncode,
+                )
+                if job.error_message in CANCEL_MESSAGES:
+                    job.error_message = None
+
             # Update job status using modern exit codes (if not already cancelled)
             # 0 = success, 1 = warning (legacy), 2 = error (legacy)
             # Modern: 0 = success, 3-99 = errors, 100-127 = warnings
-            if job.status == "cancelled":
+            if job.status == "cancelled" and not borg_finished:
                 logger.info("Backup job was cancelled", job_id=job_id)
                 publish_terminal_state("backup cancelled")
                 if repo_record and not skip_hooks:
