@@ -470,15 +470,22 @@ async def _run_agent_backup(ctx, job, repository, params) -> None:
             # undone by the post-backup hooks that run "always"
             post = await _run_post_hooks(ctx, repository, SKIPPED)
             job.completed_at = datetime.utcnow()
-            if post.success:
+            # a hard failure before the skip is not hidden by it (#1645):
+            # the backup still does not run, but fails
+            if post.success and pre.success:
                 job.status = "skipped"
                 job.error_message = f"Skipped by '{pre.skip_script}'"
                 db.commit()
                 return
             # a skip whose cleanup failed is not a graceful one
             job.status = "failed"
-            job.error_message = _hook_failure_message(
-                "backend.errors.service.postBackupHooksAlsoFailed", post
+            job.error_message = "\n".join(
+                _hook_failure_message(key, result)
+                for key, result in (
+                    ("backend.errors.service.preBackupHooksFailed", pre),
+                    ("backend.errors.service.postBackupHooksAlsoFailed", post),
+                )
+                if not result.success
             )
             db.commit()
             await notify_backup_job_finished(db, job)

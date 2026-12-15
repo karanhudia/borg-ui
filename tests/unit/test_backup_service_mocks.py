@@ -1251,7 +1251,7 @@ async def test_pre_backup_library_should_skip_signal_skips_job(
         "skip_script_name": "maintenance-guard",
         "execution_logs": ["maintenance window active – skipping backup"],
         "scripts_executed": 1,
-        "scripts_failed": 1,
+        "scripts_failed": 0,
         "using_library": True,
     }
 
