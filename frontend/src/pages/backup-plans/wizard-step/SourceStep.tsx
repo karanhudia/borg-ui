@@ -273,7 +273,7 @@ export function SourceStep({
                       ) : (
                         <HardDrive size={14} style={{ flexShrink: 0 }} />
                       )}
-                      <Typography variant="caption" sx={{ fontWeight: 600, flexShrink: 0 }} noWrap>
+                      <Typography variant="caption" sx={{ fontWeight: 600, minWidth: 0 }} noWrap>
                         {sourceLocationLabel(location, sshConnections, agentMachines, t)}
                       </Typography>
                       <Typography variant="caption" sx={{ flexShrink: 0 }}>

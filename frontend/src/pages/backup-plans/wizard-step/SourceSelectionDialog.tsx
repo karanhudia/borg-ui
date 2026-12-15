@@ -2132,7 +2132,7 @@ export function SourceSelectionDialog({
                             <HardDrive size={14} />
                           )}
                         </Box>
-                        <Typography variant="subtitle2" noWrap sx={{ flexShrink: 0 }}>
+                        <Typography variant="subtitle2" noWrap sx={{ minWidth: 0 }}>
                           {sourceLocationLabel(location, sshConnections, agentMachines, t)}
                         </Typography>
                         {location.snapshot && (
