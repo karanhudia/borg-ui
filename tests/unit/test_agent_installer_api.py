@@ -77,7 +77,7 @@ def test_agent_installer_script_supports_service_user_modes(
     assert "resolve_service_identity" in response.text
     assert (
         "  export DEBIAN_FRONTEND=noninteractive\n  resolve_service_identity\n\n"
-        "  apt-get update" in (response.text)
+        "  install_linux_prerequisites" in (response.text)
     )
     assert (
         "SUDO_USER is not set. Re-run with sudo from a non-root user" in response.text
@@ -902,3 +902,166 @@ def test_agent_installer_rejects_the_repository_placeholder(test_client: TestCli
     assert "Replace <BORG_REPO_URL>" in unedited.stderr
     assert validate("ssh://u@host:23/./repo").returncode == 0
     assert validate("").returncode == 0
+
+
+def _run_installer_functions(script: str, names: tuple[str, ...], body: str):
+    functions = "\n".join(
+        re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", script, re.M | re.S).group(0)
+        for name in names
+    )
+    return subprocess.run(
+        ["bash", "-c", functions + "\n" + body],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("family", "expected"),
+    [
+        ("debian ", "apt-get"),
+        ("ubuntu debian", "apt-get"),
+        ("raspbian debian", "apt-get"),
+        ("fedora ", "dnf"),
+        ("rocky rhel centos fedora", "dnf"),
+        ("almalinux rhel centos fedora", "dnf"),
+        ("centos rhel fedora", "dnf"),
+        ("rhel fedora", "dnf"),
+    ],
+)
+def test_agent_installer_picks_the_package_manager_for_the_family(
+    test_client: TestClient, family: str, expected: str
+):
+    script = test_client.get("/agent/install.sh").text
+
+    result = _run_installer_functions(
+        script,
+        ("select_package_manager",),
+        f'dnf() {{ :; }}\nselect_package_manager "{family}" && echo "$PKG_MANAGER"',
+    )
+
+    assert result.stdout.strip() == expected
+
+
+def test_agent_installer_refuses_an_unknown_distribution(test_client: TestClient):
+    script = test_client.get("/agent/install.sh").text
+
+    result = _run_installer_functions(
+        script, ("select_package_manager",), 'select_package_manager "arch "'
+    )
+
+    assert result.returncode == 1
+
+
+def _run_rpm_prerequisites(
+    script: str,
+    python_minor: int,
+    *,
+    installed: tuple[str, ...] = (),
+    available: tuple[str, ...] = ("python3.12", "python3.11"),
+) -> subprocess.CompletedProcess:
+    """Run install_linux_prerequisites on an RPM system with the package
+    manager and the interpreters stubbed. `installed` interpreters are already
+    on the machine; `available` ones dnf can install."""
+    stubs = [f"python3() {{ return {0 if python_minor >= 11 else 1}; }}"]
+    for name in ("python3.12", "python3.11"):
+        stubs.append(f"{name}() {{ return {0 if name in installed else 127}; }}")
+    return _run_installer_functions(
+        script,
+        ("pkg_install", "python_is_new_enough", "install_linux_prerequisites"),
+        "\n".join(
+            [
+                'PKG_MANAGER="dnf"',
+                'AGENT_SOURCE="server"',
+                'PYTHON_BIN="python3"',
+                f'AVAILABLE=" {" ".join(available)} "',
+                'dnf() { echo "dnf $*"; case "$3" in python3.1*) '
+                '[[ "${AVAILABLE}" == *" $3 "* ]];; esac; }',
+                *stubs,
+                "install_linux_prerequisites",
+                'echo "PYTHON_BIN=${PYTHON_BIN}"',
+            ]
+        ),
+    )
+
+
+def _rpm_prerequisites(script: str, python_minor: int, **kwargs) -> list[str]:
+    result = _run_rpm_prerequisites(script, python_minor, **kwargs)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.splitlines()
+
+
+def test_agent_installer_installs_rpm_prerequisites_with_dnf(test_client: TestClient):
+    """Fedora ships venv inside python3 and curl as curl-minimal, so neither
+    python3-venv nor a curl that would conflict is asked for."""
+    script = test_client.get("/agent/install.sh").text
+
+    lines = _rpm_prerequisites(script, python_minor=13)
+
+    assert lines[0] == "dnf install -y python3 python3-pip ca-certificates"
+    assert not any("python3-venv" in line or "apt-get" in line for line in lines)
+    assert "PYTHON_BIN=python3" in lines
+
+
+def test_agent_installer_uses_a_newer_python_on_rhel_likes(test_client: TestClient):
+    """RHEL 9 and its rebuilds default to Python 3.9, too old for the agent."""
+    script = test_client.get("/agent/install.sh").text
+
+    lines = _rpm_prerequisites(script, python_minor=9)
+
+    assert "dnf install -y python3.12 python3.12-pip" in lines
+    assert lines[-1] == "PYTHON_BIN=python3.12"
+
+
+def test_agent_installer_falls_back_to_python311_before_rhel_9_4(
+    test_client: TestClient,
+):
+    """RHEL 9.2 and 9.3 offer python3.11 but not yet python3.12."""
+    script = test_client.get("/agent/install.sh").text
+
+    lines = _rpm_prerequisites(script, python_minor=9, available=("python3.11",))
+
+    assert "dnf install -y python3.11 python3.11-pip" in lines
+    assert lines[-1] == "PYTHON_BIN=python3.11"
+
+
+def test_agent_installer_uses_an_installed_python311_without_installing(
+    test_client: TestClient,
+):
+    script = test_client.get("/agent/install.sh").text
+
+    lines = _rpm_prerequisites(script, python_minor=9, installed=("python3.11",))
+
+    assert not any("python3.1" in line for line in lines if line.startswith("dnf"))
+    assert lines[-1] == "PYTHON_BIN=python3.11"
+
+
+def test_agent_installer_stops_when_no_new_python_can_be_installed(
+    test_client: TestClient,
+):
+    script = test_client.get("/agent/install.sh").text
+
+    result = _run_rpm_prerequisites(script, python_minor=9, available=())
+
+    assert result.returncode == 1
+    assert "neither python3.12 nor" in result.stderr
+
+
+def test_agent_installer_builds_the_linux_venv_with_the_chosen_python(
+    test_client: TestClient,
+):
+    script = test_client.get("/agent/install.sh").text
+
+    assert '  "${PYTHON_BIN}" -m venv "${AGENT_ROOT}/.venv"\n' in script
+    assert 'python3 -m venv "${AGENT_ROOT}' not in script
+
+
+def test_agent_installer_points_rhel_likes_at_epel_for_distro_borg(
+    test_client: TestClient,
+):
+    script = test_client.get("/agent/install.sh").text
+
+    install_borg1 = script.split("install_borg1() {", 1)[1].split("\n}", 1)[0]
+    assert "pkg_install borgbackup" in install_borg1
+    assert "it comes from EPEL" in install_borg1
