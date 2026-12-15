@@ -100,6 +100,7 @@ import {
 import { useAnalytics } from '../hooks/useAnalytics'
 import { useFeatureAnalytics } from '../hooks/useFeatureAnalytics'
 import { copyText } from '../utils/clipboard'
+import { agentDisplayName, agentHostnameDetail } from '../utils/agentDisplayName'
 
 type PageTab = 'agents' | 'jobs' | 'tokens'
 
@@ -144,7 +145,12 @@ function statusChipColor(
 
 function getAgentLabel(agent: AgentMachineResponse | undefined, unknownLabel: string): string {
   if (!agent) return unknownLabel
-  return agent.hostname || agent.name || agent.agent_id
+  return agentDisplayName(agent) || agent.agent_id
+}
+
+/** The reported hostname (when it differs from the name) beside the agent id. */
+function agentIdentityDetail(agent: AgentMachineResponse): string {
+  return [agentHostnameDetail(agent), agent.agent_id].filter(Boolean).join(' · ')
 }
 
 function getJobKind(job: AgentJobResponse): string {
@@ -1831,14 +1837,14 @@ export function AgentList({
 
                   <Typography
                     noWrap
-                    title={agent.agent_id}
+                    title={agentIdentityDetail(agent)}
                     sx={{
                       fontFamily: '"JetBrains Mono","Fira Code",ui-monospace,monospace',
                       fontSize: '0.7rem',
                       color: 'text.disabled',
                     }}
                   >
-                    {agent.agent_id}
+                    {agentIdentityDetail(agent)}
                   </Typography>
                 </Box>
 

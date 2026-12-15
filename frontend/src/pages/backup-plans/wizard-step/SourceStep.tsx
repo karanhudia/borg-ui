@@ -17,6 +17,7 @@ import { SourceSelectionDialog } from './SourceSelectionDialog'
 import type { SourceLocation } from '../../../types'
 import type { BackupPlanWizardStepProps } from './types'
 import type { SSHConnection, WizardState } from '../types'
+import { agentDisplayName } from '../../../utils/agentDisplayName'
 
 const DATABASE_DUMP_ROOT = '/var/tmp/borg-ui/database-dumps'
 
@@ -508,7 +509,7 @@ function sourceLocationLabel(
   if (location.source_type === 'local') return t('backupPlans.sourceChooser.borgUiServer')
   if (location.source_type === 'agent') {
     const agent = agentMachines.find((item) => item.id === location.agent_machine_id)
-    if (agent) return agent.hostname || agent.name
+    if (agent) return agentDisplayName(agent)
     return t('backupPlans.sourceChooser.agentFallback', {
       id: location.agent_machine_id,
     })

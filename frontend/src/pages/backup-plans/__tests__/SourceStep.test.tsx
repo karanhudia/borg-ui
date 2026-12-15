@@ -1378,7 +1378,7 @@ describe('SourceStep', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
-    clickExistingSummaryToggle(/pi.local/i)
+    clickExistingSummaryToggle(/\bpi\b/)
     expect(screen.getByTitle('/selected/from-browser')).toBeInTheDocument()
   }, 30000)
 

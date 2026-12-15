@@ -1,6 +1,7 @@
 import type { AgentMachineResponse } from '../../services/api'
 import type { Repository, SourceLocation } from '../../types'
 import type { WizardState } from './types'
+import { agentDisplayName } from '../../utils/agentDisplayName'
 
 export type RouteExecutor = 'server' | 'ssh' | 'agent'
 
@@ -49,7 +50,7 @@ function cleanLocations(state: WizardState): SourceLocation[] {
 
 function agentName(agentMachines: AgentMachineResponse[], agentMachineId?: number | null) {
   const agent = agentMachines.find((item) => item.id === agentMachineId)
-  return agent?.hostname || agent?.name || `Agent ${agentMachineId ?? ''}`.trim()
+  return agentDisplayName(agent) || `Agent ${agentMachineId ?? ''}`.trim()
 }
 
 function unsupported(
