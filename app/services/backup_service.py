@@ -2306,14 +2306,30 @@ class BackupService:
                         )
                         job.logs = "\n".join(hook_logs)
                         job.completed_at = datetime.utcnow()
-                        if not post_error:
+                        # a hard failure before the skip is not hidden by it
+                        # (#1645): the backup still does not run, but fails
+                        pre_failed = hook_result["scripts_failed"] > 0
+                        if not post_error and not pre_failed:
                             job.status = "skipped"
                             job.error_message = f"Skipped by '{skip_script}'"
                             db.commit()
                             return
                         # a skip whose cleanup failed is not a graceful one
                         job.status = "failed"
-                        job.error_message = post_error.lstrip("\n")
+                        job.error_message = (
+                            json.dumps(
+                                {
+                                    "key": "backend.errors.service.preBackupHooksFailed",
+                                    "params": {
+                                        "failed": hook_result["scripts_failed"],
+                                        "total": hook_result["scripts_executed"],
+                                    },
+                                }
+                            )
+                            + post_error
+                            if pre_failed
+                            else post_error.lstrip("\n")
+                        )
                         db.commit()
                         try:
                             await notification_service.send_backup_failure(
