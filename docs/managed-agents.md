@@ -178,9 +178,18 @@ A server behind a self-signed or private-CA certificate works once that
 certificate is trusted by the machine. Install it into the system trust store
 before running the installer:
 
+On Debian, Ubuntu and Raspberry Pi OS:
+
 ```bash
 sudo cp borg-ui-ca.crt /usr/local/share/ca-certificates/
 sudo update-ca-certificates
+```
+
+On Fedora, RHEL, Rocky Linux, AlmaLinux and CentOS Stream:
+
+```bash
+sudo cp borg-ui-ca.crt /etc/pki/ca-trust/source/anchors/
+sudo update-ca-trust extract
 ```
 
 Every step then verifies against that store: `curl` fetching the installer,

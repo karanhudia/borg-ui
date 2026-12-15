@@ -954,10 +954,20 @@ def test_agent_installer_refuses_an_unknown_distribution(test_client: TestClient
     assert result.returncode == 1
 
 
-def _rpm_prerequisites(script: str, python_minor: int) -> list[str]:
+def _run_rpm_prerequisites(
+    script: str,
+    python_minor: int,
+    *,
+    installed: tuple[str, ...] = (),
+    available: tuple[str, ...] = ("python3.12", "python3.11"),
+) -> subprocess.CompletedProcess:
     """Run install_linux_prerequisites on an RPM system with the package
-    manager stubbed, and return the install commands it issued."""
-    result = _run_installer_functions(
+    manager and the interpreters stubbed. `installed` interpreters are already
+    on the machine; `available` ones dnf can install."""
+    stubs = [f"python3() {{ return {0 if python_minor >= 11 else 1}; }}"]
+    for name in ("python3.12", "python3.11"):
+        stubs.append(f"{name}() {{ return {0 if name in installed else 127}; }}")
+    return _run_installer_functions(
         script,
         ("pkg_install", "python_is_new_enough", "install_linux_prerequisites"),
         "\n".join(
@@ -965,13 +975,19 @@ def _rpm_prerequisites(script: str, python_minor: int) -> list[str]:
                 'PKG_MANAGER="dnf"',
                 'AGENT_SOURCE="server"',
                 'PYTHON_BIN="python3"',
-                'dnf() { echo "dnf $*"; }',
-                f"python3() {{ return {0 if python_minor >= 11 else 1}; }}",
+                f'AVAILABLE=" {" ".join(available)} "',
+                'dnf() { echo "dnf $*"; case "$3" in python3.1*) '
+                '[[ "${AVAILABLE}" == *" $3 "* ]];; esac; }',
+                *stubs,
                 "install_linux_prerequisites",
                 'echo "PYTHON_BIN=${PYTHON_BIN}"',
             ]
         ),
     )
+
+
+def _rpm_prerequisites(script: str, python_minor: int, **kwargs) -> list[str]:
+    result = _run_rpm_prerequisites(script, python_minor, **kwargs)
     assert result.returncode == 0, result.stderr
     return result.stdout.splitlines()
 
@@ -996,6 +1012,40 @@ def test_agent_installer_uses_a_newer_python_on_rhel_likes(test_client: TestClie
 
     assert "dnf install -y python3.12 python3.12-pip" in lines
     assert lines[-1] == "PYTHON_BIN=python3.12"
+
+
+def test_agent_installer_falls_back_to_python311_before_rhel_9_4(
+    test_client: TestClient,
+):
+    """RHEL 9.2 and 9.3 offer python3.11 but not yet python3.12."""
+    script = test_client.get("/agent/install.sh").text
+
+    lines = _rpm_prerequisites(script, python_minor=9, available=("python3.11",))
+
+    assert "dnf install -y python3.11 python3.11-pip" in lines
+    assert lines[-1] == "PYTHON_BIN=python3.11"
+
+
+def test_agent_installer_uses_an_installed_python311_without_installing(
+    test_client: TestClient,
+):
+    script = test_client.get("/agent/install.sh").text
+
+    lines = _rpm_prerequisites(script, python_minor=9, installed=("python3.11",))
+
+    assert not any("python3.1" in line for line in lines if line.startswith("dnf"))
+    assert lines[-1] == "PYTHON_BIN=python3.11"
+
+
+def test_agent_installer_stops_when_no_new_python_can_be_installed(
+    test_client: TestClient,
+):
+    script = test_client.get("/agent/install.sh").text
+
+    result = _run_rpm_prerequisites(script, python_minor=9, available=())
+
+    assert result.returncode == 1
+    assert "neither python3.12 nor" in result.stderr
 
 
 def test_agent_installer_builds_the_linux_venv_with_the_chosen_python(

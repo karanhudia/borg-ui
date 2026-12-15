@@ -903,10 +903,30 @@ install_linux_prerequisites() {
       pkg_install curl
     fi
     # RHEL 9 and its rebuilds default to Python 3.9, older than the agent
-    # needs, and ship a newer interpreter alongside it as python3.12.
+    # needs, and ship newer interpreters alongside it: python3.11 from 9.2,
+    # python3.12 from 9.4. One already installed wins over installing one.
     if ! python_is_new_enough python3; then
-      pkg_install python3.12 python3.12-pip
-      PYTHON_BIN="python3.12"
+      PYTHON_BIN=""
+      local candidate
+      for candidate in python3.12 python3.11; do
+        if python_is_new_enough "${candidate}"; then
+          PYTHON_BIN="${candidate}"
+          break
+        fi
+      done
+      if [[ -z "${PYTHON_BIN}" ]]; then
+        for candidate in python3.12 python3.11; do
+          if pkg_install "${candidate}" "${candidate}-pip"; then
+            PYTHON_BIN="${candidate}"
+            break
+          fi
+        done
+      fi
+      if [[ -z "${PYTHON_BIN}" ]]; then
+        echo "The agent needs Python 3.11 or newer, and neither python3.12 nor" >&2
+        echo "python3.11 could be installed. Install one and re-run." >&2
+        exit 1
+      fi
     fi
   fi
   # Only the development install path needs git; the default installs a package
@@ -1349,9 +1369,10 @@ resolve_agent_package_source() {
   # then reports only "no matching distribution" (#1272). The whole authority
   # goes in, port and all: pip takes host:port, and it spares parsing a
   # bracketed IPv6 address. Over https nothing is added: verification stays
-  # on, against the system trust store on Debian-family pip, so a self-signed
-  # server certificate installed with update-ca-certificates satisfies pip as
-  # it does curl and the agent.
+  # on, against the system trust store (Debian and RPM distributions both point
+  # pip at it), so a self-signed server certificate installed with
+  # update-ca-certificates or update-ca-trust satisfies pip as it does curl and
+  # the agent.
   if [[ "${SERVER}" == http://* ]]; then
     local authority="${SERVER#http://}"
     AGENT_PIP_ARGS+=(--trusted-host "${authority%%/*}")
