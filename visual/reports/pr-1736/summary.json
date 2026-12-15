@@ -1,39 +1,21 @@
 {
-  "generatedAt": "2026-12-15T14:51:57.767Z",
+  "generatedAt": "2026-12-15T17:05:33.791Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1736 visual report",
-    "commitSha": "ffc45ed288f3",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49567159605"
+    "commitSha": "e6d72ef33397",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49595670396"
   },
   "totals": {
     "baseline": 1562,
-    "actual": 1558,
-    "compared": 1558,
-    "changed": 2,
+    "actual": 1562,
+    "compared": 1562,
+    "changed": 1,
     "added": 0,
-    "removed": 4,
-    "unchanged": 1556
+    "removed": 0,
+    "unchanged": 1561
   },
   "changed": [
-    {
-      "fileName": "components-archives-filepeekdialog--view--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--view--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--view--mobile.png",
-      "diffPixels": 542,
-      "totalPixels": 329160,
-      "diffRatio": 0.0016466156276582816,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
     {
       "fileName": "components-codediffview--compose-file.png",
       "baselinePath": "images/baseline/components-codediffview--compose-file.png",
@@ -54,24 +36,7 @@
     }
   ],
   "added": [],
-  "removed": [
-    {
-      "fileName": "components-activebackupplanruncard--cancelled-by-user--mobile.png",
-      "baselinePath": "images/baseline/components-activebackupplanruncard--cancelled-by-user--mobile.png"
-    },
-    {
-      "fileName": "components-activebackupplanruncard--cancelled-by-user.png",
-      "baselinePath": "images/baseline/components-activebackupplanruncard--cancelled-by-user.png"
-    },
-    {
-      "fileName": "components-activebackupplanruncard--failed-with-stored-message--mobile.png",
-      "baselinePath": "images/baseline/components-activebackupplanruncard--failed-with-stored-message--mobile.png"
-    },
-    {
-      "fileName": "components-activebackupplanruncard--failed-with-stored-message.png",
-      "baselinePath": "images/baseline/components-activebackupplanruncard--failed-with-stored-message.png"
-    }
-  ],
+  "removed": [],
   "unchanged": [
     {
       "fileName": "activity-activitytimeline--dark--mobile.png"
@@ -824,6 +789,18 @@
       "fileName": "components-activebackupplanruncard--backup-in-progress.png"
     },
     {
+      "fileName": "components-activebackupplanruncard--cancelled-by-user--mobile.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--cancelled-by-user.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--failed-with-stored-message--mobile.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--failed-with-stored-message.png"
+    },
+    {
       "fileName": "components-activebackupplanruncard--live-hook-activity--mobile.png"
     },
     {
@@ -1284,6 +1261,9 @@
     },
     {
       "fileName": "components-archives-filepeekdialog--not-text.png"
+    },
+    {
+      "fileName": "components-archives-filepeekdialog--view--mobile.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--view.png"
