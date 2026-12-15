@@ -115,9 +115,14 @@ def get_or_create_licensing_state(
 ) -> LicensingState:
     """The install's licensing row, created by the first lookup. With
     `commit=False` a row created or completed here is only flushed, and the
-    caller's transaction, with any lock it holds, stays open."""
+    caller's transaction, with any lock it holds, stays open.
+
+    BORG_UI_INSTANCE_ID, when set, wins over the stored id: the row is created
+    with it or rebound to it (spec 2026-12-15-stable-instance-id-offline-
+    activation)."""
+    pinned = settings.borg_ui_instance_id
     state = _licensing_row(db)
-    if state is not None and state.instance_id:
+    if state is not None and state.instance_id and pinned in (None, state.instance_id):
         return state
 
     # Two first lookups at once would each insert a row: the second one
@@ -125,11 +130,13 @@ def get_or_create_licensing_state(
     _lock_licensing_scope(db)
     state = _licensing_row(db)
     if state is None:
-        state = LicensingState(instance_id=str(uuid.uuid4()))
+        state = LicensingState(instance_id=pinned or str(uuid.uuid4()))
         db.add(state)
     else:
         db.refresh(state)
-        if not state.instance_id:
+        if pinned and state.instance_id != pinned:
+            _rebind_instance_id(state, pinned)
+        elif not state.instance_id:
             state.instance_id = str(uuid.uuid4())
     # a lookup that found the row under the lock ends its transaction too:
     # the lock is held until then
@@ -139,6 +146,27 @@ def get_or_create_licensing_state(
     db.commit()
     db.refresh(state)
     return state
+
+
+def _rebind_instance_id(state: LicensingState, instance_id: str) -> None:
+    """Move the row to a pinned id. An entitlement is signed for one id, so
+    one held for the old id is dropped rather than carried over; spent trials
+    stay spent."""
+    old_id = state.instance_id
+    state.instance_id = instance_id
+    if state.payload_json is None and state.status == "none":
+        return
+    error = (
+        f"Instance id changed from {old_id} to {instance_id} (BORG_UI_INSTANCE_ID); "
+        "the entitlement issued for the old id was removed. Activate or import "
+        "one for this id."
+    )
+    _reset_entitlement(state, status="none", refresh_error=error)
+    logger.warning(
+        "Licensing instance id rebound; entitlement for the old id removed",
+        old_instance_id=old_id,
+        instance_id=instance_id,
+    )
 
 
 def get_effective_plan_value(db: Session, *, commit: bool = True) -> str:
@@ -258,6 +286,13 @@ def _clear_entitlement(
     status: str,
     refresh_error: str | None = None,
 ) -> None:
+    _reset_entitlement(state, status=status, refresh_error=refresh_error)
+    db.commit()
+
+
+def _reset_entitlement(
+    state: LicensingState, *, status: str, refresh_error: str | None
+) -> None:
     state.plan = "community"
     state.status = status
     state.is_trial = False
@@ -274,7 +309,6 @@ def _clear_entitlement(
     state.signature = None
     state.last_refresh_at = utc_now()
     state.last_refresh_error = refresh_error
-    db.commit()
 
 
 def _normalize_service_error(response: httpx.Response) -> str:
