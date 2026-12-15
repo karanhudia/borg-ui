@@ -135,6 +135,7 @@ BACKUP_REPORT_FEATURE_FIELDS = {
     "backup_reports_include_summary",
     "backup_reports_include_stale_repositories",
     "backup_reports_include_recent_activity",
+    "backup_reports_include_restore_checks",
 }
 DEFAULT_BACKUP_REPORT_CRON_EXPRESSION = "0 8 * * 1"
 DASHBOARD_HEALTH_THRESHOLD_PAIRS = (
@@ -305,6 +306,7 @@ class SystemSettingsUpdate(BaseModel):
     backup_reports_include_summary: Optional[bool] = None
     backup_reports_include_stale_repositories: Optional[bool] = None
     backup_reports_include_recent_activity: Optional[bool] = None
+    backup_reports_include_restore_checks: Optional[bool] = None
 
     # MQTT settings
     mqtt_enabled: Optional[bool] = None
@@ -507,6 +509,7 @@ async def get_system_settings(
                 "backup_reports_include_summary": settings.backup_reports_include_summary,
                 "backup_reports_include_stale_repositories": settings.backup_reports_include_stale_repositories,
                 "backup_reports_include_recent_activity": settings.backup_reports_include_recent_activity,
+                "backup_reports_include_restore_checks": settings.backup_reports_include_restore_checks,
                 "backup_reports_last_sent_at": serialize_datetime(
                     settings.backup_reports_last_sent_at
                 ),
@@ -933,6 +936,10 @@ async def update_system_settings(
         if settings_update.backup_reports_include_recent_activity is not None:
             settings.backup_reports_include_recent_activity = (
                 settings_update.backup_reports_include_recent_activity
+            )
+        if settings_update.backup_reports_include_restore_checks is not None:
+            settings.backup_reports_include_restore_checks = (
+                settings_update.backup_reports_include_restore_checks
             )
 
         # MQTT settings

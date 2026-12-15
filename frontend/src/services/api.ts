@@ -375,6 +375,7 @@ export interface SystemSettings {
   backup_reports_include_summary?: boolean
   backup_reports_include_stale_repositories?: boolean
   backup_reports_include_recent_activity?: boolean
+  backup_reports_include_restore_checks?: boolean
   backup_reports_last_sent_at?: string | null
   [key: string]: unknown
 }

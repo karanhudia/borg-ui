@@ -64,6 +64,7 @@ const MonitoringReportsTab: React.FC = () => {
   const [includeSummary, setIncludeSummary] = useState(true)
   const [includeStaleRepositories, setIncludeStaleRepositories] = useState(true)
   const [includeRecentActivity, setIncludeRecentActivity] = useState(true)
+  const [includeRestoreChecks, setIncludeRestoreChecks] = useState(true)
 
   const { data, isLoading } = useQuery({
     queryKey: ['systemSettings'],
@@ -89,6 +90,7 @@ const MonitoringReportsTab: React.FC = () => {
     setIncludeSummary(readBool(settings.backup_reports_include_summary, true))
     setIncludeStaleRepositories(readBool(settings.backup_reports_include_stale_repositories, true))
     setIncludeRecentActivity(readBool(settings.backup_reports_include_recent_activity, true))
+    setIncludeRestoreChecks(readBool(settings.backup_reports_include_restore_checks, true))
   }, [settings])
 
   const payload = useMemo<SystemSettings>(
@@ -105,6 +107,7 @@ const MonitoringReportsTab: React.FC = () => {
       backup_reports_include_summary: includeSummary,
       backup_reports_include_stale_repositories: includeStaleRepositories,
       backup_reports_include_recent_activity: includeRecentActivity,
+      backup_reports_include_restore_checks: includeRestoreChecks,
     }),
     [
       monitoringEnabled,
@@ -119,6 +122,7 @@ const MonitoringReportsTab: React.FC = () => {
       includeSummary,
       includeStaleRepositories,
       includeRecentActivity,
+      includeRestoreChecks,
     ]
   )
 
@@ -507,6 +511,17 @@ const MonitoringReportsTab: React.FC = () => {
                   />
                 }
                 label={t('monitoringReports.recentActivity')}
+              />
+              <FormControlLabel
+                disabled={!canUseBackupReports}
+                control={
+                  <Switch
+                    checked={includeRestoreChecks}
+                    disabled={!canUseBackupReports}
+                    onChange={(event) => setIncludeRestoreChecks(event.target.checked)}
+                  />
+                }
+                label={t('monitoringReports.restoreChecks')}
               />
             </Stack>
 

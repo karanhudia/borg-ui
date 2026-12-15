@@ -382,3 +382,84 @@ async def test_send_backup_report_now_dispatches_and_updates_last_sent(db_sessio
     mock_send.assert_awaited_once()
     db_session.refresh(settings)
     assert settings.backup_reports_last_sent_at == now.replace(tzinfo=None)
+
+
+def _restore_check(db, path, status, completed_at):
+    seed_job_operation(
+        db,
+        "restore_check",
+        repository=path,
+        status=status,
+        started_at=completed_at - timedelta(minutes=5),
+        completed_at=completed_at,
+    )
+
+
+@pytest.mark.unit
+def test_build_backup_report_summarises_restore_checks(db_session):
+    now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
+    settings = SystemSettings(
+        backup_reports_frequency="weekly",
+        backup_reports_include_summary=False,
+        backup_reports_include_stale_repositories=False,
+        backup_reports_include_recent_activity=False,
+        backup_reports_include_restore_checks=True,
+    )
+    db_session.add(settings)
+    _restore_check(db_session, "/repos/docs", "completed", now - timedelta(days=1))
+    _restore_check(
+        db_session, "/repos/docs", "completed_with_warnings", now - timedelta(days=2)
+    )
+    _restore_check(db_session, "/repos/ledger", "failed", now - timedelta(hours=3))
+    # cancelled is no verdict, and a verdict before the window is not counted
+    _restore_check(db_session, "/repos/ledger", "cancelled", now - timedelta(hours=1))
+    _restore_check(db_session, "/repos/old", "failed", now - timedelta(days=30))
+    db_session.add(
+        Repository(name="unchecked", path="/repos/unchecked", encryption="none")
+    )
+    db_session.commit()
+
+    body = build_backup_report(db_session, settings, now).body
+
+    assert "Restore checks" in body
+    assert "- Passed: 2, failed: 1, never checked: 1 repositories" in body
+    assert "- Failed: ledger at 2026-05-20T05:30:00" in body
+    assert "- Never checked: unchecked" in body
+    assert "old at" not in body
+
+
+@pytest.mark.unit
+def test_build_backup_report_caps_restore_check_lists(db_session):
+    now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
+    settings = SystemSettings(
+        backup_reports_include_summary=False,
+        backup_reports_include_stale_repositories=False,
+        backup_reports_include_recent_activity=False,
+        backup_reports_include_restore_checks=True,
+    )
+    db_session.add(settings)
+    db_session.add_all(
+        Repository(name=f"repo{i:02d}", path=f"/repos/r{i}", encryption="none")
+        for i in range(12)
+    )
+    db_session.commit()
+
+    body = build_backup_report(db_session, settings, now).body
+
+    assert "never checked: 12 repositories" in body
+    assert "repo09" in body
+    assert "repo10" not in body
+    assert "and 2 more" in body
+
+
+@pytest.mark.unit
+def test_build_backup_report_omits_restore_checks_when_toggled_off(db_session):
+    now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
+    settings = SystemSettings(backup_reports_include_restore_checks=False)
+    db_session.add(settings)
+    _restore_check(db_session, "/repos/docs", "failed", now - timedelta(days=1))
+    db_session.commit()
+
+    body = build_backup_report(db_session, settings, now).body
+
+    assert "Restore checks" not in body
