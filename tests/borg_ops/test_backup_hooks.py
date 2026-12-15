@@ -124,8 +124,12 @@ def test_backup_hook(driver, api, make_repo, borg_control, workdir, hook, course
         assert cancel(api, BACKUP, job_id) == 200
         finished = api.wait_for_end(job_id, timeout=CANCEL_TIMEOUT)
         assert finished["status"] == "cancelled", finished["status"]
-        # Borg never started, and the cancel ended the hook script.
-        assert_processes_gone(borg, hook_pid)
+        # The cancel ends the hook script, which may take a moment longer
+        # than the job needs to read cancelled. Borg never started.
+        wait_until(
+            lambda: not alive(hook_pid), CANCEL_TIMEOUT, "the hook was not ended"
+        )
+        assert_processes_gone(borg)
         assert_left_clean(driver, api, repo, borg, BACKUP, job_id, archives)
     finally:
         end_process(hook_pid)
