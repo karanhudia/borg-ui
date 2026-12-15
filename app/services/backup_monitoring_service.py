@@ -480,7 +480,10 @@ def _restore_check_lines(
     db: Session, repositories: list, period_start: datetime, now: datetime
 ) -> list[str]:
     """Restore-check verdicts in the activity window, and the repositories
-    with no verdict ever. Cancelled and skipped runs are not verdicts."""
+    never verified. Cancelled and skipped runs are not verdicts. "Never
+    verified" reads `last_restore_check`, set only by a passing check and
+    kept when job-history retention prunes the operations: a repository
+    whose checks only ever failed is not verified either."""
     verdicts = (
         db.query(Operation.status, Operation.completed_at, Repository.name)
         .join(Repository, Operation.repository_id == Repository.id)
@@ -494,25 +497,18 @@ def _restore_check_lines(
         .all()
     )
     failed = [v for v in verdicts if v.status == "failed"]
-    checked_ids = {
-        repository_id
-        for (repository_id,) in db.query(Operation.repository_id)
-        .filter(
-            Operation.kind == "restore_check",
-            Operation.status.in_(RESTORE_CHECK_VERDICTS),
-        )
-        .distinct()
-    }
-    never_checked = [repo.name for repo in repositories if repo.id not in checked_ids]
+    never_verified = [
+        repo.name for repo in repositories if repo.last_restore_check is None
+    ]
     return [
         "Restore checks",
         f"- Passed: {len(verdicts) - len(failed)}, failed: {len(failed)}, "
-        f"never checked: {len(never_checked)} repositories",
+        f"never verified: {len(never_verified)} repositories",
         *_capped(
             "Failed",
             [f"{v.name} at {serialize_datetime(v.completed_at)}" for v in failed],
         ),
-        *_capped("Never checked", never_checked),
+        *_capped("Never verified", never_verified),
         "",
     ]
 

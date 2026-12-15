@@ -405,7 +405,25 @@ def test_build_backup_report_summarises_restore_checks(db_session):
         backup_reports_include_recent_activity=False,
         backup_reports_include_restore_checks=True,
     )
-    db_session.add(settings)
+    naive_now = now.replace(tzinfo=None)
+    db_session.add_all(
+        [
+            settings,
+            Repository(
+                name="docs",
+                path="/repos/docs",
+                encryption="none",
+                last_restore_check=naive_now - timedelta(days=1),
+            ),
+            # passed long ago: its history is pruned, the pass is still on record
+            Repository(
+                name="pruned",
+                path="/repos/pruned",
+                encryption="none",
+                last_restore_check=naive_now - timedelta(days=200),
+            ),
+        ]
+    )
     _restore_check(db_session, "/repos/docs", "completed", now - timedelta(days=1))
     _restore_check(
         db_session, "/repos/docs", "completed_with_warnings", now - timedelta(days=2)
@@ -422,9 +440,13 @@ def test_build_backup_report_summarises_restore_checks(db_session):
     body = build_backup_report(db_session, settings, now).body
 
     assert "Restore checks" in body
-    assert "- Passed: 2, failed: 1, never checked: 1 repositories" in body
+    assert "- Passed: 2, failed: 1, never verified: 3 repositories" in body
     assert "- Failed: ledger at 2026-05-20T05:30:00" in body
-    assert "- Never checked: unchecked" in body
+    # never passed: failed only (ledger, old) or never run (unchecked)
+    for name in ("ledger", "old", "unchecked"):
+        assert f"- Never verified: {name}" in body
+    assert "Never verified: docs" not in body
+    assert "Never verified: pruned" not in body
     assert "old at" not in body
 
 
@@ -446,7 +468,7 @@ def test_build_backup_report_caps_restore_check_lists(db_session):
 
     body = build_backup_report(db_session, settings, now).body
 
-    assert "never checked: 12 repositories" in body
+    assert "never verified: 12 repositories" in body
     assert "repo09" in body
     assert "repo10" not in body
     assert "and 2 more" in body

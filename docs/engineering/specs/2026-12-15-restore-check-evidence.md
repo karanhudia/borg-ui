@@ -52,11 +52,12 @@ activity" uses):
 - **Failed**: restore-check operations that completed in the window with
   status `failed`. Cancelled and skipped runs are not verdicts and are not
   counted.
-- **Never checked**: repositories that have no restore-check verdict (passed
-  or failed) at any time.
+- **Never verified**: repositories with no passing restore check ever
+  (`Repository.last_restore_check` is empty). A repository whose checks only
+  ever failed counts here too.
 
 Then one line per failed run in the window, newest first, with the repository
-name and when it finished, and one line per never-checked repository name.
+name and when it finished, and one line per never-verified repository name.
 Each list is capped at 10 lines with an "and N more" line, so a large install
 does not produce a wall of text.
 
@@ -64,10 +65,10 @@ Example:
 
 ```
 Restore checks
-- Passed: 12, failed: 1, never checked: 2 repositories
+- Passed: 12, failed: 1, never verified: 2 repositories
 - Failed: Accounting at 2026-12-14T03:10:00
-- Never checked: Laptop
-- Never checked: Media
+- Never verified: Laptop
+- Never verified: Media
 ```
 
 ### Decisions
@@ -75,12 +76,19 @@ Restore checks
 - **Own toggle, not part of Summary.** The other three sections each have a
   toggle in Monitoring & Reports; a section that cannot be turned off would be
   the odd one out. Default on, so the evidence shows up without setup.
-- **All repositories count toward "never checked"**, observe repositories
+- **All repositories count toward "never verified"**, observe repositories
   included: a restore check reads archives, which observe repositories have.
   The stale-repository toggle for observe repos is about backups, not reads.
-- **Counts come from `operations` rows** (`kind = "restore_check"`), by
-  `completed_at`, not from `Repository.last_restore_check`, which only holds
-  the last success.
+- **Window counts come from `operations` rows** (`kind = "restore_check"`),
+  by `completed_at`: the window needs every verdict, not only the last pass.
+- **"Never verified" comes from `Repository.last_restore_check`**, not from
+  `operations`. Job-history retention prunes old operations, so a scan of
+  them would call a repository whose last pass is older than the retention
+  window "never checked" (CodeRabbit on #1741). `last_restore_check` is set
+  only by a passing check and is never pruned. Counting failed-only
+  repositories as "never verified" is deliberate: for audit evidence a
+  repository that never passed is not verified, and its failures in the
+  window are listed above. No new column was needed.
 - **No new counts in the API response** of "send report now". The UI shows
   the stale count only; adding fields nobody reads is not needed yet.
 
