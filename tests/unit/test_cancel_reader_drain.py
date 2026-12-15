@@ -12,6 +12,7 @@ import importlib
 import json
 import sys
 import textwrap
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -49,6 +50,28 @@ _LOUD_ON_SIGTERM = textwrap.dedent(
 )
 
 
+# A Borg that has finished as the cancel's SIGTERM lands: it prints the
+# `create --json` document and exits 0 (#1727).
+_ARCHIVE_ID = "a" * 64
+_FINISHES_ON_SIGTERM = textwrap.dedent(
+    """
+    import json, os, signal, sys, time
+
+    def stop(signum, frame):
+        document = {"archive": {"id": "%s", "stats": {"nfiles": 7}}}
+        os.write(int(sys.argv[2]), json.dumps(document, indent=4).encode() + b"\\n")
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    os.write(int(sys.argv[2]), b"started\\n")
+    open(sys.argv[1], "w").close()
+    while True:
+        time.sleep(0.05)
+    """
+    % _ARCHIVE_ID
+)
+
+
 class LoudBorgs:
     """Starts the Borg above in place of the real one, and ends what a
     failing test leaves running."""
@@ -60,6 +83,7 @@ class LoudBorgs:
         # the stream the job reads: stdout, or stderr for the services that
         # read only that one
         self.fd = 1
+        self.script = _LOUD_ON_SIGTERM
 
     async def start(self, *_command, **kwargs):
         kwargs.pop("cwd", None)
@@ -67,7 +91,7 @@ class LoudBorgs:
         process = await asyncio.subprocess.create_subprocess_exec(
             sys.executable,
             "-c",
-            _LOUD_ON_SIGTERM,
+            self.script,
             str(ready),
             str(self.fd),
             **kwargs,
@@ -117,16 +141,7 @@ async def backups(database, mqtt, tmp_path, monkeypatch):  # noqa: F811
         yield backups
 
 
-@pytest.mark.unit
-async def test_a_cancelled_backup_ends_when_borg_writes_on_while_it_stops(
-    database, backups, loud_borgs, tmp_path, monkeypatch
-):
-    monkeypatch.setattr(
-        backup_module.asyncio, "create_subprocess_exec", loud_borgs.start
-    )
-    monkeypatch.setattr(backup_module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.05)
-    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.5)
-
+def _seed_backup(database, tmp_path) -> tuple[int, str]:
     repo_path = tmp_path / "repo"
     (repo_path / "data").mkdir(parents=True)
     (repo_path / "config").write_text("[repository]\nversion = 1\n")
@@ -148,9 +163,13 @@ async def test_a_cancelled_backup_ends_when_borg_writes_on_while_it_stops(
             session, "backup", repository=str(repo_path), status="pending"
         ).id
         session.commit()
+    return job_id, str(repo_path)
 
-    service = backups.service
-    task = asyncio.ensure_future(service.execute_backup(job_id, str(repo_path), None))
+
+async def _cancel_while_borg_runs(database, backups, loud_borgs, job_id, repo_path):
+    task = asyncio.ensure_future(
+        backups.service.execute_backup(job_id, repo_path, None)
+    )
     loud_borgs.tasks.append(task)
     process = await loud_borgs.ready(task)
     database.set_status(job_id, "cancelled")
@@ -159,7 +178,39 @@ async def test_a_cancelled_backup_ends_when_borg_writes_on_while_it_stops(
     done, _ = await asyncio.wait({task}, timeout=5)
     assert done, "the cancelled backup still waits for its Borg"
     task.result()
+
+
+@pytest.fixture
+def heartbeat_cancel(loud_borgs, monkeypatch):
+    monkeypatch.setattr(
+        backup_module.asyncio, "create_subprocess_exec", loud_borgs.start
+    )
+    monkeypatch.setattr(backup_module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.05)
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.5)
+
+
+@pytest.mark.unit
+async def test_a_cancelled_backup_ends_when_borg_writes_on_while_it_stops(
+    database, backups, loud_borgs, heartbeat_cancel, tmp_path
+):
+    job_id, repo_path = _seed_backup(database, tmp_path)
+    await _cancel_while_borg_runs(database, backups, loud_borgs, job_id, repo_path)
     assert database.job(job_id)["status"] == "cancelled"
+
+
+@pytest.mark.unit
+async def test_a_borg_that_finished_as_the_cancel_landed_keeps_its_result(
+    database, backups, loud_borgs, heartbeat_cancel, tmp_path, monkeypatch
+):
+    """The heartbeat's cancel reached a Borg that had finished: what it
+    printed after the signal is read, so the backup keeps the counters of
+    its `create --json` document (#1727)."""
+    loud_borgs.script = _FINISHES_ON_SIGTERM
+    monkeypatch.setattr(backups.service, "_update_archive_stats", AsyncMock())
+    job_id, repo_path = _seed_backup(database, tmp_path)
+    await _cancel_while_borg_runs(database, backups, loud_borgs, job_id, repo_path)
+    job = database.job(job_id)
+    assert (job["status"], job["nfiles"]) == ("completed", 7)
 
 
 _MAINTENANCE = [

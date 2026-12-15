@@ -2750,12 +2750,16 @@ class BackupService:
                     live_progress_exposed
                 try:
                     async for line in process.stdout:
+                        line_str = line.decode("utf-8", errors="replace").strip()
                         if cancelled:
                             # Read on to the end: the exit is only reported once
-                            # the pipe is closed.
+                            # the pipe is closed. The lines are kept, without
+                            # parsing: a Borg that finished as the signal landed
+                            # printed its `create --json` document (#1727).
+                            log_buffer.append(line_str)
+                            if len(log_buffer) > MAX_BUFFER_SIZE:
+                                log_buffer.pop(0)
                             continue
-
-                        line_str = line.decode("utf-8", errors="replace").strip()
 
                         # Write to full log file (captures ALL logs for download)
                         if log_file_handle:
