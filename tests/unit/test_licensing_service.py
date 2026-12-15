@@ -633,3 +633,84 @@ def test_summary_names_the_tier_the_license_was_sold_as(db_session, activation_k
 
 def test_summary_license_plan_is_none_without_an_entitlement(db_session):
     assert get_entitlement_summary(db_session)["license_plan"] is None
+
+
+PINNED_ID = "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+
+
+@pytest.mark.unit
+def test_a_pinned_instance_id_is_used_for_a_fresh_database(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "borg_ui_instance_id", PINNED_ID)
+
+    assert get_or_create_licensing_state(db_session).instance_id == PINNED_ID
+
+
+@pytest.mark.unit
+def test_a_pinned_instance_id_keeps_an_entitlement_issued_for_it(
+    db_session, activation_keys, monkeypatch
+):
+    monkeypatch.setattr(settings, "borg_ui_instance_id", PINNED_ID)
+    state = get_or_create_licensing_state(db_session)
+    import_offline_entitlement(
+        db_session, _build_document(activation_keys, instance_id=PINNED_ID)
+    )
+
+    assert get_or_create_licensing_state(db_session) is state
+    assert get_effective_plan_value(db_session) == "pro"
+
+
+@pytest.mark.unit
+def test_pinning_a_new_id_rebinds_and_drops_the_old_entitlement(
+    db_session, activation_keys, monkeypatch
+):
+    state = get_or_create_licensing_state(db_session)
+    old_id = state.instance_id
+    import_offline_entitlement(
+        db_session, _build_document(activation_keys, instance_id=old_id)
+    )
+    assert get_effective_plan_value(db_session) == "pro"
+
+    monkeypatch.setattr(settings, "borg_ui_instance_id", PINNED_ID)
+    state = get_or_create_licensing_state(db_session)
+
+    assert state.instance_id == PINNED_ID
+    assert state.status == "none"
+    assert state.payload_json is None
+    assert state.signature is None
+    assert state.trial_consumed is True
+    assert old_id in state.last_refresh_error
+    assert get_effective_plan_value(db_session) == "community"
+    # an entitlement for the old id no longer imports
+    with pytest.raises(RuntimeError, match="instance_id does not match"):
+        import_offline_entitlement(
+            db_session, _build_document(activation_keys, instance_id=old_id)
+        )
+
+
+@pytest.mark.unit
+def test_pinning_the_current_id_keeps_the_running_licence(
+    db_session, activation_keys, monkeypatch
+):
+    state = get_or_create_licensing_state(db_session)
+    import_offline_entitlement(
+        db_session, _build_document(activation_keys, instance_id=state.instance_id)
+    )
+
+    monkeypatch.setattr(settings, "borg_ui_instance_id", state.instance_id)
+
+    assert get_effective_plan_value(db_session) == "pro"
+
+
+@pytest.mark.unit
+def test_a_rebind_without_commit_only_flushes(db_session, monkeypatch):
+    old_id = get_or_create_licensing_state(db_session).instance_id
+    monkeypatch.setattr(settings, "borg_ui_instance_id", PINNED_ID)
+
+    assert get_or_create_licensing_state(db_session, commit=False).instance_id == (
+        PINNED_ID
+    )
+    db_session.rollback()
+
+    monkeypatch.setattr(settings, "borg_ui_instance_id", None)
+    db_session.expire_all()
+    assert get_or_create_licensing_state(db_session).instance_id == old_id

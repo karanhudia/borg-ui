@@ -339,8 +339,16 @@ requirements.
 | `ACTIVATION_SERVICE_URL` | `https://license.borgui.com` | License activation endpoint |
 | `ACTIVATION_TIMEOUT_SECONDS` | `10` | Activation request timeout |
 | `ENABLE_STARTUP_LICENSE_SYNC` | `true` in production | Sync license/full-access state at startup and hourly |
+| `BORG_UI_INSTANCE_ID` | unset | Pin this install's licence instance id (a UUID) |
 
 Set `ENABLE_STARTUP_LICENSE_SYNC=false` to stop all automatic contact with the activation service, both at startup and on the hourly refresh. Admin-initiated activation, deactivation, and refresh from Settings still contact it.
+
+Each install has an instance id, shown in Settings > License. A license seat and any offline entitlement belong to that id. It is stored in the database, so a fresh database (for example a Kubernetes pod without a persistent volume) normally gets a new id and takes a new seat. Set `BORG_UI_INSTANCE_ID` to a UUID, for example from a Kubernetes Secret, to keep the id across rebuilds and empty databases:
+
+- Use a different value for every install. Two installs with the same id share one seat and one entitlement.
+- To keep a running license when you start pinning, set it to the id already shown in Settings > License.
+- Setting a different id removes the entitlement issued for the old id. Activate again, or import an entitlement issued for the new id.
+- A value that is not a UUID stops Borg UI from starting.
 
 ## Reverse Proxy Sub-Path
 
