@@ -65,6 +65,7 @@ Example:
 
 ```
 Restore checks
+Window: 2026-12-08T08:00:00+00:00 to 2026-12-15T08:00:00+00:00
 - Passed: 12, failed: 1, never verified: 2 repositories
 - Failed: Accounting at 2026-12-14T03:10:00
 - Never verified: Laptop
@@ -89,6 +90,11 @@ Restore checks
   repositories as "never verified" is deliberate: for audit evidence a
   repository that never passed is not verified, and its failures in the
   window are listed above. No new column was needed.
+- **The section states its own window**, so it reads correctly with Recent
+  backup activity turned off. When `cleanup_retention_days` is shorter than
+  the window, a note says older checks are not counted: retention deletes
+  operations by age, and keeping restore checks longer would make retention
+  kind-specific for one report (CodeRabbit on #1741).
 - **No new counts in the API response** of "send report now". The UI shows
   the stale count only; adding fields nobody reads is not needed yet.
 

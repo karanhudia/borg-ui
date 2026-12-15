@@ -440,6 +440,9 @@ def test_build_backup_report_summarises_restore_checks(db_session):
     body = build_backup_report(db_session, settings, now).body
 
     assert "Restore checks" in body
+    assert "\nRestore checks\nWindow: " in body
+    assert " to 2026-05-20T08:30:00+00:00\n- Passed" in body
+    assert "job history is kept" not in body
     assert "- Passed: 2, failed: 1, never verified: 3 repositories" in body
     assert "- Failed: ledger at 2026-05-20T05:30:00" in body
     # never passed: failed only (ledger, old) or never run (unchecked)
@@ -485,3 +488,22 @@ def test_build_backup_report_omits_restore_checks_when_toggled_off(db_session):
     body = build_backup_report(db_session, settings, now).body
 
     assert "Restore checks" not in body
+
+
+@pytest.mark.unit
+def test_build_backup_report_notes_retention_shorter_than_window(db_session):
+    now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
+    settings = SystemSettings(
+        backup_reports_frequency="monthly",
+        backup_reports_include_restore_checks=True,
+        cleanup_retention_days=7,
+    )
+    db_session.add(settings)
+    db_session.commit()
+
+    body = build_backup_report(db_session, settings, now).body
+
+    assert (
+        "- Note: job history is kept 7 day(s), shorter than this window; "
+        "older checks are not counted"
+    ) in body

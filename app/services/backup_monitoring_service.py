@@ -14,6 +14,7 @@ from app.database.database import run_transaction_off_loop
 from app.database.models import Operation, Repository, SystemSettings
 from app.services.job_admission import lock_settings_row
 from app.services.operations.backup_facade import backup_jobs_started_since
+from app.services.job_history_retention import DEFAULT_CLEANUP_RETENTION_DAYS
 from app.services.operations.vocab import SUCCESS_STATUSES
 from app.services.notification_service import NotificationService
 from app.utils.datetime_utils import serialize_datetime
@@ -455,7 +456,9 @@ def build_backup_report(
         lines.append("")
 
     if settings.backup_reports_include_restore_checks:
-        lines.extend(_restore_check_lines(db, repositories, period_start, now_naive))
+        lines.extend(
+            _restore_check_lines(db, settings, repositories, period_start, now_naive)
+        )
 
     return BackupReport(
         title="Borg UI backup report",
@@ -477,7 +480,11 @@ def _capped(label: str, items: list[str]) -> list[str]:
 
 
 def _restore_check_lines(
-    db: Session, repositories: list, period_start: datetime, now: datetime
+    db: Session,
+    settings: SystemSettings,
+    repositories: list,
+    period_start: datetime,
+    now: datetime,
 ) -> list[str]:
     """Restore-check verdicts in the activity window, and the repositories
     never verified. Cancelled and skipped runs are not verdicts. "Never
@@ -500,8 +507,21 @@ def _restore_check_lines(
     never_verified = [
         repo.name for repo in repositories if repo.last_restore_check is None
     ]
+    # Job-history retention deletes operations by age: a window longer than
+    # it would silently miss the checks already pruned.
+    retention_days = settings.cleanup_retention_days or DEFAULT_CLEANUP_RETENTION_DAYS
+    retention_note = (
+        [
+            f"- Note: job history is kept {retention_days} day(s), shorter than "
+            "this window; older checks are not counted"
+        ]
+        if now - timedelta(days=retention_days) > period_start
+        else []
+    )
     return [
         "Restore checks",
+        f"Window: {serialize_datetime(period_start)} to {serialize_datetime(now)}",
+        *retention_note,
         f"- Passed: {len(verdicts) - len(failed)}, failed: {len(failed)}, "
         f"never verified: {len(never_verified)} repositories",
         *_capped(
