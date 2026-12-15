@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-15T13:28:33.648Z",
+  "generatedAt": "2026-12-15T16:52:29.750Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1731 visual report",
-    "commitSha": "2433f41616cd",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49550972291"
+    "commitSha": "b09eb07a8f42",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49594608100"
   },
   "totals": {
-    "baseline": 1558,
-    "actual": 1562,
-    "compared": 1558,
-    "changed": 12,
+    "baseline": 1562,
+    "actual": 1566,
+    "compared": 1562,
+    "changed": 13,
     "added": 4,
     "removed": 0,
-    "unchanged": 1546
+    "unchanged": 1549
   },
   "changed": [
     {
@@ -186,6 +186,24 @@
       "diffPixels": 6591,
       "totalPixels": 1024000,
       "diffRatio": 0.0064365234375,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "fileName": "components-codediffview--compose-file.png",
+      "baselinePath": "images/baseline/components-codediffview--compose-file.png",
+      "actualPath": "images/actual/components-codediffview--compose-file.png",
+      "diffPath": "images/diff/components-codediffview--compose-file.png",
+      "diffPixels": 88573,
+      "totalPixels": 1024000,
+      "diffRatio": 0.0864970703125,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -974,6 +992,18 @@
       "fileName": "components-activebackupplanruncard--backup-in-progress.png"
     },
     {
+      "fileName": "components-activebackupplanruncard--cancelled-by-user--mobile.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--cancelled-by-user.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--failed-with-stored-message--mobile.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--failed-with-stored-message.png"
+    },
+    {
       "fileName": "components-activebackupplanruncard--live-hook-activity--mobile.png"
     },
     {
@@ -1689,9 +1719,6 @@
     },
     {
       "fileName": "components-codediffview--compose-file--mobile.png"
-    },
-    {
-      "fileName": "components-codediffview--compose-file.png"
     },
     {
       "fileName": "components-codediffview--identical--mobile.png"
