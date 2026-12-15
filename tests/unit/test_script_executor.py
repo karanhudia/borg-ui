@@ -7,9 +7,31 @@ and demonstrate the difference between /bin/sh and /bin/bash execution.
 
 import pytest
 import asyncio
+import signal
 import tempfile
 import os
 from app.services.script_executor import execute_script
+
+
+def _read_started(path) -> tuple[int, str]:
+    """The pid and the script file a test script wrote down when it began."""
+    pid, script_file = path.read_text().split()
+    return int(pid), script_file
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _end(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 class TestScriptExecutor:
@@ -176,6 +198,54 @@ echo "Should not reach here"
         assert result["success"] is False
         assert result["exit_code"] == -1
         assert "timed out" in result["stderr"]
+
+    @pytest.mark.asyncio
+    async def test_timeout_ends_the_script(self, tmp_path):
+        started = tmp_path / "started"
+        script = f'echo "$$ $0" > "{started}"\nexec sleep 30\n'
+
+        result = await execute_script(script=script, timeout=1.0, context="test")
+
+        pid, script_file = _read_started(started)
+        try:
+            assert result["success"] is False
+            assert result["exit_code"] == -1
+            assert "timed out after 1.0 seconds" in result["stderr"]
+            assert not _alive(pid)
+            assert not os.path.exists(script_file)
+        finally:
+            _end(pid)
+
+    @pytest.mark.asyncio
+    async def test_cancelled_wait_ends_the_script(self, tmp_path):
+        """A caller that is cancelled while it waits does not leave its
+        script running."""
+        started = tmp_path / "started"
+        script = f'echo "$$ $0" > "{started}"\nexec sleep 30\n'
+
+        async def script_started() -> None:
+            while not started.exists() or not started.read_text().endswith("\n"):
+                await asyncio.sleep(0.01)
+
+        waiting = asyncio.ensure_future(
+            execute_script(script=script, timeout=30.0, context="test")
+        )
+        try:
+            await asyncio.wait_for(script_started(), 10)
+        except BaseException:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+            raise
+        pid, script_file = _read_started(started)
+        try:
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+
+            assert not _alive(pid)
+            assert not os.path.exists(script_file)
+        finally:
+            _end(pid)
 
     @pytest.mark.asyncio
     async def test_script_exit_codes(self):
