@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-15T20:14:18.795Z",
+  "generatedAt": "2026-12-15T20:28:53.054Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1741 visual report",
     "commitSha": "e6d72ef33397",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49636712673"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49639735323"
   },
   "totals": {
     "baseline": 1566,
@@ -17,13 +17,13 @@
   },
   "changed": [
     {
-      "fileName": "components-archives-filepeekdialog--view--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--view--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--view--mobile.png",
-      "diffPixels": 542,
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPixels": 28930,
       "totalPixels": 329160,
-      "diffRatio": 0.0016466156276582816,
+      "diffRatio": 0.08789038765342083,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -1296,9 +1296,6 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
-    },
-    {
       "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
@@ -1312,6 +1309,9 @@
     },
     {
       "fileName": "components-archives-filepeekdialog--not-text.png"
+    },
+    {
+      "fileName": "components-archives-filepeekdialog--view--mobile.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--view.png"
