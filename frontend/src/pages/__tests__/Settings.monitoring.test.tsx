@@ -82,6 +82,7 @@ const systemSettings = {
   backup_reports_include_summary: true,
   backup_reports_include_stale_repositories: true,
   backup_reports_include_recent_activity: true,
+  backup_reports_include_restore_checks: true,
   backup_reports_last_sent_at: null,
 }
 
@@ -116,6 +117,7 @@ describe('Settings monitoring reports tab', () => {
     fireEvent.change(screen.getByLabelText(/check interval/i), { target: { value: '6' } })
     fireEvent.click(screen.getByLabelText(/enable backup reports/i))
     fireEvent.click(screen.getByLabelText(/recent backup activity/i))
+    fireEvent.click(screen.getByLabelText(/^restore checks$/i))
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }))
 
     await waitFor(() => {
@@ -126,6 +128,7 @@ describe('Settings monitoring reports tab', () => {
           backup_monitoring_interval_hours: 6,
           backup_reports_enabled: true,
           backup_reports_include_recent_activity: false,
+          backup_reports_include_restore_checks: false,
         })
       )
     })
