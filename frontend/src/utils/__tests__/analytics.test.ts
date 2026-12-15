@@ -251,6 +251,14 @@ describe('analytics gating', () => {
     expect(a.getAnalyticsInstanceKey()).toBeNull()
   })
 
+  it('keeps a queued error report when the preference reloads before consent', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.enqueueErrorReport({ message: 'boom' })
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toEqual(['Error - Report'])
+  })
+
   it('sends the first page view once preferences load, not before', async () => {
     vi.resetModules()
     prefs.value = {

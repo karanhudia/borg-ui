@@ -388,7 +388,10 @@ const scheduleFlush = (): void => {
   if (!flushTimer) flushTimer = setTimeout(() => flushAnalytics(), FLUSH_MS)
 }
 
-const canTrack = (): boolean => preferenceLoaded && userOptedOut === false && !!instanceKey
+// Usage events need an answer to the consent banner, not just the default `true`.
+// Kept out of `userOptedOut`, whose reset also drops queued error reports.
+const canTrack = (): boolean =>
+  preferenceLoaded && userOptedOut === false && consentGiven === true && !!instanceKey
 
 const enqueue = (
   name: string,
@@ -520,8 +523,7 @@ const readPreference = async (): Promise<void> => {
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit decline must not reopen the tracking gate.
     if (generation !== deliveryGeneration) return
-    // Usage events need an answer to the consent banner, not just the default `true`.
-    userOptedOut = !(prefs.analytics_enabled && prefs.analytics_consent_given)
+    userOptedOut = !prefs.analytics_enabled
     analyticsDeclined = prefs.analytics_enabled === false
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)
