@@ -8,6 +8,7 @@
   "tests/migrations/test_mcp_confirmations_upgrade.py": 238,
   "tests/migrations/test_mqtt_out_of_beta_upgrade.py": 363,
   "tests/migrations/test_path_search_index_upgrade.py": 213,
+  "tests/migrations/test_personal_notifications_upgrade.py": 360,
   "tests/migrations/test_plan_script_execution_target_upgrade.py": 342,
   "tests/migrations/test_recovery_kit_state_upgrade.py": 238,
   "tests/migrations/test_repository_agent_script_after_upgrade.py": 197,
