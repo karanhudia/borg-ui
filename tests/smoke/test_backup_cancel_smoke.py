@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -46,21 +47,30 @@ def main() -> int:
         # A Borg that finished before the cancel reached it, with or without
         # a warning, keeps its archive, and the job says so (#1727).
         finished = {"completed", "completed_with_warnings"}
-        job_data = client.wait_for_job(
+        client.wait_for_job(
             "/api/backup/status",
             job_id,
             expected={"cancelled"} | finished,
             timeout=60,
         )
-        archives = client.list_archives(repo_path)
-        if job_data["status"] == "cancelled" and archives:
-            raise SmokeFailure(
-                f"Cancelled backup should not leave archives behind: {archives}"
-            )
-        if job_data["status"] in finished and len(archives) != 1:
-            raise SmokeFailure(
-                f"Backup that finished before the cancel should keep its archive: {archives}"
-            )
+        # The route's "cancelled" is provisional: the backup service still
+        # writes Borg's verdict once Borg exits, so poll until the status
+        # and the archives agree.
+        deadline = time.time() + 30
+        while True:
+            status = client.request_ok("GET", f"/api/backup/status/{job_id}").json()[
+                "status"
+            ]
+            archives = client.list_archives(repo_path)
+            if (status == "cancelled" and not archives) or (
+                status in finished and len(archives) == 1
+            ):
+                break
+            if time.time() > deadline:
+                raise SmokeFailure(
+                    f"Cancelled backup ended {status} with archives {archives}"
+                )
+            time.sleep(1)
 
         running_jobs = client.request_ok(
             "GET", f"/api/repositories/{repo_id}/running-jobs"
