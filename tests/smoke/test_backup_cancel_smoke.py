@@ -55,8 +55,10 @@ def main() -> int:
         )
         # The route's "cancelled" is provisional: the backup service still
         # writes Borg's verdict once Borg exits, so poll until the status
-        # and the archives agree.
+        # and the archives agree on three polls in a row. ponytail: no API
+        # says when a server backup has settled, so a stable window stands in.
         deadline = time.time() + 30
+        stable = 0
         while True:
             status = client.request_ok("GET", f"/api/backup/status/{job_id}").json()[
                 "status"
@@ -65,7 +67,11 @@ def main() -> int:
             if (status == "cancelled" and not archives) or (
                 status in finished and len(archives) == 1
             ):
-                break
+                stable += 1
+                if stable == 3:
+                    break
+            else:
+                stable = 0
             if time.time() > deadline:
                 raise SmokeFailure(
                     f"Cancelled backup ended {status} with archives {archives}"
