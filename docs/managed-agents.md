@@ -39,7 +39,13 @@ Replace `<BORG_REPO_URL>` with the repository the machine backs up to (see
 `--borg-repo` when there is none yet; the installer refuses the placeholder
 left in place.
 
-Run it on the machine that owns the files you want Borg to back up. The
+Run it on the machine that owns the files you want Borg to back up. On Linux
+the installer supports Debian, Ubuntu and Raspberry Pi OS (through `apt-get`)
+and Fedora, RHEL, Rocky Linux, AlmaLinux and CentOS Stream (through `dnf`).
+RHEL 9 and its rebuilds default to Python 3.9, so there the installer adds
+`python3.12` for the agent. With `--borg-source distro` on a RHEL-like system,
+`borgbackup` comes from EPEL: install `epel-release` first. Other systemd
+distributions can follow the manual install in `agent/README.md`. The
 installer requires root or sudo, installs system dependencies, registers
 `/etc/borg-ui-agent/config.toml`, runs `service-check`, and enables the systemd
 service with `systemctl enable --now borg-ui-agent`.

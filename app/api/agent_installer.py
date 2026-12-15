@@ -860,6 +860,62 @@ if [[ "${REMOTE_UPGRADE_SET}" == "0" && -e "${NO_REMOTE_UPGRADE_MARKER}" ]]; the
   echo "Reinstall: remote upgrade stays declined (${NO_REMOTE_UPGRADE_MARKER} exists)."
 fi
 
+# The package manager for the distribution family $1 (ID and ID_LIKE from
+# os-release). Debian-family systems use apt-get; the RPM family (Fedora, RHEL
+# and its rebuilds) uses dnf, or yum where dnf is absent.
+select_package_manager() {
+  local family="$1"
+
+  case "${family}" in
+    *debian* | *ubuntu* | *raspbian*)
+      PKG_MANAGER="apt-get"
+      ;;
+    *fedora* | *rhel* | *centos*)
+      if command -v dnf >/dev/null 2>&1; then
+        PKG_MANAGER="dnf"
+      else
+        PKG_MANAGER="yum"
+      fi
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+pkg_install() {
+  "${PKG_MANAGER}" install -y "$@"
+}
+
+python_is_new_enough() {
+  "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
+}
+
+install_linux_prerequisites() {
+  if [[ "${PKG_MANAGER}" == "apt-get" ]]; then
+    apt-get update
+    pkg_install python3 python3-venv python3-pip curl ca-certificates
+  else
+    # venv ships with python3 here. curl only when missing: Fedora and EL
+    # images carry curl-minimal, which conflicts with the full curl package.
+    pkg_install python3 python3-pip ca-certificates
+    if ! command -v curl >/dev/null 2>&1; then
+      pkg_install curl
+    fi
+    # RHEL 9 and its rebuilds default to Python 3.9, older than the agent
+    # needs, and ship a newer interpreter alongside it as python3.12.
+    if ! python_is_new_enough python3; then
+      pkg_install python3.12 python3.12-pip
+      PYTHON_BIN="python3.12"
+    fi
+  fi
+  # Only the development install path needs git; the default installs a package
+  # built by the enrolling server.
+  if [[ "${AGENT_SOURCE}" == "git" ]]; then
+    pkg_install git
+  fi
+}
+
 if [[ "${PLATFORM}" == "Linux" ]]; then
   if [[ ! -r /etc/os-release ]]; then
     echo "Cannot detect Linux distribution: /etc/os-release is missing." >&2
@@ -869,22 +925,16 @@ if [[ "${PLATFORM}" == "Linux" ]]; then
   . /etc/os-release
   OS_ID="${ID:-}"
   OS_ID_LIKE="${ID_LIKE:-}"
-  OS_FAMILY="${OS_ID} ${OS_ID_LIKE}"
-  if [[ "${OS_FAMILY}" != *debian* && "${OS_FAMILY}" != *ubuntu* && "${OS_FAMILY}" != *raspbian* ]]; then
-    echo "This installer currently supports Debian-family Linux distributions." >&2
+  if ! select_package_manager "${OS_ID} ${OS_ID_LIKE}"; then
+    echo "This installer supports Debian-family (Debian, Ubuntu) and" >&2
+    echo "RPM-family (Fedora, RHEL, Rocky, AlmaLinux, CentOS Stream) Linux distributions." >&2
     exit 1
   fi
 
   export DEBIAN_FRONTEND=noninteractive
   resolve_service_identity
 
-  apt-get update
-  apt-get install -y python3 python3-venv python3-pip curl ca-certificates
-  # Only the development install path needs git; the default installs a package
-  # built by the enrolling server.
-  if [[ "${AGENT_SOURCE}" == "git" ]]; then
-    apt-get install -y git
-  fi
+  install_linux_prerequisites
 
   install -d -m 0755 /opt/borg-ui-agent
   install -d -o "${SERVICE_USER}" -g "${SERVICE_GROUP}" -m 0750 /etc/borg-ui-agent
@@ -1179,7 +1229,13 @@ install_borg1() {
       verify_borg_major "borg" "1"
       return
     fi
-    apt-get install -y borgbackup
+    if ! pkg_install borgbackup; then
+      if [[ "${PKG_MANAGER}" != "apt-get" ]]; then
+        echo "borgbackup is not in the enabled repositories. On RHEL, Rocky and" >&2
+        echo "AlmaLinux it comes from EPEL: install epel-release and re-run." >&2
+      fi
+      exit 1
+    fi
     verify_borg_major "borg" "1"
     return
   fi
@@ -1198,7 +1254,7 @@ install_rclone() {
   if ! command -v rclone >/dev/null 2>&1 && [[ "${PLATFORM}" == "Linux" ]]; then
     # Non-fatal under `set -e`: a failed install must fall through to the warning
     # below, not abort the whole installer and leave Borg 2 without an agent.
-    apt-get install -y rclone || true
+    pkg_install rclone || true
   fi
 
   if ! command -v rclone >/dev/null 2>&1; then
@@ -1401,7 +1457,7 @@ fi
 # The agent wheel requires Python 3.11+. Under --no-index pip reports only "no
 # matching distribution", which hides the real cause, so name it here. Every
 # source needs it -- the wheel does not change with --agent-source git.
-if ! "${PYTHON_BIN}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'; then
+if ! python_is_new_enough "${PYTHON_BIN}"; then
   echo "The agent package needs Python 3.11 or newer; this machine has $("${PYTHON_BIN}" -V 2>&1)." >&2
   if [[ "${PLATFORM}" == "Darwin" ]]; then
     # The runtime was swapped already; the virtualenv in use links to the
@@ -1431,7 +1487,7 @@ if [[ "${PLATFORM}" == "Darwin" ]]; then
   fi
   rm -rf "${AGENT_ROOT}/.venv.old" "${AGENT_ROOT}/python.old"
 else
-  python3 -m venv "${AGENT_ROOT}/.venv"
+  "${PYTHON_BIN}" -m venv "${AGENT_ROOT}/.venv"
   "${AGENT_ROOT}/.venv/bin/pip" install --upgrade --force-reinstall "${AGENT_PIP_ARGS[@]}"
 fi
 
