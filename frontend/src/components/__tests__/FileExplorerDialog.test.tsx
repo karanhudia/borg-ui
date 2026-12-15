@@ -737,6 +737,29 @@ describe('FileExplorerDialog', () => {
       await user.click(checkboxes[0])
       expect(screen.queryByText('1 selected')).not.toBeInTheDocument()
     })
+    it('labels each checkbox with its entry and leads its row (#1149)', async () => {
+      const user = userEvent.setup()
+
+      renderWithProviders(
+        <FileExplorerDialog
+          open={true}
+          onClose={mockOnClose}
+          onSelect={mockOnSelect}
+          multiSelect={true}
+        />
+      )
+
+      const checkbox = await screen.findByRole('checkbox', { name: 'Documents' })
+      // The checkbox leads its row, right before the entry it selects.
+      const row = checkbox.closest('li') as HTMLElement
+      expect(row.firstElementChild).toContainElement(checkbox)
+      expect(row).toHaveTextContent('Documents')
+
+      await user.click(checkbox)
+      expect(screen.getByText('1 selected')).toBeInTheDocument()
+      // Ticking a directory selects it; it does not navigate into it.
+      expect(screen.getByText('file.txt')).toBeInTheDocument()
+    })
   })
 
   describe('Select Mode', () => {
