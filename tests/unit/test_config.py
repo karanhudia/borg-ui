@@ -258,3 +258,15 @@ class TestResolveInstanceId:
         # ignoring it would mint a random id and take a fresh seat
         with pytest.raises(ValueError, match="BORG_UI_INSTANCE_ID"):
             resolve_instance_id({"BORG_UI_INSTANCE_ID": "borg-ui-0"})
+
+    def test_the_settings_field_is_validated_wherever_it_comes_from(self):
+        # .env values reach the field without passing through os.environ
+        assert (
+            Settings(
+                borg_ui_instance_id="3F2504E0-4F89-11D3-9A0C-0305E82C3301"
+            ).borg_ui_instance_id
+            == "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+        )
+        assert Settings(borg_ui_instance_id="").borg_ui_instance_id is None
+        with pytest.raises(ValueError, match="BORG_UI_INSTANCE_ID"):
+            Settings(borg_ui_instance_id="borg-ui-0")

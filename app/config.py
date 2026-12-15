@@ -4,6 +4,7 @@ import uuid
 from typing import Any, List, Union, Optional, Mapping
 from pathlib import Path
 from urllib.parse import quote_plus
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from app.utils.redaction import install_log_redaction
 
@@ -196,8 +197,14 @@ class Settings(BaseSettings):
     activation_timeout_seconds: int = 10
     activation_refresh_interval_hours: int = 24
     # Pins the licence instance id (BORG_UI_INSTANCE_ID), so a fresh database
-    # keeps the same seat and entitlement. Set below, validated.
+    # keeps the same seat and entitlement. Read from the environment or .env.
     borg_ui_instance_id: Optional[str] = None
+
+    @field_validator("borg_ui_instance_id", mode="before")
+    @classmethod
+    def _validate_instance_id(cls, value: Any) -> Optional[str]:
+        return resolve_instance_id({"BORG_UI_INSTANCE_ID": value or ""})
+
     enable_startup_license_sync: bool = False
 
     # Database settings - auto-derived from data_dir
@@ -433,7 +440,6 @@ settings.activation_public_key = os.getenv(
 settings.activation_timeout_seconds = int(
     os.getenv("ACTIVATION_TIMEOUT_SECONDS", settings.activation_timeout_seconds)
 )
-settings.borg_ui_instance_id = resolve_instance_id(os.environ)
 
 
 # Development checkouts and CI runners report the released version they were
