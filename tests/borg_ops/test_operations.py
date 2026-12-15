@@ -1,0 +1,88 @@
+"""Backup, check, compact, prune and delete on both Borg majors, each through
+six courses: success, Borg warning, Borg error, a cancel while Borg is
+still starting, a cancel while Borg holds the repository, and a second
+cancel then.
+
+Cases are named `<major>-<operation>-<course>`, e.g. `borg2-prune-warning`.
+"""
+
+from __future__ import annotations
+
+from tests.borg_ops.scenarios import (
+    CANCEL_TIMEOUT,
+    HOLD_SECONDS,
+    OPERATIONS,
+    assert_left_clean,
+    assert_processes_gone,
+    cancel,
+    make_archives,
+    overlapping_cancels,
+    run,
+    stale_lock_holders,
+    start,
+)
+
+COURSES = (
+    "success",
+    "warning",
+    "failure",
+    "early_cancel",
+    "cancel_mid_run",
+    "second_cancel",
+)
+
+CASE_AXES = {"operation": OPERATIONS, "course": COURSES}
+
+
+def test_operation(driver, api, make_repo, borg_control, operation, course):
+    op = OPERATIONS[operation]
+    repo = make_repo()
+    newest = make_archives(driver, api, repo, op.archives_before)
+    before = len(driver.list_archives(repo))
+
+    if course in ("success", "warning", "failure"):
+        expected = {
+            "success": "completed",
+            "warning": "completed_with_warnings",
+            "failure": "failed",
+        }[course]
+        # Without an exit code the instruction only records that Borg ran.
+        spec = {}
+        if course != "success":
+            spec["exit_code"] = 1 if course == "warning" else 2
+        control = borg_control(repo, op.borg_command, **spec)
+        finished = run(driver, api, op, repo)
+        assert control.pids(), f"the server ran no `{op.borg_command}`"
+        assert finished["status"] == expected, finished["status"]
+        if course != "failure":
+            left = driver.list_archives(repo)
+            assert len(left) == op.archives_after(before)
+            if operation == "prune":
+                # keep-last 1: the archive that stays is the newest one
+                assert [archive.ref for archive in left] == [newest]
+        # A job that ended by itself leaves no process and no stale lock.
+        assert_processes_gone(control)
+        stale = stale_lock_holders(driver, repo)
+        assert not stale, f"lock entries of ended processes left: {stale}"
+        return
+
+    if course == "early_cancel":
+        control = borg_control(repo, op.borg_command, hold_at_start=HOLD_SECONDS)
+        job_id = start(driver, op, repo)
+        control.wait_until_started()
+    else:
+        control = borg_control(repo, op.borg_command, hold=HOLD_SECONDS)
+        job_id = start(driver, op, repo)
+        control.wait_until_held()
+    if course == "second_cancel":
+        # A second press without waiting for the first one's answer. Either
+        # may find the job already ended (409); neither may fail otherwise.
+        answers = overlapping_cancels(api, op, job_id)
+        assert 200 in answers and set(answers) <= {200, 409}, answers
+    else:
+        assert cancel(api, op, job_id) == 200
+    # Not the first status the job ends with: a service may record its killed
+    # process as failed before the executor writes the cancel over it.
+    api.wait_for_status(job_id, "cancelled", timeout=CANCEL_TIMEOUT)
+    assert_processes_gone(control)
+    assert_left_clean(driver, api, repo, control, op, job_id, before)
