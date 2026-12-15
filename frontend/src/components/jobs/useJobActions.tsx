@@ -13,6 +13,8 @@ import RetryJobDialog from '../RetryJobDialog'
 import LockErrorDialog from '../LockErrorDialog'
 import { activityAPI, repositoriesAPI } from '../../services/api'
 import { buildDownloadUrl } from '@/utils/downloadUrl'
+import { getApiErrorDetail } from '../../utils/apiErrors'
+import { translateBackendKey } from '../../utils/translateBackendKey'
 import { downloadArchiveFile } from '../../utils/downloadArchiveFile'
 import { isV2Repo } from '../../utils/repoCapabilities'
 import ArchiveContentsDialog from '../ArchiveContentsDialog'
@@ -174,8 +176,13 @@ export function useJobActions<T extends Job = Job>({
       queryClient.invalidateQueries({ queryKey: ['backup-status-manual'] })
       queryClient.invalidateQueries({ queryKey: ['backup-jobs-all'] })
     } catch (error) {
-      toast.error(t('backupJobsTable.toasts.failedToCancel'))
-      console.error(error)
+      // A 409 (finished meanwhile, or a running kind that cannot stop)
+      // closes the prompt with the server's own words.
+      toast.error(
+        translateBackendKey(getApiErrorDetail(error), 'backupJobsTable.toasts.failedToCancel')
+      )
+      setCancelJob(null)
+      queryClient.invalidateQueries({ queryKey: ['activity'] })
     }
   }
 
@@ -408,7 +415,7 @@ export function useJobActions<T extends Job = Job>({
       onClick: handleCancelClick,
       color: 'warning',
       tooltip: t('backupJobsTable.actions.cancelJob'),
-      show: (job) => job.status === 'running',
+      show: (job) => job.cancellable ?? job.status === 'running',
     })
   }
 

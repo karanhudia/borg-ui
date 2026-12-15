@@ -316,6 +316,53 @@ class TestOperationsDetailAndCancel:
         r = test_client.post(f"/api/operations/{op.id}/cancel", headers=admin_headers)
         assert r.status_code == 409
 
+    def test_cancel_as_the_run_finishes_is_409_and_leaves_no_flag(
+        self, test_client, test_db, admin_headers, held_runner
+    ):
+        # The UI's cancel can land after the executor's last look at the
+        # flag (#1077): the verdict is decided, so the route must say the
+        # run already finished rather than report a cancel that never
+        # takes effect, and must leave no flag for the next run of the id.
+        from unittest.mock import patch
+
+        from app.services.operations.runner import operation_runner
+
+        repo = _repo(test_db)
+        op = enqueue(test_db, "check", repository_id=repo.id)
+        op.status = "running"
+        test_db.commit()
+
+        with (
+            patch.dict(operation_runner.running_tasks, {op.id: object()}),
+            patch.object(operation_runner, "finishing", {op.id}),
+        ):
+            r = test_client.post(
+                f"/api/operations/{op.id}/cancel", headers=admin_headers
+            )
+            assert op.id not in operation_runner.cancel_requested
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["key"] == "backend.errors.operations.alreadyFinished"
+        test_db.expire_all()
+        assert test_db.get(Operation, op.id).status == "running"
+
+    def test_items_say_whether_the_ui_offers_cancel(self, test_db):
+        # Queued rows of any kind come off the queue; a running one only of
+        # a kind that stops mid-run (history_index does not, by design).
+        from app.services.operations.models import serialize_operation
+
+        repo = _repo(test_db)
+        cases = [
+            ("history_index", "queued", True),
+            ("history_index", "running", False),
+            ("check", "running", True),
+            ("check", "completed", False),
+        ]
+        for kind, status, expected in cases:
+            op = enqueue(test_db, kind, repository_id=repo.id)
+            op.status = status
+            assert serialize_operation(op)["cancellable"] is expected, (kind, status)
+
     def test_cancel_requires_operator(
         self, test_client, test_db, auth_headers, held_runner
     ):

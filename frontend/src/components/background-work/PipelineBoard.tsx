@@ -48,6 +48,8 @@ interface PipelineBoardProps {
   // Worker limits, pause, and reconcile are admin-only on the API. Everyone
   // else reads the board without controls that would 403.
   canManage: boolean
+  // Operator on the repository, the role the operation cancel checks.
+  canCancel?: (repositoryId: number) => boolean
 }
 
 function WorkerStepper({
@@ -106,7 +108,7 @@ function WorkerStepper({
   )
 }
 
-export default function PipelineBoard({ canManage }: PipelineBoardProps) {
+export default function PipelineBoard({ canManage, canCancel = () => false }: PipelineBoardProps) {
   const { t } = useTranslation()
   const theme = useTheme()
   const queryClient = useQueryClient()
@@ -478,6 +480,7 @@ export default function PipelineBoard({ canManage }: PipelineBoardProps) {
           repositoryId={trackRepository.id}
           repositoryName={trackRepository.name}
           repository={trackHubRepository}
+          canCancel={canCancel(trackRepository.id)}
           historyAvailable={historyAvailable}
           totalHistoryRows={hub.data.totals.history_rows}
           historyCapability={trackHubRepository?.history_capability}

@@ -67,6 +67,26 @@ TERMINAL_STATUSES: frozenset[str] = frozenset(
     {"completed", "completed_with_warnings", "failed", "cancelled", "skipped"}
 )
 SUCCESS_STATUSES: frozenset[str] = frozenset({"completed", "completed_with_warnings"})
+
+# The kinds whose run stops when it is cancelled while running: their
+# executors watch the runner's cancel flag and end the Borg process, on the
+# server or through the repository's agent. Any other kind runs to its end
+# while the runner would record it as cancelled, so a running one is
+# refused; a queued one of any kind is taken off the queue. history_index
+# is refused as well: it reads the cancel flag per line of Borg's diff, and
+# a diff of two large archives can be silent for a long time.
+CANCELLABLE_WHILE_RUNNING: frozenset[str] = frozenset(
+    {
+        "backup",
+        "restore",
+        "check",
+        "compact",
+        "prune",
+        "delete_archive",
+        "restore_check",
+    }
+)
+
 INDEX_KINDS: frozenset[str] = frozenset(
     {"stats", "archive_sync", "history_index", "history_merge"}
 )

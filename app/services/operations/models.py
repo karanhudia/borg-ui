@@ -3,7 +3,11 @@
 from typing import Optional
 
 from app.database.models import Operation
-from app.services.operations.vocab import SUCCESS_STATUSES, TERMINAL_STATUSES
+from app.services.operations.vocab import (
+    CANCELLABLE_WHILE_RUNNING,
+    SUCCESS_STATUSES,
+    TERMINAL_STATUSES,
+)
 
 
 def is_terminal(op: Operation) -> bool:
@@ -61,4 +65,9 @@ def serialize_operation(
         "params": op.params,
         "result": op.result,
         "followups": list(followups or []),
+        # Whether the UI offers Cancel: a queued row always, a running one
+        # only of a kind that stops mid-run. The route still has the last
+        # word (a task another process runs, an agent too old to stop).
+        "cancellable": op.status == "queued"
+        or (op.status == "running" and op.kind in CANCELLABLE_WHILE_RUNNING),
     }

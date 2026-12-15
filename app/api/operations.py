@@ -47,6 +47,7 @@ from app.services.operations.reconcile import (
 )
 from app.services.operations.runner import operation_runner
 from app.services.operations.vocab import (
+    CANCELLABLE_WHILE_RUNNING,
     INDEX_KINDS,
     KINDS,
     STAGES,
@@ -101,6 +102,7 @@ class OperationItem(BaseModel):
     params: Optional[dict] = None
     result: Optional[dict] = None
     followups: list["OperationItem"] = Field(default_factory=list)
+    cancellable: bool = False
 
 
 OperationItem.model_rebuild()
@@ -816,26 +818,6 @@ def get_operation(
     data = _item(op, repos, policy)
     data["run"] = [_item(r, repos, policy) for r in run_ops]
     return data
-
-
-# The kinds whose run stops when it is cancelled while running: their
-# executors watch the runner's cancel flag and end the Borg process, on the
-# server or through the repository's agent. Any other kind runs to its end
-# while the runner would record it as cancelled, so a running one is
-# refused; a queued one of any kind is taken off the queue. history_index
-# is refused as well: it reads the cancel flag per line of Borg's diff, and
-# a diff of two large archives can be silent for a long time.
-CANCELLABLE_WHILE_RUNNING = frozenset(
-    {
-        "backup",
-        "restore",
-        "check",
-        "compact",
-        "prune",
-        "delete_archive",
-        "restore_check",
-    }
-)
 
 
 def cannot_cancel_while_running(job_type: str) -> HTTPException:

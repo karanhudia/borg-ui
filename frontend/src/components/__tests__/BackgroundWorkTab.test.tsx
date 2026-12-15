@@ -58,6 +58,10 @@ vi.mock('../../hooks/usePlan', () => ({
 
 vi.mock('../../hooks/useOperationEvents', () => ({ useOperationEvents: vi.fn() }))
 
+vi.mock('../../hooks/usePermissions', () => ({
+  usePermissions: () => ({ canDo: () => true }),
+}))
+
 vi.mock('../../hooks/useAuthorization', () => ({
   useAuthorization: () => ({
     globalRoleRank: new Map([

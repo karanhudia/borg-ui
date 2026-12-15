@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { format } from 'date-fns'
 import ResponsiveDialog from '../shared/ResponsiveDialog'
-import CategoryToken from '../CategoryToken'
+import CurrentRunList from './CurrentRunList'
 import RepositoryDataTiles from './RepositoryDataTiles'
 import { archivesAPI, operationsAPI } from '../../services/api'
 import { parseBackendDate } from '../../utils/dateUtils'
@@ -50,6 +50,8 @@ interface RepositoryTrackDialogProps {
   // The repository's index mode (spec 6.8): a mode without the history
   // stage is a standing choice, not an index still being built.
   indexMode?: IndexMode
+  // Operator on the repository, the role the cancel route checks.
+  canCancel?: boolean
 }
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -126,6 +128,7 @@ export default function RepositoryTrackDialog({
   repository,
   historyAvailable = true,
   totalHistoryRows = 0,
+  canCancel = false,
 }: RepositoryTrackDialogProps) {
   const { t } = useTranslation()
   const theme = useTheme()
@@ -232,17 +235,11 @@ export default function RepositoryTrackDialog({
           {operations.length > 0 && (
             <Box>
               <SectionTitle>{t('operations.background.currentRun')}</SectionTitle>
-              <Stack spacing={1}>
-                {operations.map((op) => (
-                  <Box key={op.id} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <CategoryToken category={op.category} />
-                    <Typography variant="body2">{t(`operations.kind.${op.kind}`)}</Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
-                      {t(`operations.status.${op.status}`)}
-                    </Typography>
-                  </Box>
-                ))}
-              </Stack>
+              <CurrentRunList
+                operations={operations}
+                canCancel={canCancel}
+                onCancel={(op) => operationsAPI.cancel(op.id)}
+              />
             </Box>
           )}
 

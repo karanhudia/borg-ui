@@ -4022,7 +4022,18 @@
       "pauseAll": "Pausar todo",
       "resumeAll": "Reanudar todo",
       "currentStageColumn": "Etapa actual",
-      "lastUpdatedColumn": "Última actualización"
+      "lastUpdatedColumn": "Última actualización",
+      "cancelOperation": {
+        "action": "Cancelar",
+        "ariaLabel": "Cancelar {{kind}}",
+        "requested": "Cancelación solicitada",
+        "title": "¿Cancelar esta operación?",
+        "queuedMessage": "Aún no ha empezado y se quitará de la cola.",
+        "runningMessage": "Se detiene en su próxima comprobación, lo que puede tardar un momento. Lo que ya escribió se conserva.",
+        "confirm": "Cancelar operación",
+        "keep": "Seguir ejecutando",
+        "failed": "No se pudo cancelar la operación."
+      }
     },
     "status": {
       "queued": "En cola",
@@ -6560,7 +6571,8 @@
         "autoPreviewOff": "Las vistas previas de poda automáticas están desactivadas."
       },
       "operations": {
-        "unknownStage": "Etapa en segundo plano desconocida."
+        "unknownStage": "Etapa en segundo plano desconocida.",
+        "alreadyFinished": "Esta operación ya ha terminado."
       },
       "mcp": {
         "levelAboveCap": "Tu administrador permite conexiones MCP con acceso de hasta {{max}}.",

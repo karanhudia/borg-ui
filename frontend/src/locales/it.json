@@ -4022,7 +4022,18 @@
       "pauseAll": "Metti tutto in pausa",
       "resumeAll": "Riprendi tutto",
       "currentStageColumn": "Fase attuale",
-      "lastUpdatedColumn": "Ultimo aggiornamento"
+      "lastUpdatedColumn": "Ultimo aggiornamento",
+      "cancelOperation": {
+        "action": "Annulla",
+        "ariaLabel": "Annulla {{kind}}",
+        "requested": "Annullamento richiesto",
+        "title": "Annullare questa operazione?",
+        "queuedMessage": "Non è ancora iniziata e verrà tolta dalla coda.",
+        "runningMessage": "Si ferma al prossimo controllo, il che può richiedere un momento. Ciò che ha già scritto resta.",
+        "confirm": "Annulla operazione",
+        "keep": "Continua",
+        "failed": "Impossibile annullare l'operazione."
+      }
     },
     "status": {
       "queued": "In coda",
@@ -6560,7 +6571,8 @@
         "autoPreviewOff": "Le anteprime di prune automatiche sono disattivate."
       },
       "operations": {
-        "unknownStage": "Fase in background sconosciuta."
+        "unknownStage": "Fase in background sconosciuta.",
+        "alreadyFinished": "Questa operazione è già terminata."
       },
       "mcp": {
         "levelAboveCap": "Il tuo amministratore consente connessioni MCP fino all'accesso {{max}}.",

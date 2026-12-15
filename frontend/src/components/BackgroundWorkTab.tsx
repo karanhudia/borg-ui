@@ -3,6 +3,7 @@ import { Pause, Play } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuthorization } from '../hooks/useAuthorization'
+import { usePermissions } from '../hooks/usePermissions'
 import PipelineBoard from './background-work/PipelineBoard'
 import { operationsAPI } from '../services/api'
 
@@ -18,6 +19,8 @@ export default function BackgroundWorkTab() {
   const canManage =
     (globalRoleRank?.get(currentGlobalRole ?? '') ?? 0) >=
     (globalRoleRank?.get('admin') ?? Infinity)
+  // `maintenance` is the operator rule, the role the operation cancel checks.
+  const { canDo } = usePermissions()
   const { data } = useQuery({
     queryKey: QUEUE_KEY,
     queryFn: () => operationsAPI.getQueue().then((r) => r.data),
@@ -90,7 +93,10 @@ export default function BackgroundWorkTab() {
           {t('operations.background.pauseFailed')}
         </Alert>
       )}
-      <PipelineBoard canManage={canManage} />
+      <PipelineBoard
+        canManage={canManage}
+        canCancel={(repositoryId) => canDo(repositoryId, 'maintenance')}
+      />
     </Box>
   )
 }

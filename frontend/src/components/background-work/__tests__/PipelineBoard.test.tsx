@@ -39,6 +39,10 @@ vi.mock('../../shared/PlanGate', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }))
 
+vi.mock('../../../hooks/usePermissions', () => ({
+  usePermissions: () => ({ canDo: () => true }),
+}))
+
 vi.mock('../../../hooks/useAuthorization', () => ({
   useAuthorization: () => ({
     globalRoleRank: new Map([['admin', 3]]),
