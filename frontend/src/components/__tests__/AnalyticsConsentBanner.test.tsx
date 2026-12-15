@@ -56,15 +56,12 @@ describe('AnalyticsConsentBanner', () => {
       expect(screen.queryByRole('link')).not.toBeInTheDocument()
     })
 
-    it('renders analytics toggle switch', () => {
+    it('offers two choices and no pre-set switch', () => {
       render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-      expect(screen.getByRole('switch')).toBeInTheDocument()
-      expect(screen.getByText('Enable analytics')).toBeInTheDocument()
-    })
-
-    it('renders Continue button', () => {
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-      expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Allow analytics' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'No thanks' })).toBeInTheDocument()
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     })
 
     it('renders settings note', () => {
@@ -72,161 +69,50 @@ describe('AnalyticsConsentBanner', () => {
       expect(screen.getByText(/You can change this anytime in Settings/)).toBeInTheDocument()
     })
 
-    it('has analytics enabled by default', () => {
+    it('records nothing until a button is pressed', () => {
       render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-      const checkbox = screen.getByRole('switch')
-      expect(checkbox).toBeChecked()
+      expect(trackConsentResponse).not.toHaveBeenCalled()
+      expect(settingsAPI.updatePreferences).not.toHaveBeenCalled()
+      expect(mockOnConsentGiven).not.toHaveBeenCalled()
     })
   })
 
-  describe('User interactions', () => {
-    it('can toggle analytics off', async () => {
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      const checkbox = screen.getByRole('switch')
-      expect(checkbox).toBeChecked()
-
-      await user.click(checkbox)
-      expect(checkbox).not.toBeChecked()
-    })
-
-    it('can toggle analytics back on', async () => {
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      const checkbox = screen.getByRole('switch')
-      await user.click(checkbox) // Turn off
-      await user.click(checkbox) // Turn back on
-      expect(checkbox).toBeChecked()
-    })
-  })
-
-  describe('Form submission with analytics enabled', () => {
+  describe.each([
+    ['Allow analytics', true],
+    ['No thanks', false],
+  ])('Pressing %s', (label, accepted) => {
     beforeEach(() => {
       vi.mocked(settingsAPI.updatePreferences).mockResolvedValue({} as AxiosResponse)
       vi.mocked(resetOptOutCache).mockResolvedValue(undefined)
     })
 
-    it('tracks consent response before saving', async () => {
+    it('tracks the answer, saves it, reloads the preference and closes', async () => {
       const user = userEvent.setup()
       render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
 
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await user.click(screen.getByRole('button', { name: label }))
 
-      await waitFor(() => {
-        expect(trackConsentResponse).toHaveBeenCalledWith(true)
+      await waitFor(() => expect(mockOnConsentGiven).toHaveBeenCalledTimes(1))
+      expect(trackConsentResponse).toHaveBeenCalledWith(accepted)
+      expect(settingsAPI.updatePreferences).toHaveBeenCalledWith({
+        analytics_enabled: accepted,
+        analytics_consent_given: true,
       })
+      expect(resetOptOutCache).toHaveBeenCalled()
     })
 
-    it('saves preferences with analytics enabled', async () => {
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
-
-      await waitFor(() => {
-        expect(settingsAPI.updatePreferences).toHaveBeenCalledWith({
-          analytics_enabled: true,
-          analytics_consent_given: true,
-        })
-      })
-    })
-
-    it('resets opt-out cache after saving', async () => {
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
-
-      await waitFor(() => {
-        expect(resetOptOutCache).toHaveBeenCalled()
-      })
-    })
-
-    it('calls onConsentGiven callback after saving', async () => {
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
-
-      await waitFor(() => {
-        expect(mockOnConsentGiven).toHaveBeenCalledTimes(1)
-      })
-    })
-  })
-
-  describe('Form submission with analytics disabled', () => {
-    beforeEach(() => {
-      vi.mocked(settingsAPI.updatePreferences).mockResolvedValue({} as AxiosResponse)
-      vi.mocked(resetOptOutCache).mockResolvedValue(undefined)
-    })
-
-    it('tracks consent response with false', async () => {
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      // Disable analytics
-      await user.click(screen.getByRole('switch'))
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
-
-      await waitFor(() => {
-        expect(trackConsentResponse).toHaveBeenCalledWith(false)
-      })
-    })
-
-    it('saves preferences with analytics disabled', async () => {
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      // Disable analytics
-      await user.click(screen.getByRole('switch'))
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
-
-      await waitFor(() => {
-        expect(settingsAPI.updatePreferences).toHaveBeenCalledWith({
-          analytics_enabled: false,
-          analytics_consent_given: true,
-        })
-      })
-    })
-  })
-
-  describe('Loading state', () => {
-    it('shows Saving... text while processing', async () => {
+    it('shows saving on the pressed button and disables both', async () => {
       vi.mocked(settingsAPI.updatePreferences).mockImplementation(() => new Promise(() => {}))
       const user = userEvent.setup()
       render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
 
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
-
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: 'Saving...' })).toBeInTheDocument()
-      })
-    })
-
-    it('disables Continue button while saving', async () => {
-      vi.mocked(settingsAPI.updatePreferences).mockImplementation(() => new Promise(() => {}))
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await user.click(screen.getByRole('button', { name: label }))
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: 'Saving...' })).toBeDisabled()
       })
-    })
-
-    it('disables toggle switch while saving', async () => {
-      vi.mocked(settingsAPI.updatePreferences).mockImplementation(() => new Promise(() => {}))
-      const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
-
-      await waitFor(() => {
-        expect(screen.getByRole('switch')).toBeDisabled()
-      })
+      const other = accepted ? 'No thanks' : 'Allow analytics'
+      expect(screen.getByRole('button', { name: other })).toBeDisabled()
     })
   })
 
@@ -237,7 +123,7 @@ describe('AnalyticsConsentBanner', () => {
       const user = userEvent.setup()
       render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
 
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await user.click(screen.getByRole('button', { name: 'Allow analytics' }))
 
       await waitFor(() => {
         expect(mockOnConsentGiven).toHaveBeenCalledTimes(1)
@@ -252,7 +138,7 @@ describe('AnalyticsConsentBanner', () => {
       const user = userEvent.setup()
       render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
 
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
+      await user.click(screen.getByRole('button', { name: 'Allow analytics' }))
 
       await waitFor(() => {
         expect(consoleSpy).toHaveBeenCalledWith(

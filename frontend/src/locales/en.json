@@ -4557,11 +4557,9 @@
   "analyticsConsent": {
     "title": "Help Improve Borg UI",
     "message": "We collect usage data and error reports to understand how Borg UI is used and fix problems. We never collect backup contents, passwords or IP addresses.",
-    "accept": "Accept",
-    "decline": "Decline",
+    "accept": "Allow analytics",
+    "decline": "No thanks",
     "learnMore": "Learn more",
-    "enableToggle": "Enable analytics",
-    "continue": "Continue",
     "saving": "Saving...",
     "changeAnytime": "You can change this anytime in Settings → Preferences"
   },

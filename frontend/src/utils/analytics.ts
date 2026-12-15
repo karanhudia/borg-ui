@@ -520,7 +520,8 @@ const readPreference = async (): Promise<void> => {
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit decline must not reopen the tracking gate.
     if (generation !== deliveryGeneration) return
-    userOptedOut = !prefs.analytics_enabled
+    // Usage events need an answer to the consent banner, not just the default `true`.
+    userOptedOut = !(prefs.analytics_enabled && prefs.analytics_consent_given)
     analyticsDeclined = prefs.analytics_enabled === false
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)

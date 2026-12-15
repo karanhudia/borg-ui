@@ -242,9 +242,22 @@ describe('analytics gating', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
+  it('sends no usage events while the consent banner is unanswered', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackPageView()
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+    expect(a.getAnalyticsInstanceKey()).toBeNull()
+  })
+
   it('sends the first page view once preferences load, not before', async () => {
     vi.resetModules()
-    prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: KEY,
+    }
     localStorage.setItem('access_token', 'token')
     const a = await import('../analytics')
     a.trackPageView()
@@ -255,7 +268,11 @@ describe('analytics gating', () => {
 
   it('keeps the path and time of each page view made while preferences load', async () => {
     vi.resetModules()
-    prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: KEY,
+    }
     localStorage.setItem('access_token', 'token')
     const a = await import('../analytics')
     window.history.pushState({}, '', '/dashboard')
