@@ -2753,11 +2753,6 @@ class BackupService:
                     live_progress_exposed
                 try:
                     async for line in process.stdout:
-                        if cancelled:
-                            # Read on to the end: the exit is only reported once
-                            # the pipe is closed.
-                            continue
-
                         line_str = line.decode("utf-8", errors="replace").strip()
 
                         # Write to full log file (captures ALL logs for download)
@@ -2771,6 +2766,13 @@ class BackupService:
                         log_buffer.append(line_str)
                         if len(log_buffer) > MAX_BUFFER_SIZE:
                             log_buffer.pop(0)  # Remove oldest line
+
+                        if cancelled:
+                            # Read on to the end: the exit is only reported
+                            # once the pipe is closed. The lines are kept: a
+                            # Borg that finished before the signal reached it
+                            # still prints its result document (#1727).
+                            continue
 
                         # Debug: Log first line added to buffer
                         if len(log_buffer) == 1:

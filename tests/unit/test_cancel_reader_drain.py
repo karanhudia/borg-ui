@@ -30,7 +30,8 @@ from tests.utils.operations import seed_job_operation
 # to be stopped; on SIGTERM it writes far more than a pipe and the
 # StreamReader buffer hold to the stream the job reads (fd argv[2]) before it
 # exits with argv[3]: 143 is how Borg reports a SIGTERM, 0 a Borg that had
-# finished before the signal reached it.
+# finished before the signal reached it. Last it writes the result document
+# `borg create --json` ends with.
 _LOUD_ON_SIGTERM = textwrap.dedent(
     """
     import os, signal, sys, time
@@ -39,6 +40,10 @@ _LOUD_ON_SIGTERM = textwrap.dedent(
         chunk = b"x" * 1023 + b"\\n"
         for _ in range(1024):
             os.write(int(sys.argv[2]), chunk)
+        os.write(
+            int(sys.argv[2]),
+            b'{\\n"archive": {"id": "finished", "stats": {"nfiles": 7}}\\n}\\n',
+        )
         sys.exit(int(sys.argv[3]))
 
     signal.signal(signal.SIGTERM, stop)
@@ -200,7 +205,11 @@ async def test_a_cancelled_backup_ends_as_borg_exit_code_says(
         database.set_status(job_id, "cancelled")
 
     await _ended(task, process)
-    assert database.job(job_id)["status"] == status
+    job = database.job(job_id)
+    assert job["status"] == status
+    if status != "cancelled":
+        # a cancel does not cost a finished archive its result document
+        assert job["nfiles"] == 7
 
 
 _MAINTENANCE = [
