@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from sqlalchemy.engine import make_url
 
-from app.config import Settings, resolve_database_url
+from app.config import Settings, resolve_database_url, resolve_instance_id
 
 
 @pytest.mark.unit
@@ -243,3 +243,18 @@ def test_normalize_no_proxy_keeps_valid_entries():
     assert normalize_no_proxy("localhost, .corp, 10.0.0.0/8, ::1, http://x") == (
         "localhost,.corp,10.0.0.0/8,::1,http://x"
     )
+
+
+class TestResolveInstanceId:
+    def test_unset_or_blank_means_not_pinned(self):
+        assert resolve_instance_id({}) is None
+        assert resolve_instance_id({"BORG_UI_INSTANCE_ID": "  "}) is None
+
+    def test_a_uuid_is_normalised(self):
+        env = {"BORG_UI_INSTANCE_ID": " 3F2504E0-4F89-11D3-9A0C-0305E82C3301 "}
+        assert resolve_instance_id(env) == "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+
+    def test_a_malformed_value_stops_startup(self):
+        # ignoring it would mint a random id and take a fresh seat
+        with pytest.raises(ValueError, match="BORG_UI_INSTANCE_ID"):
+            resolve_instance_id({"BORG_UI_INSTANCE_ID": "borg-ui-0"})
