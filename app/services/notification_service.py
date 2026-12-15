@@ -92,37 +92,40 @@ def _get_repository(db: Session, name_or_path: str) -> Optional[Repository]:
 def _notification_applies_to_repository(
     db: Session, setting: NotificationSettings, repository_name_or_path: str
 ) -> bool:
-    """
-    Check if a notification setting applies to the given repository.
+    """Whether a per repository event goes to this setting.
 
-    Args:
-        db: Database session
-        setting: NotificationSettings object
-        repository_name_or_path: Name or path of the repository
-
-    Returns:
-        True if notification should be sent, False otherwise
+    A personal service (one with an owner) also needs the switch on, an
+    active owner and an owner who may view the repository, all checked now
+    rather than when the service was saved.
     """
-    # If monitoring all repositories, always apply
-    if setting.monitor_all_repositories:
+    personal = setting.owner_user_id is not None
+    if setting.monitor_all_repositories and not personal:
         return True
 
-    # If not monitoring all, check if this specific repository is in the list
-    if not setting.repositories:
-        return False
-
-    # Get repository by name OR path to check if it's in the filtered list
     repo = _get_repository(db, repository_name_or_path)
-
     if not repo:
-        # Try finding by partial path matching if exact match fails (common for SSH repos)
-        # But for now let's stick to exact match and basic robust checks
         return False
 
-    # Check if this repository ID is in the notification's filtered list
-    # Use ID comparison for robustness
-    setting_repo_ids = [r.id for r in setting.repositories]
-    return repo.id in setting_repo_ids
+    if personal and not _owner_may_view(db, setting, repo):
+        return False
+
+    if setting.monitor_all_repositories:
+        return True
+    return repo.id in {r.id for r in setting.repositories}
+
+
+def _owner_may_view(db: Session, setting: NotificationSettings, repo) -> bool:
+    from app.core.security import has_repo_access
+
+    system = db.query(SystemSettings).first()
+    owner = setting.owner
+    return bool(
+        system
+        and system.personal_notifications_enabled
+        and owner
+        and owner.is_active
+        and has_repo_access(db, owner, repo, "viewer")
+    )
 
 
 def _format_duration(started_at: datetime, completed_at: datetime) -> str:
@@ -586,9 +589,12 @@ def _append_json_to_body(
 
 
 def _plain(settings, title: str, body: str):
-    """A plain-text body for every setting, the same for email and chat."""
+    """A plain-text body for every instance setting, the same for email and
+    chat. These messages cover every repository, so personal services get
+    none until they are built per owner."""
     for setting in settings:
-        yield setting, title, body, body
+        if setting.owner_user_id is None:
+            yield setting, title, body, body
 
 
 # The database work below runs through `run_off_loop`: its threads are not

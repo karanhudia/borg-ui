@@ -138,14 +138,20 @@ class TestNotificationRequest(BaseModel):
     service_url: str = Field(..., description="Apprise service URL to test")
 
 
+def _instance_settings(db: Session):
+    """Instance services only: a user's personal service never shows here."""
+    return db.query(NotificationSettings).filter(
+        NotificationSettings.owner_user_id.is_(None)
+    )
+
+
 # Endpoints
 @router.get("", response_model=List[NotificationSettingsResponse])
 def list_notification_settings(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
     """List all notification settings."""
-    settings = db.query(NotificationSettings).all()
-    return settings
+    return _instance_settings(db).all()
 
 
 @router.get("/{setting_id}", response_model=NotificationSettingsResponse)
@@ -156,9 +162,7 @@ def get_notification_setting(
 ):
     """Get notification setting by ID."""
     setting = (
-        db.query(NotificationSettings)
-        .filter(NotificationSettings.id == setting_id)
-        .first()
+        _instance_settings(db).filter(NotificationSettings.id == setting_id).first()
     )
 
     if not setting:
@@ -210,9 +214,7 @@ def update_notification_setting(
 ):
     """Update notification setting."""
     setting = (
-        db.query(NotificationSettings)
-        .filter(NotificationSettings.id == setting_id)
-        .first()
+        _instance_settings(db).filter(NotificationSettings.id == setting_id).first()
     )
 
     if not setting:
@@ -253,9 +255,7 @@ def delete_notification_setting(
 ):
     """Delete notification setting."""
     setting = (
-        db.query(NotificationSettings)
-        .filter(NotificationSettings.id == setting_id)
-        .first()
+        _instance_settings(db).filter(NotificationSettings.id == setting_id).first()
     )
 
     if not setting:

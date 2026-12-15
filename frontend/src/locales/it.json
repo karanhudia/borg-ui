@@ -6471,7 +6471,9 @@
         "operatorAccessRequired": "È richiesto l'accesso come operatore o amministratore"
       },
       "notifications": {
-        "settingNotFound": "Impostazione notifica non trovata"
+        "settingNotFound": "Impostazione notifica non trovata",
+        "personalDisabled": "I servizi di notifica personali sono stati disattivati da un amministratore",
+        "repositoryNotAccessible": "Puoi scegliere solo i repository a cui hai accesso"
       },
       "packages": {
         "jobNotFound": "Job non trovato",

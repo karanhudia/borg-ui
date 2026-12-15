@@ -6471,7 +6471,9 @@
         "operatorAccessRequired": "Operator or admin access required"
       },
       "notifications": {
-        "settingNotFound": "Notification setting not found"
+        "settingNotFound": "Notification setting not found",
+        "personalDisabled": "Personal notification services are turned off by an administrator",
+        "repositoryNotAccessible": "You can only choose repositories you have access to"
       },
       "packages": {
         "jobNotFound": "Job not found",

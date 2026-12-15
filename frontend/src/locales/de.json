@@ -6471,7 +6471,9 @@
         "operatorAccessRequired": "Operator- oder Administratorzugriff erforderlich"
       },
       "notifications": {
-        "settingNotFound": "Benachrichtigungseinstellung nicht gefunden"
+        "settingNotFound": "Benachrichtigungseinstellung nicht gefunden",
+        "personalDisabled": "Persönliche Benachrichtigungsdienste wurden von einem Administrator deaktiviert",
+        "repositoryNotAccessible": "Sie können nur Repositories auswählen, auf die Sie Zugriff haben"
       },
       "packages": {
         "jobNotFound": "Auftrag nicht gefunden",
