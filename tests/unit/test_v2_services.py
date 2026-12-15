@@ -1023,6 +1023,163 @@ class TestDeleteArchiveV2Service:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("returncode", [1, 107])
+    async def test_execute_delete_records_warning_exit_as_completed_with_warnings(
+        self,
+        db_session,
+        testing_session_local,
+        borg_v2_repo_for_services,
+        tmp_path,
+        returncode,
+    ):
+        # Borg's warning exit codes (legacy 1, modern 100-127) mean the delete
+        # ran to completion, as for the Borg 1 delete: the compact still runs.
+        job = seed_job_operation(
+            db_session,
+            "delete_archive",
+            repository_id=borg_v2_repo_for_services.id,
+            repository_path=borg_v2_repo_for_services.path,
+            archive_name="old",
+            status="pending",
+        )
+        db_session.commit()
+        db_session.refresh(job)
+
+        service = DeleteArchiveV2Service()
+        service.log_dir = tmp_path
+        compact = AsyncMock(
+            return_value={"success": True, "return_code": 0, "stderr": ""}
+        )
+
+        with (
+            patch(
+                "app.services.v2.delete_archive_service.SessionLocal",
+                testing_session_local,
+            ),
+            patch(
+                "app.services.v2.delete_archive_service.borg2.delete_archive",
+                return_value={
+                    "success": False,
+                    "return_code": returncode,
+                    "stderr": "some warning",
+                },
+            ),
+            patch("app.services.v2.delete_archive_service.borg2.compact", compact),
+        ):
+            await service.execute_delete(job.id, borg_v2_repo_for_services.id, "old")
+
+        verification = testing_session_local()
+        refreshed = resolve_maintenance_job(verification, job.id, "delete_archive")
+        assert refreshed.status == "completed_with_warnings"
+        assert refreshed.progress == 100
+        assert (
+            refreshed.progress_message
+            == f"Archive deleted with warnings (exit code {returncode})"
+        )
+        assert refreshed.error_message == (
+            f"Archive deletion completed with warnings (exit code {returncode})"
+            "\n\nsome warning"
+        )
+        assert isinstance(refreshed.completed_at, datetime)
+        compact.assert_awaited_once()
+        verification.close()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("returncode", [2, 143, -15])
+    async def test_execute_delete_records_error_exit_as_failed(
+        self,
+        db_session,
+        testing_session_local,
+        borg_v2_repo_for_services,
+        tmp_path,
+        returncode,
+    ):
+        job = seed_job_operation(
+            db_session,
+            "delete_archive",
+            repository_id=borg_v2_repo_for_services.id,
+            repository_path=borg_v2_repo_for_services.path,
+            archive_name="old",
+            status="pending",
+        )
+        db_session.commit()
+        db_session.refresh(job)
+
+        service = DeleteArchiveV2Service()
+        service.log_dir = tmp_path
+        compact = AsyncMock()
+
+        with (
+            patch(
+                "app.services.v2.delete_archive_service.SessionLocal",
+                testing_session_local,
+            ),
+            patch(
+                "app.services.v2.delete_archive_service.borg2.delete_archive",
+                return_value={
+                    "success": False,
+                    "return_code": returncode,
+                    "stderr": "cannot delete",
+                },
+            ),
+            patch("app.services.v2.delete_archive_service.borg2.compact", compact),
+        ):
+            await service.execute_delete(job.id, borg_v2_repo_for_services.id, "old")
+
+        verification = testing_session_local()
+        refreshed = resolve_maintenance_job(verification, job.id, "delete_archive")
+        assert refreshed.status == "failed"
+        assert refreshed.error_message == "cannot delete"
+        compact.assert_not_awaited()
+        verification.close()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_execute_delete_records_clean_exit_as_completed(
+        self, db_session, testing_session_local, borg_v2_repo_for_services, tmp_path
+    ):
+        job = seed_job_operation(
+            db_session,
+            "delete_archive",
+            repository_id=borg_v2_repo_for_services.id,
+            repository_path=borg_v2_repo_for_services.path,
+            archive_name="old",
+            status="pending",
+        )
+        db_session.commit()
+        db_session.refresh(job)
+
+        service = DeleteArchiveV2Service()
+        service.log_dir = tmp_path
+        compact = AsyncMock(
+            return_value={"success": True, "return_code": 0, "stderr": ""}
+        )
+
+        with (
+            patch(
+                "app.services.v2.delete_archive_service.SessionLocal",
+                testing_session_local,
+            ),
+            patch(
+                "app.services.v2.delete_archive_service.borg2.delete_archive",
+                return_value={"success": True, "return_code": 0, "stderr": ""},
+            ),
+            patch("app.services.v2.delete_archive_service.borg2.compact", compact),
+        ):
+            await service.execute_delete(job.id, borg_v2_repo_for_services.id, "old")
+
+        verification = testing_session_local()
+        refreshed = resolve_maintenance_job(verification, job.id, "delete_archive")
+        assert refreshed.status == "completed"
+        assert refreshed.progress == 100
+        assert refreshed.progress_message == "Archive deleted and repository compacted"
+        assert refreshed.error_message is None
+        compact.assert_awaited_once()
+        verification.close()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
     async def test_cancel_delete_terminates_the_tracked_process(
         self, db_session, testing_session_local, borg_v2_repo_for_services, tmp_path
     ):

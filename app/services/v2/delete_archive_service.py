@@ -11,6 +11,7 @@ import structlog
 from app.database.models import Repository
 from app.database.database import SessionLocal
 from app.core.borg2 import borg2
+from app.core.borg_errors import is_borg_warning_exit_code
 from app.config import settings
 from app.services.operations.job_facade import claim_running, resolve_maintenance_job
 from app.services.process_cancel import terminate_tracked_process
@@ -121,7 +122,12 @@ class DeleteArchiveV2Service:
                 on_process=track,
             )
 
-            if not delete_result["success"]:
+            # Borg's warning exit codes (legacy 1, modern 100-127): the delete
+            # ran to completion, so the compact follows as after a clean one.
+            delete_exit_code = delete_result.get("return_code")
+            delete_warned = is_borg_warning_exit_code(delete_exit_code)
+
+            if not delete_result["success"] and not delete_warned:
                 completed_at = datetime.now(timezone.utc)
 
                 def persist_delete_failure():
@@ -176,10 +182,27 @@ class DeleteArchiveV2Service:
 
             completed_at = datetime.now(timezone.utc)
 
+            warning_message = None
+            if delete_warned:
+                warning_message = (
+                    f"Archive deletion completed with warnings "
+                    f"(exit code {delete_exit_code})"
+                )
+                stderr_lines = (delete_result.get("stderr") or "").splitlines()
+                if stderr_lines:
+                    warning_message += "\n\n" + "\n".join(stderr_lines[-50:])
+
             def persist_final_state():
-                job.status = "completed"
+                if delete_warned:
+                    job.status = "completed_with_warnings"
+                    job.progress_message = (
+                        f"Archive deleted with warnings (exit code {delete_exit_code})"
+                    )
+                    job.error_message = warning_message
+                else:
+                    job.status = "completed"
+                    job.progress_message = "Archive deleted and repository compacted"
                 job.progress = 100
-                job.progress_message = "Archive deleted and repository compacted"
                 job.completed_at = completed_at
 
             await commit_with_retry(
@@ -191,11 +214,19 @@ class DeleteArchiveV2Service:
                 repository_id=repository_id,
             )
 
-            logger.info(
-                "Borg2 archive deleted successfully",
-                job_id=job_id,
-                archive=archive_name,
-            )
+            if delete_warned:
+                logger.warning(
+                    "Borg2 archive deleted with warnings",
+                    job_id=job_id,
+                    archive=archive_name,
+                    exit_code=delete_exit_code,
+                )
+            else:
+                logger.info(
+                    "Borg2 archive deleted successfully",
+                    job_id=job_id,
+                    archive=archive_name,
+                )
 
         except Exception as e:
             logger.error(
