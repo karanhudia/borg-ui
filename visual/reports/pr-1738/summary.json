@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-15T14:54:34.052Z",
+  "generatedAt": "2026-12-15T17:08:17.909Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1738 visual report",
-    "commitSha": "ffc45ed288f3",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49568094901"
+    "commitSha": "e6d72ef33397",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49597285563"
   },
   "totals": {
     "baseline": 1562,
-    "actual": 1560,
-    "compared": 1558,
-    "changed": 41,
+    "actual": 1564,
+    "compared": 1562,
+    "changed": 47,
     "added": 2,
-    "removed": 4,
-    "unchanged": 1517
+    "removed": 0,
+    "unchanged": 1515
   },
   "changed": [
     {
@@ -53,13 +53,13 @@
       }
     },
     {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
-      "diffPixels": 28930,
+      "fileName": "backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png",
+      "diffPixels": 926,
       "totalPixels": 329160,
-      "diffRatio": 0.08789038765342083,
+      "diffRatio": 0.0028132215336006804,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -71,13 +71,121 @@
       }
     },
     {
-      "fileName": "components-archives-filepeekdialog--view--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--view--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--view--mobile.png",
-      "diffPixels": 542,
+      "fileName": "backup-plans-sourcestep--btrfs-snapshot-source--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourcestep--btrfs-snapshot-source--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourcestep--btrfs-snapshot-source--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourcestep--btrfs-snapshot-source--mobile.png",
+      "diffPixels": 1887,
       "totalPixels": 329160,
-      "diffRatio": 0.0016466156276582816,
+      "diffRatio": 0.005732774334670069,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "backup-plans-sourcestep--community-mixed-sources-locked--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourcestep--community-mixed-sources-locked--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourcestep--community-mixed-sources-locked--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourcestep--community-mixed-sources-locked--mobile.png",
+      "diffPixels": 1960,
+      "totalPixels": 329160,
+      "diffRatio": 0.005954550978247661,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "backup-plans-sourcestep--database-dump-source--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourcestep--database-dump-source--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourcestep--database-dump-source--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourcestep--database-dump-source--mobile.png",
+      "diffPixels": 2773,
+      "totalPixels": 329160,
+      "diffRatio": 0.008424474419735083,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "backup-plans-sourcestep--database-dump-source.png",
+      "baselinePath": "images/baseline/backup-plans-sourcestep--database-dump-source.png",
+      "actualPath": "images/actual/backup-plans-sourcestep--database-dump-source.png",
+      "diffPath": "images/diff/backup-plans-sourcestep--database-dump-source.png",
+      "diffPixels": 4426,
+      "totalPixels": 1024000,
+      "diffRatio": 0.004322265625,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "fileName": "backup-plans-sourcestep--docker-container-source--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourcestep--docker-container-source--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourcestep--docker-container-source--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourcestep--docker-container-source--mobile.png",
+      "diffPixels": 2002,
+      "totalPixels": 329160,
+      "diffRatio": 0.006082148499210111,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "backup-plans-sourcestep--mixed-source-groups--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourcestep--mixed-source-groups--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourcestep--mixed-source-groups--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourcestep--mixed-source-groups--mobile.png",
+      "diffPixels": 1960,
+      "totalPixels": 329160,
+      "diffRatio": 0.005954550978247661,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "backup-plans-sourcestep--single-local-group--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourcestep--single-local-group--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourcestep--single-local-group--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourcestep--single-local-group--mobile.png",
+      "diffPixels": 1054,
+      "totalPixels": 329160,
+      "diffRatio": 0.0032020901689148134,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -705,9 +813,9 @@
       "baselinePath": "images/baseline/quick-start-steps--connect-agent--mobile.png",
       "actualPath": "images/actual/quick-start-steps--connect-agent--mobile.png",
       "diffPath": "images/diff/quick-start-steps--connect-agent--mobile.png",
-      "diffPixels": 759,
+      "diffPixels": 797,
       "totalPixels": 329160,
-      "diffRatio": 0.0023058694859642726,
+      "diffRatio": 0.002421314862073156,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -741,9 +849,9 @@
       "baselinePath": "images/baseline/quick-start-steps--destination-agent.png",
       "actualPath": "images/actual/quick-start-steps--destination-agent.png",
       "diffPath": "images/diff/quick-start-steps--destination-agent.png",
-      "diffPixels": 1909,
+      "diffPixels": 1937,
       "totalPixels": 1024000,
-      "diffRatio": 0.0018642578125,
+      "diffRatio": 0.0018916015625,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -765,24 +873,7 @@
       "actualPath": "images/actual/components-managedagentselect--name-with-hostname.png"
     }
   ],
-  "removed": [
-    {
-      "fileName": "components-activebackupplanruncard--cancelled-by-user--mobile.png",
-      "baselinePath": "images/baseline/components-activebackupplanruncard--cancelled-by-user--mobile.png"
-    },
-    {
-      "fileName": "components-activebackupplanruncard--cancelled-by-user.png",
-      "baselinePath": "images/baseline/components-activebackupplanruncard--cancelled-by-user.png"
-    },
-    {
-      "fileName": "components-activebackupplanruncard--failed-with-stored-message--mobile.png",
-      "baselinePath": "images/baseline/components-activebackupplanruncard--failed-with-stored-message--mobile.png"
-    },
-    {
-      "fileName": "components-activebackupplanruncard--failed-with-stored-message.png",
-      "baselinePath": "images/baseline/components-activebackupplanruncard--failed-with-stored-message.png"
-    }
-  ],
+  "removed": [],
   "unchanged": [
     {
       "fileName": "activity-activitytimeline--dark--mobile.png"
@@ -1439,9 +1530,6 @@
       "fileName": "backup-plans-sourceselectiondialog--path-picker-mixed-single-path-groups.png"
     },
     {
-      "fileName": "backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png"
-    },
-    {
       "fileName": "backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot.png"
     },
     {
@@ -1457,25 +1545,10 @@
       "fileName": "backup-plans-sourceselectiondialog--path-picker-with-local-selections.png"
     },
     {
-      "fileName": "backup-plans-sourcestep--btrfs-snapshot-source--mobile.png"
-    },
-    {
       "fileName": "backup-plans-sourcestep--btrfs-snapshot-source.png"
     },
     {
-      "fileName": "backup-plans-sourcestep--community-mixed-sources-locked--mobile.png"
-    },
-    {
       "fileName": "backup-plans-sourcestep--community-mixed-sources-locked.png"
-    },
-    {
-      "fileName": "backup-plans-sourcestep--database-dump-source--mobile.png"
-    },
-    {
-      "fileName": "backup-plans-sourcestep--database-dump-source.png"
-    },
-    {
-      "fileName": "backup-plans-sourcestep--docker-container-source--mobile.png"
     },
     {
       "fileName": "backup-plans-sourcestep--docker-container-source.png"
@@ -1487,13 +1560,7 @@
       "fileName": "backup-plans-sourcestep--empty-state.png"
     },
     {
-      "fileName": "backup-plans-sourcestep--mixed-source-groups--mobile.png"
-    },
-    {
       "fileName": "backup-plans-sourcestep--mixed-source-groups.png"
-    },
-    {
-      "fileName": "backup-plans-sourcestep--single-local-group--mobile.png"
     },
     {
       "fileName": "backup-plans-sourcestep--single-local-group.png"
@@ -1527,6 +1594,18 @@
     },
     {
       "fileName": "components-activebackupplanruncard--backup-in-progress.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--cancelled-by-user--mobile.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--cancelled-by-user.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--failed-with-stored-message--mobile.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--failed-with-stored-message.png"
     },
     {
       "fileName": "components-activebackupplanruncard--live-hook-activity--mobile.png"
@@ -1973,6 +2052,9 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
+    },
+    {
       "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
@@ -1986,6 +2068,9 @@
     },
     {
       "fileName": "components-archives-filepeekdialog--not-text.png"
+    },
+    {
+      "fileName": "components-archives-filepeekdialog--view--mobile.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--view.png"
