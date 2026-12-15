@@ -7871,7 +7871,7 @@ def get_running_jobs(
 
 
 @router.put("/{repo_id}/check-schedule")
-async def update_check_schedule(
+def update_check_schedule(
     repo_id: int,
     request: dict,
     current_user: User = Depends(get_current_user),
@@ -8023,7 +8023,7 @@ async def update_check_schedule(
 
 
 @router.put("/{repo_id}/restore-check-schedule")
-async def update_restore_check_schedule(
+def update_restore_check_schedule(
     repo_id: int,
     request: dict,
     current_user: User = Depends(get_current_user),
@@ -8403,7 +8403,7 @@ async def reveal_generated_passphrase(
 
 
 @router.post("/{repo_id}/passphrase/acknowledge", status_code=204)
-async def acknowledge_generated_passphrase(
+def acknowledge_generated_passphrase(
     repo_id: int,
     current_user: User = Depends(require_browser_session),
     db: Session = Depends(get_db),

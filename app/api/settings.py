@@ -1896,7 +1896,7 @@ def get_preferences(
 
 
 @router.put("/preferences")
-async def update_preferences(
+def update_preferences(
     preferences: UserPreferencesUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

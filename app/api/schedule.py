@@ -1946,7 +1946,7 @@ async def run_scheduled_job_now(
 
 
 @router.post("/validate-cron")
-async def validate_cron_expression(
+def validate_cron_expression(
     cron_data: CronExpression, current_user: User = Depends(get_current_user)
 ):
     """Validate and preview cron expression"""
