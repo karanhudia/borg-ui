@@ -221,30 +221,57 @@ export const BackupInProgressWithMixedTotals: Story = {
   },
 }
 
+// A run that has ended: its repository and job are finished, so the card shows
+// no live progress, only the run's stored message.
+function finishedRun(
+  id: number,
+  status: 'failed' | 'cancelled',
+  error_message: string
+): BackupPlanRun {
+  const repoRun = runWithBackupInProgress.repositories[0]
+  return {
+    ...runWithBackupInProgress,
+    id,
+    status,
+    completed_at: '2026-05-23T02:14:00Z',
+    error_message,
+    repositories: [
+      {
+        ...repoRun,
+        status,
+        backup_job: repoRun.backup_job && {
+          ...repoRun.backup_job,
+          status,
+          completed_at: '2026-05-23T02:14:00Z',
+          progress_details: {
+            original_size: 8_100_000_000,
+            nfiles: 12_004,
+            current_file: '',
+          },
+        },
+      },
+    ],
+  }
+}
+
 // The run's stored message: each key line shows translated, a plain line (here
 // a hook's own output) shows as it is, and the line breaks stay.
 export const FailedWithStoredMessage: Story = {
   args: {
-    run: {
-      ...runWithBackupInProgress,
-      id: 354,
-      status: 'failed',
-      error_message: [
+    run: finishedRun(
+      354,
+      'failed',
+      [
         '{"key": "backend.errors.service.containerRestartedDuringBackup"}',
         'stop-services.sh: unit app-worker.service did not stop within 30 s',
-      ].join('\n'),
-    },
+      ].join('\n')
+    ),
   },
 }
 
 // A cancelled run stores a single key and shows as a warning.
 export const CancelledByUser: Story = {
   args: {
-    run: {
-      ...runWithBackupInProgress,
-      id: 355,
-      status: 'cancelled',
-      error_message: '{"key": "backend.errors.backup.cancelledByUser"}',
-    },
+    run: finishedRun(355, 'cancelled', '{"key": "backend.errors.backup.cancelledByUser"}'),
   },
 }
