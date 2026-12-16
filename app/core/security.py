@@ -795,19 +795,23 @@ def check_repo_access(db: Session, user: User, repo, required_role: str) -> None
     Admin users always pass. For operator/viewer, checks UserRepositoryPermission.
     required_role is 'viewer' or 'operator'.
     """
-    if user.role == "admin":
-        return
+    if not has_repo_access(db, user, repo, required_role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"key": "backend.errors.auth.notEnoughPermissions"},
+        )
 
+
+def has_repo_access(db: Session, user: User, repo, required_role: str) -> bool:
+    """`check_repo_access` as a yes or no, for callers with no request."""
+    if user.role == "admin":
+        return True
     perm = (
         db.query(UserRepositoryPermission)
         .filter_by(user_id=user.id, repository_id=repo.id)
         .first()
     )
-    if not repository_role_allows(user, perm.role if perm else None, required_role):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"key": "backend.errors.auth.notEnoughPermissions"},
-        )
+    return repository_role_allows(user, perm.role if perm else None, required_role)
 
 
 def repository_role_allows(

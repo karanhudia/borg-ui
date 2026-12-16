@@ -37,6 +37,7 @@ from app.services.operations.backup_facade import (
     CANCELLED_BY_USER,
     CANCELLED_PROCESS_NOT_FOUND,
     archive_borg_id_for,
+    refresh_backup_job,
     backup_job_has_logs,
     backup_jobs_have_logs,
     create_backup_operation,
@@ -718,11 +719,18 @@ async def cancel_backup_job(job_id: int, current_user: User, db: Session):
                 # process (the phase 7 restore pattern).
                 await operation_runner.request_cancel(job.id)
             process_killed = await backup_service.cancel_backup(job_id)
-            job.status = "cancelled"
-            job.completed_at = datetime.utcnow()
-            job.error_message = (
-                CANCELLED_BY_USER if process_killed else CANCELLED_PROCESS_NOT_FOUND
-            )
+            # The run decides from Borg's exit code whether the signal stopped
+            # it: a Borg that finished first has written its archive (#1727).
+            # The route writes cancelled only for a run the service does not
+            # track: a run still going writes its own verdict when it ends.
+            settled = await backup_service.wait_for_verdict(job_id)
+            refresh_backup_job(db, job)
+            if settled and job.status == "running":
+                job.status = "cancelled"
+                job.completed_at = datetime.utcnow()
+                job.error_message = (
+                    CANCELLED_BY_USER if process_killed else CANCELLED_PROCESS_NOT_FOUND
+                )
         elif operation and job.status == "pending":
             # A queued backup is new in this phase (it waits for the lane);
             # the runner marks it cancelled directly.

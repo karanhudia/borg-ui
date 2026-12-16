@@ -616,16 +616,11 @@ async def browse_local_filesystem(path: str, confine: bool = True) -> BrowseResp
         # Get parent path
         parent_path = os.path.dirname(path) if path != "/" else None
 
-        # Check if current path is inside a local mount
-        is_inside_mount = any(
-            path == mp or path.startswith(mp + "/") for mp in mount_points
-        )
-
         return BrowseResponse(
             current_path=path,
             items=items,
             parent_path=parent_path,
-            is_inside_local_mount=is_inside_mount,
+            is_inside_local_mount=is_within_local_mount(path),
         )
 
     except PermissionError:

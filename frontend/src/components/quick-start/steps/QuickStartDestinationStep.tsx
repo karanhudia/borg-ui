@@ -6,12 +6,7 @@ import { useTranslation } from 'react-i18next'
 import PathSelectorField from '../../shared/PathSelectorField'
 import QuickStartChoiceCard from '../QuickStartChoiceCard'
 import QuickStartSshConnect from '../QuickStartSshConnect'
-import {
-  agentIsOnline,
-  agentLabel,
-  suggestedAgentDestinationPath,
-  useManagedAgent,
-} from '../quickStartAgent'
+import { agentIsOnline, suggestedAgentDestinationPath, useManagedAgent } from '../quickStartAgent'
 import { sshBrowseConfig, useSshBasePath, useSshConnection } from '../quickStartSsh'
 import {
   destinationInsideSource,
@@ -19,6 +14,7 @@ import {
   suggestedRemoteDestinationPath,
   type QuickStartStepProps,
 } from '../quickStartState'
+import { agentDisplayName } from '../../../utils/agentDisplayName'
 
 export default function QuickStartDestinationStep({
   answers,
@@ -73,7 +69,7 @@ export default function QuickStartDestinationStep({
           <QuickStartChoiceCard
             icon={<Laptop size={20} />}
             title={t('quickStart.destination.agent', {
-              machine: agent ? agentLabel(agent) : '',
+              machine: agent ? agentDisplayName(agent) : '',
             })}
             description={t('quickStart.destination.agentDesc')}
             selected
@@ -91,15 +87,15 @@ export default function QuickStartDestinationStep({
             inside
               ? t('quickStart.destination.insideSource')
               : agent && !agentIsOnline(agent)
-                ? t('quickStart.agent.offlineBrowse', { machine: agentLabel(agent) })
+                ? t('quickStart.agent.offlineBrowse', { machine: agentDisplayName(agent) })
                 : t('quickStart.destination.remotePathHint', {
-                    machine: agent ? agentLabel(agent) : '',
+                    machine: agent ? agentDisplayName(agent) : '',
                   })
           }
           browseButtonDisabled={!agentIsOnline(agent)}
           connectionType="agent"
           agentId={agent?.id}
-          agentName={agent ? agentLabel(agent) : undefined}
+          agentName={agent ? agentDisplayName(agent) : undefined}
           agentDefaultPath={agent?.default_path}
         />
         <Alert severity="info" variant="outlined">

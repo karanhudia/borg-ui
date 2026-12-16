@@ -135,6 +135,7 @@ BACKUP_REPORT_FEATURE_FIELDS = {
     "backup_reports_include_summary",
     "backup_reports_include_stale_repositories",
     "backup_reports_include_recent_activity",
+    "backup_reports_include_restore_checks",
 }
 DEFAULT_BACKUP_REPORT_CRON_EXPRESSION = "0 8 * * 1"
 DASHBOARD_HEALTH_THRESHOLD_PAIRS = (
@@ -305,8 +306,10 @@ class SystemSettingsUpdate(BaseModel):
     backup_reports_include_summary: Optional[bool] = None
     backup_reports_include_stale_repositories: Optional[bool] = None
     backup_reports_include_recent_activity: Optional[bool] = None
+    backup_reports_include_restore_checks: Optional[bool] = None
 
     # MQTT settings
+    personal_notifications_enabled: Optional[bool] = None
     mqtt_enabled: Optional[bool] = None
     mqtt_broker_url: Optional[str] = None
     mqtt_broker_port: Optional[int] = None
@@ -507,11 +510,15 @@ async def get_system_settings(
                 "backup_reports_include_summary": settings.backup_reports_include_summary,
                 "backup_reports_include_stale_repositories": settings.backup_reports_include_stale_repositories,
                 "backup_reports_include_recent_activity": settings.backup_reports_include_recent_activity,
+                "backup_reports_include_restore_checks": settings.backup_reports_include_restore_checks,
                 "backup_reports_last_sent_at": serialize_datetime(
                     settings.backup_reports_last_sent_at
                 ),
                 "app_version": get_runtime_app_version(),
                 # MQTT settings
+                "personal_notifications_enabled": bool(
+                    settings.personal_notifications_enabled
+                ),
                 "mqtt_enabled": settings.mqtt_enabled,
                 "mqtt_broker_url": settings.mqtt_broker_url,
                 "mqtt_broker_port": settings.mqtt_broker_port,
@@ -933,6 +940,15 @@ async def update_system_settings(
         if settings_update.backup_reports_include_recent_activity is not None:
             settings.backup_reports_include_recent_activity = (
                 settings_update.backup_reports_include_recent_activity
+            )
+        if settings_update.backup_reports_include_restore_checks is not None:
+            settings.backup_reports_include_restore_checks = (
+                settings_update.backup_reports_include_restore_checks
+            )
+
+        if settings_update.personal_notifications_enabled is not None:
+            settings.personal_notifications_enabled = (
+                settings_update.personal_notifications_enabled
             )
 
         # MQTT settings
@@ -1896,7 +1912,7 @@ def get_preferences(
 
 
 @router.put("/preferences")
-async def update_preferences(
+def update_preferences(
     preferences: UserPreferencesUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.database.database import get_db
 from app.database.models import NotificationSettings, Repository
@@ -94,6 +94,21 @@ class NotificationSettingsUpdate(BaseModel):
     monitor_all_repositories: Optional[bool] = None
     repository_ids: Optional[List[int]] = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _no_null_for_required_columns(cls, data):
+        # Omitted means unchanged; an explicit null would only fail the
+        # NOT NULL constraint at commit. title_prefix may be cleared.
+        if isinstance(data, dict):
+            nulls = sorted(
+                key
+                for key, value in data.items()
+                if value is None and key not in ("title_prefix", "repository_ids")
+            )
+            if nulls:
+                raise ValueError(f"may not be null: {', '.join(nulls)}")
+        return data
+
 
 class RepositoryInfo(BaseModel):
     id: int
@@ -138,14 +153,20 @@ class TestNotificationRequest(BaseModel):
     service_url: str = Field(..., description="Apprise service URL to test")
 
 
+def _instance_settings(db: Session):
+    """Instance services only: a user's personal service never shows here."""
+    return db.query(NotificationSettings).filter(
+        NotificationSettings.owner_user_id.is_(None)
+    )
+
+
 # Endpoints
 @router.get("", response_model=List[NotificationSettingsResponse])
 def list_notification_settings(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
     """List all notification settings."""
-    settings = db.query(NotificationSettings).all()
-    return settings
+    return _instance_settings(db).all()
 
 
 @router.get("/{setting_id}", response_model=NotificationSettingsResponse)
@@ -156,9 +177,7 @@ def get_notification_setting(
 ):
     """Get notification setting by ID."""
     setting = (
-        db.query(NotificationSettings)
-        .filter(NotificationSettings.id == setting_id)
-        .first()
+        _instance_settings(db).filter(NotificationSettings.id == setting_id).first()
     )
 
     if not setting:
@@ -210,9 +229,7 @@ def update_notification_setting(
 ):
     """Update notification setting."""
     setting = (
-        db.query(NotificationSettings)
-        .filter(NotificationSettings.id == setting_id)
-        .first()
+        _instance_settings(db).filter(NotificationSettings.id == setting_id).first()
     )
 
     if not setting:
@@ -253,9 +270,7 @@ def delete_notification_setting(
 ):
     """Delete notification setting."""
     setting = (
-        db.query(NotificationSettings)
-        .filter(NotificationSettings.id == setting_id)
-        .first()
+        _instance_settings(db).filter(NotificationSettings.id == setting_id).first()
     )
 
     if not setting:

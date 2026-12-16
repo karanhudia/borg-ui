@@ -26,6 +26,14 @@ fi
 cd "${APP_ROOT}"
 export PYTHONPATH="${APP_ROOT}"
 
+# Host defaults for keys an env file may leave out. The app's own defaults suit
+# the container: /local is its bind-mount point, which a host does not have, and
+# it expects a Redis it would warn about on every start. install.sh writes both,
+# but other launchers of this script, such as the Proxmox community script,
+# bring their own env file (#1694).
+export LOCAL_MOUNT_POINTS="${LOCAL_MOUNT_POINTS:-/}"
+export REDIS_HOST="${REDIS_HOST:-disabled}"
+
 # Bring the database up to date before anything reads it: deploy_ssh_key below
 # reads SSH keys from it, and on a first boot the tables do not exist yet.
 # Runs here rather than inside the app because gunicorn would fork workers that

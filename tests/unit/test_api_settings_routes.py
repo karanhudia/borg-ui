@@ -82,6 +82,7 @@ class TestSystemSettingsContracts:
         assert settings["backup_reports_include_summary"] is True
         assert settings["backup_reports_include_stale_repositories"] is True
         assert settings["backup_reports_include_recent_activity"] is True
+        assert settings["backup_reports_include_restore_checks"] is True
         assert settings["backup_reports_last_sent_at"] is None
         assert settings["lock_breaking_enabled"] is True
         assert test_db.query(SystemSettings).count() == 1
@@ -257,6 +258,7 @@ class TestSystemSettingsContracts:
                     "backup_reports_include_summary": False,
                     "backup_reports_include_stale_repositories": True,
                     "backup_reports_include_recent_activity": False,
+                    "backup_reports_include_restore_checks": False,
                 },
                 headers=admin_headers,
             )
@@ -278,6 +280,7 @@ class TestSystemSettingsContracts:
         assert settings.backup_reports_include_summary is False
         assert settings.backup_reports_include_stale_repositories is True
         assert settings.backup_reports_include_recent_activity is False
+        assert settings.backup_reports_include_restore_checks is False
 
         readback = test_client.get("/api/settings/system", headers=admin_headers)
         payload = readback.json()["settings"]

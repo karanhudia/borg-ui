@@ -34,6 +34,7 @@ from app.api import (
     filesystem,
     browse,
     notifications,
+    personal_notifications,
     scripts,
     packages,
     activity,
@@ -366,6 +367,7 @@ app.include_router(
 )  # New script management
 app.include_router(packages.router, prefix="/api/packages", tags=["Packages"])
 app.include_router(notifications.router)
+app.include_router(personal_notifications.router)
 app.include_router(activity.router)
 app.include_router(operations.router, prefix="/api/operations", tags=["Operations"])
 app.include_router(config.router, prefix="/api")

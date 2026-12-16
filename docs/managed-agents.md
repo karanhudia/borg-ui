@@ -39,7 +39,13 @@ Replace `<BORG_REPO_URL>` with the repository the machine backs up to (see
 `--borg-repo` when there is none yet; the installer refuses the placeholder
 left in place.
 
-Run it on the machine that owns the files you want Borg to back up. The
+Run it on the machine that owns the files you want Borg to back up. On Linux
+the installer supports Debian, Ubuntu and Raspberry Pi OS (through `apt-get`)
+and Fedora, RHEL, Rocky Linux, AlmaLinux and CentOS Stream (through `dnf`).
+RHEL 9 and its rebuilds default to Python 3.9, so there the installer adds
+`python3.12` for the agent. With `--borg-source distro` on a RHEL-like system,
+`borgbackup` comes from EPEL: install `epel-release` first. Other systemd
+distributions can follow the manual install in `agent/README.md`. The
 installer requires root or sudo, installs system dependencies, registers
 `/etc/borg-ui-agent/config.toml`, runs `service-check`, and enables the systemd
 service with `systemctl enable --now borg-ui-agent`.
@@ -172,9 +178,18 @@ A server behind a self-signed or private-CA certificate works once that
 certificate is trusted by the machine. Install it into the system trust store
 before running the installer:
 
+On Debian, Ubuntu and Raspberry Pi OS:
+
 ```bash
 sudo cp borg-ui-ca.crt /usr/local/share/ca-certificates/
 sudo update-ca-certificates
+```
+
+On Fedora, RHEL, Rocky Linux, AlmaLinux and CentOS Stream:
+
+```bash
+sudo cp borg-ui-ca.crt /etc/pki/ca-trust/source/anchors/
+sudo update-ca-trust extract
 ```
 
 Every step then verifies against that store: `curl` fetching the installer,
