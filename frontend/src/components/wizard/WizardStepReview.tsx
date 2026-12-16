@@ -25,6 +25,7 @@ import {
   ReviewSectionCard,
   ReviewSectionGrid,
 } from './WizardReviewComponents'
+import { agentDisplayName } from '../../utils/agentDisplayName'
 
 interface SSHConnection {
   id: number
@@ -330,7 +331,7 @@ export default function WizardStepReview({
                   fontWeight: 500,
                 }}
               >
-                {selectedAgent?.hostname || selectedAgent?.name || t('wizard.review.notSet')}
+                {agentDisplayName(selectedAgent) || t('wizard.review.notSet')}
               </Typography>
             </ReviewAttrRow>
           )}

@@ -13,7 +13,8 @@ import {
 import QuickStartCustomize from '../QuickStartCustomize'
 import { appScriptPayload } from '../quickStartActions'
 import { STEP_META } from '../quickStartStepMeta'
-import { agentLabel, useManagedAgent } from '../quickStartAgent'
+import { useManagedAgent } from '../quickStartAgent'
+import { agentDisplayName } from '../../../utils/agentDisplayName'
 import { useSshConnection } from '../quickStartSsh'
 import type {
   QuickStartAnswers,
@@ -64,7 +65,7 @@ export default function QuickStartReviewStep({
     connection
       ? `${connection.username}@${connection.host}`
       : agent
-        ? agentLabel(agent)
+        ? agentDisplayName(agent)
         : t('quickStart.review.thisServer')
   const keep = (
     [

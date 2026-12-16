@@ -148,7 +148,7 @@ describe('QuickStartDestinationStep', () => {
     await waitFor(() =>
       expect(onChange).toHaveBeenCalledWith({ destinationPath: '/data/borg-backups/home' })
     )
-    expect(screen.getByText(/laptop.local is offline/)).toBeInTheDocument()
+    expect(screen.getByText(/laptop is offline/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /browse/i })).toBeDisabled()
   })
 })

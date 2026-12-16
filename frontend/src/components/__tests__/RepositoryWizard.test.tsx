@@ -791,7 +791,7 @@ describe('RepositoryWizard', () => {
 
       await user.click(screen.getByRole('combobox', { name: /Managed Agent/i }))
       const agentListbox = await screen.findByRole('listbox')
-      await user.click(within(agentListbox).getByText('workstation.local'))
+      await user.click(within(agentListbox).getByText('workstation'))
 
       expect(screen.getByRole('button', { name: /Next/i })).not.toBeDisabled()
       await user.click(screen.getByRole('button', { name: /Next/i }))
@@ -1019,7 +1019,7 @@ describe('RepositoryWizard', () => {
       await chooseDestination(user, /Managed Agent/i)
       await user.click(screen.getByRole('combobox', { name: /Managed Agent/i }))
       const agentListbox = await screen.findByRole('listbox')
-      await user.click(within(agentListbox).getByText('workstation.local'))
+      await user.click(within(agentListbox).getByText('workstation'))
 
       await user.click(screen.getByRole('button', { name: /Next/i }))
       await waitFor(() => {
@@ -1212,7 +1212,7 @@ describe('RepositoryWizard', () => {
       await chooseDestination(user, /Managed Agent/i)
       await user.click(screen.getByRole('combobox', { name: /Managed Agent/i }))
       const agentListbox = await screen.findByRole('listbox')
-      await user.click(within(agentListbox).getByText('workstation.local'))
+      await user.click(within(agentListbox).getByText('workstation'))
 
       const browseButton = screen.getByTitle('Browse filesystem')
       expect(browseButton).not.toBeDisabled()
@@ -1250,7 +1250,7 @@ describe('RepositoryWizard', () => {
       await chooseDestination(user, /Managed Agent/i)
       await user.click(screen.getByRole('combobox', { name: /Managed Agent/i }))
       const agentListbox = await screen.findByRole('listbox')
-      await user.click(within(agentListbox).getByText('workstation.local'))
+      await user.click(within(agentListbox).getByText('workstation'))
 
       await user.click(screen.getByRole('combobox', { name: /Where should backups be stored/i }))
       const destinationListbox = await screen.findByRole('listbox')
@@ -1955,7 +1955,7 @@ describe('RepositoryWizard', () => {
       await chooseDestination(user, /Managed Agent/i)
       await user.click(screen.getByRole('combobox', { name: /Managed Agent/i }))
       const agentListbox = await screen.findByRole('listbox')
-      await user.click(within(agentListbox).getByText('workstation.local'))
+      await user.click(within(agentListbox).getByText('workstation'))
 
       await waitFor(() => {
         expect(screen.getByLabelText(/Repository Path/i)).toHaveValue(
@@ -1977,7 +1977,7 @@ describe('RepositoryWizard', () => {
       await chooseDestination(user, /Managed Agent/i)
       await user.click(screen.getByRole('combobox', { name: /Managed Agent/i }))
       const agentListbox = await screen.findByRole('listbox')
-      await user.click(within(agentListbox).getByText('workstation.local'))
+      await user.click(within(agentListbox).getByText('workstation'))
 
       await waitFor(() => {
         expect(screen.getByLabelText(/Repository Path/i)).toHaveValue(
@@ -2396,7 +2396,7 @@ describe('RepositoryWizard', () => {
       await chooseDestination(user, /Managed Agent/i)
       await user.click(screen.getByRole('combobox', { name: /Managed Agent/i }))
       const agentListbox = await screen.findByRole('listbox')
-      await user.click(within(agentListbox).getByText('workstation.local'))
+      await user.click(within(agentListbox).getByText('workstation'))
 
       await waitFor(() => {
         expect(
