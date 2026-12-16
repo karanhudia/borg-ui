@@ -12,6 +12,7 @@ from tests.borg_ops.scenarios import (
     CANCEL_TIMEOUT,
     HOLD_SECONDS,
     OPERATIONS,
+    assert_backups_marked,
     assert_left_clean,
     assert_processes_gone,
     cancel,
@@ -38,7 +39,8 @@ def test_operation(driver, api, make_repo, borg_control, operation, course):
     op = OPERATIONS[operation]
     repo = make_repo()
     newest = make_archives(driver, api, repo, op.archives_before)
-    before = len(driver.list_archives(repo))
+    archives = driver.list_archives(repo)
+    before = len(archives)
 
     if course in ("success", "warning", "failure"):
         expected = {
@@ -60,6 +62,12 @@ def test_operation(driver, api, make_repo, borg_control, operation, course):
             if operation == "prune":
                 # keep-last 1: the archive that stays is the newest one
                 assert [archive.ref for archive in left] == [newest]
+            assert_backups_marked(
+                driver,
+                api,
+                repo,
+                removed=[archive for archive in archives if archive not in left],
+            )
         # A job that ended by itself leaves no process and no stale lock.
         assert_processes_gone(control)
         stale = stale_lock_holders(driver, repo)
