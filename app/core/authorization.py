@@ -62,6 +62,9 @@ ENDPOINT_POLICIES: Dict[Tuple[str, str], EndpointPolicy] = {
     ("POST", "/api/settings/backup-reports/send"): EndpointPolicy(
         ("admin",), "backend.errors.settings.adminAccessRequired"
     ),
+    ("GET", "/api/settings/backup-reports/restore-checks.csv"): EndpointPolicy(
+        ("admin",), "backend.errors.settings.adminAccessRequired"
+    ),
     ("PUT", "/api/settings/system"): EndpointPolicy(
         ("admin",), "backend.errors.settings.adminAccessRequired"
     ),

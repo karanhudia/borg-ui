@@ -3871,6 +3871,8 @@
     "recentActivity": "Attività backup recente",
     "restoreChecks": "Verifiche di ripristino",
     "sendReportNow": "Invia report ora",
+    "downloadRestoreReport": "Scarica verifica dei ripristini (CSV)",
+    "restoreReportFailed": "Impossibile scaricare il report di verifica dei ripristini",
     "reportSent": "Report backup inviato per {{count}} repository",
     "failedToSend": "Impossibile inviare il report backup",
     "lastReport": "Ultimo report:"

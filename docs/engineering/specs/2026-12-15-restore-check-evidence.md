@@ -1,6 +1,6 @@
 # Restore checks as compliance evidence
 
-Issue: #1174. Date: 2026-12-15. Status: phase 2 in progress.
+Issue: #1174. Date: 2026-12-15. Status: phase 3 in progress.
 
 ## Problem
 
@@ -29,7 +29,7 @@ means opening each repository and taking screenshots.
 | --- | --- | --- |
 | 1 | Restore-check section in the scheduled backup report, with its own toggle | Done (#1741) |
 | 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | In progress |
-| 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | Not started |
+| 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | In progress |
 | 4 | Verified probe paths: hash selected paths at backup time, compare after restore | Needs design |
 | 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Needs design |
 
@@ -177,3 +177,37 @@ retention is shorter than 30 days the section says so, as the report does.
   repositories, a non-viewer sees none.
 - Frontend: the section renders rows and the summary line; a dark-theme
   Storybook story.
+
+## Phase 3: restore verification report (CSV)
+
+### Behaviour
+
+Settings > Monitoring & Reports gains "Download restore verification (CSV)"
+next to "Send report now". It downloads
+`restore-verification-YYYY-MM-DD.csv` from
+`GET /api/settings/backup-reports/restore-checks.csv`: one row per
+repository, sorted by name, with the phase 2 coverage fields:
+
+```
+repository,repository_path,status,schedule,schedule_timezone,schedule_enabled,check_mode,last_verdict,last_verdict_at,last_passed_at,next_run,passed_30d,failed_30d,window_start,generated_at
+```
+
+### Decisions
+
+- **Same gate as "Send report now"**: admin only, `backup_reports` plan
+  feature. The file covers every repository, which only admins can see
+  whole.
+- **One row per repository, not per run.** The phase 2 rows already carry
+  the verdicts an auditor asks about; a per-run log can follow if one asks.
+  The window and generation time sit on every row, so the file stands alone
+  in a spreadsheet.
+- **Cells that start with `=`, `+`, `-`, `@`, tab or carriage return get a
+  leading `'`** (OWASP CSV injection): repository names are user input.
+- **PDF later**, as the spec order says.
+
+### Tests
+
+- Unit: columns and values per status, formula cells escaped, content type
+  and filename, admin only, plan gate.
+- Frontend: the button downloads the file under the server's filename, and
+  is disabled without the plan.

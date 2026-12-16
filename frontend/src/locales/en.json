@@ -3871,6 +3871,8 @@
     "recentActivity": "Recent backup activity",
     "restoreChecks": "Restore checks",
     "sendReportNow": "Send report now",
+    "downloadRestoreReport": "Download restore verification (CSV)",
+    "restoreReportFailed": "Could not download the restore verification report",
     "reportSent": "Backup report sent for {{count}} repositories",
     "failedToSend": "Failed to send backup report",
     "lastReport": "Last report:"

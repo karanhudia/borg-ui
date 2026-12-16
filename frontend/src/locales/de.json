@@ -3871,6 +3871,8 @@
     "recentActivity": "Aktuelle Backup-Aktivitat",
     "restoreChecks": "Wiederherstellungstests",
     "sendReportNow": "Bericht jetzt senden",
+    "downloadRestoreReport": "Wiederherstellungsnachweis herunterladen (CSV)",
+    "restoreReportFailed": "Der Wiederherstellungsnachweis konnte nicht heruntergeladen werden",
     "reportSent": "Backup-Bericht fur {{count}} Repositories gesendet",
     "failedToSend": "Backup-Bericht konnte nicht gesendet werden",
     "lastReport": "Letzter Bericht:"

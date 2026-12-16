@@ -80,7 +80,7 @@ administration.
 | --- | --- |
 | Licensing | Manage license status and plan-gated capabilities. |
 | System | Configure runtime settings, backup health thresholds, timeouts, and maintenance controls. The AI assistants (MCP) section turns MCP on or off and caps the level users may grant. Repository Monitoring holds the Automatic prune previews switch: turn it off and Borg UI stops comparing retention policies on its own, and the Prune Preview page runs one only when you press Compare now. |
-| Monitoring & Reports | Configure backup reports, monitoring behavior, and what reports include (recent activity, restore checks). |
+| Monitoring & Reports | Configure backup reports, monitoring behavior, and what reports include (recent activity, restore checks). Download the restore verification report as CSV. |
 | Background work | See how many repositories are in each background stage (connect, archive list, retention preview, file history, stats), click a stage to filter the table to its repositories, pause or resume a single stage or all of them, adjust index workers, and rebuild derived data. Retention preview reads Off while automatic prune previews are turned off. Visible to admins and operators. |
 | Repository settings, Performance step (Expert options) | How much a repository indexes in the background (everything, archives only, or off) and the paths file history skips. Reached by editing a repository. |
 | MQTT | Configure MQTT and Home Assistant integration: broker, credentials, QoS and TLS. State topics are always retained, so Home Assistant keeps its values after a restart. To publish, turn on Enable MQTT Publishing, enter the broker URL and select Save. Nothing is sent until the broker is reachable. |

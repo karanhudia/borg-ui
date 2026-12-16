@@ -123,6 +123,10 @@ The Coverage table at the top of Schedule > Restore Checks lists every repositor
 
 Each row also shows the schedule and check mode, the last verdict, the next scheduled run, and how many checks passed and failed in the last 30 days. If job history is kept for fewer than 30 days, the counts only cover what is still kept; the last pass is always shown.
 
+### Restore Verification Report
+
+Admins can download the same coverage as a CSV file for auditors from Settings > Monitoring & Reports > Download restore verification (CSV). It needs the backup reports feature. One row per repository: status, schedule, check mode, last verdict, last pass, next run, and passed and failed checks in the last 30 days, with the window and the time the file was made.
+
 ### Managed Canary
 
 Canary mode is the safest default. Borg UI adds a small managed payload to backups and later restores it to verify file presence, size, and hash.

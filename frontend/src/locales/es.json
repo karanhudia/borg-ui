@@ -3871,6 +3871,8 @@
     "recentActivity": "Actividad reciente de copias",
     "restoreChecks": "Pruebas de restauración",
     "sendReportNow": "Enviar informe ahora",
+    "downloadRestoreReport": "Descargar verificación de restauración (CSV)",
+    "restoreReportFailed": "No se pudo descargar el informe de verificación de restauración",
     "reportSent": "Informe de copias enviado para {{count}} repositorios",
     "failedToSend": "Error al enviar el informe de copias",
     "lastReport": "Último informe:"

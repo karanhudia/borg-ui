@@ -4,6 +4,8 @@ One row per repository: its schedule, its newest verdict, its last pass and
 its verdicts in the last 30 days. Phase 3's CSV export reads the same rows.
 """
 
+import csv
+import io
 import json
 from datetime import datetime, timedelta
 from typing import Optional
@@ -181,3 +183,62 @@ def restore_check_coverage(
         },
         "repositories": rows,
     }
+
+
+CSV_COLUMNS = (
+    "repository",
+    "repository_path",
+    "status",
+    "schedule",
+    "schedule_timezone",
+    "schedule_enabled",
+    "check_mode",
+    "last_verdict",
+    "last_verdict_at",
+    "last_passed_at",
+    "next_run",
+    "passed_30d",
+    "failed_30d",
+    "window_start",
+    "generated_at",
+)
+
+
+def _cell(value) -> str:
+    """A text cell a spreadsheet will not run as a formula (OWASP CSV injection)."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def restore_check_coverage_csv(
+    db: Session, repositories: list[Repository], now: datetime
+) -> str:
+    """The restore verification report (spec phase 3): one row per repository."""
+    coverage = restore_check_coverage(db, repositories, now)
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(CSV_COLUMNS)
+    for row in coverage["repositories"]:
+        schedule = row["schedule"] or {}
+        verdict = row["last_verdict"] or {}
+        writer.writerow(
+            _cell(value)
+            for value in (
+                row["repository_name"],
+                row["repository_path"],
+                row["status"],
+                schedule.get("cron_expression"),
+                schedule.get("timezone"),
+                "yes" if schedule.get("enabled") else "no",
+                schedule.get("mode"),
+                verdict.get("status"),
+                verdict.get("completed_at"),
+                row["last_passed_at"],
+                row["next_run"],
+                row["passed_30d"],
+                row["failed_30d"],
+                coverage["window_start"],
+                coverage["generated_at"],
+            )
+        )
+    return out.getvalue()
