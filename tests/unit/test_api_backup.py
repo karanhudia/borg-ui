@@ -1652,6 +1652,50 @@ class TestBackupCancel:
         job = resolve_backup_job(test_db, job.id)
         assert (job.status, job.error_message) == ("completed", None)
 
+    def test_cancel_waits_for_the_verdict_of_the_borg_it_signalled(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """The signal reached a Borg that then finished: the route waits for
+        the backup to write its verdict rather than writing a provisional
+        cancelled the backup later overrides (#1727)."""
+        import asyncio
+
+        from sqlalchemy.orm import Session
+
+        from app.api.backup import backup_service
+
+        job = seed_job_operation(
+            test_db,
+            "backup",
+            repository="/test/repo",
+            status="running",
+            started_at=datetime.now(),
+        )
+        test_db.commit()
+        job_id = job.id
+
+        async def _settle():
+            await asyncio.sleep(0.3)
+            with Session(test_db.get_bind()) as service_db:
+                resolve_backup_job(service_db, job_id).status = "completed"
+                service_db.commit()
+            backup_service.cancel_requested.discard(job_id)
+
+        async def _signalled(job_id):
+            backup_service.cancel_requested.add(job_id)
+            asyncio.get_running_loop().create_task(_settle())
+            return True
+
+        with patch("app.api.backup.backup_service.cancel_backup", _signalled):
+            response = test_client.post(
+                f"/api/backup/cancel/{job_id}", headers=admin_headers
+            )
+
+        assert response.status_code == 200
+        test_db.expire_all()
+        job = resolve_backup_job(test_db, job_id)
+        assert (job.status, job.error_message) == ("completed", None)
+
     def test_cancel_queued_agent_backup_cancels_agent_job(
         self, test_client: TestClient, admin_headers, test_db
     ):

@@ -719,8 +719,10 @@ async def cancel_backup_job(job_id: int, current_user: User, db: Session):
                 # process (the phase 7 restore pattern).
                 await operation_runner.request_cancel(job.id)
             process_killed = await backup_service.cancel_backup(job_id)
-            # A Borg that finished before the signal reached it has written
-            # its archive, and the backup its verdict meanwhile (#1727).
+            # The run decides from Borg's exit code whether the signal stopped
+            # it: a Borg that finished first has written its archive (#1727).
+            # The route writes cancelled only for a run that never settles.
+            await backup_service.wait_for_verdict(job_id)
             refresh_backup_job(db, job)
             if job.status == "running":
                 job.status = "cancelled"

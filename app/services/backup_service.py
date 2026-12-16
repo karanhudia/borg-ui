@@ -5,6 +5,7 @@ import os
 import json
 import re
 import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 import structlog
@@ -3892,6 +3893,13 @@ class BackupService:
             # Close the database session only if we created it
             if close_db:
                 db.close()
+
+    async def wait_for_verdict(self, job_id: int, timeout: float = 10.0) -> None:
+        """Wait for a run `cancel_backup` signalled to write the verdict
+        Borg's exit code gives it, at most `timeout` seconds."""
+        deadline = time.monotonic() + timeout
+        while job_id in self.cancel_requested and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
 
     async def cancel_backup(self, job_id: int) -> bool:
         """Cancel a running backup job by terminating its tracked process,
