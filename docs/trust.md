@@ -130,9 +130,10 @@ Borg UI's own analytics service at `t.borgui.com`, which stores them in Google B
 EU. A banner on first login asks whether to allow it, with "Allow analytics"
 and "No thanks" as equal choices and nothing pre-selected. No page view or
 usage event is sent until you answer. Those made while the banner is open (at
-most 100) wait in the open tab, tied to this install and user: Allow sends
-them, while No thanks, closing the tab, or switching to another backend throws
-them away. The answer itself and a later opt-out are each
+most 100) wait in the open tab: Allow sends them, while No thanks or closing
+the tab throws them away. They stay tied to the install and user they were
+made on, so only that install's Allow can send them, and loading another
+install's or user's answer throws them away. The answer itself and a later opt-out are each
 counted as a single event.
 You can change the answer whenever you like in Settings > Preferences.
 
@@ -181,7 +182,8 @@ A frontend server-failure report describes the failed request; a separate backen
 report, if present, contains the server traceback. Passphrases, passwords, tokens
 and private keys are removed before sending. Error reports are part of analytics,
 so turning analytics off stops them too. They do not wait for the banner to be
-answered: until someone says no, they are sent. Errors that happen before you sign in,
+answered. Reports from the web UI follow the current user's own setting; the
+backend's reports stop once any user on the install turns analytics off. Errors that happen before you sign in,
 such as on the login page, are sent without the install hash, since no answer is
 known yet.
 
