@@ -760,7 +760,6 @@ async def test_the_row_after_a_delete(
 
 
 @pytest.mark.unit
-@only(*(kind.name for kind in SERVICES if kind.name != "prune-2"))
 @pytest.mark.parametrize(
     "exit_code, status",
     [(0, "completed"), (105, "completed_with_warnings"), (2, "failed")],
@@ -780,6 +779,19 @@ async def test_a_log_that_cannot_be_saved_keeps_borg_s_verdict(
     job = runs.job(job_id)
     assert (job["status"], job["completed"]) == (status, True)
     assert "No such file" not in (job["error_message"] or "")
+
+
+@pytest.mark.unit
+@only("prune-2")
+async def test_a_dry_run_whose_log_cannot_be_saved_has_failed(runs):
+    """The preview reads the log: without it, it would show no archive."""
+    runs.service.log_dir = runs.service.log_dir / "missing"
+    job_id, task = runs.run(f"print({_PRUNED!r})", options={"dry_run": True})
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    assert job["status"] == "failed"
+    assert "No such file" in job["error_message"]
 
 
 # Ends with the exit code it is given once it is told to stop.

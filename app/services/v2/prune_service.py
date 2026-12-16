@@ -236,12 +236,22 @@ class PruneV2Service:
                 part for part in [stdout, stderr] if part
             ).strip()
             log_file = self.log_dir / f"prune_job_{job_id}.log"
+            log_saved = False
             if combined_output:
                 # kept also when the wait for a connection below fails
-                log_file.write_text(combined_output)
+                try:
+                    log_file.write_text(combined_output)
+                    log_saved = True
+                except Exception as e:
+                    if dry_run:
+                        # the log is its result: the preview reads it
+                        raise
+                    logger.error(
+                        "Failed to save borg2 prune log", job_id=job_id, error=str(e)
+                    )
 
             await check_out_off_loop(db)
-            if combined_output:
+            if log_saved:
                 job.log_file_path = str(log_file)
                 job.has_logs = True
 
