@@ -278,7 +278,7 @@ async def test_a_cancelled_maintenance_job_reads_its_pipe_to_the_end(
     loud_borgs.fd = fd
     monkeypatch.setattr(module, "SessionLocal", database.sessions)
     monkeypatch.setattr(module, "build_repository_borg_env", lambda *a, **k: ({}, None))
-    monkeypatch.setattr(module.asyncio, "create_subprocess_exec", loud_borgs.start)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", loud_borgs.start)
     monkeypatch.setattr(module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.05)
     monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.5)
 

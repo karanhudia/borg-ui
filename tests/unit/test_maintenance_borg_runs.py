@@ -1,5 +1,5 @@
-"""The check and compact services from start to verdict, with a child process
-for Borg. What `run_borg_job_process` does by itself is in
+"""The check, compact and prune services from start to verdict, with a child
+process for Borg. What `run_borg_job_process` does by itself is in
 `test_borg_job_process.py`."""
 
 import asyncio
@@ -16,9 +16,10 @@ from structlog.testing import capture_logs
 
 import app.services.check_service as check_v1
 import app.services.compact_service as compact_v1
+import app.services.prune_service as prune_v1
 import app.services.v2.check_service as check_v2
 import app.services.v2.compact_service as compact_v2
-from app.database.models import Repository
+from app.database.models import OperationBackupDetails, Repository
 from app.services.operations.job_facade import resolve_maintenance_job
 from tests.unit.test_maintenance_progress_off_event_loop import MaintenanceDatabase
 from tests.utils.off_loop import databases, ended, until, warnings
@@ -44,6 +45,9 @@ _PRELUDE = textwrap.dedent(
             "type": "log_message", "levelname": "INFO", "message": message,
         })
         os.write(2, line.encode() + b"\\n")
+
+    def err(*lines):
+        os.write(2, "".join(line + "\\n" for line in lines).encode())
     """
 )
 
@@ -60,6 +64,11 @@ while True:
 """
 
 
+# The archive a prune removes where a test has Borg say so.
+ARCHIVE = "old"
+_PRUNED = f"Pruning archive: {ARCHIVE}   Mon, 2026-07-20 03:00:00 [aa00] (1/1)"
+
+
 @dataclass(frozen=True)
 class Service:
     """One of the services, as the tests drive it."""
@@ -69,8 +78,11 @@ class Service:
     service_class: str
     operation: str
     borg_version: int
-    # what the row reads after Borg has reported 42 of 100
-    progress_at_42: int
+    # what the row reads after Borg has reported 42 of 100, None for a service
+    # that follows no progress
+    progress_at_42: int | None
+    # what its `execute_...` takes after the job and the repository
+    arguments: tuple = ()
 
     def __str__(self) -> str:
         return self.name
@@ -85,7 +97,11 @@ SERVICES = [
     Service("check-2", check_v2, "CheckV2Service", "check", 2, 42),
     Service("compact-1", compact_v1, "CompactService", "compact", 1, 42),
     Service("compact-2", compact_v2, "CompactV2Service", "compact", 2, 21),
+    Service("prune-1", prune_v1, "PruneService", "prune", 1, None, (0, 7, 4, 6, 0, 1)),
 ]
+WITH_PROGRESS = [kind.name for kind in SERVICES if kind.progress_at_42 is not None]
+# The prune stores no PID.
+WITH_PID = [kind.name for kind in SERVICES if kind.name != "prune-1"]
 
 
 def only(*names):
@@ -110,6 +126,7 @@ class Runs:
         self.commands = []
         self.processes = []
         self.tasks = []
+        self.backup_id = None
         self._start = asyncio.create_subprocess_exec
         self._monkeypatch = monkeypatch
 
@@ -124,6 +141,13 @@ class Runs:
             )
             session.add(repository)
             session.flush()
+            self.backup_id = seed_job_operation(
+                session,
+                "backup",
+                repository_id=repository.id,
+                status="completed",
+                archive_name=ARCHIVE,
+            ).id
             job_id = seed_job_operation(
                 session,
                 self.kind.operation,
@@ -146,7 +170,7 @@ class Runs:
         return process
 
     def run(
-        self, script: str, start=None, repository_id=None, **job
+        self, script: str, start=None, repository_id=None, options=None, **job
     ) -> tuple[int, asyncio.Task]:
         async def start_script(*command, **kwargs):
             self.commands.append(command)
@@ -157,7 +181,14 @@ class Runs:
         )
         job_id, seeded_id = self.seed(**job)
         execute = getattr(self.service, f"execute_{self.kind.operation}")
-        task = asyncio.ensure_future(execute(job_id, repository_id or seeded_id))
+        task = asyncio.ensure_future(
+            execute(
+                job_id,
+                repository_id or seeded_id,
+                *self.kind.arguments,
+                **(options or {}),
+            )
+        )
         self.tasks.append(task)
         return job_id, task
 
@@ -181,6 +212,7 @@ class Runs:
                 "progress_message": job.progress_message,
                 "error_message": job.error_message,
                 "completed": job.completed_at is not None,
+                "completed_at": job.completed_at,
                 "log": log,
                 "process_pid": job.process_pid,
                 "stats": job.stats,
@@ -191,6 +223,11 @@ class Runs:
         with self.database.sessions() as session:
             repository = session.query(Repository).one()
             return getattr(repository, f"last_{self.kind.operation}") is not None
+
+    def marked_at(self):
+        """When the backup job's archive was removed, None while it was not."""
+        with self.database.sessions() as session:
+            return session.get(OperationBackupDetails, self.backup_id).archive_pruned_at
 
     def repository_size(self) -> tuple:
         with self.database.sessions() as session:
@@ -244,6 +281,7 @@ async def runs(kind, tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+@only(*WITH_PROGRESS)
 @pytest.mark.parametrize(
     "exit_code, status, message",
     [
@@ -274,6 +312,7 @@ async def test_the_row_after_borg_ended(kind, runs, exit_code, status, message):
 
 
 @pytest.mark.unit
+@only(*WITH_PROGRESS)
 async def test_the_row_after_a_cancel_the_heartbeat_read(kind, runs, monkeypatch):
     monkeypatch.setattr(kind.module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.05)
     job_id, task = runs.run(
@@ -432,12 +471,98 @@ async def test_borg_2_s_first_progress_is_written_at_once(kind, runs, monkeypatc
 
 
 @pytest.mark.unit
+@only(*(kind.name for kind in SERVICES if kind.name != "prune-1"))
 async def test_a_borg_that_fills_stdout_ends(runs):
     job_id, task = runs.run("fill(1); os.write(2, b'done\\n')")
     await ended(task, "the job ends")
 
     job = runs.job(job_id)
     assert (job["status"], job["log"]) == ("completed", "done")
+
+
+# --- prune: the verdict, the log and the mark on the backup job --------------
+
+
+@pytest.mark.unit
+@only("prune-1")
+@pytest.mark.parametrize(
+    "exit_code, status, message",
+    [
+        (0, "completed", None),
+        (
+            105,
+            "completed_with_warnings",
+            "Prune completed with warnings (exit code 105)",
+        ),
+        (2, "failed", "Prune failed with exit code 2"),
+    ],
+)
+async def test_the_row_after_a_prune(runs, exit_code, status, message):
+    job_id, task = runs.run(f"err({_PRUNED!r}); sys.exit({exit_code})")
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == (status, message)
+    assert job["completed"]
+    assert job["log"] == f"[stderr] {_PRUNED}"
+    assert runs.marked_at() == (None if status == "failed" else job["completed_at"])
+
+
+@pytest.mark.unit
+@only("prune-1")
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_what_the_log_of_a_prune_keeps(runs, dry_run):
+    """Both streams without their empty lines: the last 1000 of a prune, every
+    one of a dry run. A name whose line has left the log counts all the same."""
+    job_id, task = runs.run(
+        f"""
+        print({_PRUNED!r}, flush=True)
+        print(" ", flush=True)
+        time.sleep(0.3)
+        for i in range(1500):
+            err(f"line {{i}}", "")
+        """,
+        options={"dry_run": dry_run},
+    )
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    lines = [f"[stdout] {_PRUNED}", *(f"[stderr] line {i}" for i in range(1500))]
+    assert job["log"].split("\n") == (lines if dry_run else lines[-1000:])
+    assert runs.marked_at() == (None if dry_run else job["completed_at"])
+
+
+# Ends with the exit code it is given once it is told to stop.
+_STOPS_WITH = """
+def stop(*_):
+    sys.exit({exit_code})
+signal.signal(signal.SIGTERM, stop)
+err({pruned!r})
+open(sys.argv[1], "w").close()
+while True:
+    time.sleep(0.02)
+"""
+
+
+@pytest.mark.unit
+@only("prune-1")
+@pytest.mark.parametrize("exit_code", [0, 143])
+async def test_a_cancel_the_heartbeat_read_is_the_verdict(
+    kind, runs, monkeypatch, exit_code
+):
+    """Whatever Borg's exit code."""
+    monkeypatch.setattr(kind.module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.05)
+    job_id, task = runs.run(_STOPS_WITH.format(exit_code=exit_code, pruned=_PRUNED))
+    await until(runs.ready.exists, "Borg runs")
+    runs.set_status(job_id, "cancelled")
+    await ended(task, "the job ends")
+
+    assert runs.processes[0].returncode == exit_code
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("cancelled", None)
+    assert job["completed"]
+    assert _PRUNED in job["log"]
+    assert runs.marked_at() is None
 
 
 # --- a cancel during the start -----------------------------------------------
@@ -489,6 +614,7 @@ async def test_a_check_that_breaks_off_is_reported_unless_cancelled(runs, cancel
 
 
 @pytest.mark.unit
+@only(*WITH_PID)
 async def test_borg_is_tracked_before_its_pid_is_stored(kind, runs, monkeypatch):
     tracked = []
 
@@ -508,6 +634,7 @@ async def test_borg_is_tracked_before_its_pid_is_stored(kind, runs, monkeypatch)
 
 
 @pytest.mark.unit
+@only(*WITH_PID)
 async def test_borg_is_ended_when_its_pid_cannot_be_stored(kind, runs, monkeypatch):
     """A job that reads `failed` must not leave a Borg behind that holds the
     repository."""

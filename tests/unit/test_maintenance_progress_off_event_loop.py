@@ -309,7 +309,7 @@ async def _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
     jobs = Jobs(database, kind, service, tmp_path)
     jobs.heartbeats = heartbeats.threads
     monkeypatch.setattr(
-        module.asyncio,
+        asyncio,
         "create_subprocess_exec",
         AsyncMock(side_effect=jobs.process_for),
     )

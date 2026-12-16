@@ -68,7 +68,7 @@ async def test_execute_prune_command_includes_keep_within(db_engine):
             return_value=({}, None),
         ),
         patch(
-            "app.services.prune_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=AsyncMock(return_value=FakeProcess(0)),
         ) as create_subprocess,
     ):
@@ -171,7 +171,7 @@ async def test_dry_run_log_keeps_every_verdict_line(db_engine):
             return_value=({}, None),
         ),
         patch(
-            "app.services.prune_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=AsyncMock(return_value=process),
         ),
     ):
@@ -240,7 +240,7 @@ async def test_execute_prune_marks_the_jobs_of_pruned_archives(db_engine):
             return_value=({}, None),
         ),
         patch(
-            "app.services.prune_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=AsyncMock(return_value=PruningFakeProcess(["host-old"])),
         ),
     ):
@@ -296,7 +296,7 @@ async def test_execute_prune_marks_archives_whose_lines_left_the_log_buffer(db_e
             return_value=({}, None),
         ),
         patch(
-            "app.services.prune_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=AsyncMock(
                 return_value=PruningFakeProcess(["host-old"], trailing_lines=1200)
             ),
@@ -351,7 +351,7 @@ async def test_execute_prune_matches_names_that_json_escapes(db_engine):
             return_value=({}, None),
         ),
         patch(
-            "app.services.prune_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=AsyncMock(return_value=PruningFakeProcess([name])),
         ),
     ):

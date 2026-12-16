@@ -156,7 +156,7 @@ class TestPruneServiceSSHKey:
 
         with patch("app.services.prune_service.SessionLocal", return_value=mock_db):
             with patch(
-                "app.services.prune_service.asyncio.create_subprocess_exec",
+                "asyncio.create_subprocess_exec",
                 side_effect=fake_exec,
             ):
                 with patch("app.services.prune_service.settings") as mock_settings:
@@ -208,7 +208,7 @@ class TestPruneServiceSSHKey:
 
         with patch("app.services.prune_service.SessionLocal", return_value=mock_db):
             with patch(
-                "app.services.prune_service.asyncio.create_subprocess_exec",
+                "asyncio.create_subprocess_exec",
                 side_effect=fake_exec,
             ):
                 with patch("app.services.prune_service.settings") as mock_settings:

@@ -45,9 +45,11 @@ async def run_borg_job_process(
     turns: JobSessionTurns,
     read_status: Callable[[], str],
     heartbeat_interval: float,
-    on_started: Callable[[asyncio.subprocess.Process], Awaitable[None]],
     on_line: Callable[[str, str], None],
-    last: Callable[[], Awaitable[None]],
+    on_started: Optional[
+        Callable[[asyncio.subprocess.Process], Awaitable[None]]
+    ] = None,
+    last: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> Optional[int]:
     """Run `cmd` for the job and return its exit code, None for a cancelled
     one that even SIGKILL has not ended in time.
@@ -129,7 +131,8 @@ async def run_borg_job_process(
 
     try:
         try:
-            await on_started(process)
+            if on_started is not None:
+                await on_started(process)
         except BaseException:
             # Nobody would follow it, and it holds the repository's lock.
             await stop()
@@ -176,10 +179,10 @@ def classify_exit(returncode: Optional[int], *, cancelled: bool = False) -> str:
 
 class LogWindow:
     """The lines a job's saved log keeps: the first `head` and the last
-    `tail`. Where it keeps both, a marker says how many lines fell out
-    between them."""
+    `tail`, or all of them without one. Where it keeps both, a marker says how
+    many lines fell out between them."""
 
-    def __init__(self, *, head: int = 0, tail: int) -> None:
+    def __init__(self, *, head: int = 0, tail: Optional[int]) -> None:
         self._head_size = head
         self._head: list[str] = []
         self._tail: deque[str] = deque(maxlen=tail)

@@ -1,4 +1,3 @@
-import asyncio
 import json
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +11,6 @@ from app.services.job_history_retention import (
 from app.database.database import JobSessionTurns, SessionLocal, check_out_off_loop
 from app.config import settings
 from app.core.borg import borg
-from app.core.borg_errors import is_borg_warning_exit_code
 from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
@@ -22,17 +20,20 @@ from app.utils.borg_env import (
 )
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
 
-from app.services.process_cancel import (
-    end_unread_process,
-    heartbeats_while_running,
-    terminate_process,
-    terminate_tracked_process,
+from app.services.borg_job_process import (
+    LogWindow,
+    classify_exit,
+    run_borg_job_process,
 )
+from app.services.process_cancel import terminate_tracked_process
 
 logger = structlog.get_logger()
 
 # How often a running prune reads its status to hear of a cancel request.
 CANCELLATION_HEARTBEAT_INTERVAL = 3.0
+
+# How many lines the saved log of a real prune keeps, the last ones.
+MAX_LOG_LINES = 1000
 
 
 def _log_message(line: str) -> str:
@@ -57,9 +58,16 @@ class PruneService:
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.running_processes = {}  # Track running processes by job_id
+        # The jobs a run is under way for, and those of them a cancel was
+        # requested for: it may come before there is a process to end.
+        self.active_runs = set()
+        self.cancel_requested = set()
 
     async def cancel_prune(self, job_id: int) -> bool:
-        """Cancel a running prune job by terminating its tracked process."""
+        """Cancel a running prune job by terminating its tracked process.
+        False while there is none: the run ends it once it has started."""
+        if job_id in self.active_runs:
+            self.cancel_requested.add(job_id)
         return await terminate_tracked_process(self.running_processes, job_id, "prune")
 
     async def execute_prune(
@@ -82,6 +90,7 @@ class PruneService:
         # Create a new database session for this background task
         db = SessionLocal()
         temp_key_file = None
+        self.active_runs.add(job_id)
 
         try:
             # The reads before Borg and after it run on the loop: after each
@@ -203,138 +212,67 @@ class PruneService:
             turns = JobSessionTurns(db, job_id=job_id, job_type="prune")
             db.rollback()
 
-            # Execute command
-            process = await asyncio.create_subprocess_exec(
-                *with_lock_wait(cmd, env),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-            )
-
-            # Track this process so it can be cancelled
-            self.running_processes[job_id] = process
-
-            # Flag to track cancellation
-            cancelled = False
-
-            # In-memory log buffer
-            log_buffer = []
-            MAX_BUFFER_SIZE = 1000
-            # Collected while streaming: the buffer above is capped, and a
-            # large prune's early "Pruning archive:" lines would fall out of
-            # it before they are parsed.
+            # A dry run's output is one verdict line per archive and the preview
+            # (spec 4.4) reads every one of them; only a real prune's chatter
+            # is capped.
+            log_window = LogWindow(tail=None if dry_run else MAX_LOG_LINES)
+            # Collected while streaming: the log is capped, and a large
+            # prune's early "Pruning archive:" lines would fall out of it
+            # before they are parsed.
             pruned_archive_names: set[str] = set()
 
             def read_status_turn():
                 refresh_job(db, job)
                 return job.status
 
-            async def check_cancellation():
-                """Periodic heartbeat to check for cancellation"""
-                nonlocal cancelled
-                async for _ in heartbeats_while_running(
-                    process, CANCELLATION_HEARTBEAT_INTERVAL
-                ):
-                    if cancelled:
-                        break
-                    if await turns.heartbeat(read_status_turn) == "cancelled":
-                        logger.info(
-                            "Prune job cancelled, terminating process", job_id=job_id
-                        )
-                        cancelled = True
-                        await terminate_process(process, job_id, "prune")
-                        break
+            def on_line(stream, line_str):
+                """Keep the line and the archive names in it."""
+                if not line_str:
+                    return
+                log_window.append(f"[{stream}] {line_str}")
+                pruned_archive_names.update(
+                    archive_names_from_prune_output(_log_message(line_str))
+                )
 
-            async def stream_logs():
-                """Stream log output from process"""
-                nonlocal cancelled
-                try:
-                    # Read from both stdout and stderr
-                    async def read_stream(stream, name):
-                        try:
-                            async for line in stream:
-                                if cancelled:
-                                    # Read on to the end: the exit is only reported once
-                                    # the pipe is closed.
-                                    continue
-                                line_str = line.decode(
-                                    "utf-8", errors="replace"
-                                ).strip()
-                                if line_str:
-                                    log_buffer.append(f"[{name}] {line_str}")
-                                    pruned_archive_names.update(
-                                        archive_names_from_prune_output(
-                                            _log_message(line_str)
-                                        )
-                                    )
-                                    # A dry run's output is one verdict line per
-                                    # archive and the preview (spec 4.4) reads
-                                    # every one of them; only a real prune's
-                                    # chatter is capped.
-                                    if (
-                                        not dry_run
-                                        and len(log_buffer) > MAX_BUFFER_SIZE
-                                    ):
-                                        log_buffer.pop(0)
-                        except asyncio.CancelledError:
-                            pass
-
-                    await asyncio.gather(
-                        read_stream(process.stdout, "stdout"),
-                        read_stream(process.stderr, "stderr"),
-                        return_exceptions=True,
-                    )
-
-                except asyncio.CancelledError:
-                    logger.info("Log streaming cancelled", job_id=job_id)
-                    raise
-
-            async def stop_prune():
-                nonlocal cancelled
-                logger.info("Prune task cancelled", job_id=job_id)
-                cancelled = True
-                await end_unread_process(process, job_id, "prune")
-
-            # Run both tasks concurrently
-            await turns.follow(check_cancellation(), stream_logs(), stop=stop_prune)
-
-            # Wait for process to complete
-            if process.returncode is None:
-                await process.wait()
+            returncode = await run_borg_job_process(
+                with_lock_wait(cmd, env),
+                env=env,
+                job_id=job_id,
+                label="prune",
+                running_processes=self.running_processes,
+                cancel_requested=self.cancel_requested,
+                turns=turns,
+                read_status=read_status_turn,
+                heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
+                on_line=on_line,
+            )
 
             # the reads and the end write after Borg
             await check_out_off_loop(db)
 
             # Update job status
+            if job.status != "cancelled":
+                job.status = classify_exit(returncode)
+            job.completed_at = datetime.utcnow()
             if job.status == "cancelled":
                 logger.info("Prune job was cancelled", job_id=job_id)
-                job.completed_at = datetime.utcnow()
-            elif process.returncode == 0:
-                job.status = "completed"
-                job.completed_at = datetime.utcnow()
+            elif job.status == "completed":
                 logger.info(
                     "Prune completed successfully", job_id=job_id, dry_run=dry_run
                 )
-            elif is_borg_warning_exit_code(process.returncode):
-                # Warning (legacy exit code 1 or modern exit codes 100-127)
-                job.status = "completed_with_warnings"
+            elif job.status == "completed_with_warnings":
                 job.error_message = (
-                    f"Prune completed with warnings (exit code {process.returncode})"
+                    f"Prune completed with warnings (exit code {returncode})"
                 )
-                job.completed_at = datetime.utcnow()
                 logger.warning(
                     "Prune completed with warnings",
                     job_id=job_id,
-                    exit_code=process.returncode,
+                    exit_code=returncode,
                     dry_run=dry_run,
                 )
             else:
-                job.status = "failed"
-                job.error_message = f"Prune failed with exit code {process.returncode}"
-                job.completed_at = datetime.utcnow()
-                logger.error(
-                    "Prune failed", job_id=job_id, exit_code=process.returncode
-                )
+                job.error_message = f"Prune failed with exit code {returncode}"
+                logger.error("Prune failed", job_id=job_id, exit_code=returncode)
 
             # Archives that no longer exist are recorded on their backup jobs:
             # the names were collected from the --list output while it streamed.
@@ -359,7 +297,7 @@ class PruneService:
                     / f"prune_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
                 )
                 try:
-                    log_file.write_text("\n".join(log_buffer))
+                    log_file.write_text("\n".join(log_window.lines()))
                     # Store file path and set has_logs flag (like backup jobs)
                     job.log_file_path = str(log_file)
                     job.has_logs = True
@@ -369,7 +307,7 @@ class PruneService:
                             "Prune logs saved",
                             job_id=job_id,
                             log_file=str(log_file),
-                            log_lines=len(log_buffer),
+                            log_lines=len(log_window),
                             dry_run=dry_run,
                         )
                     else:
@@ -377,7 +315,7 @@ class PruneService:
                             "Prune logs saved for debugging",
                             job_id=job_id,
                             log_file=str(log_file),
-                            log_lines=len(log_buffer),
+                            log_lines=len(log_window),
                         )
                 except Exception as e:
                     job.has_logs = False
@@ -447,9 +385,8 @@ class PruneService:
                 )
                 db.rollback()
         finally:
-            # Remove from running processes
-            if job_id in self.running_processes:
-                del self.running_processes[job_id]
+            self.active_runs.discard(job_id)
+            self.cancel_requested.discard(job_id)
 
             # Clean up temporary SSH key file
             cleanup_temp_key_file(temp_key_file)
