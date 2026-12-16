@@ -293,6 +293,47 @@ describe('analytics gating', () => {
     expect(a.getAnalyticsInstanceKey()).toBe(KEY)
   })
 
+  it('holds events made before the answer and sends them, as they were, on Allow', async () => {
+    const a = await load({ analytics_consent_given: false })
+    window.history.pushState({}, '', '/dashboard')
+    a.trackPageView()
+    const firstAt = new Date().toISOString()
+    vi.advanceTimersByTime(1000)
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+
+    const names = sent().map((e) => e.name)
+    expect(names).toEqual(['Consent - Accept', 'pageview', 'Backup - Start'])
+    expect(sent()[1]).toMatchObject({ path: '/dashboard', occurred_at: firstAt })
+  })
+
+  it('throws held events away on No thanks', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackPageView()
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(false)
+    prefs.value = { ...prefs.value, analytics_enabled: false, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toEqual(['Consent - Decline'])
+  })
+
+  it('holds at most 100 events while the banner is open', async () => {
+    const a = await load({ analytics_consent_given: false })
+    for (let i = 0; i < 120; i++) a.trackEvent('Backup', 'Start', { i })
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().filter((e) => e.name === 'Backup - Start')).toHaveLength(100)
+  })
+
   it('sends the first page view once preferences load, not before', async () => {
     vi.resetModules()
     prefs.value = {

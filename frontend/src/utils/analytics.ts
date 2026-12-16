@@ -86,6 +86,10 @@ let pendingPageviews: { path: string; at: string }[] = []
 // Consent and opt-out answers given before an install key is known (the preference
 // request failed); sent once a later load provides the key.
 let pendingForced: { name: string; data?: Props; at: { path: string; at: string } }[] = []
+// Usage events made while the consent banner is unanswered. They stay in this tab and
+// go out only on Allow; No thanks, an opt-out or closing the tab discards them.
+const MAX_CONSENT_HOLD = 100
+let heldForConsent: { name: string; data?: Props; at: { path: string; at: string } }[] = []
 
 // Error reports that arrived before the first preference load settled.
 let heldErrorReports: Props[] = []
@@ -392,6 +396,18 @@ const scheduleFlush = (): void => {
 
 // Usage events need an answer to the consent banner, not just the default `true`.
 // Kept out of `userOptedOut`, whose reset also drops queued error reports.
+// Analytics is on but the banner has not been answered yet.
+const awaitingConsent = (): boolean =>
+  preferenceLoaded && userOptedOut === false && consentGiven !== true
+
+const holdForConsent = (
+  name: string,
+  data?: Props,
+  at = { path: currentRoute(), at: new Date().toISOString() }
+): void => {
+  if (heldForConsent.length < MAX_CONSENT_HOLD) heldForConsent.push({ name, data, at })
+}
+
 const canTrack = (): boolean =>
   preferenceLoaded && userOptedOut === false && consentGiven === true && !!instanceKey
 
@@ -401,6 +417,7 @@ const enqueue = (
   force = false,
   at = { path: currentRoute(), at: new Date().toISOString() }
 ): void => {
+  if (!force && awaitingConsent()) return holdForConsent(name, data, at)
   if (!instanceKey) {
     if (force && pendingForced.length < MAX_BATCH) pendingForced.push({ name, data, at })
     return
@@ -494,7 +511,12 @@ const settleAfterLoad = (): void => {
   // Views held before the first load go out now if tracking is allowed, otherwise never.
   const held = pendingPageviews
   pendingPageviews = []
-  if (canTrack()) for (const view of held) enqueue('pageview', undefined, false, view)
+  if (canTrack() || awaitingConsent())
+    for (const view of held) enqueue('pageview', undefined, false, view)
+  const waiting = heldForConsent
+  heldForConsent = []
+  if (canTrack()) for (const e of waiting) enqueue(e.name, e.data, false, e.at)
+  else if (awaitingConsent()) heldForConsent = waiting
   if (instanceKey) {
     const forced = pendingForced
     pendingForced = []
@@ -570,6 +592,7 @@ export const trackPageView = (_path?: string): void => {
   // The first route renders before preferences first load; hold that view (where and when
   // it happened) instead of losing it. Once a preference is known, a view while analytics
   // is off is dropped, even during a reload that turns it on.
+  if (awaitingConsent()) return holdForConsent('pageview')
   if (!canTrack()) {
     if (!preferenceLoaded && pendingPageviews.length < MAX_BATCH) {
       pendingPageviews.push({ path: currentRoute(), at: new Date().toISOString() })
@@ -706,6 +729,7 @@ export const trackOptOut = (): void => {
   cancelRetries()
   heldErrorReports = []
   pendingPageviews = []
+  heldForConsent = []
   queue.length = 0
   if (flushTimer) {
     clearTimeout(flushTimer)
@@ -732,6 +756,7 @@ export const trackConsentResponse = (accepted: boolean): void => {
     userOptedOut = true
     analyticsDeclined = true
     pendingPageviews = []
+    heldForConsent = []
     queue.length = 0
     cancelRetries()
     dropErrorReports()

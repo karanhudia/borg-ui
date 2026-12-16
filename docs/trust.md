@@ -129,8 +129,10 @@ The web UI counts page views and feature usage, and reports errors. It sends bot
 Borg UI's own analytics service at `t.borgui.com`, which stores them in Google BigQuery in the
 EU. A banner on first login asks whether to allow it, with "Allow analytics"
 and "No thanks" as equal choices and nothing pre-selected. No page view or
-usage event is sent until you answer, and none from before the answer is sent
-later. The answer itself and a later opt-out are each counted as a single event.
+usage event is sent until you answer. Those made while the banner is open (at
+most 100) wait in the open tab: Allow sends them, while No thanks, or closing
+the tab, throws them away. The answer itself and a later opt-out are each
+counted as a single event.
 You can change the answer whenever you like in Settings > Preferences.
 
 Each usage event carries the page route (the path with ids and any base path you
