@@ -139,7 +139,11 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
 
   const repositories = repositoriesData?.data?.repositories || []
 
-  const { data: systemData } = useQuery({
+  const {
+    data: systemData,
+    isError: systemError,
+    refetch: refetchSystem,
+  } = useQuery({
     queryKey: ['systemSettings'],
     queryFn: async () => (await settingsAPI.getSystemSettings()).data,
     enabled: personal,
@@ -401,6 +405,19 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
       </Box>
 
       {!personal && <PersonalNotificationsSwitch />}
+      {personal && systemError && !systemData && (
+        <Alert
+          severity="error"
+          sx={{ mb: 3 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => refetchSystem()}>
+              {t('notifications.retry')}
+            </Button>
+          }
+        >
+          {t('notifications.settingsLoadFailed')}
+        </Alert>
+      )}
       {personal && systemData && !canAdd && (
         <Alert severity="info" sx={{ mb: 3 }}>
           {t('notifications.personal.disabled')}

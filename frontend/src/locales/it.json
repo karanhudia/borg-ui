@@ -4247,7 +4247,9 @@
       "helper": "Ogni utente riceve avvisi per i repository che può vedere, su servizi che solo lui vede. Attivalo solo se ti fidi dei tuoi utenti: il server si collega a ogni URL di servizio inserito, compresi gli host della tua rete.",
       "saved": "Impostazione delle notifiche personali salvata",
       "failed": "Impossibile salvare l'impostazione delle notifiche personali"
-    }
+    },
+    "settingsLoadFailed": "Impossibile caricare le impostazioni di notifica.",
+    "retry": "Riprova"
   },
   "preferences": {
     "title": "Preferenze",

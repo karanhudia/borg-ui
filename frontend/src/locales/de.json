@@ -4247,7 +4247,9 @@
       "helper": "Jeder Benutzer erhält Warnungen zu den Repositories, die er sehen kann, an Dienste, die nur er sieht. Aktiviere das nur, wenn du deinen Benutzern vertraust: Der Server verbindet sich mit jeder eingegebenen Dienst-URL, auch mit Hosts in deinem Netzwerk.",
       "saved": "Einstellung für persönliche Benachrichtigungen gespeichert",
       "failed": "Einstellung für persönliche Benachrichtigungen konnte nicht gespeichert werden"
-    }
+    },
+    "settingsLoadFailed": "Die Benachrichtigungseinstellungen konnten nicht geladen werden.",
+    "retry": "Erneut versuchen"
   },
   "preferences": {
     "title": "Einstellungen",

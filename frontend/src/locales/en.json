@@ -4247,7 +4247,9 @@
       "helper": "Each user gets alerts for the repositories they can view, sent to services only they see. Turn this on only if you trust your users: the server connects to every service URL they enter, including hosts on your network.",
       "saved": "Personal notification setting saved",
       "failed": "Could not save the personal notification setting"
-    }
+    },
+    "settingsLoadFailed": "Could not load the notification settings.",
+    "retry": "Retry"
   },
   "preferences": {
     "title": "Preferences",

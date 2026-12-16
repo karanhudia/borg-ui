@@ -31,20 +31,30 @@ const service = {
   last_used_at: '2026-12-15T07:30:00Z',
 }
 
-function Mocked({ children, switchOn }: { children: ReactNode; switchOn: boolean }) {
+function Mocked({
+  children,
+  switchOn,
+  settingsFail = false,
+}: {
+  children: ReactNode
+  switchOn: boolean
+  settingsFail?: boolean
+}) {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     const mock = new MockAdapter(api)
-    mock.onGet('/settings/system').reply(200, {
-      settings: { personal_notifications_enabled: switchOn },
-    })
+    if (settingsFail) mock.onGet('/settings/system').reply(500)
+    else
+      mock.onGet('/settings/system').reply(200, {
+        settings: { personal_notifications_enabled: switchOn },
+      })
     mock.onGet('/notifications').reply(200, [{ ...service, id: 2, name: 'Ops mailbox' }])
     mock.onGet('/personal-notifications').reply(200, [service])
     mock.onGet('/repositories/').reply(200, { repositories: [{ id: 1, name: 'Photos' }] })
     mock.onAny().reply(200, {})
     setReady(true)
     return () => mock.restore()
-  }, [switchOn])
+  }, [switchOn, settingsFail])
   return ready ? <>{children}</> : null
 }
 
@@ -80,6 +90,15 @@ export const Personal: Story = {
 export const PersonalSwitchedOff: Story = {
   render: () => (
     <Mocked switchOn={false}>
+      <NotificationsTab scope="personal" />
+    </Mocked>
+  ),
+}
+
+// The settings read failed: an error with a retry, not a silent missing Add.
+export const PersonalSettingsLoadFailed: Story = {
+  render: () => (
+    <Mocked switchOn={false} settingsFail>
       <NotificationsTab scope="personal" />
     </Mocked>
   ),

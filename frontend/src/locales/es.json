@@ -4247,7 +4247,9 @@
       "helper": "Cada usuario recibe alertas de los repositorios que puede ver, en servicios que solo él ve. Actívalo solo si confías en tus usuarios: el servidor se conecta a cada URL de servicio que introduzcan, incluidos hosts de tu red.",
       "saved": "Ajuste de notificaciones personales guardado",
       "failed": "No se pudo guardar el ajuste de notificaciones personales"
-    }
+    },
+    "settingsLoadFailed": "No se pudieron cargar los ajustes de notificación.",
+    "retry": "Reintentar"
   },
   "preferences": {
     "title": "Preferencias",

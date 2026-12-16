@@ -38,4 +38,14 @@ describe('PersonalNotificationsSwitch', () => {
       })
     })
   })
+
+  it('offers a retry when the settings cannot load', async () => {
+    vi.mocked(settingsAPI.getSystemSettings).mockRejectedValueOnce(new Error('offline'))
+
+    renderWithProviders(<PersonalNotificationsSwitch />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /retry/i }))
+
+    await vi.waitFor(() => expect(screen.getByLabelText(/let users add their own/i)).toBeEnabled())
+  })
 })

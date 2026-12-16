@@ -165,6 +165,23 @@ describe('NotificationsTab', () => {
       expect(screen.getByLabelText(/stale backup alerts/i)).not.toBeChecked()
     })
 
+    it('offers a retry when the settings cannot load', async () => {
+      vi.mocked(settingsAPI.getSystemSettings)
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue({
+          data: { settings: { personal_notifications_enabled: true } },
+        } as never)
+
+      renderWithProviders(<NotificationsTab scope="personal" />)
+
+      fireEvent.click(await screen.findByRole('button', { name: /retry/i }))
+
+      expect(
+        (await screen.findAllByRole('button', { name: /add service/i })).length
+      ).toBeGreaterThan(0)
+      expect(screen.queryByText(/an administrator has not turned on/i)).not.toBeInTheDocument()
+    })
+
     it('explains the switch is off and hides adding', async () => {
       vi.mocked(settingsAPI.getSystemSettings).mockResolvedValue({
         data: { settings: { personal_notifications_enabled: false } },

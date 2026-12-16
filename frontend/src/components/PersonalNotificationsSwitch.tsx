@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FormControlLabel, Switch, Typography } from '@mui/material'
+import { Alert, Button, FormControlLabel, Switch, Typography } from '@mui/material'
 import { toast } from 'react-hot-toast'
 import { settingsAPI } from '../services/api'
 import SettingsCard from './SettingsCard'
@@ -9,7 +9,7 @@ import SettingsCard from './SettingsCard'
 export default function PersonalNotificationsSwitch() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: ['systemSettings'],
     queryFn: async () => (await settingsAPI.getSystemSettings()).data,
   })
@@ -27,6 +27,19 @@ export default function PersonalNotificationsSwitch() {
 
   return (
     <SettingsCard sx={{ mb: 3 }}>
+      {isError && !data && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => refetch()}>
+              {t('notifications.retry')}
+            </Button>
+          }
+        >
+          {t('notifications.settingsLoadFailed')}
+        </Alert>
+      )}
       <FormControlLabel
         control={
           <Switch
