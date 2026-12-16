@@ -52,6 +52,7 @@ from app.api.maintenance_jobs import (
     serialize_job_status,
     serialize_job_summary,
 )
+from app.services.job_admission import lock_repository_scope
 from app.services.operations.maintenance_start import (
     active_maintenance_operation,
     start_maintenance,
@@ -7886,6 +7887,9 @@ def update_check_schedule(
                 detail={"key": "backend.errors.repo.repositoryNotFound"},
             )
         _require_repository_access(db, current_user, repo, "operator")
+        # Validate against the latest row: concurrent edits run in parallel.
+        lock_repository_scope(db, repo)
+        db.refresh(repo)
 
         # Update check schedule settings
         if "timezone" in request or "check_timezone" in request:
@@ -8013,8 +8017,10 @@ def update_check_schedule(
             },
         }
     except HTTPException:
+        db.rollback()
         raise
     except Exception as e:
+        db.rollback()
         logger.error("Failed to update check schedule", error=str(e), repo_id=repo_id)
         raise HTTPException(
             status_code=500,
@@ -8038,6 +8044,9 @@ def update_restore_check_schedule(
                 detail={"key": "backend.errors.repo.repositoryNotFound"},
             )
         _require_repository_access(db, current_user, repo, "operator")
+        # Validate against the latest row: concurrent edits run in parallel.
+        lock_repository_scope(db, repo)
+        db.refresh(repo)
 
         if repo.mode == "observe":
             if "paths" in request:
@@ -8208,8 +8217,10 @@ def update_restore_check_schedule(
             },
         }
     except HTTPException:
+        db.rollback()
         raise
     except Exception as e:
+        db.rollback()
         logger.error(
             "Failed to update restore check schedule", error=str(e), repo_id=repo_id
         )
