@@ -1,7 +1,7 @@
 """add personal notification services
 
 Revision ID: e3a9c4f1b7d2
-Revises: d4f7b2a9c6e1
+Revises: e3a8c1f6b2d9
 Create Date: 2026-12-15
 
 A notification service may belong to a user (owner_user_id), and an admin
@@ -13,7 +13,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "e3a9c4f1b7d2"
-down_revision = "d4f7b2a9c6e1"
+down_revision = "e3a8c1f6b2d9"
 branch_labels = None
 depends_on = None
 
