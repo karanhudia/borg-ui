@@ -15,6 +15,7 @@ import pytest
 
 import app.services.check_service as check_v1
 import app.services.compact_service as compact_v1
+import app.services.v2.check_service as check_v2
 from app.database.models import Repository
 from app.services.operations.job_facade import resolve_maintenance_job
 from tests.unit.test_maintenance_progress_off_event_loop import MaintenanceDatabase
@@ -73,6 +74,7 @@ class Service:
 
 SERVICES = [
     Service("check-1", check_v1, "CheckService", "check", 1, 71),
+    Service("check-2", check_v2, "CheckV2Service", "check", 2, 42),
     Service("compact-1", compact_v1, "CompactService", "compact", 1, 42),
 ]
 
@@ -201,6 +203,9 @@ async def runs(kind, tmp_path, monkeypatch):
     settings.data_dir = str(tmp_path)
     monkeypatch.setattr(module, "settings", settings)
     monkeypatch.setattr(module, "build_repository_borg_env", lambda *a, **k: ({}, None))
+    if kind.borg_version == 2:
+        monkeypatch.setattr(module, "_get_borg2_binary", lambda: "borg2")
+        monkeypatch.setattr(module, "ensure_borg2_repository_url", lambda path: None)
     for database in databases("sqlite", tmp_path, cls=MaintenanceDatabase):
         monkeypatch.setattr(module, "SessionLocal", database.sessions)
         service = getattr(module, kind.service_class)()
@@ -291,21 +296,24 @@ async def test_the_saved_log_is_the_last_1000_lines_of_stderr(runs):
 
 
 @pytest.mark.unit
-@only("check-1")
+@only("check-1", "check-2")
 @pytest.mark.parametrize(
     "exit_code, message",
     [
-        (0, "Check completed successfully"),
+        (0, "Partial repository check completed successfully"),
         (1, "Check completed with warnings (exit code 1)"),
     ],
 )
-async def test_a_partial_check(runs, exit_code, message):
+async def test_a_partial_check(kind, runs, exit_code, message):
+    """Only Borg 2's check says in its message that it was a partial one."""
     job_id, task = runs.run(f"sys.exit({exit_code})", max_duration=600)
     await ended(task, "the check ends")
 
     command = list(runs.commands[0])
     at = command.index("--repository-only")
     assert command[at : at + 3] == ["--repository-only", "--max-duration", "600"]
+    if kind.borg_version == 1 and exit_code == 0:
+        message = "Check completed successfully"
     assert runs.job(job_id)["progress_message"] == message
     assert runs.stamped()
 
@@ -342,6 +350,20 @@ async def test_only_borg_1_is_told_how_long_to_wait_for_the_lock(
     await ended(task, "the job ends")
 
     assert ("--lock-wait" in runs.commands[0]) is (kind.borg_version == 1)
+
+
+@pytest.mark.unit
+@only("check-2")
+async def test_borg_2_s_first_progress_is_written_at_once(kind, runs, monkeypatch):
+    monkeypatch.setattr(kind.module, "PROGRESS_WRITE_INTERVAL", 3600)
+    job_id, task = runs.run("progress(42); time.sleep(60)")
+    await until(
+        lambda: (
+            runs.job(job_id)["progress_message"] == "Working (42/100)" or task.done()
+        ),
+        "the first progress is written",
+    )
+    assert not task.done()
 
 
 @pytest.mark.unit
@@ -392,7 +414,8 @@ async def test_borg_is_tracked_before_its_pid_is_stored(kind, runs, monkeypatch)
             == [pid]
         )
 
-    monkeypatch.setattr(kind.module, "get_process_start_time", start_time)
+    private = "_" if kind.borg_version == 2 else ""
+    monkeypatch.setattr(kind.module, f"{private}get_process_start_time", start_time)
     _, task = runs.run("pass")
     await ended(task, "the job ends")
 
@@ -449,6 +472,21 @@ async def test_no_mark_outlives_a_run_without_a_repository(kind, runs, monkeypat
 
     assert marked == [job_id]
     assert runs.job(job_id)["error_message"] == "Repository not found (ID: 999)"
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("check-2")
+@pytest.mark.parametrize("left", ["the row is terminal", "another claimed the row"])
+async def test_no_mark_outlives_a_run_that_leaves_early(kind, runs, monkeypatch, left):
+    status = "completed" if left == "the row is terminal" else "pending"
+    monkeypatch.setattr(kind.module, "claim_running", lambda *_args: 0)
+    marked = _cancelled_once_the_job_is_read(kind, runs, monkeypatch)
+    job_id, task = runs.run("", start=_runs_no_borg, status=status)
+    await ended(task, "the job ends")
+
+    assert marked == [job_id]
+    assert runs.job(job_id)["status"] == status
     assert runs.left_nothing()
 
 

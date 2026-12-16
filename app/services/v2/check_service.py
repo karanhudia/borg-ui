@@ -14,19 +14,18 @@ import structlog
 from app.utils.proc_stat import get_process_start_time as _get_process_start_time
 from app.database.models import Repository
 from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
+from app.services.borg_job_process import (
+    LogWindow,
+    classify_exit,
+    run_borg_job_process,
+)
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
     resolve_maintenance_job,
 )
-from app.services.process_cancel import (
-    end_unread_process,
-    heartbeats_while_running,
-    terminate_process,
-    terminate_tracked_process,
-)
+from app.services.process_cancel import terminate_tracked_process
 from app.core.borg2 import _get_borg2_binary, ensure_borg2_repository_url
-from app.core.borg_errors import is_borg_warning_exit_code
 from app.config import settings
 from app.utils.borg_flags import parse_borg_flags
 from app.utils.db_retries import commit_with_retry
@@ -45,6 +44,9 @@ logger = structlog.get_logger()
 PROGRESS_WRITE_INTERVAL = 1.0
 CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 
+# How many lines the saved log keeps, the last ones.
+MAX_LOG_LINES = 1000
+
 
 class CheckV2Service:
     """Run borg2 check with real-time progress tracking via operation rows."""
@@ -53,9 +55,16 @@ class CheckV2Service:
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.running_processes: dict = {}
+        # The jobs a run is under way for, and those of them a cancel was
+        # requested for: it may come before there is a process to end.
+        self.active_runs: set = set()
+        self.cancel_requested: set = set()
 
     async def cancel_check(self, job_id: int) -> bool:
-        """Cancel a running borg2 check job by terminating its tracked process."""
+        """Cancel a running borg2 check job by terminating its tracked process.
+        False while there is none: the run ends it once it has started."""
+        if job_id in self.active_runs:
+            self.cancel_requested.add(job_id)
         return await terminate_tracked_process(
             self.running_processes, job_id, "borg2 check"
         )
@@ -64,6 +73,7 @@ class CheckV2Service:
         """Execute borg2 check with progress streaming into an operation row."""
         db = SessionLocal()
         temp_key_file = None
+        self.active_runs.add(job_id)
 
         try:
             job = resolve_maintenance_job(db, job_id, "check")
@@ -180,115 +190,82 @@ class CheckV2Service:
             turns = JobSessionTurns(db, job_id=job_id, job_type="check")
             live = JobLiveValues(job, "progress", "progress_message")
 
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-            )
+            async def store_pid(process):
+                process_start_time = _get_process_start_time(process.pid)
 
-            process_start_time = _get_process_start_time(process.pid)
+                def persist_pid_tracking():
+                    job.process_pid = process.pid
+                    job.process_start_time = process_start_time
 
-            def persist_pid_tracking():
-                job.process_pid = process.pid
-                job.process_start_time = process_start_time
+                await commit_with_retry(
+                    db,
+                    prepare=persist_pid_tracking,
+                    logger=logger,
+                    action="borg2_check_store_pid",
+                    job_id=job_id,
+                    repository_id=repository_id,
+                )
 
-            await commit_with_retry(
-                db,
-                prepare=persist_pid_tracking,
-                logger=logger,
-                action="borg2_check_store_pid",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
-
-            self.running_processes[job_id] = process
-            cancelled = False
             last_commit_time = asyncio.get_event_loop().time()
             first_progress_committed = False
             last_progress_update: dict = {}
             PROGRESS_THROTTLE = 2.0
-            log_buffer: list = []
-            MAX_BUFFER = 1000
+            log_window = LogWindow(tail=MAX_LOG_LINES)
 
             def read_status_turn():
                 refresh_job(db, job)
                 return job.status
 
-            async def check_cancellation():
-                nonlocal cancelled
-                async for _ in heartbeats_while_running(
-                    process, CANCELLATION_HEARTBEAT_INTERVAL
-                ):
-                    if cancelled:
-                        break
-                    if await turns.heartbeat(read_status_turn) == "cancelled":
-                        logger.info("Borg2 check cancelled, terminating", job_id=job_id)
-                        cancelled = True
-                        await terminate_process(process, job_id, "borg2 check")
-                        break
+            def on_line(stream, line_str):
+                """Keep the line and parse progress. Borg prints both on
+                stderr."""
+                nonlocal last_commit_time, first_progress_committed
+                if stream != "stderr":
+                    return
+                log_window.append(line_str)
 
-            async def stream_logs():
-                nonlocal cancelled, last_commit_time, first_progress_committed
                 try:
-                    async for line in process.stderr:
-                        if cancelled:
-                            # Read on to the end: the exit is only reported once
-                            # the pipe is closed.
-                            continue
-                        line_str = line.decode("utf-8", errors="replace").strip()
-                        log_buffer.append(line_str)
-                        if len(log_buffer) > MAX_BUFFER:
-                            log_buffer.pop(0)
+                    if line_str and line_str[0] == "{":
+                        msg = json.loads(line_str)
+                        msg_type = msg.get("type")
 
-                        try:
-                            if line_str and line_str[0] == "{":
-                                msg = json.loads(line_str)
-                                msg_type = msg.get("type")
+                        if msg_type == "log_message":
+                            message = msg.get("message", "")
+                            if message:
+                                live.progress_message = message
+                                if not first_progress_committed:
+                                    turns.start_write(job, live)
+                                    last_commit_time = asyncio.get_event_loop().time()
+                                    first_progress_committed = True
 
-                                if msg_type == "log_message":
-                                    message = msg.get("message", "")
-                                    if message:
-                                        live.progress_message = message
-                                        if not first_progress_committed:
-                                            turns.start_write(job, live)
-                                            last_commit_time = (
-                                                asyncio.get_event_loop().time()
-                                            )
-                                            first_progress_committed = True
+                        elif msg_type == "progress_percent":
+                            message = msg.get("message", "")
+                            finished = msg.get("finished", False)
+                            current = msg.get("current", 0)
+                            total = msg.get("total", 1)
+                            now = asyncio.get_event_loop().time()
 
-                                elif msg_type == "progress_percent":
-                                    message = msg.get("message", "")
-                                    finished = msg.get("finished", False)
-                                    current = msg.get("current", 0)
-                                    total = msg.get("total", 1)
-                                    now = asyncio.get_event_loop().time()
+                            if message:
+                                progress_msg = f"{message} ({current}/{total})"
+                                if (
+                                    now - last_progress_update.get(progress_msg, 0)
+                                    >= PROGRESS_THROTTLE
+                                ):
+                                    live.progress_message = progress_msg
+                                    last_progress_update[progress_msg] = now
 
-                                    if message:
-                                        progress_msg = f"{message} ({current}/{total})"
-                                        if (
-                                            now
-                                            - last_progress_update.get(progress_msg, 0)
-                                            >= PROGRESS_THROTTLE
-                                        ):
-                                            live.progress_message = progress_msg
-                                            last_progress_update[progress_msg] = now
-
-                                    if not finished and total > 0:
-                                        live.progress = int((current / total) * 100)
-                                        should_commit = (
-                                            not first_progress_committed
-                                            or now - last_commit_time
-                                            >= PROGRESS_WRITE_INTERVAL
-                                        )
-                                        if should_commit:
-                                            turns.start_write(job, live)
-                                            last_commit_time = now
-                                            first_progress_committed = True
-                        except (json.JSONDecodeError, KeyError, ValueError):
-                            pass
-                except asyncio.CancelledError:
-                    raise
+                            if not finished and total > 0:
+                                live.progress = int((current / total) * 100)
+                                should_commit = (
+                                    not first_progress_committed
+                                    or now - last_commit_time >= PROGRESS_WRITE_INTERVAL
+                                )
+                                if should_commit:
+                                    turns.start_write(job, live)
+                                    last_commit_time = now
+                                    first_progress_committed = True
+                except (json.JSONDecodeError, KeyError, ValueError):
+                    pass
 
             async def write_last_progress():
                 # The stream's last write stores the progress also when Borg
@@ -296,29 +273,27 @@ class CheckV2Service:
                 live.progress = live.progress
                 await turns.write(job, live.copy())
 
-            async def stop_check():
-                nonlocal cancelled
-                cancelled = True
-                await end_unread_process(process, job_id, "borg2 check")
-
-            # The last progress is written after the write still under way,
-            # also for a task that is cancelled.
-            await turns.follow(
-                check_cancellation(),
-                stream_logs(),
-                stop=stop_check,
+            returncode = await run_borg_job_process(
+                cmd,
+                env=env,
+                job_id=job_id,
+                label="borg2 check",
+                running_processes=self.running_processes,
+                cancel_requested=self.cancel_requested,
+                turns=turns,
+                read_status=read_status_turn,
+                heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
+                on_started=store_pid,
+                on_line=on_line,
                 last=write_last_progress,
             )
             # No turn runs any more: the rows are the loop's again.
             live.apply_to(job)
 
-            if process.returncode is None:
-                await process.wait()
-
-            if job.status == "cancelled":
-                job.completed_at = datetime.utcnow()
-            elif process.returncode == 0:
-                job.status = "completed"
+            if job.status != "cancelled":
+                job.status = classify_exit(returncode)
+            job.completed_at = datetime.utcnow()
+            if job.status == "completed":
                 job.progress = 100
                 if job.max_duration and job.max_duration > 0:
                     job.progress_message = (
@@ -326,36 +301,29 @@ class CheckV2Service:
                     )
                 else:
                     job.progress_message = "Check completed successfully"
-                job.completed_at = datetime.utcnow()
                 repo.last_check = datetime.utcnow()
                 logger.info("Borg2 check completed", job_id=job_id)
-            elif is_borg_warning_exit_code(process.returncode):
-                job.status = "completed_with_warnings"
+            elif job.status == "completed_with_warnings":
                 job.progress = 100
                 job.progress_message = (
-                    f"Check completed with warnings (exit code {process.returncode})"
+                    f"Check completed with warnings (exit code {returncode})"
                 )
                 job.error_message = job.progress_message
-                job.completed_at = datetime.utcnow()
                 repo.last_check = datetime.utcnow()
                 logger.warning(
-                    "Borg2 check warnings", job_id=job_id, exit_code=process.returncode
+                    "Borg2 check warnings", job_id=job_id, exit_code=returncode
                 )
-            else:
-                job.status = "failed"
-                job.error_message = f"Check failed with exit code {process.returncode}"
-                job.completed_at = datetime.utcnow()
-                logger.error(
-                    "Borg2 check failed", job_id=job_id, exit_code=process.returncode
-                )
+            elif job.status == "failed":
+                job.error_message = f"Check failed with exit code {returncode}"
+                logger.error("Borg2 check failed", job_id=job_id, exit_code=returncode)
 
-            if log_buffer:
+            if log_window:
                 log_file = (
                     self.log_dir
                     / f"check_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
                 )
                 try:
-                    log_file.write_text("\n".join(log_buffer))
+                    log_file.write_text("\n".join(log_window.lines()))
                     job.log_file_path = str(log_file)
                     job.has_logs = True
                     job.logs = f"Logs saved to: {log_file.name}"
@@ -419,7 +387,8 @@ class CheckV2Service:
             except Exception:
                 db.rollback()
         finally:
-            self.running_processes.pop(job_id, None)
+            self.cancel_requested.discard(job_id)
+            self.active_runs.discard(job_id)
             cleanup_temp_key_file(temp_key_file)
             db.close()
 
