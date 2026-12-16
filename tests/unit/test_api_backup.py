@@ -2461,6 +2461,7 @@ async def test_cancel_backup_marks_a_run_whose_borg_already_exited():
     from app.services.backup_service import BackupService
 
     service = BackupService()
+    service.active_runs.add(7)
     service.running_processes[7] = SimpleNamespace(returncode=0, pid=1)
 
     assert await service.cancel_backup(7) is False
@@ -2469,3 +2470,15 @@ async def test_cancel_backup_marks_a_run_whose_borg_already_exited():
 
     service.cancel_requested.discard(7)
     assert await service.wait_for_verdict(7) is True
+
+
+async def test_cancel_backup_marks_a_run_before_borg_starts():
+    """The run has not registered Borg yet: the cancel is still marked, so
+    the route leaves the verdict to that run (#1727)."""
+    from app.services.backup_service import BackupService
+
+    service = BackupService()
+    service.active_runs.add(8)
+
+    assert await service.cancel_backup(8) is False
+    assert 8 in service.cancel_requested

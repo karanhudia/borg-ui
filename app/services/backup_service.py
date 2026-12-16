@@ -242,7 +242,9 @@ class BackupService:
         # the jobs whose task a cancel has stopped.
         self.pre_hook_tasks = {}
         self.cancelled_pre_hooks = set()
-        # Jobs whose Borg `cancel_backup` is ending or has ended.
+        # The jobs a run of `execute_backup` is under way for, and those whose
+        # run `cancel_backup` signalled: that run writes their verdict.
+        self.active_runs = set()
         self.cancel_requested = set()
         self.error_msgids = {}  # Track error message IDs by job_id
         self.log_buffers = {}  # Track in-memory log buffers by job_id (for running jobs)
@@ -1827,6 +1829,7 @@ class BackupService:
         pre_hooks_ran = False
         post_hooks_ran = False
         hook_logs = []
+        self.active_runs.add(job_id)
 
         try:
             # Get job
@@ -3834,6 +3837,7 @@ class BackupService:
                     pass
 
             self.cancel_requested.discard(job_id)
+            self.active_runs.discard(job_id)
             # Remove from running processes
             if job_id in self.running_processes:
                 del self.running_processes[job_id]
@@ -3915,9 +3919,9 @@ class BackupService:
                 pre_hooks.cancel()
                 logger.info("Cancelled pre-backup hooks", job_id=job_id)
             return True
-        if job_id in self.running_processes:
-            # The run, still writing its verdict even when Borg has already
-            # exited, decides from Borg's exit code whether this stopped it.
+        if job_id in self.active_runs:
+            # The run, whether Borg has yet to start or has already exited,
+            # decides from Borg's exit code whether this stopped it.
             self.cancel_requested.add(job_id)
         return await terminate_tracked_process(self.running_processes, job_id, "backup")
 
