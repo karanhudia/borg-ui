@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import { Paper, Typography, Button, Stack } from '@mui/material'
-import { BarChart3 } from 'lucide-react'
+import { BarChart3, ChevronRight } from 'lucide-react'
 import { settingsAPI } from '../services/api'
 import { resetOptOutCache, trackConsentResponse } from '../utils/analytics'
 
@@ -109,7 +109,19 @@ export default function AnalyticsConsentBanner({ onConsentGiven }: AnalyticsCons
             color: 'text.secondary',
           }}
         >
-          {t('analyticsBanner.changeAnytimeNote')}
+          {/* An icon, not the → glyph: fallback fonts draw that arrow below the text's centre. */}
+          <Trans
+            i18nKey="analyticsBanner.changeAnytimeNote"
+            components={{
+              arrow: (
+                <ChevronRight
+                  size={12}
+                  aria-hidden
+                  style={{ display: 'inline-block', verticalAlign: 'middle', margin: '0 2px' }}
+                />
+              ),
+            }}
+          />
         </Typography>
       </Stack>
     </Paper>

@@ -5891,7 +5891,7 @@
     }
   },
   "analyticsBanner": {
-    "changeAnytimeNote": "Puoi modificare questa impostazione in qualsiasi momento in Impostazioni → Preferenze"
+    "changeAnytimeNote": "Puoi modificare questa impostazione in qualsiasi momento in Impostazioni <arrow /> Preferenze"
   },
   "repositoryScripts": {
     "errors": {
