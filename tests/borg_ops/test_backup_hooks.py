@@ -1,0 +1,165 @@
+"""Pre- and post-backup hooks from the script library, on both Borg majors:
+a hook that succeeds, one that fails, and a cancel while the hook runs.
+
+A cancel during a pre-backup hook cancels the backup. A post-backup hook
+runs after the backup is done: the job reads `completed` by then, a cancel
+is refused, and the hook is left to end by itself.
+
+Cases are named `<major>-<hook>-<course>`, e.g. `borg1-pre-cancel`.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+
+from tests.borg_ops.control import alive, end_process
+from tests.borg_ops.scenarios import (
+    CANCEL_TIMEOUT,
+    OPERATIONS,
+    assert_left_clean,
+    assert_processes_gone,
+    cancel,
+    run,
+    stale_lock_holders,
+    start,
+)
+
+CASE_AXES = {"hook": ("pre", "post"), "course": ("success", "failure", "cancel")}
+
+BACKUP = OPERATIONS["backup"]
+
+# status the job ends with, archives in the repository
+EXPECTED = {
+    ("pre", "success"): ("completed", 1),
+    ("pre", "failure"): ("failed", 0),
+    ("post", "success"): ("completed", 1),
+    ("post", "failure"): ("failed", 1),
+}
+
+
+def hook_script(hook: str, course: str, marker, release) -> str:
+    """The hook writes its PID when it starts and `done` when it ends."""
+    if course == "cancel" and hook == "pre":
+        # Becomes the long sleep, so that PID is the process to end.
+        return f"#!/bin/sh\necho $$ > {marker}\nexec sleep 600\n"
+    if course == "cancel":
+        # Runs until the test lets it go (at most a minute), then ends by
+        # itself: the test decides how long the hook is under way.
+        wait = f"n=0\nwhile [ ! -e {release} ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done"
+        return f"#!/bin/sh\necho $$ > {marker}\n{wait}\necho done > {marker}\n"
+    if course == "failure":
+        body, code = "echo 'hook failed on purpose' >&2", 3
+    else:
+        body, code = "echo 'hook line one'; echo 'hook line two'", 0
+    return f"#!/bin/sh\necho $$ > {marker}\n{body}\necho done > {marker}\nexit {code}\n"
+
+
+def attach_hook(api, repo, hook: str, content: str) -> None:
+    script = api.post(
+        "/api/scripts",
+        {
+            "name": f"borg-ops-e2e {hook} {uuid.uuid4().hex[:8]}",
+            "content": content,
+            "timeout": 900,
+            "run_on": "always",
+        },
+        expected=(201,),
+    )
+    api.post(
+        f"/api/repositories/{repo.id}/scripts",
+        {
+            "script_id": script["id"],
+            "hook_type": f"{hook}-backup",
+            "continue_on_error": False,
+        },
+    )
+
+
+def wait_for_marker(marker, timeout: float = 60) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if marker.exists() and marker.read_text().strip():
+            return marker.read_text().strip()
+        time.sleep(0.05)
+    raise AssertionError(f"the hook did not start within {timeout:.0f} s")
+
+
+def wait_until(condition, timeout: float, what: str) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, f"{what} within {timeout:.0f} s"
+        time.sleep(0.05)
+
+
+def test_backup_hook(driver, api, make_repo, borg_control, workdir, hook, course):
+    repo = make_repo()
+    marker = workdir / "hook.marker"
+    release = workdir / "hook.release"
+    attach_hook(api, repo, hook, hook_script(hook, course, marker, release))
+    borg = borg_control(repo, BACKUP.borg_command)  # only records Borg's PIDs
+    job_id = start(driver, BACKUP, repo)
+
+    if course != "cancel":
+        status, archives = EXPECTED[(hook, course)]
+        wait_until(
+            lambda: wait_for_marker(marker) == "done", 60, "the hook did not end"
+        )
+        # Not wait_for_end: the job reads completed while a post-backup hook
+        # still runs, and that hook's failure arrives after it.
+        api.wait_for_status(job_id, status)
+        assert len(driver.list_archives(repo)) == archives
+        assert bool(borg.pids()) == bool(archives)
+        return
+
+    hook_pid = int(wait_for_marker(marker))
+    try:
+        assert alive(hook_pid), "the hook ended before the cancel could be sent"
+        if hook == "post":
+            cancel_refused_during_post_hook(
+                driver, api, repo, borg, job_id, hook_pid, marker, release
+            )
+            return
+        archives = len(driver.list_archives(repo))
+        assert cancel(api, BACKUP, job_id) == 200
+        finished = api.wait_for_end(job_id, timeout=CANCEL_TIMEOUT)
+        assert finished["status"] == "cancelled", finished["status"]
+        # The cancel ends the hook script, which may take a moment longer
+        # than the job needs to read cancelled. Borg never started.
+        wait_until(
+            lambda: not alive(hook_pid), CANCEL_TIMEOUT, "the hook was not ended"
+        )
+        assert_processes_gone(borg)
+        assert_left_clean(driver, api, repo, borg, BACKUP, job_id, archives)
+    finally:
+        end_process(hook_pid)
+
+
+def cancel_refused_during_post_hook(
+    driver, api, repo, borg, job_id, hook_pid, marker, release
+) -> None:
+    """The backup is done when its post-backup hook starts: the job reads
+    completed, a cancel is refused and leaves the hook alone, and the hook
+    ends by itself."""
+    assert api.operation(job_id)["status"] == "completed"
+    # Both cancel routes: the one the job lists send and the operation's own.
+    assert cancel(api, BACKUP, job_id) == 409
+    answer = api.call(
+        "POST", f"/api/operations/{job_id}/cancel", expected=range(200, 500)
+    )
+    assert answer.status_code == 409, answer.status_code
+    assert alive(hook_pid), "the refused cancel ended the hook"
+    assert marker.read_text().strip() != "done", "the hook ended during the cancel"
+
+    release.touch()
+    wait_until(lambda: marker.read_text().strip() == "done", 30, "the hook did not end")
+    wait_until(lambda: not alive(hook_pid), 30, "the hook process did not exit")
+    # The hook's result is in once the next operation can start; the job
+    # must still read completed then.
+    follow_up = run(driver, api, OPERATIONS["check"], repo)
+    assert follow_up["status"] == "completed", follow_up
+    assert api.operation(job_id)["status"] == "completed"
+    assert len(driver.list_archives(repo)) == 1
+    assert_processes_gone(borg, hook_pid)
+    stale = stale_lock_holders(driver, repo)
+    assert not stale, f"lock entries of ended processes left: {stale}"

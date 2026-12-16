@@ -21,6 +21,7 @@ ALWAYS_JOBS = {
     "smoke-borg-extended",
     "smoke-borg-ssh-localhost",
     "e2e-browser",
+    "e2e-borg-operations",
 }
 
 

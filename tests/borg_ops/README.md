@@ -1,0 +1,132 @@
+# Borg operations end-to-end suite
+
+Runs backup, check, compact, prune and delete through the HTTP API of a live
+Borg UI server with real Borg, on Borg 1 and Borg 2, and checks what the job
+and the repository look like afterwards. It covers the server-side process
+handling of these operations: how a job ends when Borg succeeds, warns or
+fails, and what a cancel leaves behind.
+
+## Run it
+
+```bash
+tests/borg_ops/run.sh                # both Borg majors, every case
+tests/borg_ops/run.sh 1              # Borg 1 only
+tests/borg_ops/run.sh 2 -k cancel    # Borg 2, cases with "cancel" in their name
+tests/borg_ops/run.sh -k "borg1-prune-warning or pre-cancel"
+```
+
+Only Docker is needed. `run.sh` starts the runtime base image the `Dockerfile`
+pins, with the checkout mounted read-only and a Redis beside it, the way the CI
+smoke jobs run. Inside, `inside.sh` installs `requirements-dev.txt`, starts the
+server with `uvicorn` on SQLite, and runs pytest.
+
+Leading `1` / `2` select the Borg majors; everything after them goes to pytest.
+A full run of both majors takes about four minutes.
+
+The server runs offline (`ACTIVATION_SERVICE_URL=""`, no start-up licence
+sync): it never contacts the licence server and never starts a trial.
+
+### Borg 2
+
+Borg 2 is a Pro feature, so its cases need a plan. The suite takes one from two
+environment variables and imports it offline:
+
+| Variable | Content |
+|---|---|
+| `BORG_UI_E2E_INSTANCE_ID` | the instance id the entitlement was issued for |
+| `BORG_UI_E2E_ENTITLEMENT` | the signed entitlement document, as JSON (`payload`, `signature`, `key_id`) |
+
+Both come from an instance that was activated once with a licence key: the
+instance id is in its `licensing_state` table, the document is what the licence
+server returned. An entitlement is bound to its instance id, and a fresh
+database has a random one, so the suite writes the given id into the test
+server's database and then posts the document to
+`POST /api/system/licensing/import`. Nothing is activated, refreshed or
+released at the licence server, the values are never printed, and the test
+database that holds them is deleted when the run ends.
+
+Without the variables the Borg 2 cases are reported as skipped, with that
+reason. With variables that do not give Borg 2, they fail; so does any major
+whose Borg binary the server does not find.
+
+### CI
+
+The job `E2E / Borg operations` in `.github/workflows/tests.yml` runs
+`inside.sh` in the runtime base image. Borg 1 always runs. Borg 2 runs when the
+repository has the two secrets `BORG_UI_E2E_INSTANCE_ID` and
+`BORG_UI_E2E_ENTITLEMENT` (same content as the variables above); without them,
+and on pull requests from forks, which never see secrets, its cases are
+reported as skipped and the job stays green. The backend log is uploaded as an
+artifact.
+
+## What a run reports
+
+Every case is named `<major>-<operation>-<course>` (or `<major>-<hook>-<course>`
+for the backup hooks), for example `borg2-prune-warning`. The run ends with a
+table of all cases per major and pytest's summary line, which counts passed,
+failed and skipped separately. No case passes without having run: Borg 2
+without a licence is a counted skip with its reason; a major whose Borg binary
+the server does not find fails, and so does a cancel case whose cancel window
+does not open.
+
+| Axis | Values |
+|---|---|
+| Operation | backup, check, compact, prune, delete |
+| Course | `success`, `warning` (Borg exit code 1), `failure` (exit code 2), `early_cancel` (while Borg is starting), `cancel_mid_run` (while Borg holds the repository lock), `second_cancel` (two cancels in a row) |
+| Backup hooks | pre and post hook from the script library: `success`, `failure`, `cancel` while the script runs (a pre hook: the backup is cancelled; a post hook: the backup is done, the cancel is refused and the hook ends by itself) |
+
+After every cancel that is accepted a case checks the same things: the job ends `cancelled`, no
+process of the job is left, no lock of an ended process is left, the repository
+does not report the job as running, the archives are as before, and a check on
+the repository succeeds.
+
+## How it is built
+
+```
+drivers.py            BorgDriver, Borg1Driver, Borg2Driver
+client.py             HTTP client; what both majors share (job status, cancel)
+scenarios.py          the operations table and the steps the cases share
+test_operations.py    operation × course
+test_backup_hooks.py  hook × course
+control.py            tells a Borg command to hold or to end with an exit code
+borg_shim/            the part of that which runs inside Borg
+conftest.py           fixtures, licence import, result table
+```
+
+**One suite, one driver per Borg major.** The cases are written once against
+`BorgDriver` and run once per major. A driver holds only what differs: the
+routes (`/api/repositories/…`, `/api/backup/…`, `/api/archives/…` against
+`/api/v2/…`), how an archive is addressed (name against id), where Borg keeps
+its locks, and whether the server can run the major. Do not add a second test
+file or a `_v2` helper for a major: add to the driver interface, or add a case.
+
+**A cancel window that does not depend on speed.** The server gets `borg` and
+`borg2` shims first on its `PATH`. They run the real Borg with
+`borg_shim/sitecustomize.py` loaded, which reads instructions a case writes for
+one command on one repository:
+
+- `hold`: wait once the repository is open and locked, before the command does
+  its work. The case cancels while Borg holds the lock. The lock is taken
+  0.2–2 s after the job starts; the hold is 600 s, so a cancel that does not
+  end Borg shows as a job that never ends.
+- `hold_at_start`: wait before Borg has loaded, for a cancel right after the
+  start.
+- `exit_code`: run the command for real, then end with this exit code, for the
+  warning and failure courses.
+
+Borg handles the server's signal as it would during real work and releases its
+lock itself. The shim also records the PIDs of the Borg processes it matched,
+which is how a case knows that none is left.
+
+This needs a Borg that runs as a Python script (the runtime image, a pip or
+distribution package). With a single-file binary the shim has no effect, and
+the cases that need it fail saying so.
+
+## Limits
+
+- The suite reads the repositories, the server's database and its processes
+  directly, so it runs on the same machine as the server (in the container).
+  It is not collected by a bare `pytest`; `inside.sh` sets what it needs.
+- Local repositories only. Not covered: restore, mount, remote SSH
+  repositories, This machine, managed agents, a cancel while Borg writes dense
+  output.
