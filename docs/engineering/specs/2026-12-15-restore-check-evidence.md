@@ -155,6 +155,16 @@ retention is shorter than 30 days the section says so, as the report does.
 - **"Verified" reads `last_restore_check`**, like "never verified" in phase 1:
   a pass pruned by retention is still a pass. The 30-day counts come from
   `operations` and say so in the retention note.
+- **A failure pruned by retention is not seen** (CodeRabbit on #1742). With
+  `cleanup_retention_days` under 30, a failed check can be deleted while an
+  older pass inside the window remains, and the row reads `verified`. Keeping
+  the newest verdict on `Repository` would close it but needs a column and a
+  migration for a setup the table already flags: the retention note says
+  older failures are not seen. Revisit with phase 5, which records more on
+  each check anyway.
+- **A pass newer than the loaded repository row counts** (CodeRabbit on
+  #1742): a check finishing between the two reads updates the row, not the
+  copy in memory, so the newest passing verdict wins when it is newer.
 - **Fixed 30-day window.** The issue asks for 30-day coverage; a picker is
   not needed until someone asks for another window.
 

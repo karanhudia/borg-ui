@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent } from '@testing-library/react'
 import { renderWithProviders, screen } from '../../test/test-utils'
 import RestoreCheckCoverage, { type RestoreCheckCoverageData } from '../RestoreCheckCoverage'
 
@@ -71,5 +72,15 @@ describe('RestoreCheckCoverage', () => {
       />
     )
     expect(screen.getByText('No repositories')).toBeInTheDocument()
+  })
+
+  it('shows a failed request with a retry instead of the empty state', () => {
+    const onRetry = vi.fn()
+    renderWithProviders(<RestoreCheckCoverage error onRetry={onRetry} />)
+
+    expect(screen.getByText('Could not load restore-check coverage.')).toBeInTheDocument()
+    expect(screen.queryByText('No repositories')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRetry).toHaveBeenCalled()
   })
 })

@@ -165,3 +165,17 @@ def test_coverage_endpoint_requires_auth(test_client):
     assert (
         test_client.get("/api/repositories/restore-check-coverage").status_code == 401
     )
+
+
+@pytest.mark.unit
+def test_coverage_takes_a_pass_newer_than_the_loaded_repository(db_session):
+    # the repository was loaded before the check finished and updated it
+    db_session.add(_repo("docs"))
+    db_session.commit()
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(hours=1))
+    db_session.commit()
+
+    row = _rows(db_session)["docs"]
+
+    assert row["status"] == "verified"
+    assert row["last_passed_at"] == "2026-05-20T07:30:00+00:00"

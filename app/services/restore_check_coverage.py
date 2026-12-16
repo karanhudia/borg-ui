@@ -31,14 +31,32 @@ def _mode(repo: Repository) -> str:
     return "probe_paths" if paths else "canary"
 
 
-def _status(repo: Repository, last_verdict, window_start: datetime) -> str:
+def _last_pass(repo: Repository, last_verdict) -> Optional[datetime]:
+    """`last_restore_check`, or the newest verdict when it is a newer pass: a
+    check that finished between loading the repository and reading its
+    operations has updated the row, not the copy loaded here."""
+    durable = to_utc_naive(repo.last_restore_check) if repo.last_restore_check else None
+    if (
+        last_verdict is not None
+        and last_verdict.status != "failed"
+        and last_verdict.completed_at is not None
+    ):
+        finished = to_utc_naive(last_verdict.completed_at)
+        if durable is None or finished > durable:
+            return finished
+    return durable
+
+
+def _status(last_pass: Optional[datetime], last_verdict, window_start: datetime) -> str:
     # A failing newest verdict wins over an older pass: the current state is
-    # the evidence. A pass reads last_restore_check, which retention never prunes.
+    # the evidence. A pass reads last_restore_check, which retention never
+    # prunes. A failure pruned by retention is not seen; the coverage says so
+    # when retention is shorter than the window.
     if last_verdict is not None and last_verdict.status == "failed":
         return "failing"
-    if repo.last_restore_check is None:
+    if last_pass is None:
         return "never_verified"
-    if to_utc_naive(repo.last_restore_check) >= window_start:
+    if last_pass >= window_start:
         return "verified"
     return "stale"
 
@@ -89,6 +107,7 @@ def restore_check_coverage(
     rows = []
     for repo in sorted(repositories, key=lambda r: (r.name or "").lower()):
         verdict = latest.get(repo.id)
+        last_pass = _last_pass(repo, verdict)
         scheduled = bool(repo.restore_check_cron_expression)
         enabled = scheduled and bool(repo.restore_check_schedule_enabled)
         rows.append(
@@ -96,7 +115,7 @@ def restore_check_coverage(
                 "repository_id": repo.id,
                 "repository_name": repo.name,
                 "repository_path": repo.path,
-                "status": _status(repo, verdict, window_start),
+                "status": _status(last_pass, verdict, window_start),
                 "schedule": (
                     {
                         "cron_expression": repo.restore_check_cron_expression,
@@ -122,7 +141,7 @@ def restore_check_coverage(
                     if verdict is not None
                     else None
                 ),
-                "last_passed_at": serialize_datetime(repo.last_restore_check),
+                "last_passed_at": serialize_datetime(last_pass),
                 "passed_30d": counts.get((repo.id, "passed"), 0),
                 "failed_30d": counts.get((repo.id, "failed"), 0),
             }

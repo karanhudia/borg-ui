@@ -153,7 +153,12 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
 
   const repositories = (repositoriesData?.data?.repositories || []) as Repository[]
 
-  const { data: coverage, isLoading: loadingCoverage } = useQuery({
+  const {
+    data: coverage,
+    isLoading: loadingCoverage,
+    isError: coverageFailed,
+    refetch: refetchCoverage,
+  } = useQuery({
     queryKey: ['restore-check-coverage'],
     queryFn: async () =>
       (await repositoriesAPI.getRestoreCheckCoverage()).data as RestoreCheckCoverageData,
@@ -580,7 +585,12 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
       </Box>
 
       <Box sx={{ mb: 3 }}>
-        <RestoreCheckCoverage data={coverage} loading={loadingCoverage} />
+        <RestoreCheckCoverage
+          data={coverage}
+          loading={loadingCoverage}
+          error={coverageFailed}
+          onRetry={() => refetchCoverage()}
+        />
       </Box>
 
       {!loadingRepositories && manageableRepositories.length === 0 ? (

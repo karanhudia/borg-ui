@@ -4683,6 +4683,8 @@
     "checkScheduleBuilderTitle": "Costruttore Pianificazione Controllo"
   },
   "restoreCheckCoverage": {
+    "loadFailed": "Impossibile caricare la copertura dei controlli di ripristino.",
+    "retry": "Riprova",
     "title": "Copertura",
     "description": "Tutti i repository che puoi vedere, se i loro ripristini sono verificati e cosa è pianificato dopo.",
     "status": {
@@ -4706,7 +4708,7 @@
     "paused": "In pausa",
     "lastPassed": "Ultimo riuscito {{date}}",
     "neverPassed": "Mai riuscito",
-    "retentionNote": "La cronologia dei job è conservata {{retention}} giorni, meno della finestra di {{days}} giorni. I controlli più vecchi non sono contati; l'ultimo riuscito è comunque mostrato.",
+    "retentionNote": "La cronologia dei job è conservata {{retention}} giorni, meno della finestra di {{days}} giorni. I controlli più vecchi non sono contati e un errore più vecchio non è visibile; l'ultimo riuscito è comunque mostrato.",
     "emptyTitle": "Nessun repository",
     "emptyDescription": "Aggiungi un repository per vedere qui la copertura dei controlli di ripristino."
   },

@@ -4683,6 +4683,8 @@
     "checkScheduleBuilderTitle": "Check Schedule Builder"
   },
   "restoreCheckCoverage": {
+    "loadFailed": "Could not load restore-check coverage.",
+    "retry": "Retry",
     "title": "Coverage",
     "description": "Every repository you can view, whether its restores are verified, and what is scheduled next.",
     "status": {
@@ -4706,7 +4708,7 @@
     "paused": "Paused",
     "lastPassed": "Last passed {{date}}",
     "neverPassed": "Never passed",
-    "retentionNote": "Job history is kept {{retention}} days, shorter than the {{days}}-day window. Older checks are not counted; the last pass is still shown.",
+    "retentionNote": "Job history is kept {{retention}} days, shorter than the {{days}}-day window. Older checks are not counted, and a failure older than that is not seen; the last pass is still shown.",
     "emptyTitle": "No repositories",
     "emptyDescription": "Add a repository to see its restore-check coverage here."
   },

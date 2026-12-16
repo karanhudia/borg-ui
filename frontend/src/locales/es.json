@@ -4683,6 +4683,8 @@
     "checkScheduleBuilderTitle": "Constructor de programación de verificación"
   },
   "restoreCheckCoverage": {
+    "loadFailed": "No se pudo cargar la cobertura de las comprobaciones de restauración.",
+    "retry": "Reintentar",
     "title": "Cobertura",
     "description": "Todos los repositorios que puede ver, si sus restauraciones están verificadas y qué está programado a continuación.",
     "status": {
@@ -4706,7 +4708,7 @@
     "paused": "En pausa",
     "lastPassed": "Última correcta {{date}}",
     "neverPassed": "Nunca correcta",
-    "retentionNote": "El historial de trabajos se conserva {{retention}} días, menos que la ventana de {{days}} días. Las comprobaciones anteriores no se cuentan; la última correcta se sigue mostrando.",
+    "retentionNote": "El historial de trabajos se conserva {{retention}} días, menos que la ventana de {{days}} días. Las comprobaciones anteriores no se cuentan y un fallo más antiguo no se ve; la última correcta se sigue mostrando.",
     "emptyTitle": "No hay repositorios",
     "emptyDescription": "Añada un repositorio para ver aquí la cobertura de sus comprobaciones de restauración."
   },

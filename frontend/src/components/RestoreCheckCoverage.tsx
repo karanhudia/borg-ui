@@ -1,4 +1,4 @@
-import { Alert, Box, Chip, Stack, Tooltip, Typography } from '@mui/material'
+import { Alert, Box, Button, Chip, Stack, Tooltip, Typography } from '@mui/material'
 import { useTranslation } from 'react-i18next'
 import { LifeBuoy, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'lucide-react'
 import DataTable, { Column } from './DataTable'
@@ -66,9 +66,17 @@ function CoverageStatusChip({ status }: { status: CoverageStatus }) {
 interface RestoreCheckCoverageProps {
   data?: RestoreCheckCoverageData
   loading?: boolean
+  /** The request failed: shown instead of the empty state, with a retry. */
+  error?: boolean
+  onRetry?: () => void
 }
 
-export default function RestoreCheckCoverage({ data, loading = false }: RestoreCheckCoverageProps) {
+export default function RestoreCheckCoverage({
+  data,
+  loading = false,
+  error = false,
+  onRetry,
+}: RestoreCheckCoverageProps) {
   const { t } = useTranslation()
   const rows = data?.repositories ?? []
   const summary = data?.summary
@@ -228,18 +236,33 @@ export default function RestoreCheckCoverage({ data, loading = false }: RestoreC
         </Alert>
       )}
 
-      <DataTable
-        data={rows}
-        columns={columns}
-        getRowKey={(row) => row.repository_id}
-        loading={loading}
-        tableId="schedule-restore-coverage"
-        emptyState={{
-          icon: <LifeBuoy size={28} />,
-          title: t('restoreCheckCoverage.emptyTitle'),
-          description: t('restoreCheckCoverage.emptyDescription'),
-        }}
-      />
+      {error && !data ? (
+        <Alert
+          severity="error"
+          action={
+            onRetry && (
+              <Button color="inherit" size="small" onClick={onRetry}>
+                {t('restoreCheckCoverage.retry')}
+              </Button>
+            )
+          }
+        >
+          {t('restoreCheckCoverage.loadFailed')}
+        </Alert>
+      ) : (
+        <DataTable
+          data={rows}
+          columns={columns}
+          getRowKey={(row) => row.repository_id}
+          loading={loading}
+          tableId="schedule-restore-coverage"
+          emptyState={{
+            icon: <LifeBuoy size={28} />,
+            title: t('restoreCheckCoverage.emptyTitle'),
+            description: t('restoreCheckCoverage.emptyDescription'),
+          }}
+        />
+      )}
     </Box>
   )
 }

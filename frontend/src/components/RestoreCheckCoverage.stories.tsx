@@ -108,3 +108,13 @@ export const ShortRetention: Story = { render: () => frame(shortRetention) }
 export const Loading: Story = { render: () => frame(undefined, true) }
 
 export const FleetDark: Story = { globals: { theme: 'dark' }, render: () => frame(fleet) }
+
+export const LoadFailed: Story = {
+  render: () => (
+    <Box sx={{ maxWidth: 1200, mx: 'auto', p: 3 }}>
+      <RestoreCheckCoverage error onRetry={() => {}} />
+    </Box>
+  ),
+}
+
+export const LoadFailedDark: Story = { ...LoadFailed, globals: { theme: 'dark' } }

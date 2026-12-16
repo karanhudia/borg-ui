@@ -4683,6 +4683,8 @@
     "checkScheduleBuilderTitle": "Überprüfungs-Zeitplan-Builder"
   },
   "restoreCheckCoverage": {
+    "loadFailed": "Die Abdeckung der Wiederherstellungsprüfungen konnte nicht geladen werden.",
+    "retry": "Erneut versuchen",
     "title": "Abdeckung",
     "description": "Alle Repositorys, die Sie sehen können: ob ihre Wiederherstellung geprüft ist und was als Nächstes geplant ist.",
     "status": {
@@ -4706,7 +4708,7 @@
     "paused": "Pausiert",
     "lastPassed": "Zuletzt bestanden {{date}}",
     "neverPassed": "Nie bestanden",
-    "retentionNote": "Der Jobverlauf wird {{retention}} Tage aufbewahrt, kürzer als das Fenster von {{days}} Tagen. Ältere Prüfungen werden nicht gezählt; die letzte bestandene Prüfung wird weiterhin angezeigt.",
+    "retentionNote": "Der Jobverlauf wird {{retention}} Tage aufbewahrt, kürzer als das Fenster von {{days}} Tagen. Ältere Prüfungen werden nicht gezählt, und ein älterer Fehlschlag ist nicht sichtbar; die letzte bestandene Prüfung wird weiterhin angezeigt.",
     "emptyTitle": "Keine Repositorys",
     "emptyDescription": "Fügen Sie ein Repository hinzu, um hier die Abdeckung der Wiederherstellungsprüfungen zu sehen."
   },
