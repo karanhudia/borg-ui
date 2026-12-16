@@ -309,6 +309,7 @@ class SystemSettingsUpdate(BaseModel):
     backup_reports_include_restore_checks: Optional[bool] = None
 
     # MQTT settings
+    personal_notifications_enabled: Optional[bool] = None
     mqtt_enabled: Optional[bool] = None
     mqtt_broker_url: Optional[str] = None
     mqtt_broker_port: Optional[int] = None
@@ -515,6 +516,9 @@ async def get_system_settings(
                 ),
                 "app_version": get_runtime_app_version(),
                 # MQTT settings
+                "personal_notifications_enabled": bool(
+                    settings.personal_notifications_enabled
+                ),
                 "mqtt_enabled": settings.mqtt_enabled,
                 "mqtt_broker_url": settings.mqtt_broker_url,
                 "mqtt_broker_port": settings.mqtt_broker_port,
@@ -940,6 +944,11 @@ async def update_system_settings(
         if settings_update.backup_reports_include_restore_checks is not None:
             settings.backup_reports_include_restore_checks = (
                 settings_update.backup_reports_include_restore_checks
+            )
+
+        if settings_update.personal_notifications_enabled is not None:
+            settings.personal_notifications_enabled = (
+                settings_update.personal_notifications_enabled
             )
 
         # MQTT settings
