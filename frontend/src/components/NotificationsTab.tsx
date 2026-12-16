@@ -35,7 +35,12 @@ import {
   Settings,
   ShieldCheck,
 } from 'lucide-react'
-import { notificationsAPI, repositoriesAPI } from '../services/api'
+import {
+  notificationsAPI,
+  personalNotificationsAPI,
+  repositoriesAPI,
+  settingsAPI,
+} from '../services/api'
 import { toast } from 'react-hot-toast'
 import { translateBackendKey } from '../utils/translateBackendKey'
 import { Repository } from '../types'
@@ -44,6 +49,7 @@ import { useAnalytics } from '../hooks/useAnalytics'
 import { testResult } from '../utils/analytics'
 import NotificationCard from './NotificationCard'
 import ResponsiveDialog from './shared/ResponsiveDialog'
+import PersonalNotificationsSwitch from './PersonalNotificationsSwitch'
 
 interface NotificationSetting {
   id: number
@@ -72,8 +78,19 @@ interface NotificationSetting {
   last_used_at: string | null
 }
 
-const NotificationsTab: React.FC = () => {
+interface NotificationsTabProps {
+  /** instance: the admin's shared services. personal: the signed-in user's own. */
+  scope?: 'instance' | 'personal'
+}
+
+const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' }) => {
   const { t } = useTranslation()
+  const personal = scope === 'personal'
+  const servicesAPI = personal ? personalNotificationsAPI : notificationsAPI
+  const queryKey = personal ? 'personal-notifications' : 'notifications'
+  // Stale alerts and backup reports are built for the whole instance, so a
+  // personal service cannot subscribe to them yet (spec phase 3).
+  const reportsLocked = personal
   const queryClient = useQueryClient()
   const { trackNotifications, EventAction } = useAnalytics()
   const [showDialog, setShowDialog] = useState(false)
@@ -99,17 +116,17 @@ const NotificationsTab: React.FC = () => {
     notify_on_restore_check_success: false,
     notify_on_restore_check_failure: true,
     notify_on_schedule_failure: true,
-    notify_on_stale_backup: true,
-    notify_on_backup_report: true,
+    notify_on_stale_backup: !reportsLocked,
+    notify_on_backup_report: !reportsLocked,
     monitor_all_repositories: true,
     repository_ids: [] as number[],
   })
 
   // Fetch notifications
   const { data: notificationsData, isLoading } = useQuery({
-    queryKey: ['notifications'],
+    queryKey: [queryKey],
     queryFn: async () => {
-      const response = await notificationsAPI.list()
+      const response = await servicesAPI.list()
       return response.data
     },
   })
@@ -122,12 +139,21 @@ const NotificationsTab: React.FC = () => {
 
   const repositories = repositoriesData?.data?.repositories || []
 
+  const { data: systemData } = useQuery({
+    queryKey: ['systemSettings'],
+    queryFn: async () => (await settingsAPI.getSystemSettings()).data,
+    enabled: personal,
+  })
+  // Instance services are always editable by their admins; personal ones
+  // only while the admin switch is on (listing and deleting always work).
+  const canAdd = !personal || !!systemData?.settings?.personal_notifications_enabled
+
   // Create notification
   const createMutation = useMutation({
-    mutationFn: notificationsAPI.create,
+    mutationFn: servicesAPI.create,
     onSuccess: () => {
       toast.success(t('notifications.serviceAddedSuccessfully'))
-      queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      queryClient.invalidateQueries({ queryKey: [queryKey] })
       setShowDialog(false)
       trackNotifications(EventAction.CREATE, {
         enabled: formData.enabled,
@@ -146,10 +172,10 @@ const NotificationsTab: React.FC = () => {
   // Update notification
   const updateMutation = useMutation({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    mutationFn: ({ id, data }: { id: number; data: any }) => notificationsAPI.update(id, data),
+    mutationFn: ({ id, data }: { id: number; data: any }) => servicesAPI.update(id, data),
     onSuccess: () => {
       toast.success(t('notifications.serviceUpdatedSuccessfully'))
-      queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      queryClient.invalidateQueries({ queryKey: [queryKey] })
       setShowDialog(false)
       trackNotifications(EventAction.EDIT, {
         enabled: formData.enabled,
@@ -167,12 +193,12 @@ const NotificationsTab: React.FC = () => {
 
   // Delete notification
   const deleteMutation = useMutation({
-    mutationFn: notificationsAPI.delete,
+    mutationFn: servicesAPI.delete,
     onSuccess: async () => {
       toast.success(t('notifications.serviceDeletedSuccessfully'))
       trackNotifications(EventAction.DELETE, {})
       // The dialog stays open until the list no longer has the row (#1197).
-      await queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      await queryClient.invalidateQueries({ queryKey: [queryKey] })
       setDeleteConfirm(null)
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -185,7 +211,7 @@ const NotificationsTab: React.FC = () => {
 
   // Test notification
   const testMutation = useMutation({
-    mutationFn: (serviceUrl: string) => notificationsAPI.test(serviceUrl),
+    mutationFn: (serviceUrl: string) => servicesAPI.test(serviceUrl),
     onSuccess: (response) => {
       if (response.data.success) {
         toast.success(t('notifications.testSentSuccessfully'))
@@ -225,8 +251,8 @@ const NotificationsTab: React.FC = () => {
       notify_on_restore_check_success: false,
       notify_on_restore_check_failure: true,
       notify_on_schedule_failure: true,
-      notify_on_stale_backup: true,
-      notify_on_backup_report: true,
+      notify_on_stale_backup: !reportsLocked,
+      notify_on_backup_report: !reportsLocked,
       monitor_all_repositories: true,
       repository_ids: [],
     })
@@ -336,7 +362,7 @@ const NotificationsTab: React.FC = () => {
                 fontWeight: 600,
               }}
             >
-              {t('notifications.title')}
+              {personal ? t('notifications.personal.title') : t('notifications.title')}
             </Typography>
             <Tooltip title={t('notifications.serviceUrlExamples')} arrow>
               <IconButton
@@ -354,23 +380,32 @@ const NotificationsTab: React.FC = () => {
               color: 'text.secondary',
             }}
           >
-            {t('notifications.subtitle')}
+            {personal ? t('notifications.personal.subtitle') : t('notifications.subtitle')}
           </Typography>
         </Box>
-        <Button
-          variant="contained"
-          startIcon={<Plus size={18} />}
-          onClick={() => {
-            resetForm()
-            setEditingNotification(null)
-            setShowDialog(true)
-            trackNotifications(EventAction.VIEW, { source: 'create_dialog' })
-          }}
-          sx={{ width: { xs: '100%', sm: 'auto' } }}
-        >
-          {t('notifications.addService')}
-        </Button>
+        {canAdd && (
+          <Button
+            variant="contained"
+            startIcon={<Plus size={18} />}
+            onClick={() => {
+              resetForm()
+              setEditingNotification(null)
+              setShowDialog(true)
+              trackNotifications(EventAction.VIEW, { source: 'create_dialog' })
+            }}
+            sx={{ width: { xs: '100%', sm: 'auto' } }}
+          >
+            {t('notifications.addService')}
+          </Button>
+        )}
       </Box>
+
+      {!personal && <PersonalNotificationsSwitch />}
+      {personal && systemData && !canAdd && (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          {t('notifications.personal.disabled')}
+        </Alert>
+      )}
 
       {isLoading ? (
         <Stack spacing={2}>
@@ -514,17 +549,19 @@ const NotificationsTab: React.FC = () => {
           >
             {t('notifications.noServicesSubtitle')}
           </Typography>
-          <Button
-            variant="contained"
-            startIcon={<Plus size={18} />}
-            onClick={() => {
-              resetForm()
-              setEditingNotification(null)
-              setShowDialog(true)
-            }}
-          >
-            {t('notifications.addService')}
-          </Button>
+          {canAdd && (
+            <Button
+              variant="contained"
+              startIcon={<Plus size={18} />}
+              onClick={() => {
+                resetForm()
+                setEditingNotification(null)
+                setShowDialog(true)
+              }}
+            >
+              {t('notifications.addService')}
+            </Button>
+          )}
         </Card>
       ) : (
         <Stack spacing={2}>
@@ -913,6 +950,7 @@ const NotificationsTab: React.FC = () => {
                   control={
                     <Switch
                       checked={formData.notify_on_stale_backup}
+                      disabled={reportsLocked}
                       onChange={(e) =>
                         setFormData({ ...formData, notify_on_stale_backup: e.target.checked })
                       }
@@ -924,12 +962,15 @@ const NotificationsTab: React.FC = () => {
                   variant="caption"
                   sx={{ display: 'block', pl: 4.5, mt: -0.5, mb: 1, color: 'text.secondary' }}
                 >
-                  {t('notifications.form.staleBackupAlertsHelper')}
+                  {reportsLocked
+                    ? t('notifications.personal.reportsLocked')
+                    : t('notifications.form.staleBackupAlertsHelper')}
                 </Typography>
                 <FormControlLabel
                   control={
                     <Switch
                       checked={formData.notify_on_backup_report}
+                      disabled={reportsLocked}
                       onChange={(e) =>
                         setFormData({ ...formData, notify_on_backup_report: e.target.checked })
                       }
@@ -941,7 +982,9 @@ const NotificationsTab: React.FC = () => {
                   variant="caption"
                   sx={{ display: 'block', pl: 4.5, mt: -0.5, mb: 1, color: 'text.secondary' }}
                 >
-                  {t('notifications.form.backupReportsHelper')}
+                  {reportsLocked
+                    ? t('notifications.personal.reportsLocked')
+                    : t('notifications.form.backupReportsHelper')}
                 </Typography>
               </Box>
             </Box>

@@ -33,7 +33,7 @@ const adminUser = {
   ],
 }
 
-// Viewers have no admin-only settings, so Notifications stays out of the nav.
+// Viewers have no admin-only settings: only their own Notifications show, under Personal.
 const viewerUser = {
   ...adminUser,
   id: 2,
@@ -150,6 +150,14 @@ export const ViewerSettings: Story = {
 export const McpRoute: Story = {
   parameters: {
     router: { initialEntries: ['/settings/mcp'] },
+  },
+  render: () => renderSidebar(proSystemInfo),
+}
+
+// Instance services live under System; Personal keeps the user's own.
+export const SystemNotificationsRoute: Story = {
+  parameters: {
+    router: { initialEntries: ['/settings/system-notifications'] },
   },
   render: () => renderSidebar(proSystemInfo),
 }

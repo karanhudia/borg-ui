@@ -4235,6 +4235,18 @@
     "confirmDelete": {
       "messagePrefix": "¿Seguro que quieres eliminar",
       "messageSuffix": "? Ya no recibirás notificaciones de este servicio."
+    },
+    "personal": {
+      "title": "Mis notificaciones",
+      "subtitle": "Tus propios servicios, para los repositorios que puedes ver. Otros usuarios nunca los ven.",
+      "disabled": "Un administrador no ha activado los servicios de notificación personales. Aún puedes eliminar los que agregaste antes.",
+      "reportsLocked": "Aún no disponible para servicios personales."
+    },
+    "personalSwitch": {
+      "label": "Permitir que los usuarios agreguen sus propios servicios de notificación",
+      "helper": "Cada usuario recibe alertas de los repositorios que puede ver, en servicios que solo él ve. Actívalo solo si confías en tus usuarios: el servidor se conecta a cada URL de servicio que introduzcan, incluidos hosts de tu red.",
+      "saved": "Ajuste de notificaciones personales guardado",
+      "failed": "No se pudo guardar el ajuste de notificaciones personales"
     }
   },
   "preferences": {

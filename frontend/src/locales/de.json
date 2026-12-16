@@ -4235,6 +4235,18 @@
     "confirmDelete": {
       "messagePrefix": "Möchtest du wirklich löschen:",
       "messageSuffix": "? Du erhältst dann keine Benachrichtigungen mehr von diesem Dienst."
+    },
+    "personal": {
+      "title": "Meine Benachrichtigungen",
+      "subtitle": "Deine eigenen Dienste, für Repositories, die du sehen kannst. Andere Benutzer sehen sie nie.",
+      "disabled": "Ein Administrator hat persönliche Benachrichtigungsdienste nicht aktiviert. Früher hinzugefügte Dienste kannst du weiterhin entfernen.",
+      "reportsLocked": "Für persönliche Dienste noch nicht verfügbar."
+    },
+    "personalSwitch": {
+      "label": "Benutzern eigene Benachrichtigungsdienste erlauben",
+      "helper": "Jeder Benutzer erhält Warnungen zu den Repositories, die er sehen kann, an Dienste, die nur er sieht. Aktiviere das nur, wenn du deinen Benutzern vertraust: Der Server verbindet sich mit jeder eingegebenen Dienst-URL, auch mit Hosts in deinem Netzwerk.",
+      "saved": "Einstellung für persönliche Benachrichtigungen gespeichert",
+      "failed": "Einstellung für persönliche Benachrichtigungen konnte nicht gespeichert werden"
     }
   },
   "preferences": {

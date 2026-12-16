@@ -340,6 +340,7 @@ export interface SystemSettings {
   maintenance_counts_toward_backup_limit?: boolean
   stats_refresh_interval_minutes?: number
   auto_prune_preview?: boolean
+  personal_notifications_enabled?: boolean
   dashboard_backup_warning_days?: number
   dashboard_backup_critical_days?: number
   dashboard_check_warning_days?: number
@@ -1670,6 +1671,16 @@ export const notificationsAPI = {
   update: (id: number, data: ApiData) => api.put(`/notifications/${id}`, data),
   delete: (id: number) => api.delete(`/notifications/${id}`),
   test: (serviceUrl: string) => api.post('/notifications/test', { service_url: serviceUrl }),
+}
+
+// The signed-in user's own services (spec 2026-12-15-user-notification-channels).
+export const personalNotificationsAPI = {
+  list: () => api.get('/personal-notifications'),
+  create: (data: ApiData) => api.post('/personal-notifications', data),
+  update: (id: number, data: ApiData) => api.put(`/personal-notifications/${id}`, data),
+  delete: (id: number) => api.delete(`/personal-notifications/${id}`),
+  test: (serviceUrl: string) =>
+    api.post('/personal-notifications/test', { service_url: serviceUrl }),
 }
 
 export const activityAPI = {

@@ -4235,6 +4235,18 @@
     "confirmDelete": {
       "messagePrefix": "Sei sicuro di voler eliminare",
       "messageSuffix": "? Non riceverai più notifiche da questo servizio."
+    },
+    "personal": {
+      "title": "Le mie notifiche",
+      "subtitle": "I tuoi servizi, per i repository che puoi vedere. Gli altri utenti non li vedono mai.",
+      "disabled": "Un amministratore non ha attivato i servizi di notifica personali. Puoi comunque rimuovere quelli aggiunti in precedenza.",
+      "reportsLocked": "Non ancora disponibile per i servizi personali."
+    },
+    "personalSwitch": {
+      "label": "Consenti agli utenti di aggiungere i propri servizi di notifica",
+      "helper": "Ogni utente riceve avvisi per i repository che può vedere, su servizi che solo lui vede. Attivalo solo se ti fidi dei tuoi utenti: il server si collega a ogni URL di servizio inserito, compresi gli host della tua rete.",
+      "saved": "Impostazione delle notifiche personali salvata",
+      "failed": "Impossibile salvare l'impostazione delle notifiche personali"
     }
   },
   "preferences": {

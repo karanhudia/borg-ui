@@ -81,7 +81,7 @@ vi.mock('../../components/AppearanceTab', () => ({
   default: () => <div>Appearance Tab</div>,
 }))
 vi.mock('../../components/NotificationsTab', () => ({
-  default: () => <div>Notifications Tab</div>,
+  default: ({ scope }: { scope?: string }) => <div>Notifications Tab {scope ?? 'instance'}</div>,
 }))
 vi.mock('../../components/PreferencesTab', () => ({
   default: () => <div>Preferences Tab</div>,
@@ -191,8 +191,8 @@ describe('Settings permission routing', () => {
     )
     expect(await screen.findByText('MCP Tab')).toBeInTheDocument()
 
-    // Notifications sits before MCP in the tab order.
-    authState.user = { ...authState.user, global_permissions: ['settings.notifications.manage'] }
+    // Users sits before MCP in the tab order.
+    authState.user = { ...authState.user, global_permissions: ['settings.users.manage'] }
     rerender(
       <ThemeProvider>
         <Settings />
@@ -202,11 +202,11 @@ describe('Settings permission routing', () => {
     expect(screen.getByText('MCP Tab')).toBeInTheDocument()
     expect(trackSettings).not.toHaveBeenCalledWith(
       'View',
-      expect.objectContaining({ tab: 'notifications' })
+      expect.objectContaining({ tab: 'users' })
     )
   })
 
-  it('does not render the notifications tab for a user without the notifications permission', async () => {
+  it('renders personal notifications for a user without the notifications permission', async () => {
     currentTab.value = 'notifications'
 
     renderWithProviders(
@@ -215,12 +215,24 @@ describe('Settings permission routing', () => {
       </ThemeProvider>
     )
 
-    expect(await screen.findByText('Account Tab')).toBeInTheDocument()
-    expect(screen.queryByText('Notifications Tab')).not.toBeInTheDocument()
+    expect(await screen.findByText('Notifications Tab personal')).toBeInTheDocument()
   })
 
-  it('renders the notifications tab for a user with the notifications permission', async () => {
-    currentTab.value = 'notifications'
+  it('keeps instance notifications from a user without the notifications permission', async () => {
+    currentTab.value = 'system-notifications'
+
+    renderWithProviders(
+      <ThemeProvider>
+        <Settings />
+      </ThemeProvider>
+    )
+
+    expect(await screen.findByText('Account Tab')).toBeInTheDocument()
+    expect(screen.queryByText(/Notifications Tab/)).not.toBeInTheDocument()
+  })
+
+  it('renders instance notifications for a user with the notifications permission', async () => {
+    currentTab.value = 'system-notifications'
     authState.user = {
       ...authState.user,
       role: 'admin',
@@ -233,7 +245,7 @@ describe('Settings permission routing', () => {
       </ThemeProvider>
     )
 
-    expect(await screen.findByText('Notifications Tab')).toBeInTheDocument()
+    expect(await screen.findByText('Notifications Tab instance')).toBeInTheDocument()
   })
 
   it('renders the users tab when the user has users permission but not system permission', async () => {

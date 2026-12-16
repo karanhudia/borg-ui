@@ -246,16 +246,14 @@ export default function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
               { name: 'Account', href: '/settings/account', icon: User },
               { name: 'Appearance', href: '/settings/appearance', icon: Palette },
               { name: 'Preferences', href: '/settings/preferences', icon: Sliders },
-              ...(canManageNotifications
-                ? [{ name: 'Notifications', href: '/settings/notifications', icon: Bell }]
-                : []),
+              { name: 'Notifications', href: '/settings/notifications', icon: Bell },
               { name: 'AI assistants (MCP)', href: '/settings/mcp', icon: Bot },
             ],
           },
           // The System group also carries Background work, which operators
           // reach without `settings.system.manage`, so the group renders for
           // either permission and each admin-only child stays guarded.
-          ...(canManageSystemSettings || canViewBackgroundWork
+          ...(canManageSystemSettings || canViewBackgroundWork || canManageNotifications
             ? [
                 {
                   name: 'System',
@@ -272,6 +270,15 @@ export default function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
                             name: 'Monitoring & Reports',
                             href: '/settings/monitoring',
                             icon: Activity,
+                          },
+                        ]
+                      : []),
+                    ...(canManageNotifications
+                      ? [
+                          {
+                            name: 'Notifications',
+                            href: '/settings/system-notifications',
+                            icon: Bell,
                           },
                         ]
                       : []),
@@ -353,7 +360,7 @@ export default function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
         path.includes('/account') ||
         path.includes('/appearance') ||
         path.includes('/preferences') ||
-        path.includes('/notifications') ||
+        path === '/settings/notifications' ||
         path.includes('/mcp')
       ) {
         setExpandedMenus((prev) => ({ ...prev, Personal: true }))

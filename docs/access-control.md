@@ -27,7 +27,8 @@ Current global permissions are:
 | Create, import, edit, and delete repositories | `admin` |
 | Manage users and repository permissions | `admin` |
 | Manually run backup freshness monitoring or send a backup health report | `admin` |
-| Manage system, licensing, cache, logs, packages, SSH, scripts, notifications, export/import, beta, and MQTT settings | `admin` |
+| Manage system, licensing, cache, logs, packages, SSH, scripts, instance notification services, export/import, beta, and MQTT settings | `admin` |
+| Add your own notification services for repositories you can view (when an admin allows it) | any signed-in user |
 | Delete job history entries and associated log files | `admin` |
 | Create, edit, run, duplicate, and delete schedules | `operator`, plus operator access to the schedule repositories |
 | Mount and unmount Borg archives (new non-admin mount targets must resolve below `DATA_DIR/mounts`) | `operator` |

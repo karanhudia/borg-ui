@@ -49,6 +49,25 @@ describe('NavGroup', () => {
     expect(accountLink).toHaveAttribute('aria-current', 'page')
   })
 
+  it('does not highlight a sub-item whose href is only a prefix of the path', () => {
+    renderWithProviders(
+      <NavGroup
+        {...defaultProps}
+        subItems={[
+          { name: 'System', href: '/settings/system', icon: User },
+          { name: 'Notifications', href: '/settings/system-notifications', icon: Bell },
+        ]}
+        isExpanded={true}
+        currentPath="/settings/system-notifications"
+      />
+    )
+    expect(screen.getByRole('link', { name: /^system$/i })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: /notifications/i })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+  })
+
   it('uses navLabel to translate sub-item names', () => {
     const navLabel = (n: string) => (n === 'Account' ? 'Cuenta' : n)
     renderWithProviders(<NavGroup {...defaultProps} isExpanded={true} navLabel={navLabel} />)
