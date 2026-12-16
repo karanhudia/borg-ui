@@ -14,6 +14,7 @@ from app.services.v2.check_service import CheckV2Service
 from app.services.v2.compact_service import CompactV2Service
 from app.services.v2.delete_archive_service import DeleteArchiveV2Service
 from app.services.operations.job_facade import resolve_maintenance_job
+from tests.utils.off_loop import exited_process
 from tests.utils.operations import seed_job_operation
 
 
@@ -1311,27 +1312,6 @@ async def test_runner_claimed_compact_runs_the_borg2_service(
     verification.close()
 
 
-class _CommunicatingProcess:
-    """The process shape the prune service drives (`communicate`)."""
-
-    def __init__(self, returncode=0, stdout=b"", stderr=b""):
-        self.returncode = returncode
-        self.pid = 4321
-        self._out = (stdout, stderr)
-
-    async def communicate(self):
-        return self._out
-
-    async def wait(self):
-        return self.returncode
-
-    def terminate(self):
-        return None
-
-    def kill(self):
-        return None
-
-
 # a fixed past instant: the service's own stamp must differ from it on any
 # clock resolution
 _RUNNER_CLAIMED_AT = datetime(2026, 1, 1, 12, 0, 0)
@@ -1420,7 +1400,7 @@ async def test_runner_claimed_prune_runs_the_borg2_service(
     runner_started_at = job.started_at
     service = PruneV2Service()
     service.log_dir = tmp_path
-    spawn = AsyncMock(return_value=_CommunicatingProcess(0, stdout=b"pruned"))
+    spawn = AsyncMock(return_value=exited_process(0, stdout=b"pruned"))
     with (
         patch("app.services.v2.prune_service.prune_v2_service", service),
         patch("app.services.v2.prune_service.SessionLocal", testing_session_local),
@@ -1429,9 +1409,7 @@ async def test_runner_claimed_prune_runs_the_borg2_service(
             "app.services.v2.prune_service.build_repository_borg_env",
             return_value=({}, None),
         ),
-        patch(
-            "app.services.v2.prune_service.asyncio.create_subprocess_exec", new=spawn
-        ),
+        patch("asyncio.create_subprocess_exec", new=spawn),
     ):
         outcome = await maintenance.run_prune(_RunnerContext(db_session, job))
 

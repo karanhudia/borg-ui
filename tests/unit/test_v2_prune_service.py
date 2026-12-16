@@ -8,6 +8,7 @@ from app.core.borg2 import borg2
 from app.database.models import Repository
 from app.services.v2.prune_service import PruneV2Service
 from app.services.operations.job_facade import resolve_maintenance_job
+from tests.utils.off_loop import exited_process
 from tests.utils.operations import seed_job_operation
 
 
@@ -42,16 +43,6 @@ async def test_execute_prune_marks_job_complete_and_updates_repo(db_engine):
 
     service = PruneV2Service()
 
-    class FakeProcess:
-        def __init__(self, returncode, stdout=b"", stderr=b""):
-            self.returncode = returncode
-            self.pid = 123
-            self._stdout = stdout
-            self._stderr = stderr
-
-        async def communicate(self):
-            return self._stdout, self._stderr
-
     with (
         patch("app.services.v2.prune_service.SessionLocal", testing_session_local),
         patch("app.services.v2.prune_service._get_borg2_binary", return_value="borg2"),
@@ -60,8 +51,8 @@ async def test_execute_prune_marks_job_complete_and_updates_repo(db_engine):
             return_value=({}, None),
         ),
         patch(
-            "app.services.v2.prune_service.asyncio.create_subprocess_exec",
-            new=AsyncMock(return_value=FakeProcess(0, stdout=b"pruned")),
+            "asyncio.create_subprocess_exec",
+            new=AsyncMock(return_value=exited_process(0, stdout=b"pruned")),
         ) as create_subprocess,
     ):
         await service.execute_prune(
@@ -113,16 +104,6 @@ async def test_execute_prune_marks_job_failed_on_borg_error(db_engine):
 
     service = PruneV2Service()
 
-    class FakeProcess:
-        def __init__(self, returncode, stdout=b"", stderr=b""):
-            self.returncode = returncode
-            self.pid = 123
-            self._stdout = stdout
-            self._stderr = stderr
-
-        async def communicate(self):
-            return self._stdout, self._stderr
-
     with (
         patch("app.services.v2.prune_service.SessionLocal", testing_session_local),
         patch("app.services.v2.prune_service._get_borg2_binary", return_value="borg2"),
@@ -131,8 +112,8 @@ async def test_execute_prune_marks_job_failed_on_borg_error(db_engine):
             return_value=({}, None),
         ),
         patch(
-            "app.services.v2.prune_service.asyncio.create_subprocess_exec",
-            new=AsyncMock(return_value=FakeProcess(2, stderr=b"boom")),
+            "asyncio.create_subprocess_exec",
+            new=AsyncMock(return_value=exited_process(2, stderr=b"boom")),
         ),
     ):
         await service.execute_prune(job_id, repo_id, 0, 7, 4, 6, 0, 1, dry_run=True)
@@ -182,16 +163,6 @@ async def test_execute_prune_records_warning_exit_as_completed_with_warnings(
 
     service = PruneV2Service()
 
-    class FakeProcess:
-        def __init__(self, returncode, stdout=b"", stderr=b""):
-            self.returncode = returncode
-            self.pid = 123
-            self._stdout = stdout
-            self._stderr = stderr
-
-        async def communicate(self):
-            return self._stdout, self._stderr
-
     with (
         patch("app.services.v2.prune_service.SessionLocal", testing_session_local),
         patch("app.services.v2.prune_service._get_borg2_binary", return_value="borg2"),
@@ -200,8 +171,10 @@ async def test_execute_prune_records_warning_exit_as_completed_with_warnings(
             return_value=({}, None),
         ),
         patch(
-            "app.services.v2.prune_service.asyncio.create_subprocess_exec",
-            new=AsyncMock(return_value=FakeProcess(returncode, stderr=b"some warning")),
+            "asyncio.create_subprocess_exec",
+            new=AsyncMock(
+                return_value=exited_process(returncode, stderr=b"some warning")
+            ),
         ),
     ):
         await service.execute_prune(job_id, repo_id, 0, 7, 4, 6, 0, 1, dry_run=False)

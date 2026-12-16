@@ -259,6 +259,13 @@ _MAINTENANCE = [
     ),
     ("app.services.v2.check_service", "CheckV2Service", (), "check", 2),
     ("app.services.v2.compact_service", "CompactV2Service", (), "compact", 2),
+    (
+        "app.services.v2.prune_service",
+        "PruneV2Service",
+        (0, 7, 4, 6, 0, 1),
+        "prune",
+        1,
+    ),
 ]
 
 

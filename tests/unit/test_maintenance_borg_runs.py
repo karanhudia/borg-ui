@@ -20,6 +20,7 @@ import app.services.delete_archive_service as delete_v1
 import app.services.prune_service as prune_v1
 import app.services.v2.check_service as check_v2
 import app.services.v2.compact_service as compact_v2
+import app.services.v2.prune_service as prune_v2
 from app.database.models import OperationBackupDetails, Repository
 from app.services.operations.job_facade import resolve_maintenance_job
 from tests.unit.test_maintenance_progress_off_event_loop import MaintenanceDatabase
@@ -105,6 +106,9 @@ SERVICES = [
     Service("compact-2", compact_v2, "CompactV2Service", "compact", 2, 21),
     Service("prune-1", prune_v1, "PruneService", "prune", 1, None, (0, 7, 4, 6, 0, 1)),
     Service(
+        "prune-2", prune_v2, "PruneV2Service", "prune", 2, None, (0, 7, 4, 6, 0, 1)
+    ),
+    Service(
         "delete-1",
         delete_v1,
         "DeleteArchiveService",
@@ -115,8 +119,8 @@ SERVICES = [
     ),
 ]
 WITH_PROGRESS = [kind.name for kind in SERVICES if kind.progress_at_42 is not None]
-# The prune stores no PID.
-WITH_PID = [kind.name for kind in SERVICES if kind.name != "prune-1"]
+# The prunes store no PID.
+WITH_PID = [kind.name for kind in SERVICES if kind.operation != "prune"]
 
 
 def only(*names):
@@ -233,6 +237,8 @@ class Runs:
                 "completed": job.completed_at is not None,
                 "completed_at": job.completed_at,
                 "log": log,
+                "log_name": Path(log_file).name if log_file else None,
+                "has_logs": job.has_logs,
                 "process_pid": job.process_pid,
                 "stats": job.stats,
             }
@@ -490,7 +496,7 @@ async def test_borg_2_s_first_progress_is_written_at_once(kind, runs, monkeypatc
 
 
 @pytest.mark.unit
-@only(*(kind.name for kind in SERVICES if kind.name != "prune-1"))
+@only(*(kind.name for kind in SERVICES if kind.operation != "prune"))
 async def test_a_borg_that_fills_stdout_ends(runs):
     job_id, task = runs.run("fill(1); os.write(2, b'done\\n')")
     await ended(task, "the job ends")
@@ -552,6 +558,168 @@ async def test_what_the_log_of_a_prune_keeps(runs, dry_run):
 
 
 @pytest.mark.unit
+@only("prune-2")
+@pytest.mark.parametrize(
+    "exit_code, status, progress, message",
+    [
+        (0, "completed", 100, "Prune completed successfully"),
+        (
+            1,
+            "completed_with_warnings",
+            100,
+            "Prune completed with warnings (exit code 1)",
+        ),
+        (
+            107,
+            "completed_with_warnings",
+            100,
+            "Prune completed with warnings (exit code 107)",
+        ),
+        (2, "failed", 10, "Prune failed"),
+    ],
+)
+async def test_the_row_after_a_borg_2_prune(runs, exit_code, status, progress, message):
+    """A failure carries all of stderr, the log stdout and then stderr. Its
+    backup jobs stay unmarked: the name is that of a series."""
+    job_id, task = runs.run(
+        f"""
+        err("first", "", "second")
+        print("\\n" + {_PRUNED!r}, flush=True)
+        sys.exit({exit_code})
+        """
+    )
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    errors = {"completed": None, "failed": "first\n\nsecond"}
+    assert (job["status"], job["error_message"]) == (
+        status,
+        errors.get(status, message),
+    )
+    assert (job["progress"], job["progress_message"]) == (progress, message)
+    assert job["completed"]
+    assert job["log"] == f"{_PRUNED}\n\nfirst\n\nsecond"
+    assert job["log_name"] == f"prune_job_{job_id}.log"
+    assert runs.marked_at() is None
+
+
+@pytest.mark.unit
+@only("prune-2")
+@pytest.mark.parametrize(
+    "script, error, log",
+    [
+        ("print('on stdout', flush=True)", "on stdout", "on stdout"),
+        ("pass", "Prune failed", None),
+    ],
+    ids=["stdout", "nothing"],
+)
+async def test_a_borg_2_prune_that_failed_without_stderr(runs, script, error, log):
+    job_id, task = runs.run(f"{script}; sys.exit(2)")
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("failed", error)
+    assert (job["log"], job["has_logs"]) == (log, log is not None)
+
+
+@pytest.mark.unit
+@only("prune-2")
+async def test_a_borg_2_prune_keeps_all_of_both_streams(runs):
+    """More than a pipe holds on each of them, and nothing is capped."""
+    job_id, task = runs.run("fill(1); fill(2); sys.exit(2)")
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    lines = "\n".join(["x" * 1023] * 1024)
+    assert job["error_message"] == lines
+    assert job["log"] == f"{lines}\n\n{lines}"
+
+
+@pytest.mark.unit
+@only("prune-2")
+async def test_output_that_is_not_utf_8_does_not_fail_a_borg_2_prune(runs):
+    job_id, task = runs.run("os.write(1, b'pruned caf\\xe9\\n')")
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("completed", None)
+    assert job["log"] == "pruned caf\ufffd"
+
+
+@pytest.mark.unit
+@only("prune-2")
+async def test_a_borg_2_prune_s_log_outlives_a_failed_wait_for_a_connection(
+    kind, runs, monkeypatch
+):
+    check_out = kind.module.check_out_off_loop
+
+    async def fail_after_borg(db):
+        if runs.processes:
+            raise RuntimeError("no connection")
+        await check_out(db)
+
+    monkeypatch.setattr(kind.module, "check_out_off_loop", fail_after_borg)
+    job_id, task = runs.run("print('pruned', flush=True)")
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("failed", "no connection")
+    assert (runs.service.log_dir / f"prune_job_{job_id}.log").read_text() == "pruned"
+
+
+@pytest.mark.unit
+@only("prune-2")
+async def test_a_borg_2_prune_whose_task_is_cancelled_leaves_no_borg(runs):
+    """It would hold the repository's lock with nobody waiting for it."""
+    _, task = runs.run(_LOUD_ON_SIGTERM)
+    await until(
+        lambda: runs.ready.exists() and runs.service.running_processes, "Borg runs"
+    )
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert runs.processes[0].returncode == 143
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("prune-2")
+@pytest.mark.parametrize("cancel", ["read from the row", "through the service"])
+async def test_what_a_cancelled_borg_2_prune_still_prints(
+    kind, runs, monkeypatch, cancel
+):
+    """It is dropped once the run has read the cancel from the row, and kept
+    when the cancel came through the service."""
+    monkeypatch.setattr(kind.module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.05)
+    job_id, task = runs.run(
+        """
+        def stop(*_):
+            err("stopping")
+            sys.exit(143)
+        signal.signal(signal.SIGTERM, stop)
+        err("pruning")
+        open(sys.argv[1], "w").close()
+        while True:
+            time.sleep(0.02)
+        """
+    )
+    await until(
+        lambda: runs.ready.exists() and runs.service.running_processes, "Borg runs"
+    )
+    if cancel == "read from the row":
+        runs.set_status(job_id, "cancelled")
+        verdict = ("cancelled", None, "pruning")
+    else:
+        assert await runs.cancel(job_id) is True
+        verdict = ("failed", "pruning\nstopping", "pruning\nstopping")
+    await ended(task, "the prune ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"], job["log"]) == verdict
+
+
+@pytest.mark.unit
 @only("delete-1")
 @pytest.mark.parametrize(
     "exit_code, status, progress, message, error",
@@ -592,6 +760,7 @@ async def test_the_row_after_a_delete(
 
 
 @pytest.mark.unit
+@only(*(kind.name for kind in SERVICES if kind.name != "prune-2"))
 @pytest.mark.parametrize(
     "exit_code, status",
     [(0, "completed"), (105, "completed_with_warnings"), (2, "failed")],
@@ -626,7 +795,7 @@ while True:
 
 
 @pytest.mark.unit
-@only("prune-1", "delete-1")
+@only("prune-1", "prune-2", "delete-1")
 @pytest.mark.parametrize("exit_code", [0, 143])
 async def test_a_cancel_the_heartbeat_read_is_the_verdict(
     kind, runs, monkeypatch, exit_code
@@ -645,6 +814,8 @@ async def test_a_cancel_the_heartbeat_read_is_the_verdict(
     assert _PRUNED in job["log"]
     if kind.module is delete_v1:
         assert job["progress_message"] == "Archive deletion cancelled"
+    if kind.module is prune_v2:
+        assert job["progress_message"] == "Prune cancelled"
     assert runs.marked_at() is None
 
 
@@ -749,6 +920,8 @@ async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypat
     verdict = ("failed", f"{kind.title} failed with exit code 143")
     if kind.module is delete_v1:
         verdict = ("cancelled", None)
+    if kind.module is prune_v2:
+        verdict = ("failed", "\n".join(["x" * 1023] * 1024))
     job = runs.job(job_id)
     assert (job["status"], job["error_message"]) == verdict
     runs.notify.assert_not_awaited()
@@ -847,7 +1020,7 @@ async def test_no_mark_outlives_a_run_without_a_repository(kind, runs, monkeypat
 
 
 @pytest.mark.unit
-@only("check-2", "compact-2")
+@only("check-2", "compact-2", "prune-2")
 @pytest.mark.parametrize("left", ["the row is terminal", "another claimed the row"])
 async def test_no_mark_outlives_a_run_that_leaves_early(kind, runs, monkeypatch, left):
     status = "completed" if left == "the row is terminal" else "pending"

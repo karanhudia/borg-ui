@@ -58,9 +58,6 @@ class Service:
     operation: str
     borg_version: int
     writes_progress: bool
-    # Whether a cancelled task terminates Borg (Borg 2's prune leaves it
-    # running, as before)
-    stops_borg_when_cancelled: bool = True
 
     def __str__(self) -> str:
         return self.name
@@ -94,10 +91,7 @@ class Service:
         )
 
     def reads(self, process: Process):
-        """The output the job reads while Borg runs, or None: Borg 2's prune
-        reads it when Borg has ended."""
-        if self.module is prune_v2:
-            return None
+        """The output the test prints on."""
         return process.stdout if self.operation == "prune" else process.stderr
 
 
@@ -107,15 +101,7 @@ SERVICES = [
     Service("compact-1", compact_v1, "CompactService", "compact", 1, True),
     Service("compact-2", compact_v2, "CompactV2Service", "compact", 2, True),
     Service("prune-1", prune_v1, "PruneService", "prune", 1, False),
-    Service(
-        "prune-2",
-        prune_v2,
-        "PruneV2Service",
-        "prune",
-        2,
-        False,
-        stops_borg_when_cancelled=False,
-    ),
+    Service("prune-2", prune_v2, "PruneV2Service", "prune", 2, False),
     Service("delete-1", delete_v1, "DeleteArchiveService", "delete_archive", 1, False),
 ]
 WRITING = [service for service in SERVICES if service.writes_progress]
@@ -156,8 +142,6 @@ class Jobs:
         self.tmp_path = tmp_path
         self.processes = {}
         self.tasks = []
-        # threads of the heartbeat's reads that got through
-        self.heartbeats = []
 
     def process_for(self, *command, **kwargs) -> Process:
         [process] = [
@@ -193,15 +177,9 @@ class Jobs:
         task = asyncio.ensure_future(self.kind.run(self.service, job_id, repository_id))
         self.tasks.append(task)
         reads = self.kind.reads(process)
-        if reads is None:
-            # Borg 2's prune reads Borg's output when it has ended: wait for
-            # its first heartbeat instead (the test shortens the interval).
-            # The job's first read of the row, at its start, comes before.
-            await until(lambda: len(self.heartbeats) > 1 or task.done(), "the job runs")
-        else:
-            await until(
-                lambda: reads.asked == 1 or task.done(), "the job reads Borg's output"
-            )
+        await until(
+            lambda: reads.asked == 1 or task.done(), "the job reads Borg's output"
+        )
         assert not task.done(), task
         return job_id, process, task
 
@@ -285,7 +263,7 @@ def heartbeats(kind, monkeypatch) -> Heartbeats:
     return Heartbeats(kind.module, monkeypatch)
 
 
-async def _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
+async def _jobs(database, kind, tmp_path, monkeypatch):
     module = kind.module
     data_dir = tmp_path / "data-dir"
     data_dir.mkdir(exist_ok=True)
@@ -307,7 +285,6 @@ async def _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
         monkeypatch.setattr(module, "NotificationService", notifications)
     service = getattr(module, kind.service_class)()
     jobs = Jobs(database, kind, service, tmp_path)
-    jobs.heartbeats = heartbeats.threads
     monkeypatch.setattr(
         asyncio,
         "create_subprocess_exec",
@@ -320,16 +297,14 @@ async def _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-async def jobs(database, kind, heartbeats, tmp_path, monkeypatch):
-    async for jobs in _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
+async def jobs(database, kind, tmp_path, monkeypatch):
+    async for jobs in _jobs(database, kind, tmp_path, monkeypatch):
         yield jobs
 
 
 @pytest.fixture
-async def impatient_jobs(impatient_database, kind, heartbeats, tmp_path, monkeypatch):
-    async for jobs in _jobs(
-        impatient_database, kind, heartbeats, tmp_path, monkeypatch
-    ):
+async def impatient_jobs(impatient_database, kind, tmp_path, monkeypatch):
+    async for jobs in _jobs(impatient_database, kind, tmp_path, monkeypatch):
         yield jobs
 
 
@@ -425,12 +400,11 @@ async def test_the_loop_runs_while_a_heartbeat_waits_for_a_connection(
             "a heartbeat reads while no connection is free",
         )
         reads = kind.reads(process)
-        if reads is not None:
-            kind.prints_progress(process, 1)
-            await until(
-                lambda: reads.has_read(1) or not held.still_held(),
-                "the job reads on while it has no connection",
-            )
+        kind.prints_progress(process, 1)
+        await until(
+            lambda: reads.has_read(1) or not held.still_held(),
+            "the job reads on while it has no connection",
+        )
         await a_while()
         assert held.still_held(), "the heartbeat waited for a connection on the loop"
         assert len(heartbeats.begun) > len(heartbeats.ended)
@@ -578,11 +552,10 @@ async def test_a_cancelled_job_ends_after_its_heartbeat_turn(
     kind, database, jobs, heartbeats, monkeypatch
 ):
     """The job's task is cancelled while its heartbeat reads in a thread.
-    That turn ends with its thread and the task waits for it; a job that
-    terminates Borg when it is cancelled does so at once: Borg must not run
-    on, with nobody reading its output, for as long as a read waits for the
-    database. Nothing of the job runs in a thread after the task has
-    ended."""
+    That turn ends with its thread and the task waits for it; Borg is
+    terminated at once: it must not run on, with nobody reading its output,
+    for as long as a read waits for the database. Nothing of the job runs in
+    a thread after the task has ended."""
     _heartbeat_often(kind, monkeypatch)
     job_id, process, task = await jobs.start()
     heartbeats.go_on.clear()
@@ -590,8 +563,7 @@ async def test_a_cancelled_job_ends_after_its_heartbeat_turn(
         await until(heartbeats.waiting.is_set, "the heartbeat reads in its thread")
 
         task.cancel()
-        if kind.stops_borg_when_cancelled:
-            await until(lambda: process.terminated, "Borg is told to stop")
+        await until(lambda: process.terminated, "Borg is told to stop")
         await a_while()
         assert not task.done()
     finally:
@@ -747,14 +719,6 @@ async def test_a_job_cancelled_after_borg_ended_waits_for_its_heartbeat_turn(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    "kind",
-    # Borg 2's prune never waited for its heartbeat's interval, and with an
-    # interval that never passes the test has no heartbeat to see it run by.
-    [kind for kind in SERVICES if kind.name != "prune-2"],
-    ids=str,
-    indirect=True,
-)
 async def test_a_job_ends_with_its_process_not_with_its_heartbeat_interval(
     kind, database, jobs, monkeypatch
 ):

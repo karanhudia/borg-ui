@@ -385,16 +385,6 @@ class Output:
             raise StopAsyncIteration
         return line
 
-    def rest(self) -> bytes:
-        """What it printed and nobody read, once it has ended."""
-        lines = []
-        while not self._lines.empty():
-            line = self._lines.get_nowait()
-            if isinstance(line, bytes):
-                lines.append(line)
-        self._ended = True
-        return b"".join(lines)
-
 
 class Process:
     """A job's process: it prints what the test tells it to and runs until
@@ -421,13 +411,20 @@ class Process:
         await self._exited.wait()
         return self.returncode
 
-    async def communicate(self, input=None):
-        await self._exited.wait()
-        return self.stdout.rest(), self.stderr.rest()
-
     def terminate(self) -> None:
         self.terminated = True
         self.exits(143)
 
     def kill(self) -> None:
         self.exits(137)
+
+
+def exited_process(returncode: int = 0, stdout: bytes = b"", stderr: bytes = b""):
+    """A process that has printed one line at most on each stream and ended."""
+    process = Process()
+    if stdout:
+        process.stdout.prints(stdout)
+    if stderr:
+        process.stderr.prints(stderr)
+    process.exits(returncode)
+    return process
