@@ -810,17 +810,18 @@ export default function FileExplorerDialog({
                       <ListItem
                         key={item.path}
                         disablePadding
-                        secondaryAction={
-                          isSelectable && multiSelect ? (
-                            <Checkbox
-                              edge="end"
-                              checked={isSelected}
-                              onChange={() => handleItemSelect(item)}
-                              size="small"
-                            />
-                          ) : null
-                        }
+                        // #1149: the row, not the button, owns the hover so the checkbox stays highlighted.
+                        sx={{ borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}
                       >
+                        {isSelectable && multiSelect && (
+                          <Checkbox
+                            checked={isSelected}
+                            onChange={() => handleItemSelect(item)}
+                            size="small"
+                            sx={{ ml: 0.5, mr: -0.5 }}
+                            slotProps={{ input: { 'aria-label': item.name } }}
+                          />
+                        )}
                         <ListItemButton
                           onClick={() => {
                             if (item.is_directory) {
@@ -850,8 +851,9 @@ export default function FileExplorerDialog({
                           sx={{
                             py: 0.5,
                             px: 1.5,
+                            borderRadius: 1,
                             '&:hover': {
-                              bgcolor: 'action.hover',
+                              bgcolor: 'transparent',
                             },
                             '&.Mui-selected': {
                               bgcolor: 'primary.50',

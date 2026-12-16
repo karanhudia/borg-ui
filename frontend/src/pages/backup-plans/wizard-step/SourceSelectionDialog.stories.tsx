@@ -950,6 +950,38 @@ function DialogStory({
   )
 }
 
+// #1149: one group with many paths, short and long, so each remove button sits beside its path.
+const manyPathsState: WizardState = {
+  ...createInitialState(),
+  sourceType: 'local',
+  sourceDirectories: [
+    '/srv/data/projects',
+    '/srv/data/photos',
+    '/srv/data/music',
+    '/srv/data/mail',
+    '/srv/data/notes',
+    '/srv/data/archive/2024/quarterly-reports-and-exports',
+    '/srv/data/configs',
+    '/srv/data/media/very/long/nested/folder/structure/that/needs/an/ellipsis/when/the/dialog/is/narrow',
+  ],
+  sourceLocations: [
+    {
+      source_type: 'local',
+      source_ssh_connection_id: null,
+      paths: [
+        '/srv/data/projects',
+        '/srv/data/photos',
+        '/srv/data/music',
+        '/srv/data/mail',
+        '/srv/data/notes',
+        '/srv/data/archive/2024/quarterly-reports-and-exports',
+        '/srv/data/configs',
+        '/srv/data/media/very/long/nested/folder/structure/that/needs/an/ellipsis/when/the/dialog/is/narrow',
+      ],
+    },
+  ],
+}
+
 const meta: Meta = {
   title: 'Backup Plans/SourceSelectionDialog',
   parameters: {
@@ -971,6 +1003,20 @@ export const PathPickerWithLocalSelections: Story = {
   render: () => (
     <DialogStory wizardState={localPathsState} mockOptions={{ scanStatus: 'detected' }} />
   ),
+}
+
+export const PathPickerManySelectedPaths: Story = {
+  render: () => (
+    <DialogStory wizardState={manyPathsState} mockOptions={{ scanStatus: 'detected' }} />
+  ),
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A group with many paths. Each remove button sits right after its path and the row tints on hover or focus, so the control reads as part of its row.',
+      },
+    },
+  },
 }
 
 export const ContainerPickerEmpty: Story = {

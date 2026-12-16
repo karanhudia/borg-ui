@@ -1680,6 +1680,9 @@ class SystemSettings(Base):
     backup_reports_include_recent_activity = Column(
         Boolean, default=True, nullable=False
     )
+    backup_reports_include_restore_checks = Column(
+        Boolean, default=True, nullable=False
+    )
     backup_reports_last_sent_at = Column(DateTime, nullable=True)
     email_notifications = Column(Boolean, default=False)
     webhook_url = Column(String, nullable=True)
