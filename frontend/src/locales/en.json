@@ -4235,7 +4235,21 @@
     "confirmDelete": {
       "messagePrefix": "Are you sure you want to delete",
       "messageSuffix": "? You will no longer receive notifications from this service."
-    }
+    },
+    "personal": {
+      "title": "My notifications",
+      "subtitle": "Your own services, for repositories you can view. Other users never see them.",
+      "disabled": "An administrator has not turned on personal notification services. You can still remove the ones you added earlier.",
+      "reportsLocked": "Not available for personal services yet."
+    },
+    "personalSwitch": {
+      "label": "Let users add their own notification services",
+      "helper": "Each user gets alerts for the repositories they can view, sent to services only they see. Turn this on only if you trust your users: the server connects to every service URL they enter, including hosts on your network.",
+      "saved": "Personal notification setting saved",
+      "failed": "Could not save the personal notification setting"
+    },
+    "retry": "Retry",
+    "loadFailed": "Could not load notification services."
   },
   "preferences": {
     "title": "Preferences",

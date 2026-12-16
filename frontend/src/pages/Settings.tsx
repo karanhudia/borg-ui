@@ -53,7 +53,7 @@ const Settings: React.FC = () => {
       ...(canManageUsers ? ['users'] : []),
       'appearance',
       'preferences',
-      ...(canManageNotifications ? ['notifications'] : []),
+      'notifications',
       'mcp',
     ]
     return [
@@ -61,6 +61,7 @@ const Settings: React.FC = () => {
       ...(canManageLicensing ? ['licensing'] : []),
       ...(canManageSystem ? ['system'] : []),
       ...(canManageSystem ? ['monitoring'] : []),
+      ...(canManageNotifications ? ['system-notifications'] : []),
       ...(canViewBackgroundWork ? ['background-work'] : []),
       ...(canManageMqtt ? ['mqtt'] : []),
       ...(canManageBeta ? ['beta'] : []),
@@ -129,8 +130,15 @@ const Settings: React.FC = () => {
         </TabContentLayout>
       )}
 
-      {/* Notifications Tab */}
-      {currentTabId === 'notifications' && canManageNotifications && (
+      {/* Personal Notifications Tab: the user's own services, every role */}
+      {currentTabId === 'notifications' && (
+        <TabContentLayout>
+          <NotificationsTab scope="personal" />
+        </TabContentLayout>
+      )}
+
+      {/* Instance Notifications Tab - Admin Only */}
+      {currentTabId === 'system-notifications' && canManageNotifications && (
         <TabContentLayout>
           <NotificationsTab />
         </TabContentLayout>

@@ -54,6 +54,8 @@ interface NotificationCardProps {
   onDuplicate: () => void
   onDelete: () => void
   isTesting?: boolean
+  /** Only Delete is offered, e.g. a personal service while the admin switch is off. */
+  readOnly?: boolean
 }
 
 function getServiceType(url: string, t: (key: string) => string): string {
@@ -87,6 +89,7 @@ export default function NotificationCard({
   onDuplicate,
   onDelete,
   isTesting = false,
+  readOnly = false,
 }: NotificationCardProps) {
   const { t } = useTranslation()
   const theme = useTheme()
@@ -289,7 +292,7 @@ export default function NotificationCard({
     </Box>
   )
 
-  const actions: ActionItem[] = [
+  const changeActions: ActionItem[] = [
     {
       icon: isTesting ? <CircularProgress size={16} /> : <TestTube size={16} />,
       tooltip: t('notifications.card.actions.sendTest'),
@@ -307,6 +310,10 @@ export default function NotificationCard({
       onClick: onEdit,
       color: 'primary',
     },
+  ]
+
+  const actions: ActionItem[] = [
+    ...(readOnly ? [] : changeActions),
     {
       icon: <Trash2 size={16} />,
       tooltip: t('common.buttons.delete'),

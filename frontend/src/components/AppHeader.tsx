@@ -79,9 +79,6 @@ export default function AppHeader({ onToggleMobileMenu }: AppHeaderProps) {
   const canManageSystemSettings = Boolean(
     user?.global_permissions?.includes('settings.system.manage') || user?.role === 'admin'
   )
-  const canManageNotifications = Boolean(
-    user?.global_permissions?.includes('settings.notifications.manage') || user?.role === 'admin'
-  )
 
   return (
     <AppBar
@@ -507,16 +504,12 @@ export default function AppHeader({ onToggleMobileMenu }: AppHeaderProps) {
                   desc: t('navigation.menu.appearanceDesc', 'Theme, language'),
                   route: '/settings/appearance',
                 },
-                ...(canManageNotifications
-                  ? [
-                      {
-                        icon: Bell,
-                        label: t('navigation.settings.notifications', 'Notifications'),
-                        desc: t('navigation.menu.notificationsDesc', 'Alerts & preferences'),
-                        route: '/settings/notifications',
-                      },
-                    ]
-                  : []),
+                {
+                  icon: Bell,
+                  label: t('navigation.settings.notifications', 'Notifications'),
+                  desc: t('navigation.menu.notificationsDesc', 'Alerts & preferences'),
+                  route: '/settings/notifications',
+                },
                 ...(canManageSystemSettings
                   ? [
                       {

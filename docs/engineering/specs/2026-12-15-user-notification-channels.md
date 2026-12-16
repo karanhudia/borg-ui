@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-15
 **Issue:** #1395
-**Status:** Phase 1 in review, phases 2 and 3 not started
+**Status:** Phases 1 and 2 done, phase 3 not started
 
 ## Need
 
@@ -65,8 +65,8 @@ so a later phase does not start sending to rows created before it existed.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Schema, admin switch (API field only), personal CRUD and test API, instance API scoped to instance rows, delivery rule for per repository events, multi-repository messages skip personal services | In review |
-| 2 | UI: Settings, Personal, Notifications lists the user's own services for every role when the switch is on; instance services move to the System section; switch in System settings; user docs for the navigation change | Not started |
+| 1 | Schema, admin switch (API field only), personal CRUD and test API, instance API scoped to instance rows, delivery rule for per repository events, multi-repository messages skip personal services | Done (#1736) |
+| 2 | UI: Settings, Personal, Notifications lists the user's own services for every role when the switch is on; instance services move to the System section; switch in System settings; user docs for the navigation change | Done |
 | 3 | Per recipient reports: stale alert and backup report built per personal service from the repositories its owner can view (and its filter); unlock the two event toggles on personal services | Not started |
 
 ## Decisions (made autonomously, 2026-12-15)
@@ -94,3 +94,19 @@ so a later phase does not start sending to rows created before it existed.
   into instance services.
 - Private destinations stay allowed once the switch is on. That is the
   policy the switch exists for; no per-host filter.
+
+## Phase 2 decisions (2026-12-16)
+
+- Routes: Personal > Notifications keeps `/settings/notifications` (now the
+  user's own services, shown to every role); instance services move to
+  System > Notifications at `/settings/system-notifications`. An admin's old
+  bookmark now opens their personal list, one click from the instance one.
+- The switch sits at the top of System > Notifications rather than inside the
+  System tab's big save form: it is about notification services, it saves on
+  toggle, and the admin sees the effect on the same page.
+- With the switch off, Personal > Notifications still shows (with a note that
+  an admin has not turned it on) so users can find and remove services they
+  added earlier, which the API allows. Adding is hidden.
+- The stale alert and backup report toggles show disabled on personal services
+  until phase 3.
+
