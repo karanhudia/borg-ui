@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-16T03:11:12.830Z",
+  "generatedAt": "2026-12-16T09:45:50.955Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1739 visual report",
-    "commitSha": "817c0fe50992",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49707515547"
+    "commitSha": "034a74fbd4ce",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49767063100"
   },
   "totals": {
-    "baseline": 1568,
+    "baseline": 1570,
     "actual": 1584,
-    "compared": 1568,
-    "changed": 69,
-    "added": 16,
+    "compared": 1570,
+    "changed": 18,
+    "added": 14,
     "removed": 0,
-    "unchanged": 1499
+    "unchanged": 1552
   },
   "changed": [
     {
@@ -197,924 +197,6 @@
       }
     },
     {
-      "fileName": "backup-plans-reviewstep--unsupported-different-agent-source--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-reviewstep--unsupported-different-agent-source--mobile.png",
-      "actualPath": "images/actual/backup-plans-reviewstep--unsupported-different-agent-source--mobile.png",
-      "diffPath": "images/diff/backup-plans-reviewstep--unsupported-different-agent-source--mobile.png",
-      "diffPixels": 2544,
-      "totalPixels": 329160,
-      "diffRatio": 0.0077287641268683925,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-reviewstep--unsupported-different-agent-source.png",
-      "baselinePath": "images/baseline/backup-plans-reviewstep--unsupported-different-agent-source.png",
-      "actualPath": "images/actual/backup-plans-reviewstep--unsupported-different-agent-source.png",
-      "diffPath": "images/diff/backup-plans-reviewstep--unsupported-different-agent-source.png",
-      "diffPixels": 2744,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0026796875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "backup-plans-sourceselectiondialog--community-mixed-sources-locked--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourceselectiondialog--community-mixed-sources-locked--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourceselectiondialog--community-mixed-sources-locked--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourceselectiondialog--community-mixed-sources-locked--mobile.png",
-      "diffPixels": 2139,
-      "totalPixels": 329160,
-      "diffRatio": 0.006498359460444769,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourceselectiondialog--path-picker-mixed-single-path-groups--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourceselectiondialog--path-picker-mixed-single-path-groups--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourceselectiondialog--path-picker-mixed-single-path-groups--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourceselectiondialog--path-picker-mixed-single-path-groups--mobile.png",
-      "diffPixels": 2139,
-      "totalPixels": 329160,
-      "diffRatio": 0.006498359460444769,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png",
-      "diffPixels": 1293,
-      "totalPixels": 329160,
-      "diffRatio": 0.003928180823915421,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourceselectiondialog--path-picker-with-incomplete-zfs-snapshot--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourceselectiondialog--path-picker-with-incomplete-zfs-snapshot--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourceselectiondialog--path-picker-with-incomplete-zfs-snapshot--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourceselectiondialog--path-picker-with-incomplete-zfs-snapshot--mobile.png",
-      "diffPixels": 1409,
-      "totalPixels": 329160,
-      "diffRatio": 0.004280593024668854,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourcestep--btrfs-snapshot-source--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourcestep--btrfs-snapshot-source--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourcestep--btrfs-snapshot-source--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourcestep--btrfs-snapshot-source--mobile.png",
-      "diffPixels": 1887,
-      "totalPixels": 329160,
-      "diffRatio": 0.005732774334670069,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourcestep--community-mixed-sources-locked--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourcestep--community-mixed-sources-locked--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourcestep--community-mixed-sources-locked--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourcestep--community-mixed-sources-locked--mobile.png",
-      "diffPixels": 1960,
-      "totalPixels": 329160,
-      "diffRatio": 0.005954550978247661,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourcestep--database-dump-source--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourcestep--database-dump-source--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourcestep--database-dump-source--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourcestep--database-dump-source--mobile.png",
-      "diffPixels": 2773,
-      "totalPixels": 329160,
-      "diffRatio": 0.008424474419735083,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourcestep--database-dump-source.png",
-      "baselinePath": "images/baseline/backup-plans-sourcestep--database-dump-source.png",
-      "actualPath": "images/actual/backup-plans-sourcestep--database-dump-source.png",
-      "diffPath": "images/diff/backup-plans-sourcestep--database-dump-source.png",
-      "diffPixels": 4426,
-      "totalPixels": 1024000,
-      "diffRatio": 0.004322265625,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "backup-plans-sourcestep--docker-container-source--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourcestep--docker-container-source--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourcestep--docker-container-source--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourcestep--docker-container-source--mobile.png",
-      "diffPixels": 2002,
-      "totalPixels": 329160,
-      "diffRatio": 0.006082148499210111,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourcestep--mixed-source-groups--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourcestep--mixed-source-groups--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourcestep--mixed-source-groups--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourcestep--mixed-source-groups--mobile.png",
-      "diffPixels": 1960,
-      "totalPixels": 329160,
-      "diffRatio": 0.005954550978247661,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "backup-plans-sourcestep--single-local-group--mobile.png",
-      "baselinePath": "images/baseline/backup-plans-sourcestep--single-local-group--mobile.png",
-      "actualPath": "images/actual/backup-plans-sourcestep--single-local-group--mobile.png",
-      "diffPath": "images/diff/backup-plans-sourcestep--single-local-group--mobile.png",
-      "diffPixels": 1054,
-      "totalPixels": 329160,
-      "diffRatio": 0.0032020901689148134,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
-      "diffPixels": 164689,
-      "totalPixels": 329160,
-      "diffRatio": 0.5003311459472597,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-codediffview--compose-file--mobile.png",
-      "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
-      "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
-      "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
-      "diffPixels": 101406,
-      "totalPixels": 329160,
-      "diffRatio": 0.308075100255195,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-codediffview--identical--mobile.png",
-      "baselinePath": "images/baseline/components-codediffview--identical--mobile.png",
-      "actualPath": "images/actual/components-codediffview--identical--mobile.png",
-      "diffPath": "images/diff/components-codediffview--identical--mobile.png",
-      "diffPixels": 101406,
-      "totalPixels": 329160,
-      "diffRatio": 0.308075100255195,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-wizard-repository-location--agent-destination-multiple--mobile.png",
-      "baselinePath": "images/baseline/components-wizard-repository-location--agent-destination-multiple--mobile.png",
-      "actualPath": "images/actual/components-wizard-repository-location--agent-destination-multiple--mobile.png",
-      "diffPath": "images/diff/components-wizard-repository-location--agent-destination-multiple--mobile.png",
-      "diffPixels": 1538,
-      "totalPixels": 329160,
-      "diffRatio": 0.004672499696196378,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-wizard-repository-location--agent-destination-multiple.png",
-      "baselinePath": "images/baseline/components-wizard-repository-location--agent-destination-multiple.png",
-      "actualPath": "images/actual/components-wizard-repository-location--agent-destination-multiple.png",
-      "diffPath": "images/diff/components-wizard-repository-location--agent-destination-multiple.png",
-      "diffPixels": 1538,
-      "totalPixels": 1024000,
-      "diffRatio": 0.001501953125,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "components-wizard-repository-location--agent-execution-with-ssh-repository--mobile.png",
-      "baselinePath": "images/baseline/components-wizard-repository-location--agent-execution-with-ssh-repository--mobile.png",
-      "actualPath": "images/actual/components-wizard-repository-location--agent-execution-with-ssh-repository--mobile.png",
-      "diffPath": "images/diff/components-wizard-repository-location--agent-execution-with-ssh-repository--mobile.png",
-      "diffPixels": 1538,
-      "totalPixels": 329160,
-      "diffRatio": 0.004672499696196378,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-wizard-repository-location--agent-execution-with-ssh-repository.png",
-      "baselinePath": "images/baseline/components-wizard-repository-location--agent-execution-with-ssh-repository.png",
-      "actualPath": "images/actual/components-wizard-repository-location--agent-execution-with-ssh-repository.png",
-      "diffPath": "images/diff/components-wizard-repository-location--agent-execution-with-ssh-repository.png",
-      "diffPixels": 1538,
-      "totalPixels": 1024000,
-      "diffRatio": 0.001501953125,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "components-wizard-repository-review--managed-agent-plan-sources--mobile.png",
-      "baselinePath": "images/baseline/components-wizard-repository-review--managed-agent-plan-sources--mobile.png",
-      "actualPath": "images/actual/components-wizard-repository-review--managed-agent-plan-sources--mobile.png",
-      "diffPath": "images/diff/components-wizard-repository-review--managed-agent-plan-sources--mobile.png",
-      "diffPixels": 677,
-      "totalPixels": 329160,
-      "diffRatio": 0.0020567505164661563,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-diagnostics-partial-failure--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-diagnostics-partial-failure--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-diagnostics-partial-failure--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-diagnostics-partial-failure--mobile.png",
-      "diffPixels": 1027,
-      "totalPixels": 329160,
-      "diffRatio": 0.0031200631911532384,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-diagnostics-partial-failure.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-diagnostics-partial-failure.png",
-      "actualPath": "images/actual/pages-managedagents--agent-diagnostics-partial-failure.png",
-      "diffPath": "images/diff/pages-managedagents--agent-diagnostics-partial-failure.png",
-      "diffPixels": 1027,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0010029296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-diagnostics-success--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-diagnostics-success--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-diagnostics-success--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-diagnostics-success--mobile.png",
-      "diffPixels": 1027,
-      "totalPixels": 329160,
-      "diffRatio": 0.0031200631911532384,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-diagnostics-success.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-diagnostics-success.png",
-      "actualPath": "images/actual/pages-managedagents--agent-diagnostics-success.png",
-      "diffPath": "images/diff/pages-managedagents--agent-diagnostics-success.png",
-      "diffPixels": 1027,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0010029296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-diagnostics-timeout--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-diagnostics-timeout--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-diagnostics-timeout--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-diagnostics-timeout--mobile.png",
-      "diffPixels": 1627,
-      "totalPixels": 329160,
-      "diffRatio": 0.004942884919188237,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-diagnostics-timeout.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-diagnostics-timeout.png",
-      "actualPath": "images/actual/pages-managedagents--agent-diagnostics-timeout.png",
-      "diffPath": "images/diff/pages-managedagents--agent-diagnostics-timeout.png",
-      "diffPixels": 1627,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0015888671875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-fleet-offline-recovery--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-fleet-offline-recovery--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-fleet-offline-recovery--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-fleet-offline-recovery--mobile.png",
-      "diffPixels": 5512,
-      "totalPixels": 329160,
-      "diffRatio": 0.016745655608214848,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-fleet-offline-recovery-mobile--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-fleet-offline-recovery-mobile--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-fleet-offline-recovery-mobile--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-fleet-offline-recovery-mobile--mobile.png",
-      "diffPixels": 5512,
-      "totalPixels": 329160,
-      "diffRatio": 0.016745655608214848,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-fleet-offline-recovery-mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-fleet-offline-recovery-mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-fleet-offline-recovery-mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-fleet-offline-recovery-mobile.png",
-      "diffPixels": 5512,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0053828125,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-fleet-offline-recovery.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-fleet-offline-recovery.png",
-      "actualPath": "images/actual/pages-managedagents--agent-fleet-offline-recovery.png",
-      "diffPath": "images/diff/pages-managedagents--agent-fleet-offline-recovery.png",
-      "diffPixels": 5512,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0053828125,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-fleet-upgrade-selection--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-fleet-upgrade-selection--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-fleet-upgrade-selection--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-fleet-upgrade-selection--mobile.png",
-      "diffPixels": 5836,
-      "totalPixels": 329160,
-      "diffRatio": 0.017729979341353747,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-fleet-upgrade-selection.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-fleet-upgrade-selection.png",
-      "actualPath": "images/actual/pages-managedagents--agent-fleet-upgrade-selection.png",
-      "diffPath": "images/diff/pages-managedagents--agent-fleet-upgrade-selection.png",
-      "diffPixels": 10280,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0100390625,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-fleet-version-states--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-fleet-version-states--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-fleet-version-states--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-fleet-version-states--mobile.png",
-      "diffPixels": 8235,
-      "totalPixels": 329160,
-      "diffRatio": 0.02501822821728035,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-fleet-version-states.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-fleet-version-states.png",
-      "actualPath": "images/actual/pages-managedagents--agent-fleet-version-states.png",
-      "diffPath": "images/diff/pages-managedagents--agent-fleet-version-states.png",
-      "diffPixels": 10842,
-      "totalPixels": 1024000,
-      "diffRatio": 0.010587890625,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-jobs-without-percentage--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-jobs-without-percentage--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-jobs-without-percentage--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-jobs-without-percentage--mobile.png",
-      "diffPixels": 8794,
-      "totalPixels": 329160,
-      "diffRatio": 0.02671649046056629,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-jobs-without-percentage.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-jobs-without-percentage.png",
-      "actualPath": "images/actual/pages-managedagents--agent-jobs-without-percentage.png",
-      "diffPath": "images/diff/pages-managedagents--agent-jobs-without-percentage.png",
-      "diffPixels": 18117,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0176923828125,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-logs--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-logs--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-logs--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-logs--mobile.png",
-      "diffPixels": 1554,
-      "totalPixels": 329160,
-      "diffRatio": 0.004721108275610645,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-logs.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-logs.png",
-      "actualPath": "images/actual/pages-managedagents--agent-logs.png",
-      "diffPath": "images/diff/pages-managedagents--agent-logs.png",
-      "diffPixels": 1812,
-      "totalPixels": 1024000,
-      "diffRatio": 0.00176953125,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-reinstall-dialog-macos--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-reinstall-dialog-macos--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-reinstall-dialog-macos--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-reinstall-dialog-macos--mobile.png",
-      "diffPixels": 1027,
-      "totalPixels": 329160,
-      "diffRatio": 0.0031200631911532384,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-reinstall-dialog-macos.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-reinstall-dialog-macos.png",
-      "actualPath": "images/actual/pages-managedagents--agent-reinstall-dialog-macos.png",
-      "diffPath": "images/diff/pages-managedagents--agent-reinstall-dialog-macos.png",
-      "diffPixels": 1027,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0010029296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-reinstall-dialog-moved-to-this-server--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-reinstall-dialog-moved-to-this-server--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-reinstall-dialog-moved-to-this-server--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-reinstall-dialog-moved-to-this-server--mobile.png",
-      "diffPixels": 1027,
-      "totalPixels": 329160,
-      "diffRatio": 0.0031200631911532384,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-reinstall-dialog-moved-to-this-server.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-reinstall-dialog-moved-to-this-server.png",
-      "actualPath": "images/actual/pages-managedagents--agent-reinstall-dialog-moved-to-this-server.png",
-      "diffPath": "images/diff/pages-managedagents--agent-reinstall-dialog-moved-to-this-server.png",
-      "diffPixels": 1027,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0010029296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-reinstall-dialog-open--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-reinstall-dialog-open--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--agent-reinstall-dialog-open--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--agent-reinstall-dialog-open--mobile.png",
-      "diffPixels": 1027,
-      "totalPixels": 329160,
-      "diffRatio": 0.0031200631911532384,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--agent-reinstall-dialog-open.png",
-      "baselinePath": "images/baseline/pages-managedagents--agent-reinstall-dialog-open.png",
-      "actualPath": "images/actual/pages-managedagents--agent-reinstall-dialog-open.png",
-      "diffPath": "images/diff/pages-managedagents--agent-reinstall-dialog-open.png",
-      "diffPixels": 1027,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0010029296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--delete-confirmation--mobile.png",
-      "baselinePath": "images/baseline/pages-managedagents--delete-confirmation--mobile.png",
-      "actualPath": "images/actual/pages-managedagents--delete-confirmation--mobile.png",
-      "diffPath": "images/diff/pages-managedagents--delete-confirmation--mobile.png",
-      "diffPixels": 1027,
-      "totalPixels": 329160,
-      "diffRatio": 0.0031200631911532384,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "pages-managedagents--delete-confirmation.png",
-      "baselinePath": "images/baseline/pages-managedagents--delete-confirmation.png",
-      "actualPath": "images/actual/pages-managedagents--delete-confirmation.png",
-      "diffPath": "images/diff/pages-managedagents--delete-confirmation.png",
-      "diffPixels": 1027,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0010029296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-managedagents--fleet-overview.png",
-      "baselinePath": "images/baseline/pages-managedagents--fleet-overview.png",
-      "actualPath": "images/actual/pages-managedagents--fleet-overview.png",
-      "diffPath": "images/diff/pages-managedagents--fleet-overview.png",
-      "diffPixels": 5836,
-      "totalPixels": 1024000,
-      "diffRatio": 0.00569921875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "quick-start-steps--connect-agent--mobile.png",
-      "baselinePath": "images/baseline/quick-start-steps--connect-agent--mobile.png",
-      "actualPath": "images/actual/quick-start-steps--connect-agent--mobile.png",
-      "diffPath": "images/diff/quick-start-steps--connect-agent--mobile.png",
-      "diffPixels": 759,
-      "totalPixels": 329160,
-      "diffRatio": 0.0023058694859642726,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "quick-start-steps--destination-agent--mobile.png",
-      "baselinePath": "images/baseline/quick-start-steps--destination-agent--mobile.png",
-      "actualPath": "images/actual/quick-start-steps--destination-agent--mobile.png",
-      "diffPath": "images/diff/quick-start-steps--destination-agent--mobile.png",
-      "diffPixels": 1884,
-      "totalPixels": 329160,
-      "diffRatio": 0.005723660226029895,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "quick-start-steps--destination-agent.png",
-      "baselinePath": "images/baseline/quick-start-steps--destination-agent.png",
-      "actualPath": "images/actual/quick-start-steps--destination-agent.png",
-      "diffPath": "images/diff/quick-start-steps--destination-agent.png",
-      "diffPixels": 1937,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0018916015625,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
       "fileName": "settings-backgroundworktab--busy--mobile.png",
       "baselinePath": "images/baseline/settings-backgroundworktab--busy--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--busy--mobile.png",
@@ -1173,9 +255,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--idle.png",
       "actualPath": "images/actual/settings-backgroundworktab--idle.png",
       "diffPath": "images/diff/settings-backgroundworktab--idle.png",
-      "diffPixels": 792940,
+      "diffPixels": 792939,
       "totalPixels": 1024000,
-      "diffRatio": 0.77435546875,
+      "diffRatio": 0.7743544921875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -1245,9 +327,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused.png",
-      "diffPixels": 841598,
+      "diffPixels": 841600,
       "totalPixels": 1024000,
-      "diffRatio": 0.821873046875,
+      "diffRatio": 0.821875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -1315,14 +397,6 @@
     {
       "fileName": "backgroundwork-currentrunlist--viewer.png",
       "actualPath": "images/actual/backgroundwork-currentrunlist--viewer.png"
-    },
-    {
-      "fileName": "components-managedagentselect--name-with-hostname--mobile.png",
-      "actualPath": "images/actual/components-managedagentselect--name-with-hostname--mobile.png"
-    },
-    {
-      "fileName": "components-managedagentselect--name-with-hostname.png",
-      "actualPath": "images/actual/components-managedagentselect--name-with-hostname.png"
     }
   ],
   "removed": [],
@@ -1754,6 +828,12 @@
       "fileName": "backup-plans-reviewstep--server-source-to-server-repo.png"
     },
     {
+      "fileName": "backup-plans-reviewstep--unsupported-different-agent-source--mobile.png"
+    },
+    {
+      "fileName": "backup-plans-reviewstep--unsupported-different-agent-source.png"
+    },
+    {
       "fileName": "backup-plans-reviewstep--unsupported-server-source-to-agent-repo--mobile.png"
     },
     {
@@ -1812,6 +892,9 @@
     },
     {
       "fileName": "backup-plans-scriptsstep--remote-source-host-scripts.png"
+    },
+    {
+      "fileName": "backup-plans-sourceselectiondialog--community-mixed-sources-locked--mobile.png"
     },
     {
       "fileName": "backup-plans-sourceselectiondialog--community-mixed-sources-locked.png"
@@ -1949,10 +1032,19 @@
       "fileName": "backup-plans-sourceselectiondialog--path-picker-many-selected-paths.png"
     },
     {
+      "fileName": "backup-plans-sourceselectiondialog--path-picker-mixed-single-path-groups--mobile.png"
+    },
+    {
       "fileName": "backup-plans-sourceselectiondialog--path-picker-mixed-single-path-groups.png"
     },
     {
+      "fileName": "backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot--mobile.png"
+    },
+    {
       "fileName": "backup-plans-sourceselectiondialog--path-picker-with-btrfs-snapshot.png"
+    },
+    {
+      "fileName": "backup-plans-sourceselectiondialog--path-picker-with-incomplete-zfs-snapshot--mobile.png"
     },
     {
       "fileName": "backup-plans-sourceselectiondialog--path-picker-with-incomplete-zfs-snapshot.png"
@@ -1964,10 +1056,25 @@
       "fileName": "backup-plans-sourceselectiondialog--path-picker-with-local-selections.png"
     },
     {
+      "fileName": "backup-plans-sourcestep--btrfs-snapshot-source--mobile.png"
+    },
+    {
       "fileName": "backup-plans-sourcestep--btrfs-snapshot-source.png"
     },
     {
+      "fileName": "backup-plans-sourcestep--community-mixed-sources-locked--mobile.png"
+    },
+    {
       "fileName": "backup-plans-sourcestep--community-mixed-sources-locked.png"
+    },
+    {
+      "fileName": "backup-plans-sourcestep--database-dump-source--mobile.png"
+    },
+    {
+      "fileName": "backup-plans-sourcestep--database-dump-source.png"
+    },
+    {
+      "fileName": "backup-plans-sourcestep--docker-container-source--mobile.png"
     },
     {
       "fileName": "backup-plans-sourcestep--docker-container-source.png"
@@ -1979,7 +1086,13 @@
       "fileName": "backup-plans-sourcestep--empty-state.png"
     },
     {
+      "fileName": "backup-plans-sourcestep--mixed-source-groups--mobile.png"
+    },
+    {
       "fileName": "backup-plans-sourcestep--mixed-source-groups.png"
+    },
+    {
+      "fileName": "backup-plans-sourcestep--single-local-group--mobile.png"
     },
     {
       "fileName": "backup-plans-sourcestep--single-local-group.png"
@@ -2471,6 +1584,9 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
+    },
+    {
       "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
@@ -2738,7 +1854,13 @@
       "fileName": "components-checkwarningdialog--conflicting-advanced-flags.png"
     },
     {
+      "fileName": "components-codediffview--compose-file--mobile.png"
+    },
+    {
       "fileName": "components-codediffview--compose-file.png"
+    },
+    {
+      "fileName": "components-codediffview--identical--mobile.png"
     },
     {
       "fileName": "components-codediffview--identical.png"
@@ -2934,6 +2056,12 @@
     },
     {
       "fileName": "components-logmanagementtab--storage-unavailable.png"
+    },
+    {
+      "fileName": "components-managedagentselect--name-with-hostname--mobile.png"
+    },
+    {
+      "fileName": "components-managedagentselect--name-with-hostname.png"
     },
     {
       "fileName": "components-monitoringreportstab--community-locked--mobile.png"
@@ -4352,6 +3480,18 @@
       "fileName": "components-wizard-repository-location--agent-destination-empty.png"
     },
     {
+      "fileName": "components-wizard-repository-location--agent-destination-multiple--mobile.png"
+    },
+    {
+      "fileName": "components-wizard-repository-location--agent-destination-multiple.png"
+    },
+    {
+      "fileName": "components-wizard-repository-location--agent-execution-with-ssh-repository--mobile.png"
+    },
+    {
+      "fileName": "components-wizard-repository-location--agent-execution-with-ssh-repository.png"
+    },
+    {
       "fileName": "components-wizard-repository-location--borg-2-only-url--mobile.png"
     },
     {
@@ -4452,6 +3592,9 @@
     },
     {
       "fileName": "components-wizard-repository-review--direct-borg-2-rclone.png"
+    },
+    {
+      "fileName": "components-wizard-repository-review--managed-agent-plan-sources--mobile.png"
     },
     {
       "fileName": "components-wizard-repository-review--managed-agent-plan-sources.png"
@@ -5213,13 +4356,94 @@
       "fileName": "pages-managedagents--add-agent-waiting-for-connection.png"
     },
     {
+      "fileName": "pages-managedagents--agent-diagnostics-partial-failure--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-diagnostics-partial-failure.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-diagnostics-success--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-diagnostics-success.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-diagnostics-timeout--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-diagnostics-timeout.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-fleet-offline-recovery--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-fleet-offline-recovery-mobile--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-fleet-offline-recovery-mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-fleet-offline-recovery.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-fleet-upgrade-selection--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-fleet-upgrade-selection.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-fleet-version-states--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-fleet-version-states.png"
+    },
+    {
       "fileName": "pages-managedagents--agent-job-logs--mobile.png"
     },
     {
       "fileName": "pages-managedagents--agent-job-logs.png"
     },
     {
+      "fileName": "pages-managedagents--agent-jobs-without-percentage--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-jobs-without-percentage.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-logs--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-logs.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-reinstall-dialog-macos--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-reinstall-dialog-macos.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-reinstall-dialog-moved-to-this-server--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-reinstall-dialog-moved-to-this-server.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-reinstall-dialog-open--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--agent-reinstall-dialog-open.png"
+    },
+    {
+      "fileName": "pages-managedagents--delete-confirmation--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--delete-confirmation.png"
+    },
+    {
       "fileName": "pages-managedagents--fleet-overview--mobile.png"
+    },
+    {
+      "fileName": "pages-managedagents--fleet-overview.png"
     },
     {
       "fileName": "pages-managedagents--setup-help-details--mobile.png"
@@ -5336,6 +4560,9 @@
       "fileName": "quick-start-steps--app.png"
     },
     {
+      "fileName": "quick-start-steps--connect-agent--mobile.png"
+    },
+    {
       "fileName": "quick-start-steps--connect-agent.png"
     },
     {
@@ -5352,6 +4579,12 @@
     },
     {
       "fileName": "quick-start-steps--destination--mobile.png"
+    },
+    {
+      "fileName": "quick-start-steps--destination-agent--mobile.png"
+    },
+    {
+      "fileName": "quick-start-steps--destination-agent.png"
     },
     {
       "fileName": "quick-start-steps--destination-inside-source--mobile.png"
