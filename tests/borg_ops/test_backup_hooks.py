@@ -1,5 +1,6 @@
 """Pre- and post-backup hooks from the script library, on both Borg majors:
-a hook that succeeds, one that fails, and a cancel while the hook runs.
+a hook that succeeds, one that fails, a cancel while the hook runs, and a
+pre-backup hook that skips the backup.
 
 A cancel during a pre-backup hook cancels the backup. A post-backup hook
 runs after the backup is done: the job reads `completed` by then, a cancel
@@ -23,9 +24,14 @@ from tests.borg_ops.scenarios import (
     run,
     stale_lock_holders,
     start,
+    wait_until,
 )
 
-CASE_AXES = {"hook": ("pre", "post"), "course": ("success", "failure", "cancel")}
+CASE_AXES = {
+    "hook": ("pre", "post"),
+    "course": ("success", "failure", "cancel"),
+    "skip": ("pre-skip", "pre-failure_then_skip"),
+}
 
 BACKUP = OPERATIONS["backup"]
 
@@ -55,7 +61,7 @@ def hook_script(hook: str, course: str, marker, release) -> str:
     return f"#!/bin/sh\necho $$ > {marker}\n{body}\necho done > {marker}\nexit {code}\n"
 
 
-def attach_hook(api, repo, hook: str, content: str) -> None:
+def attach_hook(api, repo, hook: str, content: str, **assignment) -> None:
     script = api.post(
         "/api/scripts",
         {
@@ -72,6 +78,7 @@ def attach_hook(api, repo, hook: str, content: str) -> None:
             "script_id": script["id"],
             "hook_type": f"{hook}-backup",
             "continue_on_error": False,
+            **assignment,
         },
     )
 
@@ -83,13 +90,6 @@ def wait_for_marker(marker, timeout: float = 60) -> str:
             return marker.read_text().strip()
         time.sleep(0.05)
     raise AssertionError(f"the hook did not start within {timeout:.0f} s")
-
-
-def wait_until(condition, timeout: float, what: str) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        assert time.monotonic() < deadline, f"{what} within {timeout:.0f} s"
-        time.sleep(0.05)
 
 
 def test_backup_hook(driver, api, make_repo, borg_control, workdir, hook, course):
@@ -163,3 +163,39 @@ def cancel_refused_during_post_hook(
     assert_processes_gone(borg, hook_pid)
     stale = stale_lock_holders(driver, repo)
     assert not stale, f"lock entries of ended processes left: {stale}"
+
+
+def test_skipped_backup(driver, api, make_repo, borg_control, workdir, skip):
+    """A pre-backup hook marked as skip that fails: no backup is made. The job
+    reads skipped, or failed if a hook that does not allow a failure failed
+    before it. The post-backup hook hears `skipped` either way."""
+    repo = make_repo()
+    failed, skipped, heard = (
+        workdir / f"{name}.marker" for name in ("failed", "skipped", "heard")
+    )
+    if skip == "pre-failure_then_skip":
+        attach_hook(api, repo, "pre", hook_script("pre", "failure", failed, None))
+    attach_hook(
+        api,
+        repo,
+        "pre",
+        hook_script("pre", "failure", skipped, None),
+        execution_order=2,
+        skip_on_failure=True,
+    )
+    attach_hook(
+        api,
+        repo,
+        "post",
+        f'#!/bin/sh\necho "$BORG_UI_BACKUP_STATUS" >> {heard}\n',
+    )
+    borg = borg_control(repo, BACKUP.borg_command)  # only records Borg's PIDs
+
+    finished = run(driver, api, BACKUP, repo)
+    expected = "failed" if skip == "pre-failure_then_skip" else "skipped"
+    assert finished["status"] == expected, finished["status"]
+    assert failed.exists() == (skip == "pre-failure_then_skip")
+    assert skipped.read_text().strip() == "done"
+    assert heard.read_text().split() == ["skipped"]
+    assert not borg.pids(), "the server started Borg"
+    assert driver.list_archives(repo) == []

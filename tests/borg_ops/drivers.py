@@ -4,6 +4,7 @@ A driver holds what really differs between Borg 1 and Borg 2 in the API:
 - the routes that create a repository and start each operation;
 - how an archive is addressed (Borg 1: by name; Borg 2: by id, since a
   Borg 2 archive name is a series shared by many archives);
+- the Borg command that lists the archives;
 - the files Borg keeps while it holds a lock;
 - whether this server can run the major at all (Borg 2 is a Pro feature).
 
@@ -50,6 +51,7 @@ class Archive:
 
 class BorgDriver(ABC):
     major: int
+    list_command: str  # the Borg subcommand `list_archives` has the server run
 
     def __init__(self, api: Api):
         self.api = api
@@ -94,6 +96,7 @@ class BorgDriver(ABC):
 
 class Borg1Driver(BorgDriver):
     major = 1
+    list_command = "list"
 
     def unavailable_reason(self) -> Optional[str]:
         if not self.api.capabilities()["borg_version"]:
@@ -152,6 +155,7 @@ class Borg1Driver(BorgDriver):
 
 class Borg2Driver(BorgDriver):
     major = 2
+    list_command = "repo-list"
     PASSPHRASE = "borg2-test-passphrase"
     NO_LICENCE = (
         "Borg 2 is a Pro feature and this server has no plan with it: "

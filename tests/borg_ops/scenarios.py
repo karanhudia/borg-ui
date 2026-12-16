@@ -78,6 +78,13 @@ OPERATIONS = {
 }
 
 
+def wait_until(condition, timeout: float, what: str) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, f"{what} within {timeout:.0f} s"
+        time.sleep(0.05)
+
+
 def start(driver: BorgDriver, op: Operation, repo: Repo, timeout: float = 60) -> int:
     """Start an operation. After a backup the server refreshes the archive
     index and its retention comparison for a few seconds and refuses new
