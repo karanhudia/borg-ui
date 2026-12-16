@@ -118,3 +118,13 @@ export const LoadFailed: Story = {
 }
 
 export const LoadFailedDark: Story = { ...LoadFailed, globals: { theme: 'dark' } }
+
+export const RefreshFailed: Story = {
+  render: () => (
+    <Box sx={{ maxWidth: 1200, mx: 'auto', p: 3 }}>
+      <RestoreCheckCoverage data={fleet} error onRetry={() => {}} />
+    </Box>
+  ),
+}
+
+export const RefreshFailedDark: Story = { ...RefreshFailed, globals: { theme: 'dark' } }

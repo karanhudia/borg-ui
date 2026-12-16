@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.database.models import Operation, Repository, SystemSettings
 from app.services.backup_monitoring_service import RESTORE_CHECK_VERDICTS
+from app.services.operations.vocab import SUCCESS_STATUSES
 from app.services.job_history_retention import DEFAULT_CLEANUP_RETENTION_DAYS
 from app.utils.datetime_utils import serialize_datetime
 from app.utils.schedule_time import DEFAULT_SCHEDULE_TIMEZONE, to_utc_naive
@@ -31,28 +32,27 @@ def _mode(repo: Repository) -> str:
     return "probe_paths" if paths else "canary"
 
 
-def _last_pass(repo: Repository, last_verdict) -> Optional[datetime]:
-    """`last_restore_check`, or the newest verdict when it is a newer pass: a
-    check that finished between loading the repository and reading its
-    operations has updated the row, not the copy loaded here."""
+def _last_pass(repo: Repository, newest_pass: Optional[datetime]) -> Optional[datetime]:
+    """The newer of `last_restore_check` and the newest passing operation: a
+    check that finished after the repository was loaded updated the row, not
+    the copy loaded here, and the durable column outlives a pruned operation."""
     durable = to_utc_naive(repo.last_restore_check) if repo.last_restore_check else None
-    if (
-        last_verdict is not None
-        and last_verdict.status != "failed"
-        and last_verdict.completed_at is not None
-    ):
-        finished = to_utc_naive(last_verdict.completed_at)
-        if durable is None or finished > durable:
-            return finished
-    return durable
+    newest = to_utc_naive(newest_pass) if newest_pass else None
+    return max(filter(None, (durable, newest)), default=None)
 
 
 def _status(last_pass: Optional[datetime], last_verdict, window_start: datetime) -> str:
-    # A failing newest verdict wins over an older pass: the current state is
-    # the evidence. A pass reads last_restore_check, which retention never
-    # prunes. A failure pruned by retention is not seen; the coverage says so
-    # when retention is shorter than the window.
-    if last_verdict is not None and last_verdict.status == "failed":
+    # A failure newer than the last pass wins: the current state is the
+    # evidence. A pass newer than the failure wins even if its operation was
+    # deleted, since last_restore_check keeps it. A failure pruned by
+    # retention is not seen; the coverage says so when retention is shorter
+    # than the window.
+    if (
+        last_verdict is not None
+        and last_verdict.status == "failed"
+        and last_verdict.completed_at is not None
+        and (last_pass is None or to_utc_naive(last_verdict.completed_at) > last_pass)
+    ):
         return "failing"
     if last_pass is None:
         return "never_verified"
@@ -70,6 +70,7 @@ def restore_check_coverage(
 
     counts: dict[tuple[int, str], int] = {}
     latest: dict[int, Operation] = {}
+    newest_pass: dict[int, datetime] = {}
     if ids:
         verdict_ops = (
             Operation.kind == "restore_check",
@@ -83,6 +84,12 @@ def restore_check_coverage(
         ):
             passed = "failed" if status == "failed" else "passed"
             counts[(repo_id, passed)] = counts.get((repo_id, passed), 0) + count
+        newest_pass = dict(
+            db.query(Operation.repository_id, func.max(Operation.completed_at))
+            .filter(*verdict_ops, Operation.status.in_(SUCCESS_STATUSES))
+            .group_by(Operation.repository_id)
+            .all()
+        )
         newest = (
             db.query(
                 Operation.repository_id.label("repo_id"),
@@ -107,7 +114,7 @@ def restore_check_coverage(
     rows = []
     for repo in sorted(repositories, key=lambda r: (r.name or "").lower()):
         verdict = latest.get(repo.id)
-        last_pass = _last_pass(repo, verdict)
+        last_pass = _last_pass(repo, newest_pass.get(repo.id))
         scheduled = bool(repo.restore_check_cron_expression)
         enabled = scheduled and bool(repo.restore_check_schedule_enabled)
         rows.append(

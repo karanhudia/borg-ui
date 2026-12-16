@@ -162,9 +162,11 @@ retention is shorter than 30 days the section says so, as the report does.
   migration for a setup the table already flags: the retention note says
   older failures are not seen. Revisit with phase 5, which records more on
   each check anyway.
-- **A pass newer than the loaded repository row counts** (CodeRabbit on
-  #1742): a check finishing between the two reads updates the row, not the
-  copy in memory, so the newest passing verdict wins when it is newer.
+- **The last pass is the newer of `last_restore_check` and the newest
+  passing operation** (CodeRabbit on #1742): a check finishing between the
+  two reads updates the row, not the copy in memory. `failing` needs a
+  failure newer than that last pass, so a pass whose operation was deleted
+  still beats an older failure.
 - **Fixed 30-day window.** The issue asks for 30-day coverage; a picker is
   not needed until someone asks for another window.
 

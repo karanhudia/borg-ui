@@ -4683,6 +4683,7 @@
     "checkScheduleBuilderTitle": "Überprüfungs-Zeitplan-Builder"
   },
   "restoreCheckCoverage": {
+    "refreshFailed": "Die Abdeckung der Wiederherstellungsprüfungen konnte nicht aktualisiert werden. Angezeigt werden die zuletzt geladenen Ergebnisse.",
     "loadFailed": "Die Abdeckung der Wiederherstellungsprüfungen konnte nicht geladen werden.",
     "retry": "Erneut versuchen",
     "title": "Abdeckung",

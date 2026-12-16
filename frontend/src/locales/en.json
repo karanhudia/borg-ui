@@ -4683,6 +4683,7 @@
     "checkScheduleBuilderTitle": "Check Schedule Builder"
   },
   "restoreCheckCoverage": {
+    "refreshFailed": "Could not refresh restore-check coverage. Showing the last loaded results.",
     "loadFailed": "Could not load restore-check coverage.",
     "retry": "Retry",
     "title": "Coverage",

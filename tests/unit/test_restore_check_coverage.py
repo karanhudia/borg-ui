@@ -179,3 +179,29 @@ def test_coverage_takes_a_pass_newer_than_the_loaded_repository(db_session):
 
     assert row["status"] == "verified"
     assert row["last_passed_at"] == "2026-05-20T07:30:00+00:00"
+
+
+@pytest.mark.unit
+def test_coverage_takes_a_newer_pass_behind_a_newest_failure(db_session):
+    # pass then failure, both after the repository was loaded
+    db_session.add(_repo("docs"))
+    db_session.commit()
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(hours=2))
+    _check(db_session, "/repos/docs", "failed", NOW - timedelta(hours=1))
+    db_session.commit()
+
+    row = _rows(db_session)["docs"]
+
+    assert row["status"] == "failing"
+    assert row["last_passed_at"] == "2026-05-20T06:30:00+00:00"
+
+
+@pytest.mark.unit
+def test_coverage_newer_durable_pass_beats_an_older_failure(db_session):
+    # the pass's operation was deleted; last_restore_check still has it
+    db_session.add(_repo("docs", last_restore_check=NAIVE_NOW - timedelta(hours=1)))
+    db_session.commit()
+    _check(db_session, "/repos/docs", "failed", NOW - timedelta(days=2))
+    db_session.commit()
+
+    assert _rows(db_session)["docs"]["status"] == "verified"

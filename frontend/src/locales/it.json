@@ -4683,6 +4683,7 @@
     "checkScheduleBuilderTitle": "Costruttore Pianificazione Controllo"
   },
   "restoreCheckCoverage": {
+    "refreshFailed": "Impossibile aggiornare la copertura dei controlli di ripristino. Sono mostrati gli ultimi risultati caricati.",
     "loadFailed": "Impossibile caricare la copertura dei controlli di ripristino.",
     "retry": "Riprova",
     "title": "Copertura",

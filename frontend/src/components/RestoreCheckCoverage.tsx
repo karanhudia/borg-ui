@@ -236,9 +236,10 @@ export default function RestoreCheckCoverage({
         </Alert>
       )}
 
-      {error && !data ? (
+      {error && (
         <Alert
-          severity="error"
+          severity={data ? 'warning' : 'error'}
+          sx={{ mb: data ? 1.5 : 0 }}
           action={
             onRetry && (
               <Button color="inherit" size="small" onClick={onRetry}>
@@ -247,9 +248,11 @@ export default function RestoreCheckCoverage({
             )
           }
         >
-          {t('restoreCheckCoverage.loadFailed')}
+          {t(data ? 'restoreCheckCoverage.refreshFailed' : 'restoreCheckCoverage.loadFailed')}
         </Alert>
-      ) : (
+      )}
+
+      {!(error && !data) && (
         <DataTable
           data={rows}
           columns={columns}

@@ -4683,6 +4683,7 @@
     "checkScheduleBuilderTitle": "Constructor de programación de verificación"
   },
   "restoreCheckCoverage": {
+    "refreshFailed": "No se pudo actualizar la cobertura de las comprobaciones de restauración. Se muestran los últimos resultados cargados.",
     "loadFailed": "No se pudo cargar la cobertura de las comprobaciones de restauración.",
     "retry": "Reintentar",
     "title": "Cobertura",

@@ -83,4 +83,13 @@ describe('RestoreCheckCoverage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalled()
   })
+
+  it('keeps the last results and says a refresh failed', () => {
+    renderWithProviders(<RestoreCheckCoverage data={data} error onRetry={() => {}} />)
+
+    expect(
+      screen.getByText('Could not refresh restore-check coverage. Showing the last loaded results.')
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('Docs').length).toBeGreaterThan(0)
+  })
 })
