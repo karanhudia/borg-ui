@@ -4239,8 +4239,7 @@
     "personal": {
       "title": "Le mie notifiche",
       "subtitle": "I tuoi servizi, per i repository che puoi vedere. Gli altri utenti non li vedono mai.",
-      "disabled": "Un amministratore non ha attivato i servizi di notifica personali. Puoi comunque rimuovere quelli aggiunti in precedenza.",
-      "reportsLocked": "Non ancora disponibile per i servizi personali."
+      "disabled": "Un amministratore non ha attivato i servizi di notifica personali. Puoi comunque rimuovere quelli aggiunti in precedenza."
     },
     "personalSwitch": {
       "label": "Consenti agli utenti di aggiungere i propri servizi di notifica",

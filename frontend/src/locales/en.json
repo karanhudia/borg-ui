@@ -4239,8 +4239,7 @@
     "personal": {
       "title": "My notifications",
       "subtitle": "Your own services, for repositories you can view. Other users never see them.",
-      "disabled": "An administrator has not turned on personal notification services. You can still remove the ones you added earlier.",
-      "reportsLocked": "Not available for personal services yet."
+      "disabled": "An administrator has not turned on personal notification services. You can still remove the ones you added earlier."
     },
     "personalSwitch": {
       "label": "Let users add their own notification services",

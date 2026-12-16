@@ -23,7 +23,7 @@ const service = {
   notify_on_restore_check_failure: true,
   notify_on_schedule_failure: true,
   notify_on_stale_backup: false,
-  notify_on_backup_report: false,
+  notify_on_backup_report: true,
   monitor_all_repositories: false,
   repositories: [{ id: 1, name: 'Photos' }],
   created_at: '2026-12-01T09:00:00Z',

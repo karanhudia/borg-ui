@@ -17,8 +17,10 @@ There are two kinds of notification services:
   add their own once an admin turns on **Let users add their own notification
   services** at the top of Settings > System > Notifications. A personal
   service only gets events for repositories its owner can view, and nobody else
-  sees it, admins included. Stale backup alerts and backup reports are not
-  available for personal services yet.
+  sees it, admins included. Its stale backup alert and backup report list
+  only those repositories (narrowed further by the service's own repository
+  filter), on the schedule the admin set in Settings > System > Monitoring &
+  Reports. An owner with no such repository gets neither.
 
 The switch is off by default. Turn it on only if you trust your users: the
 server connects to every service URL they enter, including hosts on your

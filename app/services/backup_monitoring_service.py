@@ -400,19 +400,34 @@ def is_report_due(
 
 
 def build_backup_report(
-    db: Session, settings: SystemSettings, now: Optional[datetime] = None
+    db: Session,
+    settings: SystemSettings,
+    now: Optional[datetime] = None,
+    *,
+    repository_ids: Optional[set] = None,
 ) -> BackupReport:
+    """The report for every repository, or only for ``repository_ids``
+    (a personal service's own report)."""
     now_naive = _normalize_now(now)
-    repositories = db.query(Repository).order_by(Repository.name.asc()).all()
-    stale_repositories = find_stale_repositories(
-        db,
-        now_naive,
-        stale_after_days=settings.backup_monitoring_stale_after_days
-        or DEFAULT_STALE_AFTER_DAYS,
-        include_observe_repos=settings.backup_monitoring_include_observe_repos,
-    )
+    query = db.query(Repository)
+    if repository_ids is not None:
+        query = query.filter(Repository.id.in_(repository_ids))
+    repositories = query.order_by(Repository.name.asc()).all()
+    stale_repositories = [
+        repo
+        for repo in find_stale_repositories(
+            db,
+            now_naive,
+            stale_after_days=settings.backup_monitoring_stale_after_days
+            or DEFAULT_STALE_AFTER_DAYS,
+            include_observe_repos=settings.backup_monitoring_include_observe_repos,
+        )
+        if repository_ids is None or repo.id in repository_ids
+    ]
     period_start = _report_activity_period_start(settings, now_naive)
-    recent_jobs = backup_jobs_started_since(db, period_start, until=now_naive, limit=10)
+    recent_jobs = backup_jobs_started_since(
+        db, period_start, until=now_naive, limit=10, repository_ids=repository_ids
+    )
 
     lines = [f"Backup report generated {serialize_datetime(now_naive)}", ""]
     if settings.backup_reports_include_summary:
@@ -457,7 +472,9 @@ def build_backup_report(
 
     if settings.backup_reports_include_restore_checks:
         lines.extend(
-            _restore_check_lines(db, settings, repositories, period_start, now_naive)
+            _restore_check_lines(
+                db, settings, repositories, period_start, now_naive, repository_ids
+            )
         )
 
     return BackupReport(
@@ -485,6 +502,7 @@ def _restore_check_lines(
     repositories: list,
     period_start: datetime,
     now: datetime,
+    repository_ids: Optional[set] = None,
 ) -> list[str]:
     """Restore-check verdicts in the activity window, and the repositories
     never verified. Cancelled and skipped runs are not verdicts. "Never
@@ -501,8 +519,10 @@ def _restore_check_lines(
             Operation.completed_at <= now,
         )
         .order_by(Operation.completed_at.desc())
-        .all()
     )
+    if repository_ids is not None:
+        verdicts = verdicts.filter(Operation.repository_id.in_(repository_ids))
+    verdicts = verdicts.all()
     failed = [v for v in verdicts if v.status == "failed"]
     never_verified = [
         repo.name for repo in repositories if repo.last_restore_check is None
@@ -615,7 +635,18 @@ async def send_backup_report_now(
         if report is None:
             return {"sent": False, "reason": "not_due", "repository_count": 0}
 
-        await NotificationService.send_backup_report(db, report.title, report.body)
+        def personal_report(repository_ids):
+            own = build_backup_report(
+                db,
+                _get_or_create_settings(db),
+                now_naive,
+                repository_ids=repository_ids,
+            )
+            return own.title, own.body
+
+        await NotificationService.send_backup_report(
+            db, report.title, report.body, personal_report
+        )
         sent = True
         if not claimed:
             await run_transaction_off_loop(db, _record_report_sent, db, now_naive)
