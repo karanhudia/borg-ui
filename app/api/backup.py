@@ -721,10 +721,11 @@ async def cancel_backup_job(job_id: int, current_user: User, db: Session):
             process_killed = await backup_service.cancel_backup(job_id)
             # The run decides from Borg's exit code whether the signal stopped
             # it: a Borg that finished first has written its archive (#1727).
-            # The route writes cancelled only for a run that never settles.
-            await backup_service.wait_for_verdict(job_id)
+            # The route writes cancelled only for a run the service does not
+            # track: a run still going writes its own verdict when it ends.
+            settled = await backup_service.wait_for_verdict(job_id)
             refresh_backup_job(db, job)
-            if job.status == "running":
+            if settled and job.status == "running":
                 job.status = "cancelled"
                 job.completed_at = datetime.utcnow()
                 job.error_message = (

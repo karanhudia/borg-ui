@@ -3894,12 +3894,14 @@ class BackupService:
             if close_db:
                 db.close()
 
-    async def wait_for_verdict(self, job_id: int, timeout: float = 10.0) -> None:
+    async def wait_for_verdict(self, job_id: int, timeout: float = 10.0) -> bool:
         """Wait for a run `cancel_backup` signalled to write the verdict
-        Borg's exit code gives it, at most `timeout` seconds."""
+        Borg's exit code gives it, at most `timeout` seconds. False when that
+        run is still going: it writes the verdict itself when it ends."""
         deadline = time.monotonic() + timeout
         while job_id in self.cancel_requested and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
+        return job_id not in self.cancel_requested
 
     async def cancel_backup(self, job_id: int) -> bool:
         """Cancel a running backup job by terminating its tracked process,
@@ -3913,9 +3915,9 @@ class BackupService:
                 pre_hooks.cancel()
                 logger.info("Cancelled pre-backup hooks", job_id=job_id)
             return True
-        process = self.running_processes.get(job_id)
-        if process is not None and process.returncode is None:
-            # the run decides from Borg's exit code whether this stopped it
+        if job_id in self.running_processes:
+            # The run, still writing its verdict even when Borg has already
+            # exited, decides from Borg's exit code whether this stopped it.
             self.cancel_requested.add(job_id)
         return await terminate_tracked_process(self.running_processes, job_id, "backup")
 

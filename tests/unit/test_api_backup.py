@@ -1696,6 +1696,46 @@ class TestBackupCancel:
         job = resolve_backup_job(test_db, job_id)
         assert (job.status, job.error_message) == ("completed", None)
 
+    def test_cancel_leaves_a_run_still_settling_to_write_its_verdict(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """The run outlasts the route's wait: the route writes nothing, so
+        the run's own verdict, written when it ends, is the only one (#1727)."""
+        from app.api.backup import backup_service
+
+        job = seed_job_operation(
+            test_db,
+            "backup",
+            repository="/test/repo",
+            status="running",
+            started_at=datetime.now(),
+        )
+        test_db.commit()
+        job_id = job.id
+
+        async def _signalled(job_id):
+            backup_service.cancel_requested.add(job_id)
+            return True
+
+        real_wait = backup_service.wait_for_verdict
+        try:
+            with (
+                patch("app.api.backup.backup_service.cancel_backup", _signalled),
+                patch(
+                    "app.api.backup.backup_service.wait_for_verdict",
+                    lambda job_id: real_wait(job_id, timeout=0.1),
+                ),
+            ):
+                response = test_client.post(
+                    f"/api/backup/cancel/{job_id}", headers=admin_headers
+                )
+        finally:
+            backup_service.cancel_requested.discard(job_id)
+
+        assert response.status_code == 200
+        test_db.expire_all()
+        assert resolve_backup_job(test_db, job_id).status == "running"
+
     def test_cancel_queued_agent_backup_cancels_agent_job(
         self, test_client: TestClient, admin_headers, test_db
     ):
@@ -2410,3 +2450,22 @@ class TestBackupNotifications:
         # If post-hook fails, we send failure notification instead of success
         # Previously, success notification was sent before post-hook ran
         assert True  # Documentation test
+
+
+async def test_cancel_backup_marks_a_run_whose_borg_already_exited():
+    """Borg exited but the run is still writing its verdict: the cancel is
+    marked, so the route waits for that verdict instead of writing its own
+    (#1727)."""
+    from types import SimpleNamespace
+
+    from app.services.backup_service import BackupService
+
+    service = BackupService()
+    service.running_processes[7] = SimpleNamespace(returncode=0, pid=1)
+
+    assert await service.cancel_backup(7) is False
+    assert 7 in service.cancel_requested
+    assert await service.wait_for_verdict(7, timeout=0.05) is False
+
+    service.cancel_requested.discard(7)
+    assert await service.wait_for_verdict(7) is True
