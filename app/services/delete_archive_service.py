@@ -20,7 +20,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
-from app.services.borg_job_record import JobWrites
+from app.services.borg_job_record import JobWrites, write_log
 
 logger = structlog.get_logger()
 
@@ -210,16 +210,10 @@ class DeleteArchiveService:
 
             # Save logs
             if log_buffer:
-                log_file_path = self.log_dir / f"delete_archive_{job_id}.log"
-                try:
-                    log_file_path.write_text("\n".join(log_buffer))
-                    job.log_file_path = str(log_file_path)
+                log_file = self.log_dir / f"delete_archive_{job_id}.log"
+                if write_log(log_file, "\n".join(log_buffer), job_id=job_id) is None:
+                    job.log_file_path = str(log_file)
                     job.has_logs = True
-                except Exception as e:
-                    # Borg's verdict stays, the archive may be gone.
-                    logger.error(
-                        "Failed to save delete logs", job_id=job_id, error=str(e)
-                    )
 
             job.completed_at = completed_at
             await writes.write_end(job, ["progress", "progress_message"])

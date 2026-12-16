@@ -19,7 +19,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
-from app.services.borg_job_record import JobWrites
+from app.services.borg_job_record import JobWrites, write_log
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
@@ -220,16 +220,10 @@ class PruneV2Service:
             log_saved = False
             if combined_output:
                 # kept also when the wait for a connection below fails
-                try:
-                    log_file.write_text(combined_output)
-                    log_saved = True
-                except Exception as e:
-                    if dry_run:
-                        # the log is its result: the preview reads it
-                        raise
-                    logger.error(
-                        "Failed to save borg2 prune log", job_id=job_id, error=str(e)
-                    )
+                error = write_log(log_file, combined_output, job_id=job_id)
+                if error is not None and dry_run:
+                    raise error  # the log is its result: the preview reads it
+                log_saved = error is None
 
             await check_out_off_loop(db)
             if log_saved:

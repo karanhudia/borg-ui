@@ -25,7 +25,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
-from app.services.borg_job_record import JobWrites
+from app.services.borg_job_record import JobWrites, save_log
 
 logger = structlog.get_logger()
 
@@ -261,44 +261,7 @@ class PruneService:
                     pruned_at=job.completed_at,
                 )
 
-            # Save logs for all completed/failed/cancelled/warning jobs
-            if job.status in [
-                "failed",
-                "cancelled",
-                "completed",
-                "completed_with_warnings",
-            ]:
-                log_file = (
-                    self.log_dir
-                    / f"prune_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-                )
-                try:
-                    log_file.write_text("\n".join(log_window.lines()))
-                    # Store file path and set has_logs flag (like backup jobs)
-                    job.log_file_path = str(log_file)
-                    job.has_logs = True
-                    job.logs = f"Logs saved to: {log_file.name}"  # Kept for backwards compatibility
-                    if job.status == "completed":
-                        logger.info(
-                            "Prune logs saved",
-                            job_id=job_id,
-                            log_file=str(log_file),
-                            log_lines=len(log_window),
-                            dry_run=dry_run,
-                        )
-                    else:
-                        logger.warning(
-                            "Prune logs saved for debugging",
-                            job_id=job_id,
-                            log_file=str(log_file),
-                            log_lines=len(log_window),
-                        )
-                except Exception as e:
-                    job.has_logs = False
-                    job.logs = f"Failed to save logs: {str(e)}"
-                    logger.error(
-                        "Failed to save log buffer", job_id=job_id, error=str(e)
-                    )
+            save_log(job, self.log_dir, "prune", log_window, job_id=job_id)
 
             final_status = job.status  # the commit expires the row
             await writes.write_end(job, ["logs"])

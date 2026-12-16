@@ -24,7 +24,7 @@ from app.core.borg2 import _get_borg2_binary, ensure_borg2_repository_url
 from app.config import settings
 from app.services.borg2_compact_stats import is_stats_line, parse_compact_stats
 from app.services.borg_job_process import BorgJobRuns, LogWindow, run_borg_job_process
-from app.services.borg_job_record import JobWrites
+from app.services.borg_job_record import JobWrites, save_log
 from app.services.maintenance_state import apply_compact_completion
 from app.services.operations.job_facade import (
     claim_running,
@@ -336,21 +336,7 @@ class CompactV2Service:
                     )
 
             if log_window:
-                log_file = (
-                    self.log_dir
-                    / f"compact_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-                )
-                try:
-                    log_file.write_text("\n".join(log_window.lines()))
-                    job.log_file_path = str(log_file)
-                    job.has_logs = True
-                    job.logs = f"Logs saved to: {log_file.name}"
-                except Exception as e:
-                    job.has_logs = False
-                    job.logs = f"Failed to save logs: {e}"
-                    logger.error(
-                        "Failed to save borg2 compact logs", job_id=job_id, error=str(e)
-                    )
+                save_log(job, self.log_dir, "compact", log_window, job_id=job_id)
 
             job_fields = ["progress", "progress_message", "logs"]
             if job.stats is not None:

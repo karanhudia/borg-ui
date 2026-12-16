@@ -20,7 +20,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
-from app.services.borg_job_record import JobWrites
+from app.services.borg_job_record import JobWrites, save_log
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
@@ -293,21 +293,7 @@ class CheckV2Service:
                 logger.error("Borg2 check failed", job_id=job_id, exit_code=returncode)
 
             if log_window:
-                log_file = (
-                    self.log_dir
-                    / f"check_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-                )
-                try:
-                    log_file.write_text("\n".join(log_window.lines()))
-                    job.log_file_path = str(log_file)
-                    job.has_logs = True
-                    job.logs = f"Logs saved to: {log_file.name}"
-                except Exception as e:
-                    job.has_logs = False
-                    job.logs = f"Failed to save logs: {e}"
-                    logger.error(
-                        "Failed to save borg2 check logs", job_id=job_id, error=str(e)
-                    )
+                save_log(job, self.log_dir, "check", log_window, job_id=job_id)
 
             await writes.write_end(
                 job,
