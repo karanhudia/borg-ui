@@ -54,6 +54,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Without owner_user_id a personal service would read as an instance one:
+    # listed to admins with its URL and sent every event. Drop them first.
+    personal = "SELECT id FROM notification_settings WHERE owner_user_id IS NOT NULL"
+    op.execute(
+        f"DELETE FROM repository_notifications WHERE notification_setting_id IN ({personal})"
+    )
+    op.execute("DELETE FROM notification_settings WHERE owner_user_id IS NOT NULL")
     with op.batch_alter_table("system_settings") as batch:
         batch.drop_column("personal_notifications_enabled")
     with op.batch_alter_table("notification_settings") as batch:

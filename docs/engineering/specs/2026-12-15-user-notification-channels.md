@@ -80,3 +80,16 @@ so a later phase does not start sending to rows created before it existed.
   later if asked for. Deleting the user removes them.
 - Phase 1 is backend only; the switch has no UI until phase 2, so the feature is
   dormant on upgrade.
+
+## Review decisions (2026-12-16, PR #1736)
+
+- Senders pass a repository name or path, and a name can equal another
+  repository's path. For a personal service the event must name exactly one
+  repository; an ambiguous one is not sent. Passing repository ids through
+  all nine senders is left for a later cleanup.
+- The owner check runs again right before each delivery, so a message queued
+  behind a slow one stops if access is revoked meanwhile.
+- The schema downgrade deletes personal services first, so they never turn
+  into instance services.
+- Private destinations stay allowed once the switch is on. That is the
+  policy the switch exists for; no per-host filter.

@@ -37,6 +37,15 @@ def _require_switch(db: Session) -> None:
         )
 
 
+def _require_switch_and_release(db: Session) -> None:
+    """For the test route: end the transaction before Apprise's network call,
+    so a slow destination never holds a pooled connection."""
+    try:
+        _require_switch(db)
+    finally:
+        db.rollback()
+
+
 def _own(db: Session, user: User, setting_id: int) -> NotificationSettings:
     setting = (
         db.query(NotificationSettings)
@@ -145,5 +154,5 @@ async def test_personal_notification(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    await run_off_loop(_require_switch, db)
+    await run_off_loop(_require_switch_and_release, db)
     return await notification_service.test_notification(request.service_url)

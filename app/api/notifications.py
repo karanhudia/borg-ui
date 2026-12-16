@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.database.database import get_db
 from app.database.models import NotificationSettings, Repository
@@ -93,6 +93,21 @@ class NotificationSettingsUpdate(BaseModel):
     notify_on_backup_report: Optional[bool] = None
     monitor_all_repositories: Optional[bool] = None
     repository_ids: Optional[List[int]] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_null_for_required_columns(cls, data):
+        # Omitted means unchanged; an explicit null would only fail the
+        # NOT NULL constraint at commit. title_prefix may be cleared.
+        if isinstance(data, dict):
+            nulls = sorted(
+                key
+                for key, value in data.items()
+                if value is None and key not in ("title_prefix", "repository_ids")
+            )
+            if nulls:
+                raise ValueError(f"may not be null: {', '.join(nulls)}")
+        return data
 
 
 class RepositoryInfo(BaseModel):

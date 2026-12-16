@@ -78,15 +78,15 @@ def _sanitize_ssh_url(url: str) -> str:
     return re.sub(r"://[^\s/?#]*@", "://", url)
 
 
-def _get_repository(db: Session, name_or_path: str) -> Optional[Repository]:
-    """Get repository by name or path."""
+def _repository_filter(name_or_path: str):
     from sqlalchemy import or_
 
-    return (
-        db.query(Repository)
-        .filter(or_(Repository.name == name_or_path, Repository.path == name_or_path))
-        .first()
-    )
+    return or_(Repository.name == name_or_path, Repository.path == name_or_path)
+
+
+def _get_repository(db: Session, name_or_path: str) -> Optional[Repository]:
+    """Get repository by name or path."""
+    return db.query(Repository).filter(_repository_filter(name_or_path)).first()
 
 
 def _notification_applies_to_repository(
@@ -95,14 +95,28 @@ def _notification_applies_to_repository(
     """Whether a per repository event goes to this setting.
 
     A personal service (one with an owner) also needs the switch on, an
-    active owner and an owner who may view the repository, all checked now
-    rather than when the service was saved.
+    active owner and an owner who may view the repository. The check runs
+    again right before each delivery (`_still_wanted`), so the event's
+    repository is kept on the setting for it.
     """
     personal = setting.owner_user_id is not None
     if setting.monitor_all_repositories and not personal:
         return True
 
-    repo = _get_repository(db, repository_name_or_path)
+    if personal:
+        setting._event_repository = repository_name_or_path
+        # A name can equal another repository's path. Only an event that
+        # names exactly one repository can be authorized for a personal
+        # service, so it is never sent another repository's details.
+        matches = (
+            db.query(Repository)
+            .filter(_repository_filter(repository_name_or_path))
+            .limit(2)
+            .all()
+        )
+        repo = matches[0] if len(matches) == 1 else None
+    else:
+        repo = _get_repository(db, repository_name_or_path)
     if not repo:
         return False
 
@@ -606,14 +620,25 @@ def _plain(settings, title: str, body: str):
 # always has.
 
 
-def _still_exists(db: Session, setting_id: int) -> bool:
-    found = (
-        db.query(NotificationSettings.id)
+def _still_wanted(db: Session, setting_id: int, repository: Optional[str]) -> bool:
+    """The setting still exists and, for a personal service, the event's
+    repository still passes the owner check: access revoked, an owner
+    deactivated or the switch turned off while earlier deliveries ran stops
+    the ones still queued."""
+    setting = (
+        db.query(NotificationSettings)
         .filter(NotificationSettings.id == setting_id)
         .first()
     )
+    wanted = setting is not None and (
+        setting.owner_user_id is None
+        or (
+            repository is not None
+            and _notification_applies_to_repository(db, setting, repository)
+        )
+    )
     db.commit()
-    return found is not None
+    return wanted
 
 
 def _record_sent(db: Session, setting_id: int) -> None:
@@ -628,6 +653,7 @@ def _record_sent(db: Session, setting_id: int) -> None:
 async def _send_to_service(
     db: Session,
     setting_id: int,
+    repository: Optional[str],
     service_name: str,
     service_url: str,
     title: str,
@@ -636,11 +662,11 @@ async def _send_to_service(
 ) -> None:
     """Send one notification: HTML for email services, Markdown for chat.
 
-    A setting deleted while an earlier delivery ran is skipped. Failures are
-    logged, never raised.
+    A setting deleted, or a personal one no longer allowed, while an earlier
+    delivery ran is skipped. Failures are logged, never raised.
     """
     try:
-        if not await run_off_loop(_still_exists, db, setting_id):
+        if not await run_off_loop(_still_wanted, db, setting_id, repository):
             return
 
         apobj = apprise.Apprise()
@@ -680,7 +706,15 @@ def _delivered(prepare):
     def messages(session, *args, **kwargs):
         try:
             prepared = [
-                (setting.id, setting.name, setting.service_url, title, html, markdown)
+                (
+                    setting.id,
+                    getattr(setting, "_event_repository", None),
+                    setting.name,
+                    setting.service_url,
+                    title,
+                    html,
+                    markdown,
+                )
                 for setting, title, html, markdown in prepare(*args, **kwargs)
             ]
             if prepared:

@@ -288,3 +288,61 @@ def test_admin_turns_switch_on_through_system_settings(
     assert response.status_code == 200
     body = test_client.get("/api/settings/system", headers=admin_headers).json()
     assert body["settings"]["personal_notifications_enabled"] is True
+
+
+@pytest.mark.unit
+def test_update_rejects_null_for_required_fields(
+    test_client, test_db, test_user, auth_headers
+):
+    _switch(test_db, True)
+    mine = _personal(test_db, test_user, title_prefix="[x]")
+    refused = test_client.put(
+        f"{API}/{mine.id}", json={"enabled": None}, headers=auth_headers
+    )
+    assert refused.status_code == 422
+    cleared = test_client.put(
+        f"{API}/{mine.id}", json={"title_prefix": None}, headers=auth_headers
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["title_prefix"] is None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_not_sent_when_event_names_two_repositories(
+    test_db, test_user, mock_apprise
+):
+    """A name equal to another repository's path cannot borrow its access."""
+    _switch(test_db, True)
+    seen = Repository(name="/srv/shared", path="/srv/seen")
+    hidden = Repository(name="hidden", path="/srv/shared")
+    test_db.add_all([seen, hidden])
+    test_db.commit()
+    _grant(test_db, test_user, seen)
+    _personal(test_db, test_user, notify_on_backup_failure=True)
+    await notification_service.send_backup_failure(test_db, "/srv/shared", "boom")
+    mock_apprise.return_value.notify.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_queued_delivery_rechecks_access(test_db, test_user, mock_apprise):
+    """Access revoked while an earlier delivery runs stops the queued one."""
+    _switch(test_db, True)
+    repo = _repo(test_db, "seen")
+    _grant(test_db, test_user, repo)
+    instance = NotificationSettings(
+        name="Ops", service_url="slack://ops/", notify_on_backup_failure=True
+    )
+    test_db.add(instance)
+    test_db.commit()
+    _personal(test_db, test_user, notify_on_backup_failure=True)
+
+    def revoke(**kwargs):
+        test_db.query(UserRepositoryPermission).delete()
+        test_db.commit()
+        return True
+
+    mock_apprise.return_value.notify.side_effect = revoke
+    await notification_service.send_backup_failure(test_db, repo.name, "boom")
+    assert mock_apprise.return_value.notify.call_count == 1
