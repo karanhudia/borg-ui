@@ -1,29 +1,29 @@
 {
-  "generatedAt": "2026-12-16T10:47:47.417Z",
+  "generatedAt": "2026-12-16T10:59:03.538Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1742 visual report",
     "commitSha": "c08948fdfbe6",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49778478035"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49780465776"
   },
   "totals": {
     "baseline": 1584,
-    "actual": 1592,
+    "actual": 1596,
     "compared": 1584,
     "changed": 10,
-    "added": 8,
+    "added": 12,
     "removed": 0,
     "unchanged": 1574
   },
   "changed": [
     {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
-      "diffPixels": 164689,
+      "fileName": "components-archives-filepeekdialog--view--mobile.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--view--mobile.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--view--mobile.png",
+      "diffPixels": 542,
       "totalPixels": 329160,
-      "diffRatio": 0.5003311459472597,
+      "diffRatio": 0.0016466156276582816,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -57,9 +57,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--busy--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--busy--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--busy--mobile.png",
-      "diffPixels": 1213,
+      "diffPixels": 1202,
       "totalPixels": 329160,
-      "diffRatio": 0.003685137926844088,
+      "diffRatio": 0.0036517195284967796,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -75,9 +75,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--busy.png",
       "actualPath": "images/actual/settings-backgroundworktab--busy.png",
       "diffPath": "images/diff/settings-backgroundworktab--busy.png",
-      "diffPixels": 1822,
+      "diffPixels": 1728,
       "totalPixels": 1024000,
-      "diffRatio": 0.001779296875,
+      "diffRatio": 0.0016875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -93,9 +93,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--idle--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--idle--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--idle--mobile.png",
-      "diffPixels": 1206,
+      "diffPixels": 1202,
       "totalPixels": 329160,
-      "diffRatio": 0.0036638716733503464,
+      "diffRatio": 0.0036517195284967796,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -111,9 +111,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--idle.png",
       "actualPath": "images/actual/settings-backgroundworktab--idle.png",
       "diffPath": "images/diff/settings-backgroundworktab--idle.png",
-      "diffPixels": 1822,
+      "diffPixels": 1728,
       "totalPixels": 1024000,
-      "diffRatio": 0.001779296875,
+      "diffRatio": 0.0016875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -129,9 +129,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused--mobile.png",
-      "diffPixels": 1206,
+      "diffPixels": 1202,
       "totalPixels": 329160,
-      "diffRatio": 0.0036638716733503464,
+      "diffRatio": 0.0036517195284967796,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -147,9 +147,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused-as-operator--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused-as-operator--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused-as-operator--mobile.png",
-      "diffPixels": 1213,
+      "diffPixels": 1202,
       "totalPixels": 329160,
-      "diffRatio": 0.003685137926844088,
+      "diffRatio": 0.0036517195284967796,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -165,9 +165,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused-as-operator.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused-as-operator.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused-as-operator.png",
-      "diffPixels": 1824,
+      "diffPixels": 1728,
       "totalPixels": 1024000,
-      "diffRatio": 0.00178125,
+      "diffRatio": 0.0016875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -183,9 +183,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused.png",
-      "diffPixels": 1822,
+      "diffPixels": 1728,
       "totalPixels": 1024000,
-      "diffRatio": 0.001779296875,
+      "diffRatio": 0.0016875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -213,6 +213,22 @@
     {
       "fileName": "components-restorecheckcoverage--fleet.png",
       "actualPath": "images/actual/components-restorecheckcoverage--fleet.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--load-failed--mobile.png",
+      "actualPath": "images/actual/components-restorecheckcoverage--load-failed--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--load-failed-dark--mobile.png",
+      "actualPath": "images/actual/components-restorecheckcoverage--load-failed-dark--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--load-failed-dark.png",
+      "actualPath": "images/actual/components-restorecheckcoverage--load-failed-dark.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--load-failed.png",
+      "actualPath": "images/actual/components-restorecheckcoverage--load-failed.png"
     },
     {
       "fileName": "components-restorecheckcoverage--loading--mobile.png",
@@ -1488,6 +1504,9 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
+    },
+    {
       "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
@@ -1501,9 +1520,6 @@
     },
     {
       "fileName": "components-archives-filepeekdialog--not-text.png"
-    },
-    {
-      "fileName": "components-archives-filepeekdialog--view--mobile.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--view.png"
