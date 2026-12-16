@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-16T03:15:40.286Z",
+  "generatedAt": "2026-12-16T04:02:26.457Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1730 visual report",
-    "commitSha": "817c0fe50992",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49708134241"
+    "commitSha": "3f78f4d16213",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49714747222"
   },
   "totals": {
     "baseline": 1570,
     "actual": 1570,
     "compared": 1570,
-    "changed": 2,
+    "changed": 4,
     "added": 0,
     "removed": 0,
-    "unchanged": 1568
+    "unchanged": 1566
   },
   "changed": [
     {
@@ -21,9 +21,9 @@
       "baselinePath": "images/baseline/components-analyticsconsentbanner--default--mobile.png",
       "actualPath": "images/actual/components-analyticsconsentbanner--default--mobile.png",
       "diffPath": "images/diff/components-analyticsconsentbanner--default--mobile.png",
-      "diffPixels": 33742,
+      "diffPixels": 33835,
       "totalPixels": 329160,
-      "diffRatio": 0.10250941791226151,
+      "diffRatio": 0.10279195528010694,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -39,9 +39,45 @@
       "baselinePath": "images/baseline/components-analyticsconsentbanner--default.png",
       "actualPath": "images/actual/components-analyticsconsentbanner--default.png",
       "diffPath": "images/diff/components-analyticsconsentbanner--default.png",
-      "diffPixels": 20860,
+      "diffPixels": 21323,
       "totalPixels": 1024000,
-      "diffRatio": 0.02037109375,
+      "diffRatio": 0.0208232421875,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "fileName": "components-archives-filepeekdialog--view--mobile.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--view--mobile.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--view--mobile.png",
+      "diffPixels": 542,
+      "totalPixels": 329160,
+      "diffRatio": 0.0016466156276582816,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "components-codediffview--identical.png",
+      "baselinePath": "images/baseline/components-codediffview--identical.png",
+      "actualPath": "images/actual/components-codediffview--identical.png",
+      "diffPath": "images/diff/components-codediffview--identical.png",
+      "diffPixels": 279966,
+      "totalPixels": 1024000,
+      "diffRatio": 0.273404296875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -1281,9 +1317,6 @@
       "fileName": "components-archives-filepeekdialog--not-text.png"
     },
     {
-      "fileName": "components-archives-filepeekdialog--view--mobile.png"
-    },
-    {
       "fileName": "components-archives-filepeekdialog--view.png"
     },
     {
@@ -1540,9 +1573,6 @@
     },
     {
       "fileName": "components-codediffview--identical--mobile.png"
-    },
-    {
-      "fileName": "components-codediffview--identical.png"
     },
     {
       "fileName": "components-commandpreview--borg-2-remote-path--mobile.png"
