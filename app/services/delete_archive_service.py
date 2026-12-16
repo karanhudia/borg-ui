@@ -4,7 +4,7 @@ import structlog
 from sqlalchemy.orm import Session
 from app.utils.proc_stat import get_process_start_time
 from app.database.models import Repository
-from app.database.database import JobSessionTurns, SessionLocal
+from app.database.database import JobSessionTurns, SessionLocal, check_out_off_loop
 from app.config import settings
 from app.core.borg import borg
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
@@ -148,6 +148,9 @@ class DeleteArchiveService:
                 on_line=on_line,
             )
 
+            # the reads and the end write after Borg
+            await check_out_off_loop(db)
+
             # Not by the row as it is now: a cancel may have marked it when
             # Borg had already removed the archive.
             status = classify_exit(returncode, cancelled=cancel_read)
@@ -218,7 +221,7 @@ class DeleteArchiveService:
             job.completed_at = completed_at
             await writes.write_end(job, ["progress", "progress_message"])
 
-            logger.info("Delete job finished", job_id=job_id, status=job.status)
+            logger.info("Delete job finished", job_id=job_id, status=status)
 
         except Exception as e:
             logger.error("Failed to execute delete job", job_id=job_id, error=str(e))

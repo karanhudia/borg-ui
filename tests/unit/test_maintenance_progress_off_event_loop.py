@@ -732,3 +732,31 @@ async def test_a_job_ends_with_its_process_not_with_its_heartbeat_interval(
     await ended(task, "the job ends when its process has ended")
 
     assert database.job(job_id, kind.operation)["status"] == "completed"
+
+
+@pytest.mark.unit
+async def test_the_loop_runs_while_the_end_of_a_job_waits_for_a_connection(
+    kind, database, jobs, monkeypatch
+):
+    """The pool is exhausted once Borg and the job's last turn have ended:
+    the reads that follow wait for a connection in a thread."""
+    run, held = kind.module.run_borg_job_process, []
+
+    async def then_exhaust_the_pool(*command, **options):
+        returncode = await run(*command, **options)
+        held.append(await database.hold_every_connection())
+        return returncode
+
+    monkeypatch.setattr(kind.module, "run_borg_job_process", then_exhaust_the_pool)
+    job_id, process, task = await jobs.start()
+    process.exits(0)
+    await until(lambda: held, "the pool is exhausted")
+    try:
+        await a_while()
+        assert held[0].still_held(), "the job waited for a connection on the loop"
+        assert not task.done()
+    finally:
+        held[0].release()
+
+    await ended(task, "the job ends")
+    assert database.job(job_id, kind.operation)["status"] == "completed"

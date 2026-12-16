@@ -19,7 +19,12 @@ import structlog
 
 from app.utils.proc_stat import get_process_start_time as _get_process_start_time
 from app.database.models import Repository
-from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
+from app.database.database import (
+    JobLiveValues,
+    JobSessionTurns,
+    SessionLocal,
+    check_out_off_loop,
+)
 from app.core.borg2 import _get_borg2_binary, ensure_borg2_repository_url
 from app.config import settings
 from app.services.borg2_compact_stats import is_stats_line, parse_compact_stats
@@ -291,7 +296,9 @@ class CompactV2Service:
                 on_line=on_line,
                 last=write_last_progress,
             )
-            # No turn runs any more: the rows are the loop's again.
+            # No turn runs any more: the rows are the loop's again, with a
+            # connection checked out in a thread, where a full pool waits.
+            await check_out_off_loop(db)
             live.apply_to(job)
 
             size_written = False

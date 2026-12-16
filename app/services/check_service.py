@@ -6,7 +6,12 @@ import structlog
 from sqlalchemy.orm import Session
 from app.utils.proc_stat import get_process_start_time
 from app.database.models import Repository
-from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
+from app.database.database import (
+    JobLiveValues,
+    JobSessionTurns,
+    SessionLocal,
+    check_out_off_loop,
+)
 from app.config import settings
 from app.core.borg import borg
 from app.services.notification_service import NotificationService
@@ -284,7 +289,9 @@ class CheckService:
                 on_line=on_line,
                 last=write_last_progress,
             )
-            # No turn runs any more: the rows are the loop's again.
+            # No turn runs any more: the rows are the loop's again, with a
+            # connection checked out in a thread, where a full pool waits.
+            await check_out_off_loop(db)
             live.apply_to(job)
 
             # Update job status

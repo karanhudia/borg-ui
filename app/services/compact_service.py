@@ -6,7 +6,12 @@ import structlog
 from sqlalchemy.orm import Session
 from app.utils.proc_stat import get_process_start_time
 from app.database.models import Repository
-from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
+from app.database.database import (
+    JobLiveValues,
+    JobSessionTurns,
+    SessionLocal,
+    check_out_off_loop,
+)
 from app.config import settings
 from app.core.borg import borg
 from app.services.maintenance_state import apply_compact_completion
@@ -238,7 +243,9 @@ class CompactService:
                 on_line=on_line,
                 last=write_last_progress,
             )
-            # No turn runs any more: the rows are the loop's again.
+            # No turn runs any more: the rows are the loop's again, with a
+            # connection checked out in a thread, where a full pool waits.
+            await check_out_off_loop(db)
             live.apply_to(job)
 
             # Update job status
@@ -264,13 +271,14 @@ class CompactService:
 
             save_log(job, self.log_dir, "compact", log_window, job_id=job_id)
 
+            final_status = job.status  # the commit expires the row
             await writes.write_end(
                 job,
                 ["progress", "progress_message", "logs"],
                 repository,
                 ["last_compact"],
             )
-            logger.info("Compact job completed", job_id=job_id, status=job.status)
+            logger.info("Compact job completed", job_id=job_id, status=final_status)
 
         except Exception as e:
             logger.error("Compact execution failed", job_id=job_id, error=str(e))
