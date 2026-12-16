@@ -90,6 +90,7 @@ import {
   type DatabaseScanChoice,
   type ScanTargetState,
 } from './DatabaseScanDialog'
+import { agentDisplayName } from '../../../utils/agentDisplayName'
 
 type SourceChoiceView = 'paths' | 'database' | 'database-detail' | 'container' | 'app'
 type ScriptMode = 'create' | 'reuse' | 'skip'
@@ -732,8 +733,7 @@ function sourceLocationLabel(
   if (location.source_type === 'agent') {
     const agent = agentMachines.find((item) => item.id === location.agent_machine_id)
     return (
-      agent?.hostname ||
-      agent?.name ||
+      agentDisplayName(agent) ||
       t('backupPlans.sourceChooser.agentFallback', {
         id: location.agent_machine_id,
       })
@@ -774,13 +774,8 @@ function getAgentRepoConstraint(
   const agent = agentMachines.find((item) => item.id === repository.agent_machine_id)
   return {
     agentId: repository.agent_machine_id,
-    agentName: agent ? agentDisplayName(agent) : `Agent #${repository.agent_machine_id}`,
+    agentName: agentDisplayName(agent) || `Agent #${repository.agent_machine_id}`,
   }
-}
-
-function agentDisplayName(agent?: AgentMachineResponse | null) {
-  if (!agent) return ''
-  return agent.hostname || agent.name || `Agent #${agent.id}`
 }
 
 export function SourceSelectionDialog({
@@ -2141,7 +2136,7 @@ export function SourceSelectionDialog({
                             <HardDrive size={14} />
                           )}
                         </Box>
-                        <Typography variant="subtitle2" noWrap sx={{ flexShrink: 0 }}>
+                        <Typography variant="subtitle2" noWrap sx={{ minWidth: 0 }}>
                           {sourceLocationLabel(location, sshConnections, agentMachines, t)}
                         </Typography>
                         {location.snapshot && (

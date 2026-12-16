@@ -40,6 +40,7 @@ import type { BackupPlanWizardStepProps } from './types'
 import { ScriptRunTargetField } from './ScriptRunTargetField'
 import { formatSshConnectionLabel } from './helpers'
 import { planSourceHostConnectionId } from '../../../utils/planSourceHost'
+import { agentDisplayName } from '../../../utils/agentDisplayName'
 
 type ScriptsStepProps = Pick<
   BackupPlanWizardStepProps,
@@ -154,9 +155,7 @@ export function ScriptsStep({
   )
   const planAgentId = agentIds.size === 1 ? [...agentIds][0] : null
   const planAgent = (agentMachines || []).find((agent) => agent.id === planAgentId) || null
-  const planAgentLabel = planAgent
-    ? planAgent.hostname || planAgent.name || `Agent #${planAgent.id}`
-    : ''
+  const planAgentLabel = planAgent ? agentDisplayName(planAgent) || `Agent #${planAgent.id}` : ''
 
   const [agentScriptsData, setAgentScriptsData] = useState<AgentScriptsResponse | null>(null)
   const [agentScriptsError, setAgentScriptsError] = useState(false)

@@ -7,8 +7,9 @@ import AppTemplateFolderPanel from '../../app-templates/AppTemplateFolderPanel'
 import type { AppScanTarget } from '../../app-templates/appTemplates'
 import PathSelectorField from '../../shared/PathSelectorField'
 import type { QuickStartStepProps } from '../quickStartState'
-import { agentIsOnline, agentLabel, useManagedAgent } from '../quickStartAgent'
+import { agentIsOnline, useManagedAgent } from '../quickStartAgent'
 import { sshBrowseConfig, useSshConnection } from '../quickStartSsh'
+import { agentDisplayName } from '../../../utils/agentDisplayName'
 
 export default function QuickStartFoldersStep({ answers, onChange }: QuickStartStepProps) {
   const { t } = useTranslation()
@@ -64,8 +65,8 @@ export default function QuickStartFoldersStep({ answers, onChange }: QuickStartS
               })
             : onAgent && agent
               ? agentIsOnline(agent)
-                ? t('quickStart.folders.remoteHint', { machine: agentLabel(agent) })
-                : t('quickStart.agent.offlineBrowse', { machine: agentLabel(agent) })
+                ? t('quickStart.folders.remoteHint', { machine: agentDisplayName(agent) })
+                : t('quickStart.agent.offlineBrowse', { machine: agentDisplayName(agent) })
               : t('quickStart.folders.hint')}
         </Typography>
       </Box>
@@ -97,7 +98,7 @@ export default function QuickStartFoldersStep({ answers, onChange }: QuickStartS
           connectionType={remote ? 'ssh' : onAgent ? 'agent' : 'local'}
           sshConfig={remote ? sshBrowseConfig(connection) : undefined}
           agentId={agent?.id}
-          agentName={agent ? agentLabel(agent) : undefined}
+          agentName={agent ? agentDisplayName(agent) : undefined}
           agentDefaultPath={agent?.default_path}
           browseButtonDisabled={onAgent && !agentIsOnline(agent)}
           initialPath={remote ? connection?.default_path || '/' : undefined}

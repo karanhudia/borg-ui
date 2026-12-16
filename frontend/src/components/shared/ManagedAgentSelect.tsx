@@ -1,6 +1,7 @@
 import { Alert, Box } from '@mui/material'
 import { Laptop } from 'lucide-react'
 import RichSelect, { type RichSelectOption } from './RichSelect'
+import { agentDisplayName, agentHostnameDetail } from '../../utils/agentDisplayName'
 
 export interface ManagedAgentSummary {
   id: number
@@ -45,7 +46,7 @@ export default function ManagedAgentSelect({
   const options: RichSelectOption[] = agents.map((agent) => ({
     value: String(agent.id),
     icon: <Laptop size={16} />,
-    primary: agent.hostname || agent.name,
+    primary: agentDisplayName(agent),
     secondary: formatSecondary(agent),
     indicator:
       agent.status === 'online' ? (
@@ -86,6 +87,5 @@ function StatusDot({ color }: { color: string }) {
 }
 
 function formatSecondary(agent: ManagedAgentSummary): string {
-  const metaSecondary = agent.hostname && agent.name !== agent.hostname ? agent.name : undefined
-  return [metaSecondary, agent.status].filter(Boolean).join(' · ')
+  return [agentHostnameDetail(agent), agent.status].filter(Boolean).join(' · ')
 }

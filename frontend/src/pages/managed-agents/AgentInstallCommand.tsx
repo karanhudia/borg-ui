@@ -11,6 +11,7 @@ import {
   type BorgInstallMode,
 } from './agentInstallCommandText'
 import InsecureCommandWarning from './InsecureCommandWarning'
+import { agentDisplayName } from '../../utils/agentDisplayName'
 
 const spin = keyframes`
   from { transform: rotate(0deg); }
@@ -174,7 +175,7 @@ export default function AgentInstallCommand({
           >
             {connectedAgent
               ? t('managedAgents.installCommand.connected', {
-                  name: connectedAgent.name || connectedAgent.hostname || t('managedAgents.agent'),
+                  name: agentDisplayName(connectedAgent) || t('managedAgents.agent'),
                 })
               : t('managedAgents.installCommand.waiting')}
           </Typography>
