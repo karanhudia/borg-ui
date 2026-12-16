@@ -401,8 +401,13 @@ class CheckService:
                 repository_id=repository_id,
             )
 
-            # Send notifications for completed or failed checks (skip cancelled)
-            if job.status in ["completed", "failed"]:
+            # Send notifications for completed or failed checks. A cancelled one
+            # sends none, also where its row still reads Borg's exit code and
+            # the executor makes `cancelled` of it.
+            if (
+                job.status in ["completed", "failed"]
+                and job_id not in self.cancel_requested
+            ):
                 try:
                     # Calculate duration
                     duration_seconds = None
@@ -458,6 +463,9 @@ class CheckService:
                     job_id=job_id,
                     repository_id=repository_id,
                 )
+
+                if job_id in self.cancel_requested:
+                    return  # cancelled: no notification
 
                 # Send failure notification
                 try:

@@ -466,7 +466,26 @@ async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypat
     job = runs.job(job_id)
     assert job["status"] == "failed"
     assert job["error_message"] == f"{kind.title} failed with exit code 143"
+    runs.notify.assert_not_awaited()
     assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("check-1")
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_a_check_that_breaks_off_is_reported_unless_cancelled(runs, cancelled):
+    async def break_off(*_command, **_kwargs):
+        if cancelled:
+            [job_id] = runs.service.active_runs
+            await runs.cancel(job_id)
+        raise OSError("no borg")
+
+    job_id, task = runs.run("", start=break_off)
+    await ended(task, "the check ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("failed", "no borg")
+    assert runs.notify.await_count == (0 if cancelled else 1)
 
 
 @pytest.mark.unit

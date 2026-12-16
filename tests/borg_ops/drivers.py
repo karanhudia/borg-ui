@@ -6,6 +6,7 @@ A driver holds what really differs between Borg 1 and Borg 2 in the API:
   Borg 2 archive name is a series shared by many archives);
 - the Borg command that lists the archives;
 - the files Borg keeps while it holds a lock;
+- whether a failed check sends a notification;
 - whether this server can run the major at all (Borg 2 is a Pro feature).
 
 Everything both majors share (job status, cancel, running jobs) lives in
@@ -52,6 +53,8 @@ class Archive:
 class BorgDriver(ABC):
     major: int
     list_command: str  # the Borg subcommand `list_archives` has the server run
+    # Whether a check that failed sends a notification.
+    notifies_of_failed_checks: bool
 
     def __init__(self, api: Api):
         self.api = api
@@ -97,6 +100,7 @@ class BorgDriver(ABC):
 class Borg1Driver(BorgDriver):
     major = 1
     list_command = "list"
+    notifies_of_failed_checks = True
 
     def unavailable_reason(self) -> Optional[str]:
         if not self.api.capabilities()["borg_version"]:
@@ -156,6 +160,7 @@ class Borg1Driver(BorgDriver):
 class Borg2Driver(BorgDriver):
     major = 2
     list_command = "repo-list"
+    notifies_of_failed_checks = False
     PASSPHRASE = "borg2-test-passphrase"
     NO_LICENCE = (
         "Borg 2 is a Pro feature and this server has no plan with it: "
