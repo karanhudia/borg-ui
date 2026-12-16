@@ -74,9 +74,9 @@ def _mock_process(returncode=0):
     proc.returncode = returncode
     proc.pid = 12345
     proc.stdout = AsyncMock()
-    proc.stdout.__aiter__ = AsyncMock(return_value=iter([]))
+    proc.stdout.__aiter__.return_value = []
     proc.stderr = AsyncMock()
-    proc.stderr.__aiter__ = AsyncMock(return_value=iter([]))
+    proc.stderr.__aiter__.return_value = []
     proc.wait = AsyncMock(return_value=returncode)
     return proc
 

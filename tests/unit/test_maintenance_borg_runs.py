@@ -1,0 +1,472 @@
+"""The check and compact services from start to verdict, with a child process
+for Borg. What `run_borg_job_process` does by itself is in
+`test_borg_job_process.py`."""
+
+import asyncio
+import json
+import signal
+import sys
+import textwrap
+from dataclasses import dataclass
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+import app.services.check_service as check_v1
+import app.services.compact_service as compact_v1
+from app.database.models import Repository
+from app.services.operations.job_facade import resolve_maintenance_job
+from tests.unit.test_maintenance_progress_off_event_loop import MaintenanceDatabase
+from tests.utils.off_loop import databases, ended, until
+from tests.utils.operations import seed_job_operation
+
+_PRELUDE = textwrap.dedent(
+    """
+    import json, os, signal, sys, time
+
+    def fill(fd):
+        for _ in range(1024):
+            os.write(fd, b"x" * 1023 + b"\\n")
+
+    def progress(current, total=100, message="Working", finished=False):
+        line = json.dumps({
+            "type": "progress_percent", "message": message, "current": current,
+            "total": total, "finished": finished,
+        })
+        os.write(2, line.encode() + b"\\n")
+    """
+)
+
+# Reports that it handles SIGTERM, and fills a pipe before it exits on it.
+_LOUD_ON_SIGTERM = """
+def stop(*_):
+    fill(1)
+    fill(2)
+    sys.exit(143)
+signal.signal(signal.SIGTERM, stop)
+open(sys.argv[1], "w").close()
+while True:
+    time.sleep(0.02)
+"""
+
+
+@dataclass(frozen=True)
+class Service:
+    """One of the services, as the tests drive it."""
+
+    name: str
+    module: object
+    service_class: str
+    operation: str
+    borg_version: int
+    # what the row reads after Borg has reported 42 of 100
+    progress_at_42: int
+
+    def __str__(self) -> str:
+        return self.name
+
+    @property
+    def title(self) -> str:
+        return self.operation.capitalize()
+
+
+SERVICES = [
+    Service("check-1", check_v1, "CheckService", "check", 1, 71),
+    Service("compact-1", compact_v1, "CompactService", "compact", 1, 42),
+]
+
+
+def only(*names):
+    """Run a test for these services alone."""
+    return pytest.mark.parametrize(
+        "kind",
+        [kind for kind in SERVICES if kind.name in names],
+        ids=str,
+        indirect=True,
+    )
+
+
+class Runs:
+    """One repository, and jobs on it whose Borg is a script."""
+
+    def __init__(self, database, kind, service, tmp_path, monkeypatch) -> None:
+        self.database = database
+        self.kind = kind
+        self.service = service
+        self.notify = AsyncMock()
+        self.ready = tmp_path / "ready"
+        self.commands = []
+        self.processes = []
+        self.tasks = []
+        self._start = asyncio.create_subprocess_exec
+        self._monkeypatch = monkeypatch
+
+    def seed(self, status="pending", **job) -> tuple[int, int]:
+        with self.database.sessions() as session:
+            repository = Repository(
+                name="repo",
+                path="/tmp/maintained-repo",
+                encryption="none",
+                repository_type="local",
+                borg_version=self.kind.borg_version,
+            )
+            session.add(repository)
+            session.flush()
+            job_id = seed_job_operation(
+                session,
+                self.kind.operation,
+                repository_id=repository.id,
+                status=status,
+                **job,
+            ).id
+            session.commit()
+            return job_id, repository.id
+
+    async def start_borg(self, script: str, **kwargs):
+        process = await self._start(
+            sys.executable,
+            "-c",
+            _PRELUDE + textwrap.dedent(script),
+            str(self.ready),
+            **kwargs,
+        )
+        self.processes.append(process)
+        return process
+
+    def run(
+        self, script: str, start=None, repository_id=None, **job
+    ) -> tuple[int, asyncio.Task]:
+        async def start_script(*command, **kwargs):
+            self.commands.append(command)
+            return await self.start_borg(script, **kwargs)
+
+        self._monkeypatch.setattr(
+            asyncio, "create_subprocess_exec", start or start_script
+        )
+        job_id, seeded_id = self.seed(**job)
+        execute = getattr(self.service, f"execute_{self.kind.operation}")
+        task = asyncio.ensure_future(execute(job_id, repository_id or seeded_id))
+        self.tasks.append(task)
+        return job_id, task
+
+    async def cancel(self, job_id: int) -> bool:
+        return await getattr(self.service, f"cancel_{self.kind.operation}")(job_id)
+
+    def set_status(self, job_id: int, status: str) -> None:
+        with self.database.sessions() as session:
+            job = resolve_maintenance_job(session, job_id, self.kind.operation)
+            job.status = status
+            session.commit()
+
+    def job(self, job_id: int) -> dict:
+        with self.database.sessions() as session:
+            job = resolve_maintenance_job(session, job_id, self.kind.operation)
+            log_file = job.log_file_path
+            log = Path(log_file).read_text() if log_file else None
+            return {
+                "status": job.status,
+                "progress": job.progress,
+                "progress_message": job.progress_message,
+                "error_message": job.error_message,
+                "completed": job.completed_at is not None,
+                "log": log,
+                "process_pid": job.process_pid,
+            }
+
+    def stamped(self) -> bool:
+        """Whether the repository knows of a check or compact that ended."""
+        with self.database.sessions() as session:
+            repository = session.query(Repository).one()
+            return getattr(repository, f"last_{self.kind.operation}") is not None
+
+    def left_nothing(self) -> bool:
+        """Neither the process nor a mark outlives its run."""
+        return not (
+            self.service.running_processes
+            or self.service.active_runs
+            or self.service.cancel_requested
+        )
+
+
+@pytest.fixture(params=SERVICES, ids=str)
+def kind(request) -> Service:
+    return request.param
+
+
+@pytest.fixture
+async def runs(kind, tmp_path, monkeypatch):
+    module = kind.module
+    settings = MagicMock()
+    settings.data_dir = str(tmp_path)
+    monkeypatch.setattr(module, "settings", settings)
+    monkeypatch.setattr(module, "build_repository_borg_env", lambda *a, **k: ({}, None))
+    for database in databases("sqlite", tmp_path, cls=MaintenanceDatabase):
+        monkeypatch.setattr(module, "SessionLocal", database.sessions)
+        service = getattr(module, kind.service_class)()
+        runs = Runs(database, kind, service, tmp_path, monkeypatch)
+        if hasattr(module, "NotificationService"):
+            monkeypatch.setattr(
+                module.NotificationService, "send_check_completion", runs.notify
+            )
+        try:
+            yield runs
+        finally:
+            for task in runs.tasks:
+                task.cancel()
+            await asyncio.gather(*runs.tasks, return_exceptions=True)
+            for process in runs.processes:
+                if process.returncode is None:
+                    process.kill()
+
+
+# --- the verdict and the saved log -------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "exit_code, status, message",
+    [
+        (0, "completed", "completed successfully"),
+        (1, "completed_with_warnings", "completed with warnings (exit code 1)"),
+        (105, "completed_with_warnings", "completed with warnings (exit code 105)"),
+        (2, "failed", "failed with exit code 2"),
+    ],
+)
+async def test_the_row_after_borg_ended(kind, runs, exit_code, status, message):
+    job_id, task = runs.run(f"progress(42); sys.exit({exit_code})")
+    await ended(task, "the job ends")
+
+    job = runs.job(job_id)
+    message = f"{kind.title} {message}"
+    assert job["status"] == status
+    if status == "failed":
+        assert job["progress"] == kind.progress_at_42
+        assert job["progress_message"] == "Working (42/100)"
+    else:
+        assert job["progress"] == 100
+        assert job["progress_message"] == message
+    assert job["error_message"] == (None if status == "completed" else message)
+    assert job["completed"]
+    assert job["process_pid"] == runs.processes[0].pid
+    assert json.loads(job["log"])["current"] == 42
+    assert runs.stamped() is (status != "failed")
+
+
+@pytest.mark.unit
+async def test_the_row_after_a_cancel_the_heartbeat_read(kind, runs, monkeypatch):
+    monkeypatch.setattr(kind.module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.05)
+    job_id, task = runs.run(
+        "progress(42); open(sys.argv[1], 'w').close(); time.sleep(60)"
+    )
+    await until(runs.ready.exists, "Borg runs")
+    runs.set_status(job_id, "cancelled")
+    await ended(task, "the job ends")
+
+    assert runs.processes[0].returncode == -signal.SIGTERM
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("cancelled", None)
+    assert job["progress"] == kind.progress_at_42
+    assert job["progress_message"] == "Working (42/100)"
+    assert job["completed"]
+    assert json.loads(job["log"])["current"] == 42
+    assert not runs.stamped()
+    runs.notify.assert_not_awaited()
+
+
+@pytest.mark.unit
+async def test_the_saved_log_is_the_last_1000_lines_of_stderr(runs):
+    job_id, task = runs.run(
+        """
+        print("on stdout", flush=True)
+        for i in range(1500):
+            os.write(2, f"line {i}\\n".encode())
+        """
+    )
+    await ended(task, "the job ends")
+
+    assert runs.job(job_id)["log"].split("\n") == [
+        f"line {i}" for i in range(500, 1500)
+    ]
+
+
+@pytest.mark.unit
+@only("check-1")
+@pytest.mark.parametrize(
+    "exit_code, message",
+    [
+        (0, "Check completed successfully"),
+        (1, "Check completed with warnings (exit code 1)"),
+    ],
+)
+async def test_a_partial_check(runs, exit_code, message):
+    job_id, task = runs.run(f"sys.exit({exit_code})", max_duration=600)
+    await ended(task, "the check ends")
+
+    command = list(runs.commands[0])
+    at = command.index("--repository-only")
+    assert command[at : at + 3] == ["--repository-only", "--max-duration", "600"]
+    assert runs.job(job_id)["progress_message"] == message
+    assert runs.stamped()
+
+
+@pytest.mark.unit
+@only("check-1")
+@pytest.mark.parametrize(
+    "exit_code, notified",
+    [
+        (0, [("completed", None)]),
+        (1, []),
+        (2, [("failed", "Check failed with exit code 2")]),
+    ],
+)
+async def test_who_hears_of_a_check(runs, exit_code, notified):
+    """A check that ended with warnings sends no notification."""
+    _, task = runs.run(f"sys.exit({exit_code})", scheduled_check=True)
+    await ended(task, "the check ends")
+
+    sent = [call.kwargs for call in runs.notify.await_args_list]
+    assert [(each["status"], each["error_message"]) for each in sent] == notified
+    assert all(each["check_type"] == "scheduled" for each in sent)
+
+
+@pytest.mark.unit
+async def test_only_borg_1_is_told_how_long_to_wait_for_the_lock(
+    kind, runs, monkeypatch
+):
+    env = {"BORG_LOCK_WAIT": "20"}
+    monkeypatch.setattr(
+        kind.module, "build_repository_borg_env", lambda *a, **k: (env, None)
+    )
+    _, task = runs.run("pass")
+    await ended(task, "the job ends")
+
+    assert ("--lock-wait" in runs.commands[0]) is (kind.borg_version == 1)
+
+
+@pytest.mark.unit
+async def test_a_borg_that_fills_stdout_ends(runs):
+    job_id, task = runs.run("fill(1); os.write(2, b'done\\n')")
+    await ended(task, "the job ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["log"]) == ("completed", "done")
+
+
+# --- a cancel during the start -----------------------------------------------
+
+
+@pytest.mark.unit
+async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypatch):
+    """The cancel finds no process and says so; the run ends Borg once it
+    has started it, without a heartbeat and while the output is read. The
+    verdict stays Borg's exit code: the runner makes `cancelled` of it."""
+    monkeypatch.setattr(kind.module, "CANCELLATION_HEARTBEAT_INTERVAL", 3600)
+    cancels = []
+
+    async def cancel_then_start(*_command, **kwargs):
+        [job_id] = runs.service.active_runs
+        cancels.append(await runs.cancel(job_id))
+        process = await runs.start_borg(_LOUD_ON_SIGTERM, **kwargs)
+        await until(runs.ready.exists, "Borg handles SIGTERM")
+        return process
+
+    job_id, task = runs.run("", start=cancel_then_start)
+    await ended(task, "the job ends")
+
+    assert cancels == [False]
+    assert runs.processes[0].returncode == 143
+    job = runs.job(job_id)
+    assert job["status"] == "failed"
+    assert job["error_message"] == f"{kind.title} failed with exit code 143"
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+async def test_borg_is_tracked_before_its_pid_is_stored(kind, runs, monkeypatch):
+    tracked = []
+
+    def start_time(pid):
+        tracked.append(
+            [process.pid for process in runs.service.running_processes.values()]
+            == [pid]
+        )
+
+    monkeypatch.setattr(kind.module, "get_process_start_time", start_time)
+    _, task = runs.run("pass")
+    await ended(task, "the job ends")
+
+    assert tracked == [True]
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+async def test_borg_is_ended_when_its_pid_cannot_be_stored(kind, runs, monkeypatch):
+    """A job that reads `failed` must not leave a Borg behind that holds the
+    repository."""
+
+    commit = kind.module.commit_with_retry
+
+    async def fail_to_store_the_pid(db, **kwargs):
+        if kwargs["action"].endswith("_store_pid"):
+            raise RuntimeError("the row is gone")
+        await commit(db, **kwargs)
+
+    monkeypatch.setattr(kind.module, "commit_with_retry", fail_to_store_the_pid)
+    job_id, task = runs.run("time.sleep(60)")
+    await ended(task, "the job ends")
+
+    assert runs.processes[0].returncode == -signal.SIGTERM
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("failed", "the row is gone")
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+async def test_no_mark_outlives_a_run_that_failed(runs):
+    async def cancel_then_fail(*_command, **_kwargs):
+        [job_id] = runs.service.active_runs
+        await runs.cancel(job_id)
+        assert runs.service.cancel_requested == {job_id}
+        raise OSError("no such binary")
+
+    job_id, task = runs.run("", start=cancel_then_fail)
+    await ended(task, "the job ends")
+
+    assert runs.job(job_id)["error_message"] == "no such binary"
+    assert runs.left_nothing()
+
+
+async def _runs_no_borg(*_command, **_kwargs):
+    raise AssertionError("the run starts no Borg")
+
+
+@pytest.mark.unit
+async def test_no_mark_outlives_a_run_without_a_repository(kind, runs, monkeypatch):
+    marked = _cancelled_once_the_job_is_read(kind, runs, monkeypatch)
+    job_id, task = runs.run("", start=_runs_no_borg, repository_id=999)
+    await ended(task, "the job ends")
+
+    assert marked == [job_id]
+    assert runs.job(job_id)["error_message"] == "Repository not found (ID: 999)"
+    assert runs.left_nothing()
+
+
+def _cancelled_once_the_job_is_read(kind, runs, monkeypatch) -> list:
+    """Leave the mark a cancel leaves once the run has read its job."""
+    marked = []
+
+    def read(db, job_id, operation):
+        marked.extend(runs.service.active_runs)
+        runs.service.cancel_requested.update(marked)
+        return resolve_maintenance_job(db, job_id, operation)
+
+    monkeypatch.setattr(kind.module, "resolve_maintenance_job", read)
+    return marked
+
+
+@pytest.mark.unit
+async def test_a_cancel_without_a_run_leaves_no_mark(runs):
+    """It would end a later run of the same job."""
+    assert await runs.cancel(7) is False
+    assert runs.left_nothing()
