@@ -205,3 +205,20 @@ def test_coverage_newer_durable_pass_beats_an_older_failure(db_session):
     db_session.commit()
 
     assert _rows(db_session)["docs"]["status"] == "verified"
+
+
+@pytest.mark.unit
+def test_last_pass_includes_a_passing_verdict_missed_by_the_pass_query():
+    from types import SimpleNamespace
+
+    from app.services.restore_check_coverage import _last_pass
+
+    # the pass finished after the pass query ran, before the verdict query
+    verdict = SimpleNamespace(status="completed", completed_at=NAIVE_NOW)
+    repo = SimpleNamespace(last_restore_check=None)
+
+    assert _last_pass(repo, None, verdict) == NAIVE_NOW
+    assert (
+        _last_pass(repo, None, SimpleNamespace(status="failed", completed_at=NAIVE_NOW))
+        is None
+    )

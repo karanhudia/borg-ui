@@ -32,13 +32,19 @@ def _mode(repo: Repository) -> str:
     return "probe_paths" if paths else "canary"
 
 
-def _last_pass(repo: Repository, newest_pass: Optional[datetime]) -> Optional[datetime]:
-    """The newer of `last_restore_check` and the newest passing operation: a
-    check that finished after the repository was loaded updated the row, not
-    the copy loaded here, and the durable column outlives a pruned operation."""
-    durable = to_utc_naive(repo.last_restore_check) if repo.last_restore_check else None
-    newest = to_utc_naive(newest_pass) if newest_pass else None
-    return max(filter(None, (durable, newest)), default=None)
+def _last_pass(
+    repo: Repository, newest_pass: Optional[datetime], verdict: Optional[Operation]
+) -> Optional[datetime]:
+    """The newest of `last_restore_check`, the newest passing operation and the
+    newest verdict when it is a pass. Each read sees checks that finished
+    before it: a check finishing after the repository was loaded updated the
+    row, not the copy here, and one finishing between the pass query and the
+    verdict query shows only in the verdict. The durable column outlives a
+    pruned operation."""
+    candidates = [repo.last_restore_check, newest_pass]
+    if verdict is not None and verdict.status in SUCCESS_STATUSES:
+        candidates.append(verdict.completed_at)
+    return max((to_utc_naive(c) for c in candidates if c), default=None)
 
 
 def _status(last_pass: Optional[datetime], last_verdict, window_start: datetime) -> str:
@@ -114,7 +120,7 @@ def restore_check_coverage(
     rows = []
     for repo in sorted(repositories, key=lambda r: (r.name or "").lower()):
         verdict = latest.get(repo.id)
-        last_pass = _last_pass(repo, newest_pass.get(repo.id))
+        last_pass = _last_pass(repo, newest_pass.get(repo.id), verdict)
         scheduled = bool(repo.restore_check_cron_expression)
         enabled = scheduled and bool(repo.restore_check_schedule_enabled)
         rows.append(
