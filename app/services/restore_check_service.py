@@ -21,6 +21,7 @@ from app.services.restore_check_canary import (
     CANARY_MANIFEST,
     get_legacy_restore_canary_archive_paths,
     get_restore_canary_archive_paths,
+    get_restore_canary_archive_pattern,
     verify_restored_canary,
 )
 from app.utils.fs import remove_tree_permission_aware
@@ -701,13 +702,16 @@ class RestoreCheckService:
         # 2. Build the restore operation (paths + optional canary verify).
         if full_archive:
             restore_paths: list[str] = []
+            extract_paths = restore_paths
             verify = None
         elif use_canary:
-            primary = get_restore_canary_archive_paths(repository)
-            legacy = get_legacy_restore_canary_archive_paths(repository)
-            # Extract both the current and legacy canary locations in one pass;
-            # borg simply warns for a path that isn't present in the archive.
-            restore_paths = list(primary) + [p for p in legacy if p not in primary]
+            restore_paths = [
+                *get_restore_canary_archive_paths(repository),
+                *get_legacy_restore_canary_archive_paths(repository),
+            ]
+            # Both locations in one pass, and as one pattern: Borg ends with
+            # a warning for each path the archive does not hold.
+            extract_paths = [get_restore_canary_archive_pattern(repository)]
             verify = {
                 "kind": "canary",
                 "manifest_candidates": [
@@ -716,6 +720,7 @@ class RestoreCheckService:
             }
         else:
             restore_paths = probe_paths
+            extract_paths = restore_paths
             verify = None
 
         raw_logs.append(f"Archive: {archive_name}")
@@ -726,7 +731,7 @@ class RestoreCheckService:
 
         operation: dict = {
             "archive": archive_selector,
-            "paths": restore_paths,
+            "paths": extract_paths,
             "target": {"type": "temp"},
         }
         if verify:
@@ -829,7 +834,11 @@ class RestoreCheckService:
         restore_paths = list(queued.get("paths") or [])
         verify = queued.get("verify")
         if isinstance(verify, dict) and verify.get("kind") == "canary":
-            return "canary", restore_paths
+            # The locations it looks in, not the pattern that covers them.
+            return "canary", [
+                candidate.removesuffix(f"/{CANARY_MANIFEST}")
+                for candidate in verify.get("manifest_candidates") or []
+            ]
         if restore_paths:
             return "probe_paths", restore_paths
         return "full_archive", restore_paths

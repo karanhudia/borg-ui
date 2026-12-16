@@ -1,4 +1,5 @@
 import os
+import re
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -7,6 +8,10 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 from app.database.models import Repository
+from app.services.restore_check_canary import (
+    get_legacy_restore_canary_archive_paths,
+    get_restore_canary_archive_paths,
+)
 from app.services.restore_check_service import (
     RestoreCheckService,
     _select_latest_archive,
@@ -1330,6 +1335,58 @@ async def test_an_agent_restore_check_that_failed_still_notifies(
     )
     notify.assert_awaited_once()
     assert notify.await_args.kwargs["status"] == "failed"
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [False, True])
+async def test_an_agent_canary_check_asks_for_both_locations_with_one_pattern(
+    testing_session_local, db_session, agent_restore_check, warning
+):
+    """Borg warns about every path it does not find, and an archive holds the
+    canary at one location only (#1747). One pattern for both warns when
+    neither is there, so a warning on a verified canary is a real one."""
+    _agent, repo, job = agent_restore_check
+    locations = [
+        *get_restore_canary_archive_paths(repo),
+        *get_legacy_restore_canary_archive_paths(repo),
+    ]
+
+    operations = []
+
+    async def agent_reports(agent_job):
+        operations.append(agent_job.payload["operation"])
+        agent_job.status = "completed"
+        agent_job.result = {
+            "return_code": 1 if warning else 0,
+            "warning": warning,
+            "verification": {
+                "status": "verified",
+                "verified_files": [".borgui-canary/README.txt"],
+            },
+        }
+
+    notify = await _run_agent_restore_check(
+        testing_session_local, db_session, repo, job, agent_reports
+    )
+
+    [operation] = operations
+    [pattern] = operation["paths"]
+    assert pattern.startswith("re:")
+    for location in locations:
+        assert re.search(pattern.removeprefix("re:"), f"{location}/manifest.json")
+    assert operation["verify"]["manifest_candidates"] == [
+        f"{location}/manifest.json" for location in locations
+    ]
+    want_status = "completed_with_warnings" if warning else "completed"
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert refreshed.status == want_status
+    log_lines = Path(refreshed.log_file_path).read_text().splitlines()
+    assert f"Restore paths: {', '.join(locations)}" in log_lines
+    notify.assert_awaited_once()
+    assert notify.await_args.kwargs["status"] == want_status
     verification.close()
 
 
