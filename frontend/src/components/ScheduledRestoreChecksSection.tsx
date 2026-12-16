@@ -45,6 +45,7 @@ import ArchivePathSelector, { type ArchivePathSelectionData } from './ArchivePat
 import LogViewerDialog from './LogViewerDialog'
 import RepositoryCell from './RepositoryCell'
 import ScheduledInstantTooltip from './ScheduledInstantTooltip'
+import RestoreCheckCoverage, { type RestoreCheckCoverageData } from './RestoreCheckCoverage'
 import type { Archive, Repository } from '../types'
 
 interface ScheduledRestoreCheck {
@@ -151,6 +152,12 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
   })
 
   const repositories = (repositoriesData?.data?.repositories || []) as Repository[]
+
+  const { data: coverage, isLoading: loadingCoverage } = useQuery({
+    queryKey: ['restore-check-coverage'],
+    queryFn: async () =>
+      (await repositoriesAPI.getRestoreCheckCoverage()).data as RestoreCheckCoverageData,
+  })
   const manageableRepositories = repositories.filter((repo) => canDo(repo.id, 'maintenance'))
   const selectedRepository = selectedRepositoryId
     ? manageableRepositories.find((repo) => repo.id === selectedRepositoryId)
@@ -353,6 +360,7 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['scheduled-restore-checks'] })
       queryClient.invalidateQueries({ queryKey: ['scheduled-restore-check-history'] })
+      queryClient.invalidateQueries({ queryKey: ['restore-check-coverage'] })
       queryClient.invalidateQueries({ queryKey: ['repositories'] })
       toast.success(t('scheduledRestoreChecks.toasts.scheduleUpdated'))
       setShowDialog(false)
@@ -569,6 +577,10 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
             {t('scheduledRestoreChecks.sectionDescription')}
           </Typography>
         </Box>
+      </Box>
+
+      <Box sx={{ mb: 3 }}>
+        <RestoreCheckCoverage data={coverage} loading={loadingCoverage} />
       </Box>
 
       {!loadingRepositories && manageableRepositories.length === 0 ? (

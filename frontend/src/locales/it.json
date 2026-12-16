@@ -4682,6 +4682,34 @@
     "checkScheduleHelperText": "Quando dovrebbe essere eseguito questo controllo del repository?",
     "checkScheduleBuilderTitle": "Costruttore Pianificazione Controllo"
   },
+  "restoreCheckCoverage": {
+    "title": "Copertura",
+    "description": "Tutti i repository che puoi vedere, se i loro ripristini sono verificati e cosa è pianificato dopo.",
+    "status": {
+      "verified": "Verificato",
+      "failing": "In errore",
+      "stale": "Non aggiornato",
+      "never_verified": "Mai verificato"
+    },
+    "summary": "{{verified}} di {{total}} repository verificati negli ultimi {{days}} giorni",
+    "summaryChip": {
+      "failing": "In errore: {{count}}",
+      "stale": "Non aggiornati: {{count}}",
+      "never_verified": "Mai verificati: {{count}}"
+    },
+    "columns": {
+      "lastVerdict": "Ultimo esito",
+      "window": "Ultimi {{days}} giorni"
+    },
+    "counts": "{{passed}} riusciti, {{failed}} falliti",
+    "notScheduled": "Non pianificato",
+    "paused": "In pausa",
+    "lastPassed": "Ultimo riuscito {{date}}",
+    "neverPassed": "Mai riuscito",
+    "retentionNote": "La cronologia dei job è conservata {{retention}} giorni, meno della finestra di {{days}} giorni. I controlli più vecchi non sono contati; l'ultimo riuscito è comunque mostrato.",
+    "emptyTitle": "Nessun repository",
+    "emptyDescription": "Aggiungi un repository per vedere qui la copertura dei controlli di ripristino."
+  },
   "scheduledRestoreChecks": {
     "sectionTitle": "Controlli di ripristino",
     "sectionDescription": "Ripristina periodicamente l'archivio più recente in una directory temporanea per verificare che i dati siano davvero recuperabili.",

@@ -4682,6 +4682,34 @@
     "checkScheduleHelperText": "Wann soll diese Repository-Überprüfung ausgeführt werden?",
     "checkScheduleBuilderTitle": "Überprüfungs-Zeitplan-Builder"
   },
+  "restoreCheckCoverage": {
+    "title": "Abdeckung",
+    "description": "Alle Repositorys, die Sie sehen können: ob ihre Wiederherstellung geprüft ist und was als Nächstes geplant ist.",
+    "status": {
+      "verified": "Geprüft",
+      "failing": "Fehlgeschlagen",
+      "stale": "Veraltet",
+      "never_verified": "Nie geprüft"
+    },
+    "summary": "{{verified}} von {{total}} Repositorys in den letzten {{days}} Tagen geprüft",
+    "summaryChip": {
+      "failing": "Fehlgeschlagen: {{count}}",
+      "stale": "Veraltet: {{count}}",
+      "never_verified": "Nie geprüft: {{count}}"
+    },
+    "columns": {
+      "lastVerdict": "Letztes Ergebnis",
+      "window": "Letzte {{days}} Tage"
+    },
+    "counts": "{{passed}} bestanden, {{failed}} fehlgeschlagen",
+    "notScheduled": "Nicht geplant",
+    "paused": "Pausiert",
+    "lastPassed": "Zuletzt bestanden {{date}}",
+    "neverPassed": "Nie bestanden",
+    "retentionNote": "Der Jobverlauf wird {{retention}} Tage aufbewahrt, kürzer als das Fenster von {{days}} Tagen. Ältere Prüfungen werden nicht gezählt; die letzte bestandene Prüfung wird weiterhin angezeigt.",
+    "emptyTitle": "Keine Repositorys",
+    "emptyDescription": "Fügen Sie ein Repository hinzu, um hier die Abdeckung der Wiederherstellungsprüfungen zu sehen."
+  },
   "scheduledRestoreChecks": {
     "sectionTitle": "Restore-Prüfungen",
     "sectionDescription": "Stelle das neueste Archiv regelmäßig in ein temporäres Verzeichnis wieder her, um die tatsächliche Wiederherstellbarkeit zu verifizieren.",

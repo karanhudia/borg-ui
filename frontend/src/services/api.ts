@@ -1235,6 +1235,7 @@ export const repositoriesAPI = {
   getCheckSchedule: (id: number) => api.get(`/repositories/${id}/check-schedule`),
   updateCheckSchedule: (id: number, data: ApiData) =>
     api.put(`/repositories/${id}/check-schedule`, data),
+  getRestoreCheckCoverage: () => api.get('/repositories/restore-check-coverage'),
   getRestoreCheckSchedule: (id: number) => api.get(`/repositories/${id}/restore-check-schedule`),
   updateRestoreCheckSchedule: (id: number, data: ApiData) =>
     api.put(`/repositories/${id}/restore-check-schedule`, data),

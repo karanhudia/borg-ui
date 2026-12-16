@@ -1,0 +1,146 @@
+"""Restore-check coverage across repositories (spec 2026-12-15 phase 2).
+
+One row per repository: its schedule, its newest verdict, its last pass and
+its verdicts in the last 30 days. Phase 3's CSV export reads the same rows.
+"""
+
+import json
+from datetime import datetime, timedelta
+from typing import Optional
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.database.models import Operation, Repository, SystemSettings
+from app.services.backup_monitoring_service import RESTORE_CHECK_VERDICTS
+from app.services.job_history_retention import DEFAULT_CLEANUP_RETENTION_DAYS
+from app.utils.datetime_utils import serialize_datetime
+from app.utils.schedule_time import DEFAULT_SCHEDULE_TIMEZONE, to_utc_naive
+
+COVERAGE_WINDOW_DAYS = 30
+STATUSES = ("verified", "failing", "stale", "never_verified")
+
+
+def _mode(repo: Repository) -> str:
+    if repo.restore_check_full_archive:
+        return "full_archive"
+    try:
+        paths = json.loads(repo.restore_check_paths or "[]")
+    except (TypeError, ValueError):
+        paths = []
+    return "probe_paths" if paths else "canary"
+
+
+def _status(repo: Repository, last_verdict, window_start: datetime) -> str:
+    # A failing newest verdict wins over an older pass: the current state is
+    # the evidence. A pass reads last_restore_check, which retention never prunes.
+    if last_verdict is not None and last_verdict.status == "failed":
+        return "failing"
+    if repo.last_restore_check is None:
+        return "never_verified"
+    if to_utc_naive(repo.last_restore_check) >= window_start:
+        return "verified"
+    return "stale"
+
+
+def restore_check_coverage(
+    db: Session, repositories: list[Repository], now: datetime
+) -> dict:
+    now = to_utc_naive(now)
+    window_start = now - timedelta(days=COVERAGE_WINDOW_DAYS)
+    ids = [repo.id for repo in repositories]
+
+    counts: dict[tuple[int, str], int] = {}
+    latest: dict[int, Operation] = {}
+    if ids:
+        verdict_ops = (
+            Operation.kind == "restore_check",
+            Operation.status.in_(RESTORE_CHECK_VERDICTS),
+            Operation.repository_id.in_(ids),
+        )
+        for repo_id, status, count in (
+            db.query(Operation.repository_id, Operation.status, func.count())
+            .filter(*verdict_ops, Operation.completed_at >= window_start)
+            .group_by(Operation.repository_id, Operation.status)
+        ):
+            passed = "failed" if status == "failed" else "passed"
+            counts[(repo_id, passed)] = counts.get((repo_id, passed), 0) + count
+        newest = (
+            db.query(
+                Operation.repository_id.label("repo_id"),
+                func.max(Operation.completed_at).label("completed_at"),
+            )
+            .filter(*verdict_ops)
+            .group_by(Operation.repository_id)
+            .subquery()
+        )
+        for op in (
+            db.query(Operation)
+            .join(
+                newest,
+                (Operation.repository_id == newest.c.repo_id)
+                & (Operation.completed_at == newest.c.completed_at),
+            )
+            .filter(*verdict_ops)
+            .order_by(Operation.id)
+        ):
+            latest[op.repository_id] = op  # same finish time: the later row
+
+    rows = []
+    for repo in sorted(repositories, key=lambda r: (r.name or "").lower()):
+        verdict = latest.get(repo.id)
+        scheduled = bool(repo.restore_check_cron_expression)
+        enabled = scheduled and bool(repo.restore_check_schedule_enabled)
+        rows.append(
+            {
+                "repository_id": repo.id,
+                "repository_name": repo.name,
+                "repository_path": repo.path,
+                "status": _status(repo, verdict, window_start),
+                "schedule": (
+                    {
+                        "cron_expression": repo.restore_check_cron_expression,
+                        "timezone": repo.restore_check_timezone
+                        or DEFAULT_SCHEDULE_TIMEZONE,
+                        "enabled": enabled,
+                        "mode": _mode(repo),
+                    }
+                    if scheduled
+                    else None
+                ),
+                "next_run": (
+                    serialize_datetime(repo.next_scheduled_restore_check)
+                    if enabled
+                    else None
+                ),
+                "last_verdict": (
+                    {
+                        "status": verdict.status,
+                        "completed_at": serialize_datetime(verdict.completed_at),
+                        "operation_id": verdict.id,
+                    }
+                    if verdict is not None
+                    else None
+                ),
+                "last_passed_at": serialize_datetime(repo.last_restore_check),
+                "passed_30d": counts.get((repo.id, "passed"), 0),
+                "failed_30d": counts.get((repo.id, "failed"), 0),
+            }
+        )
+
+    settings: Optional[SystemSettings] = db.query(SystemSettings).first()
+    retention_days = (
+        settings.cleanup_retention_days if settings else None
+    ) or DEFAULT_CLEANUP_RETENTION_DAYS
+    return {
+        "generated_at": serialize_datetime(now),
+        "window_days": COVERAGE_WINDOW_DAYS,
+        "window_start": serialize_datetime(window_start),
+        "retention_days": retention_days,
+        "retention_shorter_than_window": retention_days < COVERAGE_WINDOW_DAYS,
+        "summary": {
+            "total": len(rows),
+            **{s: sum(1 for r in rows if r["status"] == s) for s in STATUSES},
+        },
+        "repositories": rows,
+    }
