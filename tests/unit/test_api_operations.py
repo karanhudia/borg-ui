@@ -377,6 +377,28 @@ class TestOperationsDetailAndCancel:
         with patch.object(operation_runner, "cancel_requested", {op.id}):
             assert serialize_operation(op)["cancel_requested"] is True
 
+    def test_cancel_of_a_backup_goes_through_the_backup_cancel(
+        self, test_client, test_db, admin_headers, held_runner
+    ):
+        # Only the backup cancel stops Borg (the server process, or the
+        # agent's job) and refuses a taken job an old agent would not stop.
+        from unittest.mock import AsyncMock, patch
+
+        repo = _repo(test_db)
+        op = enqueue(test_db, "backup", repository_id=repo.id)
+        op.status = "running"
+        test_db.commit()
+        with patch(
+            "app.api.backup.cancel_backup_job",
+            AsyncMock(return_value={"message": "ok"}),
+        ) as backup_cancel:
+            r = test_client.post(
+                f"/api/operations/{op.id}/cancel", headers=admin_headers
+            )
+        assert r.status_code == 200
+        backup_cancel.assert_awaited_once()
+        assert backup_cancel.await_args.args[0] == op.id
+
     def test_cancel_requires_operator(
         self, test_client, test_db, auth_headers, held_runner
     ):

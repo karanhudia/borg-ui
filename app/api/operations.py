@@ -859,6 +859,12 @@ async def cancel_operation(
     op = _get_operation_with_access(db, current_user, operation_id, "operator")
     if is_terminal(op):
         raise HTTPException(status_code=409, detail=ALREADY_FINISHED)
+    if op.kind == "backup":
+        # The backup cancel also stops the server process or the agent's
+        # job, and refuses a taken job an old agent would not stop.
+        from app.api.backup import cancel_backup_job
+
+        return await cancel_backup_job(op.id, current_user, db)
     refuse_running_cancel(db, op)
     accepted = await operation_runner.request_cancel(op.id)
     if not accepted:

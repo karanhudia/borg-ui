@@ -133,7 +133,8 @@ export default function PipelineBoard({ canManage, canCancel = () => false }: Pi
   })
   // The runner announces nothing when it accepts a running cancel, so the
   // cached queue says so itself: a dialog reopened before the next poll
-  // still reads "Cancellation requested". A queued one is gone at once.
+  // still reads "Cancellation requested". A cached queued row may have
+  // started meanwhile, so it is marked too rather than taken for gone.
   const cancelOperation = async (operation: OperationItem) => {
     const response = await operationsAPI.cancel(operation.id)
     queryClient.setQueryData<QueueResponse>(QUEUE_KEY, (data) =>
@@ -143,7 +144,7 @@ export default function PipelineBoard({ canManage, canCancel = () => false }: Pi
             repositories: data.repositories.map((repo) => ({
               ...repo,
               operations: repo.operations.map((op) =>
-                op.id === operation.id && op.status === 'running'
+                op.id === operation.id && (op.status === 'running' || op.status === 'queued')
                   ? { ...op, cancel_requested: true }
                   : op
               ),
