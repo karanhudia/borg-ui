@@ -1,5 +1,6 @@
 """Borg 2 prune service for shared scheduled/manual maintenance flows."""
 
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 import structlog
@@ -93,6 +94,7 @@ class PruneV2Service:
     ):
         """Execute borg2 prune and persist results to the prune operation."""
         db = SessionLocal()
+        job = None
         temp_key_file = None
         writes = JobWrites(
             db, action="borg2_prune", job_id=job_id, repository_id=repository_id
@@ -110,13 +112,7 @@ class PruneV2Service:
 
             repo = db.query(Repository).filter(Repository.id == repository_id).first()
             if not repo:
-                await writes.write(
-                    "missing_repo",
-                    job,
-                    status="failed",
-                    error_message=f"Repository not found (ID: {repository_id})",
-                    completed_at=datetime.now(timezone.utc),
-                )
+                await writes.write_missing_repository(job, datetime.now(timezone.utc))
                 return
 
             started_at = datetime.now(timezone.utc)
@@ -264,28 +260,11 @@ class PruneV2Service:
             await writes.write_end(job, ["progress", "progress_message"])
         except Exception as e:
             logger.error("Borg2 prune service error", job_id=job_id, error=str(e))
-            try:
-                job = resolve_maintenance_job(db, job_id, "prune")
-                if job:
-                    completed_at = datetime.now(timezone.utc)
-
-                    error_message = str(e)
-
-                    def persist_failure_state():
-                        job.status = "failed"
-                        job.error_message = error_message
-                        job.completed_at = completed_at
-
-                    await commit_with_retry(
-                        db,
-                        prepare=persist_failure_state,
-                        logger=logger,
-                        action="borg2_prune_fail",
-                        job_id=job_id,
-                        repository_id=repository_id,
-                    )
-            except Exception:
-                pass
+            if job is None:
+                # it failed before it had read its job
+                with suppress(Exception):
+                    job = resolve_maintenance_job(db, job_id, "prune")
+            await writes.write_failure(job, e, datetime.now(timezone.utc))
         finally:
             self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)

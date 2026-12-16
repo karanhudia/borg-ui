@@ -867,12 +867,38 @@ async def test_a_failure_that_cannot_be_written_ends_the_run_all_the_same(runs):
     failed = runs.fail_commits(
         RuntimeError("the row is gone"), lambda row: row.status == "failed"
     )
-    job_id, task = runs.run("", start=no_borg)
-    await ended(task, "the job ends")
+    with capture_logs() as logs:
+        job_id, task = runs.run("", start=no_borg)
+        await ended(task, "the job ends")
 
     assert len(failed) == 1
     assert runs.job(job_id)["status"] == "running"
+    assert "the row is gone" in [entry.get("error") for entry in warnings(logs)]
     runs.notify.assert_not_awaited()
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+async def test_a_run_that_cannot_read_its_job_ends(kind, runs, monkeypatch):
+    """Borg 2's prune asks for the job once more and writes the failure; the
+    others leave the row to the executor."""
+    reads = []
+
+    def read(*job):
+        reads.append(job)
+        if len(reads) == 1:
+            raise RuntimeError("no database")
+        return resolve_maintenance_job(*job)
+
+    monkeypatch.setattr(kind.module, "resolve_maintenance_job", read)
+    job_id, task = runs.run("", start=_runs_no_borg)
+    await ended(task, "the job ends")
+
+    job = runs.job(job_id)
+    verdict = ("pending", None)
+    if kind.name == "prune-2":
+        verdict = ("failed", "no database")
+    assert (job["status"], job["error_message"]) == verdict
     assert runs.left_nothing()
 
 

@@ -66,6 +66,7 @@ class CheckV2Service:
     async def execute_check(self, job_id: int, repository_id: int, _db=None):
         """Execute borg2 check with progress streaming into an operation row."""
         db = SessionLocal()
+        job = None
         temp_key_file = None
         writes = JobWrites(
             db, action="borg2_check", job_id=job_id, repository_id=repository_id
@@ -81,13 +82,7 @@ class CheckV2Service:
             repo = db.query(Repository).filter(Repository.id == repository_id).first()
             if not repo:
                 logger.error("Repository not found", repository_id=repository_id)
-                await writes.write(
-                    "missing_repo",
-                    job,
-                    status="failed",
-                    error_message=f"Repository not found (ID: {repository_id})",
-                    completed_at=datetime.utcnow(),
-                )
+                await writes.write_missing_repository(job, datetime.utcnow())
                 return
 
             # Refresh to ensure we have the latest state. If the job was
@@ -323,26 +318,7 @@ class CheckV2Service:
 
         except Exception as e:
             logger.error("Borg2 check execution failed", job_id=job_id, error=str(e))
-            try:
-                completed_at = datetime.utcnow()
-
-                error_message = str(e)
-
-                def persist_failure_state():
-                    job.status = "failed"
-                    job.error_message = error_message
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_failure_state,
-                    logger=logger,
-                    action="borg2_check_fail",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
-            except Exception:
-                db.rollback()
+            await writes.write_failure(job, e, datetime.utcnow())
         finally:
             self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)

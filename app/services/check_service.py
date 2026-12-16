@@ -12,7 +12,6 @@ from app.core.borg import borg
 from app.services.notification_service import NotificationService
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
 from app.utils.borg_flags import parse_borg_flags
-from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
     cleanup_temp_key_file,
@@ -58,6 +57,7 @@ class CheckService:
 
         # Create a new database session for this background task
         db = SessionLocal()
+        job = None
         temp_key_file = None
         writes = JobWrites(
             db, action="check", job_id=job_id, repository_id=repository_id
@@ -77,13 +77,7 @@ class CheckService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                await writes.write(
-                    "missing_repo",
-                    job,
-                    status="failed",
-                    error_message=f"Repository not found (ID: {repository_id})",
-                    completed_at=datetime.utcnow(),
-                )
+                await writes.write_missing_repository(job, datetime.utcnow())
                 return
 
             # Update job status - may fail if job was deleted after we queried it
@@ -407,29 +401,9 @@ class CheckService:
         except Exception as e:
             logger.error("Check execution failed", job_id=job_id, error=str(e))
 
-            # Try to update job status - may fail if job was deleted during execution
-            try:
-                completed_at = datetime.utcnow()
-
-                error_message = str(e)
-
-                def persist_failure_state():
-                    job.status = "failed"
-                    job.error_message = error_message
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_failure_state,
-                    logger=logger,
-                    action="check_fail",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
-
-                if job_id in self.runs.cancel_requested:
-                    return  # cancelled: no notification
-
+            # A cancelled check sends no notification.
+            recorded = await writes.write_failure(job, e, datetime.utcnow())
+            if recorded and job_id not in self.runs.cancel_requested:
                 # Send failure notification
                 try:
                     duration_seconds = None
@@ -456,14 +430,6 @@ class CheckService:
                         job_id=job_id,
                         error=str(notif_error),
                     )
-            except Exception as commit_error:
-                # Job may have been deleted while running - that's okay
-                logger.warning(
-                    "Could not update job status (job may have been deleted during execution)",
-                    job_id=job_id,
-                    error=str(commit_error),
-                )
-                db.rollback()
         finally:
             self.runs.end(job_id)
 

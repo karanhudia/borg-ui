@@ -8,7 +8,6 @@ from app.database.database import JobSessionTurns, SessionLocal
 from app.config import settings
 from app.core.borg import borg
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
-from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
     cleanup_temp_key_file,
@@ -44,7 +43,7 @@ class DeleteArchiveService:
 
         # Create a new database session for this background task
         db = SessionLocal()
-
+        job = None
         temp_key_file = None
         writes = JobWrites(
             db, action="delete", job_id=job_id, repository_id=repository_id
@@ -63,13 +62,7 @@ class DeleteArchiveService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                await writes.write(
-                    "missing_repo",
-                    job,
-                    status="failed",
-                    error_message=f"Repository not found (ID: {repository_id})",
-                    completed_at=datetime.utcnow(),
-                )
+                await writes.write_missing_repository(job, datetime.utcnow())
                 return
 
             # Update job status
@@ -235,26 +228,7 @@ class DeleteArchiveService:
 
         except Exception as e:
             logger.error("Failed to execute delete job", job_id=job_id, error=str(e))
-            try:
-                completed_at = datetime.utcnow()
-
-                error_message = str(e)
-
-                def persist_failure_state():
-                    job.status = "failed"
-                    job.error_message = error_message
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_failure_state,
-                    logger=logger,
-                    action="delete_fail",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
-            except:
-                pass
+            await writes.write_failure(job, e, datetime.utcnow())
         finally:
             self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)
