@@ -19,12 +19,8 @@ from app.utils.borg_env import (
     with_lock_wait,
 )
 
-from app.services.process_cancel import (
-    end_unread_process,
-    heartbeats_while_running,
-    terminate_process,
-    terminate_tracked_process,
-)
+from app.services.borg_job_process import LogWindow, run_borg_job_process
+from app.services.process_cancel import terminate_tracked_process
 
 logger = structlog.get_logger()
 
@@ -32,6 +28,9 @@ logger = structlog.get_logger()
 # hear of a cancel request.
 PROGRESS_WRITE_INTERVAL = 3.0
 CANCELLATION_HEARTBEAT_INTERVAL = 3.0
+
+# How many lines the saved log keeps, the last ones.
+MAX_LOG_LINES = 1000
 
 
 class CompactService:
@@ -41,9 +40,16 @@ class CompactService:
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.running_processes = {}  # Track running processes by job_id
+        # The jobs a run is under way for, and those of them a cancel was
+        # requested for: it may come before there is a process to end.
+        self.active_runs = set()
+        self.cancel_requested = set()
 
     async def cancel_compact(self, job_id: int) -> bool:
-        """Cancel a running compact job by terminating its tracked process."""
+        """Cancel a running compact job by terminating its tracked process.
+        False while there is none: the run ends it once it has started."""
+        if job_id in self.active_runs:
+            self.cancel_requested.add(job_id)
         return await terminate_tracked_process(
             self.running_processes, job_id, "compact"
         )
@@ -56,6 +62,7 @@ class CompactService:
         # Create a new database session for this background task
         db = SessionLocal()
         temp_key_file = None
+        self.active_runs.add(job_id)
 
         try:
             # Get job
@@ -141,43 +148,29 @@ class CompactService:
             turns = JobSessionTurns(db, job_id=job_id, job_type="compact")
             live = JobLiveValues(job, "progress", "progress_message")
 
-            # Execute command
-            # Note: --progress writes to stderr, not stdout, so we need to capture stderr separately
-            process = await asyncio.create_subprocess_exec(
-                *with_lock_wait(cmd, env),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,  # Capture stderr separately for progress
-                env=env,
-            )
+            async def store_pid(process):
+                """PID and start time, for orphan detection on container restart"""
+                process_start_time = get_process_start_time(process.pid)
 
-            # Store PID and start time for orphan detection on container restart
-            process_start_time = get_process_start_time(process.pid)
+                def persist_pid_tracking():
+                    job.process_pid = process.pid
+                    job.process_start_time = process_start_time
 
-            def persist_pid_tracking():
-                job.process_pid = process.pid
-                job.process_start_time = process_start_time
+                await commit_with_retry(
+                    db,
+                    prepare=persist_pid_tracking,
+                    logger=logger,
+                    action="compact_store_pid",
+                    job_id=job_id,
+                    repository_id=repository_id,
+                )
 
-            await commit_with_retry(
-                db,
-                prepare=persist_pid_tracking,
-                logger=logger,
-                action="compact_store_pid",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
-
-            logger.info(
-                "Stored PID tracking info",
-                job_id=job_id,
-                pid=process.pid,
-                start_time=process_start_time,
-            )
-
-            # Track this process so it can be cancelled
-            self.running_processes[job_id] = process
-
-            # Flag to track cancellation
-            cancelled = False
+                logger.info(
+                    "Stored PID tracking info",
+                    job_id=job_id,
+                    pid=process.pid,
+                    start_time=process_start_time,
+                )
 
             # Performance optimization: Batch database commits
             last_commit_time = asyncio.get_event_loop().time()
@@ -188,110 +181,76 @@ class CompactService:
                 2.0  # Only update progress message every 2 seconds for same message
             )
 
-            # In-memory log buffer
-            log_buffer = []
-            MAX_BUFFER_SIZE = 1000
+            log_window = LogWindow(tail=MAX_LOG_LINES)
 
             def read_status_turn():
                 refresh_job(db, job)
                 return job.status
 
-            async def check_cancellation():
-                """Periodic heartbeat to check for cancellation"""
-                nonlocal cancelled
-                async for _ in heartbeats_while_running(
-                    process, CANCELLATION_HEARTBEAT_INTERVAL
-                ):
-                    if cancelled:
-                        break
-                    if await turns.heartbeat(read_status_turn) == "cancelled":
-                        logger.info(
-                            "Compact job cancelled, terminating process", job_id=job_id
-                        )
-                        cancelled = True
-                        await terminate_process(process, job_id, "compact")
-                        break
+            def on_line(stream, line_str):
+                """Keep the line and parse progress. Borg prints both on
+                stderr."""
+                nonlocal last_commit_time
+                if stream != "stderr":
+                    return
+                log_window.append(line_str)
 
-            async def stream_logs():
-                """Stream log output from process and parse progress"""
-                nonlocal cancelled, last_commit_time
+                # Parse JSON progress messages (similar to check_service.py)
                 try:
-                    # Read from stderr where --progress output goes
-                    async for line in process.stderr:
-                        if cancelled:
-                            # Read on to the end: the exit is only reported once
-                            # the pipe is closed.
-                            continue
+                    if line_str and line_str[0] == "{":
+                        json_msg = json.loads(line_str)
+                        msg_type = json_msg.get("type")
 
-                        line_str = line.decode("utf-8", errors="replace").strip()
+                        # Parse progress_percent messages for compact operations
+                        if msg_type == "progress_percent":
+                            message = json_msg.get("message", "")
+                            finished = json_msg.get("finished", False)
+                            current = json_msg.get("current", 0)
+                            total = json_msg.get("total", 1)
 
-                        # Add to log buffer
-                        log_buffer.append(line_str)
-                        if len(log_buffer) > MAX_BUFFER_SIZE:
-                            log_buffer.pop(0)
+                            current_time = asyncio.get_event_loop().time()
 
-                        # Parse JSON progress messages (similar to check_service.py)
-                        try:
-                            if line_str and line_str[0] == "{":
-                                json_msg = json.loads(line_str)
-                                msg_type = json_msg.get("type")
+                            # Build progress message with operation counts when available
+                            # Skip appending counts when message is empty (phase transitions)
+                            if message:
+                                progress_msg = f"{message} ({current}/{total})"
 
-                                # Parse progress_percent messages for compact operations
-                                if msg_type == "progress_percent":
-                                    message = json_msg.get("message", "")
-                                    finished = json_msg.get("finished", False)
-                                    current = json_msg.get("current", 0)
-                                    total = json_msg.get("total", 1)
+                                # Throttle progress message updates to prevent spam
+                                # Only update if this is a new message or enough time has passed
+                                last_update_time = last_progress_update.get(
+                                    progress_msg, 0
+                                )
+                                if (
+                                    current_time - last_update_time
+                                    >= PROGRESS_THROTTLE_INTERVAL
+                                ):
+                                    live.progress_message = progress_msg
+                                    last_progress_update[progress_msg] = current_time
+                            # Don't update progress_message when message is empty (keeps last good message)
 
-                                    current_time = asyncio.get_event_loop().time()
+                            if not finished:
+                                # Extract percentage from current/total
+                                if total > 0:
+                                    percentage = (current / total) * 100
+                                    live.progress = int(percentage)
 
-                                    # Build progress message with operation counts when available
-                                    # Skip appending counts when message is empty (phase transitions)
-                                    if message:
-                                        progress_msg = f"{message} ({current}/{total})"
-
-                                        # Throttle progress message updates to prevent spam
-                                        # Only update if this is a new message or enough time has passed
-                                        last_update_time = last_progress_update.get(
-                                            progress_msg, 0
-                                        )
-                                        if (
-                                            current_time - last_update_time
-                                            >= PROGRESS_THROTTLE_INTERVAL
-                                        ):
-                                            live.progress_message = progress_msg
-                                            last_progress_update[progress_msg] = (
-                                                current_time
-                                            )
-                                    # Don't update progress_message when message is empty (keeps last good message)
-
-                                    if not finished:
-                                        # Extract percentage from current/total
-                                        if total > 0:
-                                            percentage = (current / total) * 100
-                                            live.progress = int(percentage)
-
-                                        # Batched write, in a turn of its
-                                        # own: the stream reads on meanwhile
-                                        if (
-                                            current_time - last_commit_time
-                                            >= PROGRESS_WRITE_INTERVAL
-                                        ):
-                                            turns.start_write(job, live)
-                                            last_commit_time = current_time
-                                            logger.info(
-                                                "Compact progress write begun",
-                                                job_id=job_id,
-                                                progress=live.progress,
-                                                message=message,
-                                            )
-                        except (json.JSONDecodeError, KeyError, ValueError) as e:
-                            # Not JSON or invalid format, skip
-                            pass
-
-                except asyncio.CancelledError:
-                    logger.info("Log streaming cancelled", job_id=job_id)
-                    raise
+                                # Batched write, in a turn of its
+                                # own: the stream reads on meanwhile
+                                if (
+                                    current_time - last_commit_time
+                                    >= PROGRESS_WRITE_INTERVAL
+                                ):
+                                    turns.start_write(job, live)
+                                    last_commit_time = current_time
+                                    logger.info(
+                                        "Compact progress write begun",
+                                        job_id=job_id,
+                                        progress=live.progress,
+                                        message=message,
+                                    )
+                except (json.JSONDecodeError, KeyError, ValueError) as e:
+                    # Not JSON or invalid format, skip
+                    pass
 
             async def write_last_progress():
                 # The stream's last write stores the progress also when Borg
@@ -299,26 +258,22 @@ class CompactService:
                 live.progress = live.progress
                 await turns.write(job, live.copy())
 
-            async def stop_compact():
-                nonlocal cancelled
-                logger.info("Compact task cancelled", job_id=job_id)
-                cancelled = True
-                await end_unread_process(process, job_id, "compact")
-
-            # Run both tasks concurrently; the last progress is written after
-            # the write still under way, also for a task that is cancelled.
-            await turns.follow(
-                check_cancellation(),
-                stream_logs(),
-                stop=stop_compact,
+            returncode = await run_borg_job_process(
+                with_lock_wait(cmd, env),
+                env=env,
+                job_id=job_id,
+                label="compact",
+                running_processes=self.running_processes,
+                cancel_requested=self.cancel_requested,
+                turns=turns,
+                read_status=read_status_turn,
+                heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
+                on_started=store_pid,
+                on_line=on_line,
                 last=write_last_progress,
             )
             # No turn runs any more: the rows are the loop's again.
             live.apply_to(job)
-
-            # Wait for process to complete
-            if process.returncode is None:
-                await process.wait()
 
             # Update job status
             if job.status == "cancelled":
@@ -328,7 +283,7 @@ class CompactService:
                 apply_compact_completion(
                     job,
                     repository,
-                    process.returncode,
+                    returncode,
                 )
                 if job.status == "completed":
                     logger.info("Compact completed successfully", job_id=job_id)
@@ -336,12 +291,10 @@ class CompactService:
                     logger.warning(
                         "Compact completed with warnings",
                         job_id=job_id,
-                        exit_code=process.returncode,
+                        exit_code=returncode,
                     )
                 else:
-                    logger.error(
-                        "Compact failed", job_id=job_id, exit_code=process.returncode
-                    )
+                    logger.error("Compact failed", job_id=job_id, exit_code=returncode)
 
             # Save logs for all completed/failed/cancelled/warning jobs
             if job.status in [
@@ -355,7 +308,7 @@ class CompactService:
                     / f"compact_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
                 )
                 try:
-                    log_file.write_text("\n".join(log_buffer))
+                    log_file.write_text("\n".join(log_window.lines()))
                     # Store file path and set has_logs flag (like backup/prune jobs)
                     job.log_file_path = str(log_file)
                     job.has_logs = True
@@ -365,14 +318,14 @@ class CompactService:
                             "Compact logs saved",
                             job_id=job_id,
                             log_file=str(log_file),
-                            log_lines=len(log_buffer),
+                            log_lines=len(log_window),
                         )
                     else:
                         logger.warning(
                             "Compact logs saved for debugging",
                             job_id=job_id,
                             log_file=str(log_file),
-                            log_lines=len(log_buffer),
+                            log_lines=len(log_window),
                         )
                 except Exception as e:
                     job.has_logs = False
@@ -443,9 +396,8 @@ class CompactService:
                 )
                 db.rollback()
         finally:
-            # Remove from running processes
-            if job_id in self.running_processes:
-                del self.running_processes[job_id]
+            self.cancel_requested.discard(job_id)
+            self.active_runs.discard(job_id)
 
             # Clean up temporary SSH key file
             cleanup_temp_key_file(temp_key_file)
