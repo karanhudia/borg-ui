@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-15T13:47:11.545Z",
+  "generatedAt": "2026-12-16T03:15:40.286Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1730 visual report",
-    "commitSha": "2433f41616cd",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49554244650"
+    "commitSha": "817c0fe50992",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49708134241"
   },
   "totals": {
-    "baseline": 1558,
-    "actual": 1558,
-    "compared": 1558,
-    "changed": 4,
+    "baseline": 1570,
+    "actual": 1570,
+    "compared": 1570,
+    "changed": 2,
     "added": 0,
     "removed": 0,
-    "unchanged": 1554
+    "unchanged": 1568
   },
   "changed": [
     {
@@ -42,42 +42,6 @@
       "diffPixels": 20860,
       "totalPixels": 1024000,
       "diffRatio": 0.02037109375,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
-      "diffPixels": 28930,
-      "totalPixels": 329160,
-      "diffRatio": 0.08789038765342083,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-codediffview--identical.png",
-      "baselinePath": "images/baseline/components-codediffview--identical.png",
-      "actualPath": "images/actual/components-codediffview--identical.png",
-      "diffPath": "images/diff/components-codediffview--identical.png",
-      "diffPixels": 279966,
-      "totalPixels": 1024000,
-      "diffRatio": 0.273404296875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -747,6 +711,12 @@
       "fileName": "backup-plans-sourceselectiondialog--path-picker-empty.png"
     },
     {
+      "fileName": "backup-plans-sourceselectiondialog--path-picker-many-selected-paths--mobile.png"
+    },
+    {
+      "fileName": "backup-plans-sourceselectiondialog--path-picker-many-selected-paths.png"
+    },
+    {
       "fileName": "backup-plans-sourceselectiondialog--path-picker-mixed-single-path-groups--mobile.png"
     },
     {
@@ -841,6 +811,18 @@
     },
     {
       "fileName": "components-activebackupplanruncard--backup-in-progress.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--cancelled-by-user--mobile.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--cancelled-by-user.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--failed-with-stored-message--mobile.png"
+    },
+    {
+      "fileName": "components-activebackupplanruncard--failed-with-stored-message.png"
     },
     {
       "fileName": "components-activebackupplanruncard--live-hook-activity--mobile.png"
@@ -1281,6 +1263,9 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
+    },
+    {
       "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
@@ -1557,6 +1542,9 @@
       "fileName": "components-codediffview--identical--mobile.png"
     },
     {
+      "fileName": "components-codediffview--identical.png"
+    },
+    {
       "fileName": "components-commandpreview--borg-2-remote-path--mobile.png"
     },
     {
@@ -1662,6 +1650,12 @@
       "fileName": "components-fileexplorerdialog--managed-agent-browser--mobile.png"
     },
     {
+      "fileName": "components-fileexplorerdialog--managed-agent-browser-directory-selected--mobile.png"
+    },
+    {
+      "fileName": "components-fileexplorerdialog--managed-agent-browser-directory-selected.png"
+    },
+    {
       "fileName": "components-fileexplorerdialog--managed-agent-browser.png"
     },
     {
@@ -1743,6 +1737,12 @@
       "fileName": "components-logmanagementtab--storage-unavailable.png"
     },
     {
+      "fileName": "components-managedagentselect--name-with-hostname--mobile.png"
+    },
+    {
+      "fileName": "components-managedagentselect--name-with-hostname.png"
+    },
+    {
       "fileName": "components-monitoringreportstab--community-locked--mobile.png"
     },
     {
@@ -1750,6 +1750,12 @@
     },
     {
       "fileName": "components-monitoringreportstab--configured--mobile.png"
+    },
+    {
+      "fileName": "components-monitoringreportstab--configured-dark--mobile.png"
+    },
+    {
+      "fileName": "components-monitoringreportstab--configured-dark.png"
     },
     {
       "fileName": "components-monitoringreportstab--configured.png"
