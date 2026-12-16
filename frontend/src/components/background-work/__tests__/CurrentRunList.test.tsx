@@ -91,4 +91,28 @@ describe('CurrentRunList', () => {
     expect(await screen.findByText('This operation already finished.')).toBeInTheDocument()
     expect(screen.queryByText('Cancellation requested')).toBeNull()
   })
+
+  it('keeps a cancel the server already accepted after the list remounts', () => {
+    render(
+      <CurrentRunList
+        operations={[{ ...running, cancel_requested: true }]}
+        canCancel
+        onCancel={vi.fn()}
+      />
+    )
+    expect(screen.getByText('Cancellation requested')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /cancel check/i })).toBeNull()
+  })
+
+  it('words the prompt for the status the operation has now', () => {
+    const queued = { ...running, status: 'queued' as const }
+    const props = { canCancel: true, onCancel: vi.fn() }
+    const { rerender } = render(<CurrentRunList operations={[queued]} {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: /cancel check/i }))
+    expect(screen.getByRole('dialog')).toHaveTextContent(/queue/i)
+    rerender(<CurrentRunList operations={[running]} {...props} />)
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/queue/i)
+    rerender(<CurrentRunList operations={[{ ...running, status: 'completed' }]} {...props} />)
+    return waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
 })

@@ -10,6 +10,13 @@ from app.services.operations.vocab import (
 )
 
 
+def _cancel_requested_ids() -> set[int]:
+    # Imported here: the runner imports events, which imports this module.
+    from app.services.operations.runner import operation_runner
+
+    return operation_runner.cancel_requested
+
+
 def is_terminal(op: Operation) -> bool:
     return op.status in TERMINAL_STATUSES
 
@@ -70,4 +77,7 @@ def serialize_operation(
         # word (a task another process runs, an agent too old to stop).
         "cancellable": op.status == "queued"
         or (op.status == "running" and op.kind in CANCELLABLE_WHILE_RUNNING),
+        # An accepted cancel the executor has yet to act on, so a reopened
+        # dialog still reads "Cancellation requested".
+        "cancel_requested": op.id in _cancel_requested_ids(),
     }

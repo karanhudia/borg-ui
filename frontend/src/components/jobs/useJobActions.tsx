@@ -93,6 +93,9 @@ export function useJobActions<T extends Job = Job>({
   const [errorJob, setErrorJob] = useState<T | null>(null)
   const [logJob, setLogJob] = useState<T | null>(null)
   const [cancelJob, setCancelJob] = useState<T | null>(null)
+  // While a cancel request is out the prompt stays put, so it cannot settle
+  // onto a newer job's prompt.
+  const [cancelling, setCancelling] = useState(false)
   const [deleteJob, setDeleteJob] = useState<T | null>(null)
   const [retryJob, setRetryJob] = useState<T | null>(null)
   const [lockError, setLockError] = useState<{
@@ -161,8 +164,9 @@ export function useJobActions<T extends Job = Job>({
   }
 
   const handleConfirmCancel = async () => {
-    if (!cancelJob) return
+    if (!cancelJob || cancelling) return
 
+    setCancelling(true)
     try {
       // Call cancel API
       const jobType = cancelJob.type || 'backup'
@@ -183,11 +187,13 @@ export function useJobActions<T extends Job = Job>({
       )
       setCancelJob(null)
       queryClient.invalidateQueries({ queryKey: ['activity'] })
+    } finally {
+      setCancelling(false)
     }
   }
 
   const handleCloseCancelDialog = () => {
-    setCancelJob(null)
+    if (!cancelling) setCancelJob(null)
   }
 
   // Internal delete handler (can be overridden by onDeleteJob prop)
@@ -478,6 +484,7 @@ export function useJobActions<T extends Job = Job>({
         open={Boolean(cancelJob)}
         onClose={handleCloseCancelDialog}
         onConfirm={handleConfirmCancel}
+        busy={cancelling}
         jobId={cancelJob?.id}
       />
 

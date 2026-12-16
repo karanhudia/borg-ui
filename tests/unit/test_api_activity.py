@@ -923,6 +923,42 @@ class TestRecentActivityHooks:
         assert [a["id"] for a in activity] == [backup.id, old[0].id]
         assert {n["id"] for n in activity[0]["followups"]} == {h.id for h in hooks}
 
+    def test_operation_rows_keep_whether_cancel_is_offered(
+        self, test_client, admin_headers, test_db
+    ):
+        """The response model must not drop `cancellable`: without it a
+        running history_index row falls back to offering a Cancel the
+        server always refuses (#1077)."""
+        backup, _ = self._seed(test_db)
+        queued = Operation(
+            repository_id=backup.repository_id,
+            kind="history_index",
+            category="index",
+            status="queued",
+            trigger="manual",
+            priority=0,
+            run_id="queued-index",
+        )
+        running = Operation(
+            repository_id=backup.repository_id,
+            kind="history_index",
+            category="index",
+            status="running",
+            trigger="manual",
+            priority=0,
+            run_id="running-index",
+            started_at=datetime.now(),
+        )
+        test_db.add_all([queued, running])
+        test_db.commit()
+        response = test_client.get(
+            "/api/activity/recent?category=index", headers=admin_headers
+        )
+        assert response.status_code == 200
+        by_id = {a["id"]: a for a in response.json()}
+        assert by_id[queued.id]["cancellable"] is True
+        assert by_id[running.id]["cancellable"] is False
+
     def test_hidden_reconcile_rows_do_not_use_up_the_window(
         self, test_client, admin_headers, test_db
     ):

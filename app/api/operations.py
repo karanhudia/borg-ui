@@ -103,6 +103,7 @@ class OperationItem(BaseModel):
     result: Optional[dict] = None
     followups: list["OperationItem"] = Field(default_factory=list)
     cancellable: bool = False
+    cancel_requested: bool = False
 
 
 OperationItem.model_rebuild()

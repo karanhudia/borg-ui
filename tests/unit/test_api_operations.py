@@ -363,6 +363,20 @@ class TestOperationsDetailAndCancel:
             op.status = status
             assert serialize_operation(op)["cancellable"] is expected, (kind, status)
 
+    def test_items_carry_an_accepted_cancel(self, test_db):
+        # A reopened dialog reads "Cancellation requested" from this.
+        from unittest.mock import patch
+
+        from app.services.operations.models import serialize_operation
+        from app.services.operations.runner import operation_runner
+
+        repo = _repo(test_db)
+        op = enqueue(test_db, "check", repository_id=repo.id)
+        op.status = "running"
+        assert serialize_operation(op)["cancel_requested"] is False
+        with patch.object(operation_runner, "cancel_requested", {op.id}):
+            assert serialize_operation(op)["cancel_requested"] is True
+
     def test_cancel_requires_operator(
         self, test_client, test_db, auth_headers, held_runner
     ):
