@@ -39,7 +39,7 @@ class ExportRequest(BaseModel):
 
 
 @router.post("/export/borgmatic")
-async def export_borgmatic_config(
+def export_borgmatic_config(
     request: ExportRequest,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
@@ -259,7 +259,7 @@ async def import_borgmatic_config(
 
 
 @router.get("/export/repositories")
-async def list_exportable_repositories(
+def list_exportable_repositories(
     db: Session = Depends(get_db), current_user=Depends(get_current_user)
 ):
     """
