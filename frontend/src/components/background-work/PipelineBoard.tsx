@@ -131,6 +131,29 @@ export default function PipelineBoard({ canManage, canCancel = () => false }: Pi
     queryFn: () => operationsAPI.getQueue().then((r) => r.data),
     refetchInterval: 15000,
   })
+  // The runner announces nothing when it accepts a running cancel, so the
+  // cached queue says so itself: a dialog reopened before the next poll
+  // still reads "Cancellation requested". A queued one is gone at once.
+  const cancelOperation = async (operation: OperationItem) => {
+    const response = await operationsAPI.cancel(operation.id)
+    queryClient.setQueryData<QueueResponse>(QUEUE_KEY, (data) =>
+      data
+        ? {
+            ...data,
+            repositories: data.repositories.map((repo) => ({
+              ...repo,
+              operations: repo.operations.map((op) =>
+                op.id === operation.id && op.status === 'running'
+                  ? { ...op, cancel_requested: true }
+                  : op
+              ),
+            })),
+          }
+        : data
+    )
+    queryClient.invalidateQueries({ queryKey: QUEUE_KEY })
+    return response
+  }
   const hub = useQuery({
     queryKey: HUB_KEY,
     queryFn: () => operationsAPI.getRepositories().then((r) => r.data),
@@ -481,6 +504,7 @@ export default function PipelineBoard({ canManage, canCancel = () => false }: Pi
           repositoryName={trackRepository.name}
           repository={trackHubRepository}
           canCancel={canCancel(trackRepository.id)}
+          onCancelOperation={cancelOperation}
           historyAvailable={historyAvailable}
           totalHistoryRows={hub.data.totals.history_rows}
           historyCapability={trackHubRepository?.history_capability}

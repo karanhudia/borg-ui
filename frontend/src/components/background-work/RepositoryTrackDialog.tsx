@@ -52,6 +52,7 @@ interface RepositoryTrackDialogProps {
   indexMode?: IndexMode
   // Operator on the repository, the role the cancel route checks.
   canCancel?: boolean
+  onCancelOperation?: (operation: OperationItem) => Promise<unknown>
 }
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -129,6 +130,7 @@ export default function RepositoryTrackDialog({
   historyAvailable = true,
   totalHistoryRows = 0,
   canCancel = false,
+  onCancelOperation = (operation) => operationsAPI.cancel(operation.id),
 }: RepositoryTrackDialogProps) {
   const { t } = useTranslation()
   const theme = useTheme()
@@ -238,7 +240,7 @@ export default function RepositoryTrackDialog({
               <CurrentRunList
                 operations={operations}
                 canCancel={canCancel}
-                onCancel={(op) => operationsAPI.cancel(op.id)}
+                onCancel={onCancelOperation}
               />
             </Box>
           )}
