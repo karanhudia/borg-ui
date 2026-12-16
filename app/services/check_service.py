@@ -26,6 +26,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
+from app.services.borg_job_record import JobWrites
 
 logger = structlog.get_logger()
 
@@ -58,6 +59,9 @@ class CheckService:
         # Create a new database session for this background task
         db = SessionLocal()
         temp_key_file = None
+        writes = JobWrites(
+            db, action="check", job_id=job_id, repository_id=repository_id
+        )
         self.runs.begin(job_id)
 
         try:
@@ -73,27 +77,22 @@ class CheckService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                job.status = "failed"
-                job.error_message = f"Repository not found (ID: {repository_id})"
-                job.completed_at = datetime.utcnow()
-                db.commit()
+                await writes.write(
+                    "missing_repo",
+                    job,
+                    status="failed",
+                    error_message=f"Repository not found (ID: {repository_id})",
+                    completed_at=datetime.utcnow(),
+                )
                 return
 
             # Update job status - may fail if job was deleted after we queried it
             try:
-                started_at = datetime.utcnow()
-
-                def mark_job_running():
-                    job.status = "running"
-                    job.started_at = started_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=mark_job_running,
-                    logger=logger,
-                    action="check_start",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "start",
+                    job,
+                    status="running",
+                    started_at=datetime.utcnow(),
                 )
             except Exception as status_error:
                 # Job was deleted while starting - exit gracefully
@@ -157,18 +156,11 @@ class CheckService:
             async def store_pid(process):
                 """PID and start time, for orphan detection on container restart"""
                 process_start_time = get_process_start_time(process.pid)
-
-                def persist_pid_tracking():
-                    job.process_pid = process.pid
-                    job.process_start_time = process_start_time
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_pid_tracking,
-                    logger=logger,
-                    action="check_store_pid",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "store_pid",
+                    job,
+                    process_pid=process.pid,
+                    process_start_time=process_start_time,
                 )
 
                 logger.info(

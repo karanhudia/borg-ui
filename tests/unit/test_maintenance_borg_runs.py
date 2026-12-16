@@ -16,6 +16,7 @@ from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from structlog.testing import capture_logs
 
+import app.services.borg_job_record as borg_job_record
 import app.services.check_service as check_v1
 import app.services.compact_service as compact_v1
 import app.services.delete_archive_service as delete_v1
@@ -1065,14 +1066,14 @@ async def test_borg_is_ended_when_its_pid_cannot_be_stored(kind, runs, monkeypat
     """A job that reads `failed` must not leave a Borg behind that holds the
     repository."""
 
-    commit = kind.module.commit_with_retry
+    commit = borg_job_record.commit_with_retry
 
     async def fail_to_store_the_pid(db, **kwargs):
         if kwargs["action"].endswith("_store_pid"):
             raise RuntimeError("the row is gone")
         await commit(db, **kwargs)
 
-    monkeypatch.setattr(kind.module, "commit_with_retry", fail_to_store_the_pid)
+    monkeypatch.setattr(borg_job_record, "commit_with_retry", fail_to_store_the_pid)
     job_id, task = runs.run("time.sleep(60)")
     await ended(task, "the job ends")
 

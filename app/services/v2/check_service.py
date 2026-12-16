@@ -20,6 +20,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
+from app.services.borg_job_record import JobWrites
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
@@ -66,6 +67,9 @@ class CheckV2Service:
         """Execute borg2 check with progress streaming into an operation row."""
         db = SessionLocal()
         temp_key_file = None
+        writes = JobWrites(
+            db, action="borg2_check", job_id=job_id, repository_id=repository_id
+        )
         self.runs.begin(job_id)
 
         try:
@@ -77,20 +81,12 @@ class CheckV2Service:
             repo = db.query(Repository).filter(Repository.id == repository_id).first()
             if not repo:
                 logger.error("Repository not found", repository_id=repository_id)
-                completed_at = datetime.utcnow()
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="borg2_check_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "missing_repo",
+                    job,
+                    status="failed",
+                    error_message=f"Repository not found (ID: {repository_id})",
+                    completed_at=datetime.utcnow(),
                 )
                 return
 
@@ -184,19 +180,11 @@ class CheckV2Service:
             live = JobLiveValues(job, "progress", "progress_message")
 
             async def store_pid(process):
-                process_start_time = _get_process_start_time(process.pid)
-
-                def persist_pid_tracking():
-                    job.process_pid = process.pid
-                    job.process_start_time = process_start_time
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_pid_tracking,
-                    logger=logger,
-                    action="borg2_check_store_pid",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "store_pid",
+                    job,
+                    process_pid=process.pid,
+                    process_start_time=_get_process_start_time(process.pid),
                 )
 
             last_commit_time = asyncio.get_event_loop().time()

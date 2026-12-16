@@ -26,6 +26,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
+from app.services.borg_job_record import JobWrites
 
 logger = structlog.get_logger()
 
@@ -85,6 +86,9 @@ class PruneService:
         # Create a new database session for this background task
         db = SessionLocal()
         temp_key_file = None
+        writes = JobWrites(
+            db, action="prune", job_id=job_id, repository_id=repository_id
+        )
         self.runs.begin(job_id)
 
         try:
@@ -104,38 +108,22 @@ class PruneService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                completed_at = datetime.utcnow()
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="prune_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "missing_repo",
+                    job,
+                    status="failed",
+                    error_message=f"Repository not found (ID: {repository_id})",
+                    completed_at=datetime.utcnow(),
                 )
                 return
 
             # Update job status - may fail if job was deleted after we queried it
             try:
-                started_at = datetime.utcnow()
-
-                def persist_start_state():
-                    job.status = "running"
-                    job.started_at = started_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_start_state,
-                    logger=logger,
-                    action="prune_start",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "start",
+                    job,
+                    status="running",
+                    started_at=datetime.utcnow(),
                 )
             except Exception as status_error:
                 # Job was deleted while starting - exit gracefully

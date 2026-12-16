@@ -18,6 +18,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
+from app.services.borg_job_record import JobWrites
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
@@ -93,6 +94,9 @@ class PruneV2Service:
         """Execute borg2 prune and persist results to the prune operation."""
         db = SessionLocal()
         temp_key_file = None
+        writes = JobWrites(
+            db, action="borg2_prune", job_id=job_id, repository_id=repository_id
+        )
         self.runs.begin(job_id)
         try:
             # The session's reads before Borg and after it run on the loop:
@@ -106,20 +110,12 @@ class PruneV2Service:
 
             repo = db.query(Repository).filter(Repository.id == repository_id).first()
             if not repo:
-                completed_at = datetime.now(timezone.utc)
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="borg2_prune_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "missing_repo",
+                    job,
+                    status="failed",
+                    error_message=f"Repository not found (ID: {repository_id})",
+                    completed_at=datetime.now(timezone.utc),
                 )
                 return
 
@@ -147,17 +143,11 @@ class PruneV2Service:
             await check_out_off_loop(db)
             refresh_job(db, job)
 
-            def persist_progress_state():
-                job.progress = 10
-                job.progress_message = "Pruning archives"
-
-            await commit_with_retry(
-                db,
-                prepare=persist_progress_state,
-                logger=logger,
-                action="borg2_prune_progress",
-                job_id=job_id,
-                repository_id=repository_id,
+            await writes.write(
+                "progress",
+                job,
+                progress=10,
+                progress_message="Pruning archives",
             )
 
             # It reads the setting in a session of its own: before this one

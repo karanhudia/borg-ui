@@ -21,6 +21,7 @@ from app.services.borg_job_process import (
     classify_exit,
     run_borg_job_process,
 )
+from app.services.borg_job_record import JobWrites
 
 logger = structlog.get_logger()
 
@@ -45,6 +46,9 @@ class DeleteArchiveService:
         db = SessionLocal()
 
         temp_key_file = None
+        writes = JobWrites(
+            db, action="delete", job_id=job_id, repository_id=repository_id
+        )
         self.runs.begin(job_id)
         try:
             # Get job
@@ -59,38 +63,22 @@ class DeleteArchiveService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                completed_at = datetime.utcnow()
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="delete_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "missing_repo",
+                    job,
+                    status="failed",
+                    error_message=f"Repository not found (ID: {repository_id})",
+                    completed_at=datetime.utcnow(),
                 )
                 return
 
             # Update job status
-            started_at = datetime.utcnow()
-
-            def persist_start_state():
-                job.status = "running"
-                job.started_at = started_at
-                job.progress_message = "Starting archive deletion"
-
-            await commit_with_retry(
-                db,
-                prepare=persist_start_state,
-                logger=logger,
-                action="delete_start",
-                job_id=job_id,
-                repository_id=repository_id,
+            await writes.write(
+                "start",
+                job,
+                status="running",
+                started_at=datetime.utcnow(),
+                progress_message="Starting archive deletion",
             )
 
             env, temp_key_file = build_repository_borg_env(
@@ -123,20 +111,13 @@ class DeleteArchiveService:
             async def store_pid(process):
                 """PID and start time, for orphan detection"""
                 process_start_time = get_process_start_time(process.pid)
-
-                def persist_pid_tracking():
-                    job.process_pid = process.pid
-                    job.process_start_time = process_start_time
-                    job.progress = 50
-                    job.progress_message = f"Deleting archive {archive_name}"
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_pid_tracking,
-                    logger=logger,
-                    action="delete_store_pid",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "store_pid",
+                    job,
+                    process_pid=process.pid,
+                    process_start_time=process_start_time,
+                    progress=50,
+                    progress_message=f"Deleting archive {archive_name}",
                 )
 
                 logger.info(
