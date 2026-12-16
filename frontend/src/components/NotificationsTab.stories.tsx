@@ -86,7 +86,7 @@ export const Personal: Story = {
   ),
 }
 
-// Switch off: services added earlier stay listed for cleanup, adding is gone.
+// Switch off: services added earlier stay listed with only Delete; adding is gone.
 export const PersonalSwitchedOff: Story = {
   render: () => (
     <Mocked switchOn={false}>

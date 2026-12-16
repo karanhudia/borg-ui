@@ -192,5 +192,30 @@ describe('NotificationsTab', () => {
       expect(await screen.findByText(/an administrator has not turned on/i)).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /add service/i })).not.toBeInTheDocument()
     })
+
+    it('leaves only delete on existing services while the switch is off', async () => {
+      vi.mocked(settingsAPI.getSystemSettings).mockResolvedValue({
+        data: { settings: { personal_notifications_enabled: false } },
+      } as never)
+      vi.mocked(personalNotificationsAPI.list).mockResolvedValue({
+        data: [
+          {
+            id: 1,
+            name: 'Old ntfy',
+            service_url: 'ntfy://topic',
+            enabled: true,
+            monitor_all_repositories: true,
+            repositories: [],
+          },
+        ],
+      } as never)
+
+      renderWithProviders(<NotificationsTab scope="personal" />)
+
+      expect(await screen.findByRole('button', { name: /delete/i })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /edit/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /duplicate/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /test/i })).not.toBeInTheDocument()
+    })
   })
 })

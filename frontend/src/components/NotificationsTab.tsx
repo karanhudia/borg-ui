@@ -591,6 +591,7 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
               onDuplicate={() => handleDuplicate(notification)}
               onDelete={() => setDeleteConfirm(notification)}
               isTesting={testing === notification.id}
+              readOnly={!canAdd}
             />
           ))}
         </Stack>
