@@ -12,6 +12,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 from structlog.testing import capture_logs
 
 import app.services.check_service as check_v1
@@ -21,7 +23,7 @@ import app.services.prune_service as prune_v1
 import app.services.v2.check_service as check_v2
 import app.services.v2.compact_service as compact_v2
 import app.services.v2.prune_service as prune_v2
-from app.database.models import OperationBackupDetails, Repository
+from app.database.models import Operation, OperationBackupDetails, Repository
 from app.services.operations.job_facade import resolve_maintenance_job
 from tests.unit.test_maintenance_progress_off_event_loop import MaintenanceDatabase
 from tests.utils.off_loop import databases, ended, until, warnings
@@ -258,6 +260,21 @@ class Runs:
         with self.database.sessions() as session:
             repository = session.query(Repository).one()
             return repository.total_size_bytes, repository.total_size_source
+
+    def fail_commits(self, error: Exception, when, times: int | None = None) -> list:
+        """Raise `error` from the commits of an operation that `when` holds
+        for, the first `times` of them; the list gets one entry for each."""
+        failed = []
+
+        def before_commit(session):
+            if times is not None and len(failed) >= times:
+                return
+            if any(isinstance(row, Operation) and when(row) for row in session.dirty):
+                failed.append(error)
+                raise error
+
+        event.listen(self.database.sessions, "before_commit", before_commit)
+        return failed
 
     def left_nothing(self) -> bool:
         """Neither the process nor a mark outlives its run."""
@@ -792,6 +809,70 @@ async def test_a_dry_run_whose_log_cannot_be_saved_has_failed(runs):
     job = runs.job(job_id)
     assert job["status"] == "failed"
     assert "No such file" in job["error_message"]
+
+
+@pytest.mark.unit
+async def test_what_the_row_says_of_a_log_that_could_not_be_saved(kind, runs):
+    """The delete and Borg 2's prune leave it to the server's log."""
+    runs.service.log_dir = runs.service.log_dir / "missing"
+    job_id, task = runs.run("err('what borg said')")
+    await ended(task, "the job ends")
+
+    log = runs.job(job_id)["log"]
+    if kind.name in ("delete-1", "prune-2"):
+        assert log is None
+    else:
+        assert log.startswith("Failed to save logs: ")
+
+
+# --- the last writes ---------------------------------------------------------
+
+
+@pytest.mark.unit
+async def test_the_end_of_a_job_survives_a_locked_database(kind, runs):
+    """The lock rolls the session back, and what the job had set with it."""
+    locked = runs.fail_commits(
+        OperationalError("COMMIT", {}, Exception("database is locked")),
+        lambda row: row.completed_at is not None,
+        times=2,
+    )
+    script = "err('what borg said'); sys.exit(1)"
+    if kind.name == "compact-2":
+        script = _STATISTICS + script
+    job_id, task = runs.run(script)
+    await ended(task, "the job ends")
+
+    assert len(locked) == 2
+    job = runs.job(job_id)
+    assert job["status"] == "completed_with_warnings"
+    assert "with warnings (exit code 1)" in job["error_message"]
+    assert job["completed"]
+    assert "what borg said" in job["log"]
+    if kind.name != "prune-1":
+        assert job["progress"] == 100
+        assert "with warnings (exit code 1)" in job["progress_message"]
+    if kind.operation in ("check", "compact"):
+        assert runs.stamped()
+    if kind.name == "compact-2":
+        assert job["stats"]["repository_size"] == 502_000
+        assert runs.repository_size() == (502_000, "compact_stats")
+
+
+@pytest.mark.unit
+async def test_a_failure_that_cannot_be_written_ends_the_run_all_the_same(runs):
+    async def no_borg(*_command, **_kwargs):
+        raise OSError("no such binary")
+
+    failed = runs.fail_commits(
+        RuntimeError("the row is gone"), lambda row: row.status == "failed"
+    )
+    job_id, task = runs.run("", start=no_borg)
+    await ended(task, "the job ends")
+
+    assert len(failed) == 1
+    assert runs.job(job_id)["status"] == "running"
+    runs.notify.assert_not_awaited()
+    assert runs.left_nothing()
 
 
 # Ends with the exit code it is given once it is told to stop.
