@@ -198,6 +198,7 @@
       "settingNotFound": "Notification setting not found"
     },
     "operations": {
+      "alreadyFinished": "This operation already finished.",
       "unknownStage": "Unknown background stage."
     },
     "packages": {

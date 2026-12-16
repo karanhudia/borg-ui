@@ -4023,7 +4023,18 @@
       "pauseAll": "Pause all",
       "resumeAll": "Resume all",
       "currentStageColumn": "Current stage",
-      "lastUpdatedColumn": "Last updated"
+      "lastUpdatedColumn": "Last updated",
+      "cancelOperation": {
+        "action": "Cancel",
+        "ariaLabel": "Cancel {{kind}}",
+        "requested": "Cancellation requested",
+        "title": "Cancel this operation?",
+        "queuedMessage": "It has not started yet and will be taken off the queue.",
+        "runningMessage": "It stops at its next check, which can take a moment. Work it already wrote stays.",
+        "confirm": "Cancel operation",
+        "keep": "Keep running",
+        "failed": "The operation could not be cancelled."
+      }
     },
     "status": {
       "queued": "Queued",
@@ -6563,7 +6574,8 @@
         "autoPreviewOff": "Automatic prune previews are turned off."
       },
       "operations": {
-        "unknownStage": "Unknown background stage."
+        "unknownStage": "Unknown background stage.",
+        "alreadyFinished": "This operation already finished."
       },
       "mcp": {
         "levelAboveCap": "Your administrator allows MCP connections up to {{max}} access.",

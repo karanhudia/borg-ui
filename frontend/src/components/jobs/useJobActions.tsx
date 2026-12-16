@@ -13,6 +13,8 @@ import RetryJobDialog from '../RetryJobDialog'
 import LockErrorDialog from '../LockErrorDialog'
 import { activityAPI, repositoriesAPI } from '../../services/api'
 import { buildDownloadUrl } from '@/utils/downloadUrl'
+import { getApiErrorDetail } from '../../utils/apiErrors'
+import { translateBackendKey } from '../../utils/translateBackendKey'
 import { downloadArchiveFile } from '../../utils/downloadArchiveFile'
 import { isV2Repo } from '../../utils/repoCapabilities'
 import ArchiveContentsDialog from '../ArchiveContentsDialog'
@@ -91,6 +93,9 @@ export function useJobActions<T extends Job = Job>({
   const [errorJob, setErrorJob] = useState<T | null>(null)
   const [logJob, setLogJob] = useState<T | null>(null)
   const [cancelJob, setCancelJob] = useState<T | null>(null)
+  // While a cancel request is out the prompt stays put, so it cannot settle
+  // onto a newer job's prompt.
+  const [cancelling, setCancelling] = useState(false)
   const [deleteJob, setDeleteJob] = useState<T | null>(null)
   const [retryJob, setRetryJob] = useState<T | null>(null)
   const [lockError, setLockError] = useState<{
@@ -159,8 +164,9 @@ export function useJobActions<T extends Job = Job>({
   }
 
   const handleConfirmCancel = async () => {
-    if (!cancelJob) return
+    if (!cancelJob || cancelling) return
 
+    setCancelling(true)
     try {
       // Call cancel API
       const jobType = cancelJob.type || 'backup'
@@ -174,13 +180,20 @@ export function useJobActions<T extends Job = Job>({
       queryClient.invalidateQueries({ queryKey: ['backup-status-manual'] })
       queryClient.invalidateQueries({ queryKey: ['backup-jobs-all'] })
     } catch (error) {
-      toast.error(t('backupJobsTable.toasts.failedToCancel'))
-      console.error(error)
+      // A 409 (finished meanwhile, or a running kind that cannot stop)
+      // closes the prompt with the server's own words.
+      toast.error(
+        translateBackendKey(getApiErrorDetail(error), 'backupJobsTable.toasts.failedToCancel')
+      )
+      setCancelJob(null)
+      queryClient.invalidateQueries({ queryKey: ['activity'] })
+    } finally {
+      setCancelling(false)
     }
   }
 
   const handleCloseCancelDialog = () => {
-    setCancelJob(null)
+    if (!cancelling) setCancelJob(null)
   }
 
   // Internal delete handler (can be overridden by onDeleteJob prop)
@@ -408,7 +421,7 @@ export function useJobActions<T extends Job = Job>({
       onClick: handleCancelClick,
       color: 'warning',
       tooltip: t('backupJobsTable.actions.cancelJob'),
-      show: (job) => job.status === 'running',
+      show: (job) => job.cancellable ?? job.status === 'running',
     })
   }
 
@@ -471,6 +484,7 @@ export function useJobActions<T extends Job = Job>({
         open={Boolean(cancelJob)}
         onClose={handleCloseCancelDialog}
         onConfirm={handleConfirmCancel}
+        busy={cancelling}
         jobId={cancelJob?.id}
       />
 

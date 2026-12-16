@@ -4023,7 +4023,18 @@
       "pauseAll": "Alle pausieren",
       "resumeAll": "Alle fortsetzen",
       "currentStageColumn": "Aktuelle Phase",
-      "lastUpdatedColumn": "Zuletzt aktualisiert"
+      "lastUpdatedColumn": "Zuletzt aktualisiert",
+      "cancelOperation": {
+        "action": "Abbrechen",
+        "ariaLabel": "{{kind}} abbrechen",
+        "requested": "Abbruch angefordert",
+        "title": "Diesen Vorgang abbrechen?",
+        "queuedMessage": "Er hat noch nicht begonnen und wird aus der Warteschlange genommen.",
+        "runningMessage": "Er stoppt bei seiner nächsten Prüfung, das kann einen Moment dauern. Bereits geschriebene Daten bleiben erhalten.",
+        "confirm": "Vorgang abbrechen",
+        "keep": "Weiterlaufen lassen",
+        "failed": "Der Vorgang konnte nicht abgebrochen werden."
+      }
     },
     "status": {
       "queued": "In Warteschlange",
@@ -6563,7 +6574,8 @@
         "autoPreviewOff": "Die automatische Prune-Vorschau ist ausgeschaltet."
       },
       "operations": {
-        "unknownStage": "Unbekannte Hintergrundphase."
+        "unknownStage": "Unbekannte Hintergrundphase.",
+        "alreadyFinished": "Dieser Vorgang ist bereits beendet."
       },
       "mcp": {
         "levelAboveCap": "Ihr Administrator erlaubt MCP-Verbindungen bis zum Zugriff {{max}}.",

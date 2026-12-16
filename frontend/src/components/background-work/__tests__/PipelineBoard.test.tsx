@@ -18,6 +18,7 @@ vi.mock('../../../services/api', () => ({
     getRepositoryDetail: vi.fn(),
     reconcileNow: vi.fn(),
     updateLimits: vi.fn(),
+    cancel: vi.fn(),
   },
   archivesAPI: {
     rebuild: vi.fn(),
@@ -37,6 +38,10 @@ vi.mock('../../../hooks/usePlan', () => ({
 
 vi.mock('../../shared/PlanGate', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}))
+
+vi.mock('../../../hooks/usePermissions', () => ({
+  usePermissions: () => ({ canDo: () => true }),
 }))
 
 vi.mock('../../../hooks/useAuthorization', () => ({
@@ -368,6 +373,51 @@ describe('PipelineBoard', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     expect(await screen.findByText(/every archive has its file history/i)).toBeInTheDocument()
   })
+
+  it.each(['running', 'queued'])(
+    'still reads "Cancellation requested" for a %s row reopened before the next poll',
+    async (status) => {
+      mockQueue([
+        {
+          repository_id: 1,
+          repository_name: 'nas',
+          lane_busy: false,
+          index_holder_ids: [],
+          operations: [
+            queueOp({
+              id: 9,
+              kind: 'check',
+              category: 'maintenance',
+              status,
+              cancellable: true,
+            }),
+          ],
+        },
+      ])
+      ;(operationsAPI.getRepositoryDetail as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: { repository_id: 1, failed_archives: [], truncated_archives: [] },
+      })
+      ;(operationsAPI.cancel as ReturnType<typeof vi.fn>).mockResolvedValue({ data: {} })
+      renderBoard({ canCancel: () => true })
+      const open = await screen.findByRole('button', { name: /open the details for nas/i })
+      // The refetch the cancel asks for never lands: the next poll is the
+      // first word from the server.
+      ;(operationsAPI.getQueue as ReturnType<typeof vi.fn>).mockReturnValue(new Promise(() => {}))
+      fireEvent.click(open)
+      fireEvent.click(await screen.findByRole('button', { name: /cancel check/i }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel operation' }))
+      expect(await screen.findByText('Cancellation requested')).toBeInTheDocument()
+      // The prompt's exit transition hides the board dialog until it ends.
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Cancel operation' })).toBeNull()
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByText('Cancellation requested')).toBeNull())
+      fireEvent.click(open)
+      expect(await screen.findByText('Cancellation requested')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /cancel check/i })).toBeNull()
+    }
+  )
 
   it('says the history stage is not available for an agent repository', async () => {
     mockQueue([])
