@@ -591,6 +591,28 @@ async def test_the_row_after_a_delete(
     assert runs.marked_at() == (None if status == "failed" else job["completed_at"])
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "exit_code, status",
+    [(0, "completed"), (105, "completed_with_warnings"), (2, "failed")],
+)
+async def test_a_log_that_cannot_be_saved_keeps_borg_s_verdict(
+    kind, runs, exit_code, status
+):
+    runs.service.log_dir = runs.service.log_dir / "missing"
+    job_id, task = runs.run(
+        f"""
+        err("what borg said")
+        sys.exit({exit_code})
+        """
+    )
+    await ended(task, "the job ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["completed"]) == (status, True)
+    assert "No such file" not in (job["error_message"] or "")
+
+
 # Ends with the exit code it is given once it is told to stop.
 _STOPS_WITH = """
 def stop(*_):

@@ -238,10 +238,15 @@ class DeleteArchiveService:
             # Save logs
             if log_buffer:
                 log_file_path = self.log_dir / f"delete_archive_{job_id}.log"
-                with open(log_file_path, "w") as f:
-                    f.write("\n".join(log_buffer))
-                job.log_file_path = str(log_file_path)
-                job.has_logs = True
+                try:
+                    log_file_path.write_text("\n".join(log_buffer))
+                    job.log_file_path = str(log_file_path)
+                    job.has_logs = True
+                except Exception as e:
+                    # Borg's verdict stays, the archive may be gone.
+                    logger.error(
+                        "Failed to save delete logs", job_id=job_id, error=str(e)
+                    )
 
             final_status = job.status
             final_progress = job.progress
