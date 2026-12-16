@@ -23,14 +23,13 @@ from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
 from app.core.borg2 import _get_borg2_binary, ensure_borg2_repository_url
 from app.config import settings
 from app.services.borg2_compact_stats import is_stats_line, parse_compact_stats
-from app.services.borg_job_process import LogWindow, run_borg_job_process
+from app.services.borg_job_process import BorgJobRuns, LogWindow, run_borg_job_process
 from app.services.maintenance_state import apply_compact_completion
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
     resolve_maintenance_job,
 )
-from app.services.process_cancel import terminate_tracked_process
 from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
@@ -61,26 +60,19 @@ class CompactV2Service:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes: dict = {}
-        # The jobs a run is under way for, and those of them a cancel was
-        # requested for: it may come before there is a process to end.
-        self.active_runs: set = set()
-        self.cancel_requested: set = set()
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def cancel_compact(self, job_id: int) -> bool:
         """Cancel a running borg2 compact job by terminating its tracked process.
         False while there is none: the run ends it once it has started."""
-        if job_id in self.active_runs:
-            self.cancel_requested.add(job_id)
-        return await terminate_tracked_process(
-            self.running_processes, job_id, "borg2 compact"
-        )
+        return await self.runs.cancel(job_id, "borg2 compact")
 
     async def execute_compact(self, job_id: int, repository_id: int, _db=None):
         """Execute borg2 compact with progress streaming into the operation."""
         db = SessionLocal()
         temp_key_file = None
-        self.active_runs.add(job_id)
+        self.runs.begin(job_id)
 
         try:
             job = resolve_maintenance_job(db, job_id, "compact")
@@ -300,8 +292,7 @@ class CompactV2Service:
                 env=env,
                 job_id=job_id,
                 label="borg2 compact",
-                running_processes=self.running_processes,
-                cancel_requested=self.cancel_requested,
+                runs=self.runs,
                 turns=turns,
                 read_status=read_status_turn,
                 heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
@@ -444,8 +435,7 @@ class CompactV2Service:
             except Exception:
                 db.rollback()
         finally:
-            self.cancel_requested.discard(job_id)
-            self.active_runs.discard(job_id)
+            self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)
             db.close()
 

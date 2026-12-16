@@ -280,8 +280,8 @@ class Runs:
         """Neither the process nor a mark outlives its run."""
         return not (
             self.service.running_processes
-            or self.service.active_runs
-            or self.service.cancel_requested
+            or self.service.runs.active_runs
+            or self.service.runs.cancel_requested
         )
 
 
@@ -961,8 +961,8 @@ async def test_a_row_marked_when_the_archive_was_gone_is_not_the_verdict(
 async def test_a_cancelled_delete_whose_borg_has_no_exit_code(runs, monkeypatch):
     """The run has given up waiting for a Borg that outlived SIGKILL."""
 
-    async def give_up(*_command, job_id, cancel_requested, **_kwargs):
-        cancel_requested.add(job_id)
+    async def give_up(*_command, job_id, runs, **_kwargs):
+        runs.request_cancel(job_id)
 
     monkeypatch.setattr(delete_v1, "run_borg_job_process", give_up)
     job_id, task = runs.run("")
@@ -983,7 +983,7 @@ async def test_a_delete_that_does_not_run_cannot_be_cancelled(runs):
         await runs.cancel(job_id)
 
     assert runs.job(job_id)["status"] == "completed"
-    assert not runs.service.cancel_requested
+    assert not runs.service.runs.cancel_requested
 
 
 # --- a cancel during the start -----------------------------------------------
@@ -999,7 +999,7 @@ async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypat
     cancels = []
 
     async def cancel_then_start(*_command, **kwargs):
-        [job_id] = runs.service.active_runs
+        [job_id] = runs.service.runs.active_runs
         cancels.append(await runs.cancel(job_id))
         process = await runs.start_borg(_LOUD_ON_SIGTERM, **kwargs)
         await until(runs.ready.exists, "Borg handles SIGTERM")
@@ -1027,7 +1027,7 @@ async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypat
 async def test_a_check_that_breaks_off_is_reported_unless_cancelled(runs, cancelled):
     async def break_off(*_command, **_kwargs):
         if cancelled:
-            [job_id] = runs.service.active_runs
+            [job_id] = runs.service.runs.active_runs
             await runs.cancel(job_id)
         raise OSError("no borg")
 
@@ -1085,9 +1085,9 @@ async def test_borg_is_ended_when_its_pid_cannot_be_stored(kind, runs, monkeypat
 @pytest.mark.unit
 async def test_no_mark_outlives_a_run_that_failed(runs):
     async def cancel_then_fail(*_command, **_kwargs):
-        [job_id] = runs.service.active_runs
+        [job_id] = runs.service.runs.active_runs
         await runs.cancel(job_id)
-        assert runs.service.cancel_requested == {job_id}
+        assert runs.service.runs.cancel_requested == {job_id}
         raise OSError("no such binary")
 
     job_id, task = runs.run("", start=cancel_then_fail)
@@ -1132,8 +1132,8 @@ def _cancelled_once_the_job_is_read(kind, runs, monkeypatch) -> list:
     marked = []
 
     def read(db, job_id, operation):
-        marked.extend(runs.service.active_runs)
-        runs.service.cancel_requested.update(marked)
+        marked.extend(runs.service.runs.active_runs)
+        runs.service.runs.cancel_requested.update(marked)
         return resolve_maintenance_job(db, job_id, operation)
 
     monkeypatch.setattr(kind.module, "resolve_maintenance_job", read)

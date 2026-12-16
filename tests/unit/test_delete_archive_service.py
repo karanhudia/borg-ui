@@ -333,7 +333,7 @@ async def test_cancel_delete_ends_borg_before_the_job_reads_cancelled(
         assert job.progress_message == "Archive deletion cancelled"
         assert job.completed_at is not None
         assert job_id not in delete_service.running_processes
-        assert job_id not in delete_service.cancel_requested
+        assert job_id not in delete_service.runs.cancel_requested
     finally:
         process.exit(-9)
         await asyncio.gather(run_task, return_exceptions=True)
@@ -396,7 +396,7 @@ async def test_cancel_delete_marks_the_row_when_no_process_is_tracked(
 
     db_session.refresh(job)
     assert job.status == "cancelled"
-    assert job.id not in delete_service.cancel_requested
+    assert job.id not in delete_service.runs.cancel_requested
 
     # A caller that asks again is told the same until Borg is tracked, and
     # then ends it.
@@ -432,7 +432,7 @@ async def test_cancel_delete_after_borg_ended_sends_no_signal(
     assert await delete_service.cancel_delete(job.id, db_session) is False
 
     assert process.signals == []
-    assert job.id not in delete_service.cancel_requested
+    assert job.id not in delete_service.runs.cancel_requested
 
 
 @pytest.mark.unit

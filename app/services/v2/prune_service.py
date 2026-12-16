@@ -13,13 +13,16 @@ from app.database.database import (
     run_off_loop,
 )
 from app.database.models import Repository
-from app.services.borg_job_process import classify_exit, run_borg_job_process
+from app.services.borg_job_process import (
+    BorgJobRuns,
+    classify_exit,
+    run_borg_job_process,
+)
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
     resolve_maintenance_job,
 )
-from app.services.process_cancel import terminate_tracked_process
 from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
@@ -37,20 +40,13 @@ class PruneV2Service:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes: dict = {}
-        # The jobs a run is under way for, and those of them a cancel was
-        # requested for: it may come before there is a process to end.
-        self.active_runs = set()
-        self.cancel_requested = set()
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def cancel_prune(self, job_id: int) -> bool:
         """Cancel a running borg2 prune job by terminating its tracked process.
         False while there is none: the run ends it once it has started."""
-        if job_id in self.active_runs:
-            self.cancel_requested.add(job_id)
-        return await terminate_tracked_process(
-            self.running_processes, job_id, "borg2 prune"
-        )
+        return await self.runs.cancel(job_id, "borg2 prune")
 
     async def run_prune(
         self,
@@ -97,7 +93,7 @@ class PruneV2Service:
         """Execute borg2 prune and persist results to the prune operation."""
         db = SessionLocal()
         temp_key_file = None
-        self.active_runs.add(job_id)
+        self.runs.begin(job_id)
         try:
             # The session's reads before Borg and after it run on the loop:
             # after each commit their connection is checked out in a thread,
@@ -222,8 +218,7 @@ class PruneV2Service:
                 env=env,
                 job_id=job_id,
                 label="borg2 prune",
-                running_processes=self.running_processes,
-                cancel_requested=self.cancel_requested,
+                runs=self.runs,
                 turns=turns,
                 read_status=read_status_turn,
                 heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
@@ -325,8 +320,7 @@ class PruneV2Service:
             except Exception:
                 pass
         finally:
-            self.active_runs.discard(job_id)
-            self.cancel_requested.discard(job_id)
+            self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)
             db.close()
 

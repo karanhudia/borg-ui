@@ -16,8 +16,11 @@ from app.utils.borg_env import (
     with_lock_wait,
 )
 
-from app.services.borg_job_process import classify_exit, run_borg_job_process
-from app.services.process_cancel import terminate_tracked_process
+from app.services.borg_job_process import (
+    BorgJobRuns,
+    classify_exit,
+    run_borg_job_process,
+)
 
 logger = structlog.get_logger()
 
@@ -30,11 +33,8 @@ class DeleteArchiveService:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes = {}  # Track running processes by job_id
-        # The jobs a run is under way for, and those of them a cancel was
-        # requested for: it may come before there is a process to end.
-        self.active_runs = set()
-        self.cancel_requested = set()
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def execute_delete(
         self, job_id: int, repository_id: int, archive_name: str, db: Session = None
@@ -45,7 +45,7 @@ class DeleteArchiveService:
         db = SessionLocal()
 
         temp_key_file = None
-        self.active_runs.add(job_id)
+        self.runs.begin(job_id)
         try:
             # Get job
             job = resolve_maintenance_job(db, job_id, "delete_archive")
@@ -166,8 +166,7 @@ class DeleteArchiveService:
                 env=env,
                 job_id=job_id,
                 label="delete_archive",
-                running_processes=self.running_processes,
-                cancel_requested=self.cancel_requested,
+                runs=self.runs,
                 turns=turns,
                 read_status=read_status_turn,
                 heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
@@ -178,7 +177,7 @@ class DeleteArchiveService:
             # Not by the row as it is now: a cancel may have marked it when
             # Borg had already removed the archive.
             status = classify_exit(returncode, cancelled=cancel_read)
-            if status == "failed" and job_id in self.cancel_requested:
+            if status == "failed" and job_id in self.runs.cancel_requested:
                 # A Borg that `cancel_delete` ended. One that finished before
                 # the signal reached it keeps its own verdict.
                 status = "cancelled"
@@ -298,8 +297,7 @@ class DeleteArchiveService:
             except:
                 pass
         finally:
-            self.active_runs.discard(job_id)
-            self.cancel_requested.discard(job_id)
+            self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)
             db.close()
 
@@ -314,13 +312,10 @@ class DeleteArchiveService:
         """
         process = self.running_processes.get(job_id)
         if process is not None and process.returncode is None:
-            self.cancel_requested.add(job_id)
             # Nothing is read here: the caller's connection goes back to the
             # pool for the wait on Borg.
             db.rollback()
-            return await terminate_tracked_process(
-                self.running_processes, job_id, "delete_archive"
-            )
+            return await self.runs.cancel(job_id, "delete_archive")
 
         job = resolve_maintenance_job(db, job_id, "delete_archive")
         if not job:
@@ -331,8 +326,8 @@ class DeleteArchiveService:
                 f"Delete job {job_id} is not running (status: {job.status})"
             )
 
-        if process is None and job_id in self.active_runs:
-            self.cancel_requested.add(job_id)
+        if process is None:
+            self.runs.request_cancel(job_id)
 
         if job.status == "cancelled":
             # marked by an earlier call, and still nothing to end

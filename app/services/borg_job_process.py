@@ -17,7 +17,11 @@ import structlog
 
 from app.core.borg_errors import is_borg_warning_exit_code
 from app.database.database import JobSessionTurns
-from app.services.process_cancel import end_child, terminate_process
+from app.services.process_cancel import (
+    end_child,
+    terminate_process,
+    terminate_tracked_process,
+)
 
 logger = structlog.get_logger()
 
@@ -30,14 +34,45 @@ LINE_LIMIT = 64 * 1024
 EXIT_WAIT_SECONDS = 5.0
 
 
+class BorgJobRuns:
+    """The runs of one service: the Borg processes by job id, and which jobs
+    were asked to cancel.
+
+    A run begins before it has a process, and a cancel may come that early:
+    the mark it leaves ends the process as soon as there is one. Only a job
+    with a run under way is marked, and the mark goes with the run, so none
+    reaches a later run of the same job."""
+
+    def __init__(self) -> None:
+        self.running_processes: dict = {}
+        self.active_runs: set = set()
+        self.cancel_requested: set = set()
+
+    def begin(self, job_id: int) -> None:
+        self.active_runs.add(job_id)
+
+    def end(self, job_id: int) -> None:
+        self.active_runs.discard(job_id)
+        self.cancel_requested.discard(job_id)
+
+    def request_cancel(self, job_id: int) -> None:
+        if job_id in self.active_runs:
+            self.cancel_requested.add(job_id)
+
+    async def cancel(self, job_id: int, label: str) -> bool:
+        """End the job's process. False while there is none: the run ends it
+        once it has started."""
+        self.request_cancel(job_id)
+        return await terminate_tracked_process(self.running_processes, job_id, label)
+
+
 async def run_borg_job_process(
     cmd: list[str],
     *,
     env: dict,
     job_id: int,
     label: str,
-    running_processes: dict,
-    cancel_requested: set,
+    runs: BorgJobRuns,
     turns: JobSessionTurns,
     read_status: Callable[[], str],
     heartbeat_interval: float,
@@ -50,10 +85,9 @@ async def run_borg_job_process(
     """Run `cmd` for the job and return its exit code, None for a cancelled
     one that even SIGKILL has not ended in time.
 
-    `running_processes` holds the process for an outside canceller, from the
-    moment it exists until this ends. A canceller that comes before that finds
-    nothing to stop and leaves the job's id in `cancel_requested`: the process
-    is then ended as soon as it is tracked.
+    `runs` holds the process for an outside canceller, from the moment it
+    exists until this ends. A job already marked there has its process ended as
+    soon as it is tracked.
 
     `on_started(process)` is awaited before the job's first turn, so it may
     use the job's session; the process is ended if it raises.
@@ -73,11 +107,11 @@ async def run_borg_job_process(
         env=env,
         limit=LINE_LIMIT,
     )
-    running_processes[job_id] = process
+    runs.running_processes[job_id] = process
     # Beside the readers, not before them: the exit is reported only once both
     # pipes have been read to their end.
     early_stop = None
-    if job_id in cancel_requested:
+    if job_id in runs.cancel_requested:
         early_stop = asyncio.ensure_future(terminate_process(process, job_id, label))
 
     cancelled = False
@@ -143,7 +177,7 @@ async def run_borg_job_process(
         await _wait_for_exit(process, job_id, label)
         return process.returncode
     finally:
-        running_processes.pop(job_id, None)
+        runs.running_processes.pop(job_id, None)
         if early_stop is not None:
             await early_stop
 

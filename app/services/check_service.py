@@ -21,11 +21,11 @@ from app.utils.borg_env import (
 )
 
 from app.services.borg_job_process import (
+    BorgJobRuns,
     LogWindow,
     classify_exit,
     run_borg_job_process,
 )
-from app.services.process_cancel import terminate_tracked_process
 
 logger = structlog.get_logger()
 
@@ -44,18 +44,13 @@ class CheckService:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes = {}  # Track running processes by job_id
-        # The jobs a run is under way for, and those of them a cancel was
-        # requested for: it may come before there is a process to end.
-        self.active_runs = set()
-        self.cancel_requested = set()
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def cancel_check(self, job_id: int) -> bool:
         """Cancel a running check job by terminating its tracked process.
         False while there is none: the run ends it once it has started."""
-        if job_id in self.active_runs:
-            self.cancel_requested.add(job_id)
-        return await terminate_tracked_process(self.running_processes, job_id, "check")
+        return await self.runs.cancel(job_id, "check")
 
     async def execute_check(self, job_id: int, repository_id: int, db: Session = None):
         """Execute repository check operation with progress tracking"""
@@ -63,7 +58,7 @@ class CheckService:
         # Create a new database session for this background task
         db = SessionLocal()
         temp_key_file = None
-        self.active_runs.add(job_id)
+        self.runs.begin(job_id)
 
         try:
             # Get job
@@ -295,8 +290,7 @@ class CheckService:
                 env=env,
                 job_id=job_id,
                 label="check",
-                running_processes=self.running_processes,
-                cancel_requested=self.cancel_requested,
+                runs=self.runs,
                 turns=turns,
                 read_status=read_status_turn,
                 heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
@@ -406,7 +400,7 @@ class CheckService:
             # the executor makes `cancelled` of it.
             if (
                 job.status in ["completed", "failed"]
-                and job_id not in self.cancel_requested
+                and job_id not in self.runs.cancel_requested
             ):
                 try:
                     # Calculate duration
@@ -464,7 +458,7 @@ class CheckService:
                     repository_id=repository_id,
                 )
 
-                if job_id in self.cancel_requested:
+                if job_id in self.runs.cancel_requested:
                     return  # cancelled: no notification
 
                 # Send failure notification
@@ -502,8 +496,7 @@ class CheckService:
                 )
                 db.rollback()
         finally:
-            self.cancel_requested.discard(job_id)
-            self.active_runs.discard(job_id)
+            self.runs.end(job_id)
 
             # Clean up temporary SSH key file
             cleanup_temp_key_file(temp_key_file)

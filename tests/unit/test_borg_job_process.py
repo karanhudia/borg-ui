@@ -14,6 +14,7 @@ from structlog.testing import capture_logs
 import app.services.borg_job_process as module
 from app.database.database import JobSessionTurns
 from app.services.borg_job_process import (
+    BorgJobRuns,
     LogWindow,
     classify_exit,
     end_unread_process,
@@ -77,8 +78,8 @@ class Run:
     def __init__(self, tmp_path, session) -> None:
         self.session = session
         self.ready = tmp_path / "ready"
-        self.running = {}
-        self.cancel_requested = set()
+        self.runs = BorgJobRuns()
+        self.running = self.runs.running_processes
         self.status = "running"
         self.lines = []
         self.process = None
@@ -102,8 +103,7 @@ class Run:
             "env": dict(os.environ),
             "job_id": JOB,
             "label": "test",
-            "running_processes": self.running,
-            "cancel_requested": self.cancel_requested,
+            "runs": self.runs,
             "turns": JobSessionTurns(self.session, job_id=JOB),
             "read_status": lambda: self.status,
             "heartbeat_interval": 0.05,
@@ -319,7 +319,7 @@ async def test_a_cancel_before_the_start_ends_the_child_at_once(
 ):
     """No heartbeat comes to the rescue here. The child fills a pipe on its
     way out, so it has to be ended beside the readers, not before them."""
-    run.cancel_requested.add(JOB)
+    run.runs.cancel_requested.add(JOB)
     task = run.start(
         _LOUD_ON_SIGTERM.format(fd=fd),
         heartbeat_interval=3600,
@@ -350,7 +350,7 @@ async def test_a_failing_on_started_ends_the_child(
         raise RuntimeError("the row is gone")
 
     if cancel_requested:
-        run.cancel_requested.add(JOB)
+        run.runs.cancel_requested.add(JOB)
     task = run.start(
         """
         def stop(*_):
