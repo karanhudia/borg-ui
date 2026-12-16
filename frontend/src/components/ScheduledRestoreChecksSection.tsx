@@ -162,6 +162,9 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
     queryKey: ['restore-check-coverage'],
     queryFn: async () =>
       (await repositoriesAPI.getRestoreCheckCoverage()).data as RestoreCheckCoverageData,
+    // Checks finish on their own (scheduled, or run now): one cheap query
+    // keeps verdicts current for passes and failures alike.
+    refetchInterval: 30000,
   })
   const manageableRepositories = repositories.filter((repo) => canDo(repo.id, 'maintenance'))
   const selectedRepository = selectedRepositoryId
