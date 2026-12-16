@@ -4248,8 +4248,8 @@
       "saved": "Einstellung für persönliche Benachrichtigungen gespeichert",
       "failed": "Einstellung für persönliche Benachrichtigungen konnte nicht gespeichert werden"
     },
-    "settingsLoadFailed": "Die Benachrichtigungseinstellungen konnten nicht geladen werden.",
-    "retry": "Erneut versuchen"
+    "retry": "Erneut versuchen",
+    "loadFailed": "Benachrichtigungsdienste konnten nicht geladen werden."
   },
   "preferences": {
     "title": "Einstellungen",

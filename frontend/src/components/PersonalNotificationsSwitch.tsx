@@ -1,9 +1,10 @@
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, FormControlLabel, Switch, Typography } from '@mui/material'
+import { FormControlLabel, Switch, Typography } from '@mui/material'
 import { toast } from 'react-hot-toast'
 import { settingsAPI } from '../services/api'
 import SettingsCard from './SettingsCard'
+import NotificationsLoadError from './NotificationsLoadError'
 
 /** Admin switch that lets every user add their own notification services. */
 export default function PersonalNotificationsSwitch() {
@@ -18,28 +19,20 @@ export default function PersonalNotificationsSwitch() {
   const mutation = useMutation({
     mutationFn: (value: boolean) =>
       settingsAPI.updateSystemSettings({ personal_notifications_enabled: value }),
-    onSuccess: () => {
+    onSuccess: (_response, value) => {
       toast.success(t('notifications.personalSwitch.saved'))
-      queryClient.invalidateQueries({ queryKey: ['systemSettings'] })
+      // The saved value stands even if the refetch below fails.
+      queryClient.setQueryData(['systemSettings'], (old: typeof data) =>
+        old ? { ...old, settings: { ...old.settings, personal_notifications_enabled: value } } : old
+      )
+      return queryClient.invalidateQueries({ queryKey: ['systemSettings'] })
     },
     onError: () => toast.error(t('notifications.personalSwitch.failed')),
   })
 
   return (
     <SettingsCard sx={{ mb: 3 }}>
-      {isError && !data && (
-        <Alert
-          severity="error"
-          sx={{ mb: 2 }}
-          action={
-            <Button color="inherit" size="small" onClick={() => refetch()}>
-              {t('notifications.retry')}
-            </Button>
-          }
-        >
-          {t('notifications.settingsLoadFailed')}
-        </Alert>
-      )}
+      {isError && !data && <NotificationsLoadError onRetry={() => refetch()} />}
       <FormControlLabel
         control={
           <Switch

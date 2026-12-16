@@ -4248,8 +4248,8 @@
       "saved": "Impostazione delle notifiche personali salvata",
       "failed": "Impossibile salvare l'impostazione delle notifiche personali"
     },
-    "settingsLoadFailed": "Impossibile caricare le impostazioni di notifica.",
-    "retry": "Riprova"
+    "retry": "Riprova",
+    "loadFailed": "Impossibile caricare i servizi di notifica."
   },
   "preferences": {
     "title": "Preferenze",

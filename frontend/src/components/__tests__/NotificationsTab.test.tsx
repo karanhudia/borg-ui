@@ -134,6 +134,20 @@ describe('NotificationsTab', () => {
     expect(await screen.findByText('PersonalNotificationsSwitch')).toBeInTheDocument()
   })
 
+  it('offers a retry instead of the empty state when the list cannot load', async () => {
+    vi.mocked(notificationsAPI.list)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ data: [] } as never)
+
+    renderWithProviders(<NotificationsTab />)
+
+    const retry = await screen.findByRole('button', { name: /retry/i })
+    expect(screen.queryByText(/no notification services/i)).not.toBeInTheDocument()
+    fireEvent.click(retry)
+
+    expect(await screen.findByText(/no notification services/i)).toBeInTheDocument()
+  })
+
   describe('personal scope', () => {
     it('lists and creates through the personal API', async () => {
       renderWithProviders(<NotificationsTab scope="personal" />)

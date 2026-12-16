@@ -48,4 +48,18 @@ describe('PersonalNotificationsSwitch', () => {
 
     await vi.waitFor(() => expect(screen.getByLabelText(/let users add their own/i)).toBeEnabled())
   })
+
+  it('keeps the saved value when the refetch after saving fails', async () => {
+    renderWithProviders(<PersonalNotificationsSwitch />)
+    const toggle = await screen.findByLabelText(/let users add their own/i)
+    await vi.waitFor(() => expect(toggle).toBeEnabled())
+
+    vi.mocked(settingsAPI.getSystemSettings).mockRejectedValue(new Error('offline'))
+    fireEvent.click(toggle)
+
+    await vi.waitFor(() => expect(settingsAPI.updateSystemSettings).toHaveBeenCalled())
+    await vi.waitFor(() => expect(settingsAPI.getSystemSettings).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).toBeChecked()
+  })
 })

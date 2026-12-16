@@ -50,6 +50,7 @@ import { testResult } from '../utils/analytics'
 import NotificationCard from './NotificationCard'
 import ResponsiveDialog from './shared/ResponsiveDialog'
 import PersonalNotificationsSwitch from './PersonalNotificationsSwitch'
+import NotificationsLoadError from './NotificationsLoadError'
 
 interface NotificationSetting {
   id: number
@@ -123,7 +124,12 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
   })
 
   // Fetch notifications
-  const { data: notificationsData, isLoading } = useQuery({
+  const {
+    data: notificationsData,
+    isLoading,
+    isError: listError,
+    refetch: refetchList,
+  } = useQuery({
     queryKey: [queryKey],
     queryFn: async () => {
       const response = await servicesAPI.list()
@@ -406,17 +412,7 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
 
       {!personal && <PersonalNotificationsSwitch />}
       {personal && systemError && !systemData && (
-        <Alert
-          severity="error"
-          sx={{ mb: 3 }}
-          action={
-            <Button color="inherit" size="small" onClick={() => refetchSystem()}>
-              {t('notifications.retry')}
-            </Button>
-          }
-        >
-          {t('notifications.settingsLoadFailed')}
-        </Alert>
+        <NotificationsLoadError onRetry={() => refetchSystem()} />
       )}
       {personal && systemData && !canAdd && (
         <Alert severity="info" sx={{ mb: 3 }}>
@@ -551,6 +547,8 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
             </Box>
           ))}
         </Stack>
+      ) : listError && !notificationsData ? (
+        <NotificationsLoadError onRetry={() => refetchList()} />
       ) : notifications.length === 0 ? (
         <Card variant="outlined" sx={{ borderRadius: 3, p: 4, textAlign: 'center' }}>
           <Bell size={48} style={{ opacity: 0.3, margin: '0 auto 16px' }} />

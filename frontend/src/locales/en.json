@@ -4248,8 +4248,8 @@
       "saved": "Personal notification setting saved",
       "failed": "Could not save the personal notification setting"
     },
-    "settingsLoadFailed": "Could not load the notification settings.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "loadFailed": "Could not load notification services."
   },
   "preferences": {
     "title": "Preferences",

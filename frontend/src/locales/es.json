@@ -4248,8 +4248,8 @@
       "saved": "Ajuste de notificaciones personales guardado",
       "failed": "No se pudo guardar el ajuste de notificaciones personales"
     },
-    "settingsLoadFailed": "No se pudieron cargar los ajustes de notificación.",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "loadFailed": "No se pudieron cargar los servicios de notificación."
   },
   "preferences": {
     "title": "Preferencias",
