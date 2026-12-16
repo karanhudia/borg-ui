@@ -89,7 +89,17 @@ let pendingForced: { name: string; data?: Props; at: { path: string; at: string 
 // Usage events made while the consent banner is unanswered. They stay in this tab and
 // go out only on Allow; No thanks, an opt-out or closing the tab discards them.
 const MAX_CONSENT_HOLD = 100
-let heldForConsent: { name: string; data?: Props; at: { path: string; at: string } }[] = []
+// Each held event keeps the install and user it was made under, so another backend's
+// answer can never release it.
+let heldForConsent: {
+  name: string
+  data?: Props
+  at: { path: string; at: string }
+  scope: string
+}[] = []
+// Released events count their delivery age from release, not from occurred_at.
+const deliveryClock = new WeakMap<OutgoingEvent, number>()
+const consentScope = (): string => `${instanceKey ?? ''}:${userKey ?? ''}`
 
 // Error reports that arrived before the first preference load settled.
 let heldErrorReports: Props[] = []
@@ -329,7 +339,10 @@ const sendBatch = (
   generation = deliveryGeneration
 ): void => {
   if (generation !== deliveryGeneration || activeDeliveries.size >= MAX_IN_FLIGHT_BATCHES) return
-  events = events.filter((event) => Date.now() - Date.parse(event.occurred_at) <= MAX_EVENT_AGE_MS)
+  events = events.filter(
+    (event) =>
+      Date.now() - (deliveryClock.get(event) ?? Date.parse(event.occurred_at)) <= MAX_EVENT_AGE_MS
+  )
   if (!events.length) return
   const controller = new AbortController()
   activeDeliveries.add(controller)
@@ -405,7 +418,8 @@ const holdForConsent = (
   data?: Props,
   at = { path: currentRoute(), at: new Date().toISOString() }
 ): void => {
-  if (heldForConsent.length < MAX_CONSENT_HOLD) heldForConsent.push({ name, data, at })
+  if (heldForConsent.length < MAX_CONSENT_HOLD)
+    heldForConsent.push({ name, data, at, scope: consentScope() })
 }
 
 const canTrack = (): boolean =>
@@ -415,7 +429,8 @@ const enqueue = (
   name: string,
   data?: Props,
   force = false,
-  at = { path: currentRoute(), at: new Date().toISOString() }
+  at = { path: currentRoute(), at: new Date().toISOString() },
+  releasedAt?: number
 ): void => {
   if (!force && awaitingConsent()) return holdForConsent(name, data, at)
   if (!instanceKey) {
@@ -437,6 +452,7 @@ const enqueue = (
     ...(currentPlan ? { plan: currentPlan } : {}),
     ...(props ? { props } : {}),
   })
+  if (releasedAt !== undefined) deliveryClock.set(queue[queue.length - 1], releasedAt)
   if (force) flushAnalytics(true)
   else if (queue.length >= MAX_BATCH) flushAnalytics()
   else scheduleFlush()
@@ -515,8 +531,10 @@ const settleAfterLoad = (): void => {
     for (const view of held) enqueue('pageview', undefined, false, view)
   const waiting = heldForConsent
   heldForConsent = []
-  if (canTrack()) for (const e of waiting) enqueue(e.name, e.data, false, e.at)
-  else if (awaitingConsent()) heldForConsent = waiting
+  const scope = consentScope()
+  const mine = waiting.filter((e) => e.scope === scope)
+  if (canTrack()) for (const e of mine) enqueue(e.name, e.data, false, e.at, Date.now())
+  else if (awaitingConsent()) heldForConsent = mine
   if (instanceKey) {
     const forced = pendingForced
     pendingForced = []

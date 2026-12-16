@@ -313,6 +313,33 @@ describe('analytics gating', () => {
     expect(sent()[1]).toMatchObject({ path: '/dashboard', occurred_at: firstAt })
   })
 
+  it('sends held events after a slow Allow, with their original time', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackEvent('Backup', 'Start')
+    const at = new Date().toISOString()
+    vi.advanceTimersByTime(90_000)
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    const held = sent().find((e) => e.name === 'Backup - Start')
+    expect(held).toMatchObject({ occurred_at: at })
+  })
+
+  it('never releases events held on one backend under another backend', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackEvent('Backup', 'Start')
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: 'c'.repeat(64),
+      analytics_user_key: 'd'.repeat(64),
+    }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
+  })
+
   it('throws held events away on No thanks', async () => {
     const a = await load({ analytics_consent_given: false })
     a.trackPageView()
