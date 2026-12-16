@@ -259,6 +259,24 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).toEqual(['Error - Report'])
   })
 
+  it('ignores a preference response begun before Allow was pressed', async () => {
+    const a = await load({ analytics_consent_given: false })
+    const req = await import('../../services/authRequest')
+    let finishStale: (v: unknown) => void = () => {}
+    const staleBody = { preferences: { ...prefs.value } }
+    vi.mocked(req.fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (finishStale = resolve)) as never
+    )
+    const stale = a.loadUserPreference()
+    await Promise.resolve()
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    finishStale({ json: async () => staleBody })
+    await stale
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
   it('sends the first page view once preferences load, not before', async () => {
     vi.resetModules()
     prefs.value = {

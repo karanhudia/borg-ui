@@ -58,6 +58,8 @@ let currentPlan: string | null = null
 const queue: OutgoingEvent[] = []
 const retryTimers = new Set<ReturnType<typeof setTimeout>>()
 let deliveryGeneration = 0
+// Bumped on each banner answer: a preference read begun before it is stale.
+let consentAnswers = 0
 const MAX_ATTEMPTS = 3
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_EVENT_AGE_MS = 60_000
@@ -500,9 +502,11 @@ export const loadUserPreference = async (): Promise<void> => {
 
 const readPreference = async (): Promise<void> => {
   const generation = deliveryGeneration
+  const answers = consentAnswers
+  const stale = () => generation !== deliveryGeneration || answers !== consentAnswers
   try {
     const authConfig = (await authAPI.getAuthConfig()).data
-    if (generation !== deliveryGeneration) return
+    if (stale()) return
     const proxyAuthEnabled = authConfig.proxy_auth_enabled
     const insecureNoAuthEnabled = authConfig.insecure_no_auth_enabled
     const token = localStorage.getItem('access_token')
@@ -522,14 +526,14 @@ const readPreference = async (): Promise<void> => {
     )
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit decline must not reopen the tracking gate.
-    if (generation !== deliveryGeneration) return
+    if (stale()) return
     userOptedOut = !prefs.analytics_enabled
     analyticsDeclined = prefs.analytics_enabled === false
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)
     userKey = validKey(prefs.analytics_user_key)
   } catch {
-    if (generation !== deliveryGeneration) return
+    if (stale()) return
     userOptedOut = true
     consentGiven = false
   }
@@ -719,6 +723,7 @@ export const trackLanguageChange = (languageCode: string): void => {
  * decline rates can be counted.
  */
 export const trackConsentResponse = (accepted: boolean): void => {
+  consentAnswers++
   // A decline closes the gate now, so a failed preference reload cannot release held reports.
   if (!accepted) {
     userOptedOut = true
