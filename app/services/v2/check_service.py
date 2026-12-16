@@ -314,34 +314,11 @@ class CheckV2Service:
                         "Failed to save borg2 check logs", job_id=job_id, error=str(e)
                     )
 
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_completed_at = job.completed_at
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-            final_logs = job.logs
-            repo_last_check = repo.last_check
-
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.completed_at = final_completed_at
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.logs = final_logs
-                repo.last_check = repo_last_check
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="borg2_check_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
+            await writes.write_end(
+                job,
+                ["progress", "progress_message", "logs"],
+                repo,
+                ["last_check"],
             )
 
         except Exception as e:

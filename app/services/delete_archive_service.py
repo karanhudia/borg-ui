@@ -228,30 +228,8 @@ class DeleteArchiveService:
                         "Failed to save delete logs", job_id=job_id, error=str(e)
                     )
 
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.completed_at = completed_at
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="delete_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
+            job.completed_at = completed_at
+            await writes.write_end(job, ["progress", "progress_message"])
 
             logger.info("Delete job finished", job_id=job_id, status=job.status)
 

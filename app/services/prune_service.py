@@ -306,29 +306,8 @@ class PruneService:
                         "Failed to save log buffer", job_id=job_id, error=str(e)
                     )
 
-            final_status = job.status
-            final_completed_at = job.completed_at
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-            final_logs = job.logs
-
-            def persist_final_state():
-                job.status = final_status
-                job.completed_at = final_completed_at
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.logs = final_logs
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="prune_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
+            final_status = job.status  # the commit expires the row
+            await writes.write_end(job, ["logs"])
             logger.info(
                 "Prune job completed",
                 job_id=job_id,

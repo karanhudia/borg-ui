@@ -54,6 +54,14 @@ CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 LOG_HEAD_LINES = 1000
 LOG_TAIL_LINES = 4000
 
+# A repository's size, as `set_repository_size` writes it: these move together.
+SIZE_FIELDS = (
+    "total_size",
+    "total_size_bytes",
+    "total_size_source",
+    "total_size_measured_at",
+)
+
 
 class CompactV2Service:
     """Run borg2 compact with real-time two-phase progress tracking."""
@@ -349,56 +357,16 @@ class CompactV2Service:
                         "Failed to save borg2 compact logs", job_id=job_id, error=str(e)
                     )
 
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_completed_at = job.completed_at
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-            final_logs = job.logs
-            # A pre-phase-5 legacy row has no statistics attribute at all.
-            final_stats = getattr(job, "stats", None)
-            repository_last_compact = repository.last_compact
-            # the four size columns move together (`set_repository_size`)
-            repository_size_columns = (
-                repository.total_size,
-                repository.total_size_bytes,
-                repository.total_size_source,
-                repository.total_size_measured_at,
-            )
-
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.completed_at = final_completed_at
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.logs = final_logs
-                repository.last_compact = repository_last_compact
-                if final_stats is not None:
-                    job.stats = final_stats
-                if size_written:
-                    # Only a size this compact wrote is restored after a
-                    # rolled-back attempt; one it left alone may have been
-                    # measured by a follow-up in the meantime.
-                    (
-                        repository.total_size,
-                        repository.total_size_bytes,
-                        repository.total_size_source,
-                        repository.total_size_measured_at,
-                    ) = repository_size_columns
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="borg2_compact_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
+            job_fields = ["progress", "progress_message", "logs"]
+            if job.stats is not None:
+                job_fields.append("stats")
+            repository_fields = ["last_compact"]
+            if size_written:
+                # Only a size this compact wrote is restored after a
+                # rolled-back attempt; one it left alone may have been
+                # measured by a follow-up in the meantime.
+                repository_fields += SIZE_FIELDS
+            await writes.write_end(job, job_fields, repository, repository_fields)
 
         except Exception as e:
             logger.error("Borg2 compact execution failed", job_id=job_id, error=str(e))

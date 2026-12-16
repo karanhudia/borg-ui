@@ -703,9 +703,9 @@ class TestCompactV2Service:
             )
         ]
 
-        from app.services.v2 import compact_service as compact_service_module
+        from app.services import borg_job_record
 
-        real_commit_with_retry = compact_service_module.commit_with_retry
+        real_commit_with_retry = borg_job_record.commit_with_retry
 
         async def rollback_then_commit(db, **kwargs):
             if kwargs.get("action") == "borg2_compact_finalize":
@@ -719,7 +719,7 @@ class TestCompactV2Service:
                 "app.services.v2.compact_service.SessionLocal", testing_session_local
             ),
             patch(
-                "app.services.v2.compact_service.commit_with_retry",
+                "app.services.borg_job_record.commit_with_retry",
                 new=rollback_then_commit,
             ),
             patch(

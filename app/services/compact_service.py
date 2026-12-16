@@ -306,34 +306,11 @@ class CompactService:
                         "Failed to save log buffer", job_id=job_id, error=str(e)
                     )
 
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_completed_at = job.completed_at
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-            final_logs = job.logs
-            repository_last_compact = repository.last_compact
-
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.completed_at = final_completed_at
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.logs = final_logs
-                repository.last_compact = repository_last_compact
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="compact_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
+            await writes.write_end(
+                job,
+                ["progress", "progress_message", "logs"],
+                repository,
+                ["last_compact"],
             )
             logger.info("Compact job completed", job_id=job_id, status=job.status)
 
