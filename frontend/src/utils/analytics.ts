@@ -479,34 +479,36 @@ export const enqueueErrorReport = (props: Props): void => {
  * Called on app startup and after login, before any tracking.
  */
 export const loadUserPreference = async (): Promise<void> => {
-  try {
-    await readPreference()
-  } finally {
-    if (userOptedOut) {
-      queue.length = 0
-      cancelRetries()
-    }
-    if (analyticsDeclined) dropErrorReports()
-    releaseErrorReports()
-    // Views held before the first load go out now if tracking is allowed, otherwise never.
-    const held = pendingPageviews
-    pendingPageviews = []
-    if (canTrack()) for (const view of held) enqueue('pageview', undefined, false, view)
-    if (instanceKey) {
-      const forced = pendingForced
-      pendingForced = []
-      for (const event of forced) enqueue(event.name, event.data, true, event.at)
-    }
+  // A superseded read leaves cleanup to its successor; running it here could
+  // cancel that successor's delivery generation.
+  if (await readPreference()) settleAfterLoad()
+}
+
+const settleAfterLoad = (): void => {
+  if (userOptedOut) {
+    queue.length = 0
+    cancelRetries()
+  }
+  if (analyticsDeclined) dropErrorReports()
+  releaseErrorReports()
+  // Views held before the first load go out now if tracking is allowed, otherwise never.
+  const held = pendingPageviews
+  pendingPageviews = []
+  if (canTrack()) for (const view of held) enqueue('pageview', undefined, false, view)
+  if (instanceKey) {
+    const forced = pendingForced
+    pendingForced = []
+    for (const event of forced) enqueue(event.name, event.data, true, event.at)
   }
 }
 
-const readPreference = async (): Promise<void> => {
+const readPreference = async (): Promise<boolean> => {
   const generation = deliveryGeneration
   const answers = consentAnswers
   const stale = () => generation !== deliveryGeneration || answers !== consentAnswers
   try {
     const authConfig = (await authAPI.getAuthConfig()).data
-    if (stale()) return
+    if (stale()) return false
     const proxyAuthEnabled = authConfig.proxy_auth_enabled
     const insecureNoAuthEnabled = authConfig.insecure_no_auth_enabled
     const token = localStorage.getItem('access_token')
@@ -516,7 +518,7 @@ const readPreference = async (): Promise<void> => {
       analyticsDeclined = false
       consentGiven = false
       preferenceLoaded = true
-      return
+      return true
     }
 
     const response = await fetchJsonForAuthMode(
@@ -526,19 +528,20 @@ const readPreference = async (): Promise<void> => {
     )
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit decline must not reopen the tracking gate.
-    if (stale()) return
+    if (stale()) return false
     userOptedOut = !prefs.analytics_enabled
     analyticsDeclined = prefs.analytics_enabled === false
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)
     userKey = validKey(prefs.analytics_user_key)
   } catch {
-    if (stale()) return
+    if (stale()) return false
     userOptedOut = true
     consentGiven = false
   }
 
   preferenceLoaded = true
+  return true
 }
 
 /**

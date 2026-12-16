@@ -277,6 +277,22 @@ describe('analytics gating', () => {
     expect(a.getAnalyticsInstanceKey()).toBe(KEY)
   })
 
+  it('lets a refresh after Allow apply when an older read resumes mid-way', async () => {
+    const a = await load({ analytics_enabled: false, analytics_consent_given: false })
+    const api = await import('../../services/api')
+    let resumeStale: (v: unknown) => void = () => {}
+    vi.mocked(api.authAPI.getAuthConfig).mockImplementationOnce(
+      () => new Promise((resolve) => (resumeStale = resolve)) as never
+    )
+    const stale = a.loadUserPreference()
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_enabled: true, analytics_consent_given: true }
+    const refresh = a.resetOptOutCache()
+    resumeStale({ data: { proxy_auth_enabled: false, insecure_no_auth_enabled: false } })
+    await Promise.all([stale, refresh])
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
   it('sends the first page view once preferences load, not before', async () => {
     vi.resetModules()
     prefs.value = {
