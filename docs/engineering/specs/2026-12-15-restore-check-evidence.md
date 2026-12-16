@@ -211,3 +211,63 @@ repository,repository_path,status,schedule,schedule_timezone,schedule_enabled,ch
   and filename, admin only, plan gate.
 - Frontend: the button downloads the file under the server's filename, and
   is disabled without the plan.
+
+## Phase 4: verified probe paths (design note, not designed)
+
+Today a probe-path check passes when `borg extract` of the selected paths
+exits cleanly. Nothing compares the restored bytes with what was backed up,
+so a check can pass on a path that came back empty or was excluded from the
+archive. The canary mode already does what an auditor wants (a manifest of
+sizes and SHA-256 hashes written at backup time, compared after restore, in
+`app/services/restore_check_canary.py`); probe paths need the same for real
+data.
+
+Options to weigh in the design pass:
+
+1. **Hash at backup time.** Before `borg create`, hash the selected paths on
+   the source and store the manifest next to the backup run. Exact, but it
+   reads every probe file twice per backup, needs agent support for agent
+   repositories (the agent reads the source, not Borg UI), and a file that
+   changes between hashing and Borg reading it gives a false failure.
+2. **Hash from the archive.** After a backup, hash the probe paths with
+   `borg extract --stdout` (or the archive index, if it keeps chunk ids) and
+   compare at restore-check time. No source access, works for every
+   repository kind, but it proves Borg returns the same bytes twice, not
+   that the archive matches the source.
+3. **Compare with Borg's own metadata.** `borg list --format` gives size and
+   mtime per item (Borg 2 can give a content hash); the check compares the
+   restored files against them. Cheapest, no second read, but size and mtime
+   are weak evidence.
+
+Leaning: option 2 for every repository, since Borg's chunk hashes already
+cover source fidelity at backup time and option 1's agent and race costs are
+high. Open questions: where the manifest lives (a details row on the backup
+operation, a new table), how many probe paths and bytes are allowed before
+the hashing cost matters, whether directories hash recursively, and how a
+path missing from the archive is reported (failure or warning).
+
+## Phase 5: where the restore ran (design note, not designed)
+
+An auditor reading the report cannot tell whether a restore check exercised
+the Borg UI host or the machine that would really restore (a managed
+agent). The service already branches on this
+(`RestoreCheckService._execute_agent_restore_check` versus the local path),
+and `operations.execution_mode` has the vocabulary (`server`, `remote_ssh`,
+`agent`, `rclone`), but restore-check operations do not record it, and the
+agent's name is not kept on the operation.
+
+Options to weigh in the design pass:
+
+1. **Record it on the operation.** Set `execution_mode` (and the agent id,
+   through the agent job the check already queues) when the check starts;
+   the coverage rows and the CSV gain `ran_on` and `agent` columns, the
+   history table a column. Historical rows stay unknown.
+2. **Derive it from the repository.** Read `is_agent_executor(repository)`
+   when building the report. No schema change, but it describes where the
+   next check would run, not where a past one did, which is the wrong
+   evidence once a repository moves between host and agent.
+
+Leaning: option 1. Open questions: whether a check that falls back to the
+host when the agent is offline is a failure or a host run, how SSH
+repositories read (the Borg UI host runs Borg, the data comes over SSH), and
+whether old rows show "unknown" or are backfilled from the agent job table.
