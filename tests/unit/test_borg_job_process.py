@@ -13,7 +13,12 @@ from structlog.testing import capture_logs
 
 import app.services.borg_job_process as module
 from app.database.database import JobSessionTurns
-from app.services.borg_job_process import LogWindow, classify_exit, run_borg_job_process
+from app.services.borg_job_process import (
+    LogWindow,
+    classify_exit,
+    end_unread_process,
+    run_borg_job_process,
+)
 from app.services.process_cancel import terminate_tracked_process
 from tests.utils.off_loop import ended, until
 
@@ -473,3 +478,79 @@ def test_log_window_marks_what_fell_out_between_head_and_tail():
         "line 6",
     ]
     assert len(window) == 4
+
+
+# --- ending a process nobody reads any more -----------------------------------
+
+
+async def _a_child_that_writes_on_through_sigterm():
+    return await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "while True: sys.stderr.write('x' * 65535 + '\\n')",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+
+
+async def _read_lines(pipe, seen: list) -> None:
+    async for line in pipe:
+        seen.append(len(line))
+
+
+@pytest.mark.unit
+async def test_a_process_nobody_reads_any_more_is_ended_though_it_writes_on(
+    monkeypatch,
+):
+    """A job's task is cancelled: the coroutine that read Borg's output is
+    cancelled, then the process is stopped. Borg ignores SIGTERM here and
+    goes on writing, so the pipe fills with nobody to empty it, and asyncio
+    reports the exit after SIGKILL only once the pipe is closed. The stop
+    drains the pipes while it waits."""
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.5)
+    process = await _a_child_that_writes_on_through_sigterm()
+    seen = []
+    reader = asyncio.ensure_future(_read_lines(process.stderr, seen))
+    try:
+        while not seen:
+            await asyncio.sleep(0.005)
+        # as `JobSessionTurns.follow` does: the reader is cancelled, and the
+        # stop is awaited before the reader has ended
+        reader.cancel()
+        await asyncio.wait_for(end_unread_process(process, 7, "delete_archive"), 10)
+
+        assert process.returncode == -signal.SIGKILL
+        assert reader.cancelled()
+    finally:
+        reader.cancel()
+        if process.returncode is None:
+            process.kill()
+
+
+@pytest.mark.unit
+async def test_a_pipe_another_coroutine_still_reads_does_not_fail_the_stop(
+    monkeypatch,
+):
+    """A reader that was not cancelled goes on emptying its pipe; the stop
+    still ends the process.
+
+    Only the stop is checked. Two coroutines reading one `StreamReader` take
+    turns at its single waiter: the reader may find the stop's drain waiting
+    and raise `RuntimeError`, or the drain, woken last, may clear the waiter
+    the reader has just set, so the reader never sees the end of the pipe.
+    Which happens depends on scheduling, so the reader is not awaited."""
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.5)
+    process = await _a_child_that_writes_on_through_sigterm()
+    seen = []
+    reader = asyncio.ensure_future(_read_lines(process.stderr, seen))
+    try:
+        while not seen:
+            await asyncio.sleep(0.005)
+        await asyncio.wait_for(end_unread_process(process, 7, "delete_archive"), 10)
+
+        assert process.returncode == -signal.SIGKILL
+    finally:
+        reader.cancel()
+        if process.returncode is None:
+            process.kill()
