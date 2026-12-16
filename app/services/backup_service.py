@@ -2623,6 +2623,13 @@ class BackupService:
 
             # Track this process so it can be cancelled
             self.running_processes[job_id] = process
+            # A cancel that landed after the last look and before this found
+            # nothing to stop: end Borg now, before it can write an archive.
+            stop_early = (
+                asyncio.ensure_future(terminate_process(process, job_id, "backup"))
+                if job_id in self.cancel_requested
+                else None
+            )
 
             # Flag to track cancellation
             cancelled = False

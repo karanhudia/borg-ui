@@ -125,7 +125,9 @@ async def backups(database, mqtt, tmp_path, monkeypatch):  # noqa: F811
         yield backups
 
 
-async def _start_backup(database, backups, loud_borgs, tmp_path, monkeypatch):
+async def _start_backup(
+    database, backups, loud_borgs, tmp_path, monkeypatch, wait_ready=True
+):
     """A backup whose Borg runs and handles SIGTERM, and the task running it."""
     monkeypatch.setattr(
         backup_module.asyncio, "create_subprocess_exec", loud_borgs.start
@@ -158,6 +160,8 @@ async def _start_backup(database, backups, loud_borgs, tmp_path, monkeypatch):
     service = backups.service
     task = asyncio.ensure_future(service.execute_backup(job_id, str(repo_path), None))
     loud_borgs.tasks.append(task)
+    if not wait_ready:
+        return job_id, task, None
     process = await loud_borgs.ready(task)
     return job_id, task, process
 
@@ -210,6 +214,35 @@ async def test_a_cancelled_backup_ends_as_borg_exit_code_says(
     if status != "cancelled":
         # a cancel does not cost a finished archive its result document
         assert job["nfiles"] == 7
+
+
+@pytest.mark.unit
+async def test_a_cancel_just_before_borg_starts_stops_it(
+    database, backups, loud_borgs, tmp_path, monkeypatch
+):
+    """The cancel lands after the run's last look and before Borg is
+    tracked: nothing is there to stop yet, so the run ends Borg as soon as
+    it tracks it rather than letting it write an archive (#1727)."""
+    start = loud_borgs.start
+    cancels = []
+
+    async def cancel_then_start(*command, **kwargs):
+        for job_id in list(backups.service.active_runs):
+            cancels.append(await backups.service.cancel_backup(job_id))
+        process = await start(*command, **kwargs)
+        await until(process.ready.exists, "Borg handles SIGTERM")
+        return process
+
+    monkeypatch.setattr(loud_borgs, "start", cancel_then_start)
+    job_id, task, _ = await _start_backup(
+        database, backups, loud_borgs, tmp_path, monkeypatch, wait_ready=False
+    )
+
+    done, _ = await asyncio.wait({task}, timeout=10)
+    assert done, "the backup still runs the Borg it was cancelled before"
+    task.result()
+    assert cancels == [False]
+    assert database.job(job_id)["status"] == "cancelled"
 
 
 _MAINTENANCE = [
