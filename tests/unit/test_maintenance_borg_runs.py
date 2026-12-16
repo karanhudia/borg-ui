@@ -800,7 +800,7 @@ async def test_a_log_that_cannot_be_saved_keeps_borg_s_verdict(
 
 
 @pytest.mark.unit
-@only("prune-2")
+@only("prune-1", "prune-2")
 async def test_a_dry_run_whose_log_cannot_be_saved_has_failed(runs):
     """The preview reads the log: without it, it would show no archive."""
     runs.service.log_dir = runs.service.log_dir / "missing"

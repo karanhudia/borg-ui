@@ -261,7 +261,9 @@ class PruneService:
                     pruned_at=job.completed_at,
                 )
 
-            save_log(job, self.log_dir, "prune", log_window, job_id=job_id)
+            log_error = save_log(job, self.log_dir, "prune", log_window, job_id=job_id)
+            if log_error is not None and dry_run:
+                raise log_error  # the log is its result: the preview reads it
 
             final_status = job.status  # the commit expires the row
             await writes.write_end(job, ["logs"])
