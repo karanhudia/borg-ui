@@ -97,14 +97,15 @@ def _notification_applies_to_repository(
     A personal service (one with an owner) also needs the switch on, an
     active owner and an owner who may view the repository. The check runs
     again right before each delivery (`_still_wanted`), so the event's
-    repository is kept on the setting for it.
+    repository id is kept on the setting for it: a rename while delivery
+    waits cannot point the recheck at another repository.
     """
     personal = setting.owner_user_id is not None
     if setting.monitor_all_repositories and not personal:
         return True
 
     if personal:
-        setting._event_repository = repository_name_or_path
+        setting._event_repository_id = None
         # A name can equal another repository's path. Only an event that
         # names exactly one repository can be authorized for a personal
         # service, so it is never sent another repository's details.
@@ -119,10 +120,14 @@ def _notification_applies_to_repository(
         repo = _get_repository(db, repository_name_or_path)
     if not repo:
         return False
+    if personal:
+        setting._event_repository_id = repo.id
+    return _applies_to(db, setting, repo)
 
-    if personal and not _owner_may_view(db, setting, repo):
+
+def _applies_to(db: Session, setting: NotificationSettings, repo) -> bool:
+    if setting.owner_user_id is not None and not _owner_may_view(db, setting, repo):
         return False
-
     if setting.monitor_all_repositories:
         return True
     return repo.id in {r.id for r in setting.repositories}
@@ -620,7 +625,7 @@ def _plain(settings, title: str, body: str):
 # always has.
 
 
-def _still_wanted(db: Session, setting_id: int, repository: Optional[str]) -> bool:
+def _still_wanted(db: Session, setting_id: int, repository_id: Optional[int]) -> bool:
     """The setting still exists and, for a personal service, the event's
     repository still passes the owner check: access revoked, an owner
     deactivated or the switch turned off while earlier deliveries ran stops
@@ -633,8 +638,9 @@ def _still_wanted(db: Session, setting_id: int, repository: Optional[str]) -> bo
     wanted = setting is not None and (
         setting.owner_user_id is None
         or (
-            repository is not None
-            and _notification_applies_to_repository(db, setting, repository)
+            repository_id is not None
+            and (repo := db.get(Repository, repository_id)) is not None
+            and _applies_to(db, setting, repo)
         )
     )
     db.commit()
@@ -653,7 +659,7 @@ def _record_sent(db: Session, setting_id: int) -> None:
 async def _send_to_service(
     db: Session,
     setting_id: int,
-    repository: Optional[str],
+    repository_id: Optional[int],
     service_name: str,
     service_url: str,
     title: str,
@@ -666,7 +672,7 @@ async def _send_to_service(
     delivery ran is skipped. Failures are logged, never raised.
     """
     try:
-        if not await run_off_loop(_still_wanted, db, setting_id, repository):
+        if not await run_off_loop(_still_wanted, db, setting_id, repository_id):
             return
 
         apobj = apprise.Apprise()
@@ -708,7 +714,7 @@ def _delivered(prepare):
             prepared = [
                 (
                     setting.id,
-                    getattr(setting, "_event_repository", None),
+                    getattr(setting, "_event_repository_id", None),
                     setting.name,
                     setting.service_url,
                     title,

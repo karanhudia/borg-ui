@@ -346,3 +346,36 @@ async def test_queued_delivery_rechecks_access(test_db, test_user, mock_apprise)
     mock_apprise.return_value.notify.side_effect = revoke
     await notification_service.send_backup_failure(test_db, repo.name, "boom")
     assert mock_apprise.return_value.notify.call_count == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_queued_delivery_rechecks_the_event_repository_not_its_name(
+    test_db, test_user, mock_apprise
+):
+    """A rename while delivery waits cannot move the recheck to another repo."""
+    _switch(test_db, True)
+    event_repo = _repo(test_db, "b")
+    other = _repo(test_db, "a")
+    _grant(test_db, test_user, event_repo)
+    _grant(test_db, test_user, other)
+    instance = NotificationSettings(
+        name="Ops", service_url="slack://ops/", notify_on_backup_failure=True
+    )
+    test_db.add(instance)
+    test_db.commit()
+    _personal(test_db, test_user, notify_on_backup_failure=True)
+
+    def swap_names_and_revoke(**kwargs):
+        test_db.get(Repository, event_repo.id).name = "b-old"
+        test_db.flush()
+        test_db.get(Repository, other.id).name = "b"
+        test_db.query(UserRepositoryPermission).filter_by(
+            repository_id=event_repo.id
+        ).delete()
+        test_db.commit()
+        return True
+
+    mock_apprise.return_value.notify.side_effect = swap_names_and_revoke
+    await notification_service.send_backup_failure(test_db, "b", "boom")
+    assert mock_apprise.return_value.notify.call_count == 1

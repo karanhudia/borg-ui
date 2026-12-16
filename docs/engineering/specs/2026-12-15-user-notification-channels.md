@@ -87,7 +87,8 @@ so a later phase does not start sending to rows created before it existed.
   repository's path. For a personal service the event must name exactly one
   repository; an ambiguous one is not sent. Passing repository ids through
   all nine senders is left for a later cleanup.
-- The owner check runs again right before each delivery, so a message queued
+- The owner check runs again right before each delivery, against the event's
+  repository id (not its name, which a rename could move), so a message queued
   behind a slow one stops if access is revoked meanwhile.
 - The schema downgrade deletes personal services first, so they never turn
   into instance services.
