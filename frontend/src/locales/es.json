@@ -1375,7 +1375,7 @@
       "byPlan": "Programaciones",
       "backupJobs": "Actividad",
       "repositoryChecks": "Comprobaciones de repositorio",
-      "restoreChecks": "Comprobaciones de restauración"
+      "restoreChecks": "Pruebas de restauración"
     },
     "byPlan": {
       "backup": "Copia",
@@ -3851,7 +3851,7 @@
     "lastChecked": "Última comprobación:",
     "lastAlert": "Última alerta:",
     "reportsTitle": "Informes de copias",
-    "reportsDescription": "Envía resúmenes periódicos de frescura de copias, repositorios antiguos y actividad reciente.",
+    "reportsDescription": "Envía resúmenes periódicos de frescura de copias, repositorios antiguos, actividad reciente y pruebas de restauración.",
     "enableReports": "Habilitar informes de copias",
     "frequency": "Frecuencia",
     "cadence": "Cadencia del informe",
@@ -3869,6 +3869,7 @@
     "summary": "Resumen",
     "staleRepositories": "Repositorios antiguos",
     "recentActivity": "Actividad reciente de copias",
+    "restoreChecks": "Pruebas de restauración",
     "sendReportNow": "Enviar informe ahora",
     "reportSent": "Informe de copias enviado para {{count}} repositorios",
     "failedToSend": "Error al enviar el informe de copias",
@@ -4761,7 +4762,7 @@
     "subtitle": "Supervisa la integridad del repositorio y la capacidad de restauración sin mezclarlo con la programación de copias de seguridad.",
     "tabs": {
       "repositoryChecks": "Comprobaciones del repositorio",
-      "restoreChecks": "Comprobaciones de restauración"
+      "restoreChecks": "Pruebas de restauración"
     },
     "noRepositories": "Crea primero un repositorio para configurar comprobaciones de integridad.",
     "stats": {
@@ -6482,7 +6483,9 @@
         "operatorAccessRequired": "Se requiere acceso de operador o administrador"
       },
       "notifications": {
-        "settingNotFound": "Configuración de notificación no encontrada"
+        "settingNotFound": "Configuración de notificación no encontrada",
+        "personalDisabled": "Un administrador ha desactivado los servicios de notificación personales",
+        "repositoryNotAccessible": "Solo puede elegir repositorios a los que tiene acceso"
       },
       "packages": {
         "jobNotFound": "Trabajo no encontrado",

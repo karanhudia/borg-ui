@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentProps } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Box } from '@mui/material'
+import { userEvent, within } from 'storybook/test'
 import MockAdapter from 'axios-mock-adapter'
 
 import api from '../services/api'
@@ -141,6 +142,16 @@ export const ManagedAgentBrowser: Story = {
     selectMode: 'both',
   },
   render: (args) => <ManagedAgentBrowserStory {...args} />,
+}
+
+// #1149: the checkbox leads its row, right before the entry it selects.
+export const ManagedAgentBrowserDirectorySelected: Story = {
+  args: { ...ManagedAgentBrowser.args },
+  render: (args) => <ManagedAgentBrowserStory {...args} />,
+  play: async ({ canvasElement }) => {
+    const checkbox = await within(canvasElement).findByRole('checkbox', { name: 'srv' })
+    await userEvent.click(checkbox)
+  },
 }
 
 export const RcloneRemoteBrowser: Story = {

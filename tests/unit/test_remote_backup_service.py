@@ -1437,6 +1437,74 @@ async def test_remote_library_hooks_honor_assignment_policy(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("continue_on_hook_failure", [False, True])
+async def test_remote_skip_after_a_hard_failure_fails_the_backup(
+    test_db, monkeypatch, tmp_path, continue_on_hook_failure
+):
+    # #1645: the earlier failure is not hidden by the later skip, and the
+    # backup still does not run
+    from app.config import settings
+    from app.database.models import Script, RepositoryScript
+
+    connection, repository, job = _remote_entities(test_db)
+    job_id, connection_id, repository_id = job.id, connection.id, repository.id
+    repository.continue_on_hook_failure = continue_on_hook_failure
+    marker = tmp_path / "library-hooks"
+    quoted = shlex.quote(str(marker))
+    for order, (name, hook_type, content, policy) in enumerate(
+        [
+            ("hard", "pre-backup", f"echo hard >> {quoted}; exit 2", {}),
+            (
+                "skip",
+                "pre-backup",
+                f"echo skip >> {quoted}; exit 2",
+                {"skip_on_failure": True},
+            ),
+            ("post", "post-backup", f'echo "$BORG_UI_BACKUP_STATUS" >> {quoted}', {}),
+        ],
+        start=1,
+    ):
+        script = Script(name=name, file_path=f"remote-{name}.sh", category="custom")
+        test_db.add(script)
+        test_db.flush()
+        script_path = Path(settings.data_dir) / "scripts" / script.file_path
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        script_path.write_text(content)
+        test_db.add(
+            RepositoryScript(
+                repository_id=repository_id,
+                script_id=script.id,
+                hook_type=hook_type,
+                execution_order=order,
+                enabled=True,
+                continue_on_error=False,
+                custom_run_on="always",
+                **policy,
+            )
+        )
+    test_db.commit()
+    service = RemoteBackupService()
+    monkeypatch.setattr(
+        "app.services.remote_backup_service.SessionLocal", lambda: test_db
+    )
+    notify = AsyncMock()
+    monkeypatch.setattr(service, "_send_completion_notification", notify)
+
+    async def borg(**kwargs):
+        with marker.open("a") as output:
+            output.write("borg\n")
+        return {"success": True, "returncode": 0, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(service, "_execute_ssh_command", borg)
+    await service.execute_remote_backup(job_id, connection_id, repository_id, ["/data"])
+    job = resolve_backup_job(test_db, job_id)
+    assert job.status == "failed"
+    assert "preBackupHooksFailed" in job.error_message
+    assert marker.read_text().splitlines() == ["hard", "skip", "skipped"]
+    notify.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure_point", ["build", "ssh", "cancel"])
 async def test_remote_failure_after_pre_hooks_runs_cleanup_once(
     test_db, monkeypatch, tmp_path, failure_point

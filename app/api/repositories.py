@@ -52,6 +52,7 @@ from app.api.maintenance_jobs import (
     serialize_job_status,
     serialize_job_summary,
 )
+from app.services.job_admission import lock_repository_scope
 from app.services.operations.maintenance_start import (
     active_maintenance_operation,
     start_maintenance,
@@ -7871,7 +7872,7 @@ def get_running_jobs(
 
 
 @router.put("/{repo_id}/check-schedule")
-async def update_check_schedule(
+def update_check_schedule(
     repo_id: int,
     request: dict,
     current_user: User = Depends(get_current_user),
@@ -7886,6 +7887,9 @@ async def update_check_schedule(
                 detail={"key": "backend.errors.repo.repositoryNotFound"},
             )
         _require_repository_access(db, current_user, repo, "operator")
+        # Validate against the latest row: concurrent edits run in parallel.
+        lock_repository_scope(db, repo)
+        db.refresh(repo)
 
         # Update check schedule settings
         if "timezone" in request or "check_timezone" in request:
@@ -8013,8 +8017,10 @@ async def update_check_schedule(
             },
         }
     except HTTPException:
+        db.rollback()
         raise
     except Exception as e:
+        db.rollback()
         logger.error("Failed to update check schedule", error=str(e), repo_id=repo_id)
         raise HTTPException(
             status_code=500,
@@ -8023,7 +8029,7 @@ async def update_check_schedule(
 
 
 @router.put("/{repo_id}/restore-check-schedule")
-async def update_restore_check_schedule(
+def update_restore_check_schedule(
     repo_id: int,
     request: dict,
     current_user: User = Depends(get_current_user),
@@ -8038,6 +8044,9 @@ async def update_restore_check_schedule(
                 detail={"key": "backend.errors.repo.repositoryNotFound"},
             )
         _require_repository_access(db, current_user, repo, "operator")
+        # Validate against the latest row: concurrent edits run in parallel.
+        lock_repository_scope(db, repo)
+        db.refresh(repo)
 
         if repo.mode == "observe":
             if "paths" in request:
@@ -8208,8 +8217,10 @@ async def update_restore_check_schedule(
             },
         }
     except HTTPException:
+        db.rollback()
         raise
     except Exception as e:
+        db.rollback()
         logger.error(
             "Failed to update restore check schedule", error=str(e), repo_id=repo_id
         )
@@ -8403,7 +8414,7 @@ async def reveal_generated_passphrase(
 
 
 @router.post("/{repo_id}/passphrase/acknowledge", status_code=204)
-async def acknowledge_generated_passphrase(
+def acknowledge_generated_passphrase(
     repo_id: int,
     current_user: User = Depends(require_browser_session),
     db: Session = Depends(get_db),

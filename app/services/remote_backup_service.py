@@ -388,12 +388,20 @@ class RemoteBackupService:
                         and repository.skip_on_hook_failure
                     )
                     if should_skip or not repository.continue_on_hook_failure:
+                        # a hard failure before a library skip is not hidden
+                        # by it (#1645): the backup still does not run, and
+                        # its post-backup hooks still hear "skipped", but it
+                        # fails
+                        graceful = bool(should_skip) and not (
+                            hooks.get("should_skip") and hooks["scripts_failed"]
+                        )
                         result = {
                             "success": False,
-                            "skipped": bool(should_skip),
+                            "skipped": graceful,
+                            "hooks_skipped": bool(should_skip),
                             "error": (
                                 "Skipped by pre-backup script"
-                                if should_skip
+                                if graceful
                                 else json.dumps(
                                     {
                                         "key": "backend.errors.service.preBackupHooksFailed",
@@ -460,7 +468,7 @@ class RemoteBackupService:
 
             outcome = (
                 "skipped"
-                if result.get("skipped")
+                if result.get("hooks_skipped")
                 else "warning"
                 if warning
                 else "success"

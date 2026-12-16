@@ -193,6 +193,8 @@
       "unmountFailed": "Failed to unmount {{mountId}}"
     },
     "notifications": {
+      "personalDisabled": "Personal notification services are turned off by an administrator",
+      "repositoryNotAccessible": "You can only choose repositories you have access to",
       "settingNotFound": "Notification setting not found"
     },
     "operations": {

@@ -1680,6 +1680,9 @@ class SystemSettings(Base):
     backup_reports_include_recent_activity = Column(
         Boolean, default=True, nullable=False
     )
+    backup_reports_include_restore_checks = Column(
+        Boolean, default=True, nullable=False
+    )
     backup_reports_last_sent_at = Column(DateTime, nullable=True)
     email_notifications = Column(Boolean, default=False)
     webhook_url = Column(String, nullable=True)
@@ -1791,6 +1794,11 @@ class SystemSettings(Base):
     )
     # Unused since MCP left beta; kept so the schema does not change.
     mcp_beta_enabled = Column(
+        Boolean, nullable=False, default=False, server_default=sa_false()
+    )
+    # Lets users add their own notification services. Off by default: a
+    # service URL makes the server connect wherever it points.
+    personal_notifications_enabled = Column(
         Boolean, nullable=False, default=False, server_default=sa_false()
     )
 
@@ -2046,6 +2054,13 @@ class NotificationSettings(Base):
     monitor_all_repositories = Column(
         Boolean, default=True, nullable=False
     )  # If True, applies to all repos
+
+    # NULL: an instance service, admin managed. Otherwise the user whose
+    # personal service this is (spec 2026-12-15-user-notification-channels).
+    owner_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    owner = relationship("User", foreign_keys=[owner_user_id])
 
     # Relationships
     repositories = relationship(

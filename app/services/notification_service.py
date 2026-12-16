@@ -78,51 +78,73 @@ def _sanitize_ssh_url(url: str) -> str:
     return re.sub(r"://[^\s/?#]*@", "://", url)
 
 
-def _get_repository(db: Session, name_or_path: str) -> Optional[Repository]:
-    """Get repository by name or path."""
+def _repository_filter(name_or_path: str):
     from sqlalchemy import or_
 
-    return (
-        db.query(Repository)
-        .filter(or_(Repository.name == name_or_path, Repository.path == name_or_path))
-        .first()
-    )
+    return or_(Repository.name == name_or_path, Repository.path == name_or_path)
+
+
+def _get_repository(db: Session, name_or_path: str) -> Optional[Repository]:
+    """Get repository by name or path."""
+    return db.query(Repository).filter(_repository_filter(name_or_path)).first()
 
 
 def _notification_applies_to_repository(
     db: Session, setting: NotificationSettings, repository_name_or_path: str
 ) -> bool:
-    """
-    Check if a notification setting applies to the given repository.
+    """Whether a per repository event goes to this setting.
 
-    Args:
-        db: Database session
-        setting: NotificationSettings object
-        repository_name_or_path: Name or path of the repository
-
-    Returns:
-        True if notification should be sent, False otherwise
+    A personal service (one with an owner) also needs the switch on, an
+    active owner and an owner who may view the repository. The check runs
+    again right before each delivery (`_still_wanted`), so the event's
+    repository id is kept on the setting for it: a rename while delivery
+    waits cannot point the recheck at another repository.
     """
-    # If monitoring all repositories, always apply
-    if setting.monitor_all_repositories:
+    personal = setting.owner_user_id is not None
+    if setting.monitor_all_repositories and not personal:
         return True
 
-    # If not monitoring all, check if this specific repository is in the list
-    if not setting.repositories:
-        return False
-
-    # Get repository by name OR path to check if it's in the filtered list
-    repo = _get_repository(db, repository_name_or_path)
-
+    if personal:
+        setting._event_repository_id = None
+        # A name can equal another repository's path. Only an event that
+        # names exactly one repository can be authorized for a personal
+        # service, so it is never sent another repository's details.
+        matches = (
+            db.query(Repository)
+            .filter(_repository_filter(repository_name_or_path))
+            .limit(2)
+            .all()
+        )
+        repo = matches[0] if len(matches) == 1 else None
+    else:
+        repo = _get_repository(db, repository_name_or_path)
     if not repo:
-        # Try finding by partial path matching if exact match fails (common for SSH repos)
-        # But for now let's stick to exact match and basic robust checks
         return False
+    if personal:
+        setting._event_repository_id = repo.id
+    return _applies_to(db, setting, repo)
 
-    # Check if this repository ID is in the notification's filtered list
-    # Use ID comparison for robustness
-    setting_repo_ids = [r.id for r in setting.repositories]
-    return repo.id in setting_repo_ids
+
+def _applies_to(db: Session, setting: NotificationSettings, repo) -> bool:
+    if setting.owner_user_id is not None and not _owner_may_view(db, setting, repo):
+        return False
+    if setting.monitor_all_repositories:
+        return True
+    return repo.id in {r.id for r in setting.repositories}
+
+
+def _owner_may_view(db: Session, setting: NotificationSettings, repo) -> bool:
+    from app.core.security import has_repo_access
+
+    system = db.query(SystemSettings).first()
+    owner = setting.owner
+    return bool(
+        system
+        and system.personal_notifications_enabled
+        and owner
+        and owner.is_active
+        and has_repo_access(db, owner, repo, "viewer")
+    )
 
 
 def _format_duration(started_at: datetime, completed_at: datetime) -> str:
@@ -586,9 +608,12 @@ def _append_json_to_body(
 
 
 def _plain(settings, title: str, body: str):
-    """A plain-text body for every setting, the same for email and chat."""
+    """A plain-text body for every instance setting, the same for email and
+    chat. These messages cover every repository, so personal services get
+    none until they are built per owner."""
     for setting in settings:
-        yield setting, title, body, body
+        if setting.owner_user_id is None:
+            yield setting, title, body, body
 
 
 # The database work below runs through `run_off_loop`: its threads are not
@@ -600,14 +625,26 @@ def _plain(settings, title: str, body: str):
 # always has.
 
 
-def _still_exists(db: Session, setting_id: int) -> bool:
-    found = (
-        db.query(NotificationSettings.id)
+def _still_wanted(db: Session, setting_id: int, repository_id: Optional[int]) -> bool:
+    """The setting still exists and, for a personal service, the event's
+    repository still passes the owner check: access revoked, an owner
+    deactivated or the switch turned off while earlier deliveries ran stops
+    the ones still queued."""
+    setting = (
+        db.query(NotificationSettings)
         .filter(NotificationSettings.id == setting_id)
         .first()
     )
+    wanted = setting is not None and (
+        setting.owner_user_id is None
+        or (
+            repository_id is not None
+            and (repo := db.get(Repository, repository_id)) is not None
+            and _applies_to(db, setting, repo)
+        )
+    )
     db.commit()
-    return found is not None
+    return wanted
 
 
 def _record_sent(db: Session, setting_id: int) -> None:
@@ -622,6 +659,7 @@ def _record_sent(db: Session, setting_id: int) -> None:
 async def _send_to_service(
     db: Session,
     setting_id: int,
+    repository_id: Optional[int],
     service_name: str,
     service_url: str,
     title: str,
@@ -630,11 +668,11 @@ async def _send_to_service(
 ) -> None:
     """Send one notification: HTML for email services, Markdown for chat.
 
-    A setting deleted while an earlier delivery ran is skipped. Failures are
-    logged, never raised.
+    A setting deleted, or a personal one no longer allowed, while an earlier
+    delivery ran is skipped. Failures are logged, never raised.
     """
     try:
-        if not await run_off_loop(_still_exists, db, setting_id):
+        if not await run_off_loop(_still_wanted, db, setting_id, repository_id):
             return
 
         apobj = apprise.Apprise()
@@ -674,7 +712,15 @@ def _delivered(prepare):
     def messages(session, *args, **kwargs):
         try:
             prepared = [
-                (setting.id, setting.name, setting.service_url, title, html, markdown)
+                (
+                    setting.id,
+                    getattr(setting, "_event_repository_id", None),
+                    setting.name,
+                    setting.service_url,
+                    title,
+                    html,
+                    markdown,
+                )
                 for setting, title, html, markdown in prepare(*args, **kwargs)
             ]
             if prepared:

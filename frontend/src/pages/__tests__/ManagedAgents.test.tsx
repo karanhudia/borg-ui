@@ -580,8 +580,8 @@ describe('ManagedAgents', () => {
       />
     )
 
-    expect(screen.getByText('client-01')).toBeInTheDocument()
-    expect(screen.getByText('agent-client-7')).toBeInTheDocument()
+    expect(screen.getByText('client')).toBeInTheDocument()
+    expect(screen.getByText('client-01 · agent-client-7')).toBeInTheDocument()
     expect(screen.getByText('linux / arm64')).toBeInTheDocument()
     expect(screen.getByText('borg 1.4.4')).toBeInTheDocument()
     expect(screen.getByText('Last run failed')).toBeInTheDocument()
@@ -690,11 +690,11 @@ describe('ManagedAgents', () => {
 
     renderWithProviders(<ManagedAgents />, { initialRoute: '/managed-agents' })
 
-    await screen.findByText('client-01', undefined, { timeout: 10000 })
+    await screen.findByText('client', undefined, { timeout: 10000 })
     await user.click(screen.getByRole('button', { name: /run diagnostics/i }))
 
     const dialog = await screen.findByRole('dialog', { name: /agent diagnostics/i })
-    expect(within(dialog).getByText(/client-01/i)).toBeInTheDocument()
+    expect(within(dialog).getByText(/\bclient\b/)).toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: /run check/i }))
 
@@ -719,7 +719,7 @@ describe('ManagedAgents', () => {
 
     renderWithProviders(<ManagedAgents />, { initialRoute: '/managed-agents' })
 
-    await screen.findByText('client-01', undefined, { timeout: 10000 })
+    await screen.findByText('client', undefined, { timeout: 10000 })
     await user.click(screen.getByRole('button', { name: /run diagnostics/i }))
     const dialog = await screen.findByRole('dialog', { name: /agent diagnostics/i })
     await user.click(within(dialog).getByRole('button', { name: /run check/i }))
@@ -746,7 +746,7 @@ describe('ManagedAgents', () => {
 
     renderWithProviders(<ManagedAgents />, { initialRoute: '/managed-agents' })
 
-    await screen.findByText('client-01', undefined, { timeout: 10000 })
+    await screen.findByText('client', undefined, { timeout: 10000 })
     await user.click(screen.getByRole('button', { name: /run diagnostics/i }))
     const dialog = await screen.findByRole('dialog', { name: /agent diagnostics/i })
 
@@ -989,7 +989,7 @@ describe('ManagedAgents', () => {
 
     const dialog = screen.getByRole('dialog', { name: /reinstall agent/i })
     expect(dialog).toBeInTheDocument()
-    expect(within(dialog).getByText(/client-01/i)).toBeInTheDocument()
+    expect(within(dialog).getByText(/\bclient\b/)).toBeInTheDocument()
     expect(
       within(dialog).getByText(/No enrollment token or registration step is required/i)
     ).toBeInTheDocument()
@@ -1042,7 +1042,7 @@ describe('ManagedAgents', () => {
 
     renderWithProviders(<ManagedAgents />, { initialRoute: '/managed-agents' })
 
-    await screen.findByText('client-01', undefined, { timeout: 10000 })
+    await screen.findByText('client', undefined, { timeout: 10000 })
     await user.click(screen.getByRole('button', { name: /view agent logs/i }))
 
     expect(managedAgentsAPI.listAgentLogs).toHaveBeenCalledWith(7)
@@ -1326,7 +1326,7 @@ describe('ManagedAgents', () => {
 
     expect(screen.getByText('#10')).toBeInTheDocument()
     expect(screen.getByText('manual-backup')).toBeInTheDocument()
-    expect(screen.getByText('agent-host')).toBeInTheDocument()
+    expect(screen.getByText('agent-name')).toBeInTheDocument()
     expect(screen.getByText('42%')).toBeInTheDocument()
     expect(screen.getByText('#11')).toBeInTheDocument()
     expect(screen.getByText('Unknown agent')).toBeInTheDocument()

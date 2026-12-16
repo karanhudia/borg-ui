@@ -589,3 +589,50 @@ echo survived
     )
     assert result.returncode == 0, result.stderr
     assert "survived" in result.stdout
+
+
+def _launch_env(tmp_path, **env):
+    """Run start.sh against a stub venv and return the environment gunicorn
+    would have been exec'd with."""
+    venv = tmp_path / "venv" / "bin"
+    venv.mkdir(parents=True)
+    (venv / "python").write_text("#!/bin/sh\nexit 0\n")
+    (venv / "gunicorn").write_text(
+        "#!/bin/sh\n"
+        'echo "LOCAL_MOUNT_POINTS=${LOCAL_MOUNT_POINTS-<unset>}"\n'
+        'echo "REDIS_HOST=${REDIS_HOST-<unset>}"\n'
+    )
+    for stub in venv.iterdir():
+        stub.chmod(0o755)
+
+    out = tmp_path / "out"
+    base = {"PATH": "/usr/bin:/bin", "BORG_UI_VENV": str(venv.parent)}
+    with out.open("w") as handle:
+        subprocess.run(
+            ["bash", str(START)],
+            env={**base, **env},
+            stdout=handle,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=30,
+        )
+    lines = out.read_text().splitlines()
+    return dict(line.split("=", 1) for line in lines if not line.startswith("["))
+
+
+def test_the_launcher_supplies_the_native_defaults_an_env_file_can_leave_out(
+    tmp_path,
+):
+    """The Proxmox community script starts through start.sh with an env file of
+    its own that sets neither key (#1694). Without them the app falls back to
+    the Docker defaults: /local, which does not exist on a host, and a Redis on
+    localhost it warns about on every start."""
+    env = _launch_env(tmp_path)
+    assert env["LOCAL_MOUNT_POINTS"] == "/"
+    assert env["REDIS_HOST"] == "disabled"
+
+
+def test_the_launcher_keeps_values_the_env_file_sets(tmp_path):
+    env = _launch_env(tmp_path, LOCAL_MOUNT_POINTS="/srv", REDIS_HOST="127.0.0.1")
+    assert env["LOCAL_MOUNT_POINTS"] == "/srv"
+    assert env["REDIS_HOST"] == "127.0.0.1"

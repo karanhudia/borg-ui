@@ -3851,7 +3851,7 @@
     "lastChecked": "Ultimo controllo:",
     "lastAlert": "Ultimo avviso:",
     "reportsTitle": "Report backup",
-    "reportsDescription": "Invia riepiloghi periodici su freschezza dei backup, repository obsoleti e attività recente.",
+    "reportsDescription": "Invia riepiloghi periodici su freschezza dei backup, repository obsoleti, attività recente e verifiche di ripristino.",
     "enableReports": "Abilita report backup",
     "frequency": "Frequenza",
     "cadence": "Cadenza report",
@@ -3869,6 +3869,7 @@
     "summary": "Riepilogo",
     "staleRepositories": "Repository obsoleti",
     "recentActivity": "Attività backup recente",
+    "restoreChecks": "Verifiche di ripristino",
     "sendReportNow": "Invia report ora",
     "reportSent": "Report backup inviato per {{count}} repository",
     "failedToSend": "Impossibile inviare il report backup",
@@ -6482,7 +6483,9 @@
         "operatorAccessRequired": "È richiesto l'accesso come operatore o amministratore"
       },
       "notifications": {
-        "settingNotFound": "Impostazione notifica non trovata"
+        "settingNotFound": "Impostazione notifica non trovata",
+        "personalDisabled": "I servizi di notifica personali sono stati disattivati da un amministratore",
+        "repositoryNotAccessible": "Puoi scegliere solo i repository a cui hai accesso"
       },
       "packages": {
         "jobNotFound": "Job non trovato",

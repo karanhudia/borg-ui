@@ -154,7 +154,8 @@ async def test_skip_wins_over_continue_on_error(db_session):
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_a_failing_skip_script_after_a_failed_script_still_skips(db_session):
+async def test_a_failing_skip_script_after_a_failed_script_reports_both(db_session):
+    # the caller fails the backup on this (#1645)
     repository = _pre_scripts(
         db_session,
         ("stop-database", False, False),
@@ -307,3 +308,28 @@ async def test_inline_skip_is_unchanged(service, tmp_path):
 
     assert _post_calls(hooks) == []
     assert job.status == "skipped"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("continue_on_hook_failure", [False, True])
+async def test_a_skip_after_a_hard_failure_fails_the_backup(
+    service, tmp_path, continue_on_hook_failure
+):
+    # #1645: the earlier failure is not hidden by the later skip, and the
+    # backup still does not run
+    job = _job(id=1645, status="pending")
+    repo = _repo(str(tmp_path))
+    repo.continue_on_hook_failure = continue_on_hook_failure
+    hooks = _hooks(
+        pre={**LIBRARY_SKIP, "scripts_executed": 2, "scripts_failed": 1},
+        post=NOTHING_RAN,
+    )
+
+    notifications = await _run(service, job, repo, hooks)
+
+    calls = _post_calls(hooks)
+    assert len(calls) == 1
+    assert calls[0].kwargs["backup_result"] == "skipped"
+    assert job.status == "failed"
+    assert "preBackupHooksFailed" in job.error_message
+    notifications.send_backup_failure.assert_awaited_once()

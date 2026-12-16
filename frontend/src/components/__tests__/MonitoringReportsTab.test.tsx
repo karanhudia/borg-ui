@@ -50,6 +50,7 @@ const systemSettings = {
   backup_reports_include_summary: true,
   backup_reports_include_stale_repositories: true,
   backup_reports_include_recent_activity: true,
+  backup_reports_include_restore_checks: true,
 }
 
 const response = (settings = systemSettings): AxiosResponse =>

@@ -11,9 +11,11 @@ from croniter import croniter
 from sqlalchemy.orm import Session
 
 from app.database.database import run_transaction_off_loop
-from app.database.models import Repository, SystemSettings
+from app.database.models import Operation, Repository, SystemSettings
 from app.services.job_admission import lock_settings_row
 from app.services.operations.backup_facade import backup_jobs_started_since
+from app.services.job_history_retention import DEFAULT_CLEANUP_RETENTION_DAYS
+from app.services.operations.vocab import SUCCESS_STATUSES
 from app.services.notification_service import NotificationService
 from app.utils.datetime_utils import serialize_datetime
 from app.utils.schedule_time import (
@@ -34,6 +36,8 @@ DEFAULT_REPORT_WEEKDAY = 0
 DEFAULT_REPORT_MONTHDAY = 1
 DEFAULT_REPORT_CRON_EXPRESSION = "0 8 * * 1"
 REPORT_FREQUENCIES = {"daily", "weekly", "monthly"}
+REPORT_LIST_LIMIT = 10
+RESTORE_CHECK_VERDICTS = SUCCESS_STATUSES | {"failed"}
 
 
 @dataclass(frozen=True)
@@ -451,6 +455,11 @@ def build_backup_report(
             lines.append("- No backup jobs started in this activity window")
         lines.append("")
 
+    if settings.backup_reports_include_restore_checks:
+        lines.extend(
+            _restore_check_lines(db, settings, repositories, period_start, now_naive)
+        )
+
     return BackupReport(
         title="Borg UI backup report",
         body="\n".join(lines).strip(),
@@ -458,6 +467,71 @@ def build_backup_report(
         stale_count=len(stale_repositories),
         recent_backup_count=len(recent_jobs),
     )
+
+
+def _capped(label: str, items: list[str]) -> list[str]:
+    if not items:
+        return []
+    shown = items[:REPORT_LIST_LIMIT]
+    lines = [f"- {label}: {item}" for item in shown]
+    if len(items) > len(shown):
+        lines.append(f"- and {len(items) - len(shown)} more")
+    return lines
+
+
+def _restore_check_lines(
+    db: Session,
+    settings: SystemSettings,
+    repositories: list,
+    period_start: datetime,
+    now: datetime,
+) -> list[str]:
+    """Restore-check verdicts in the activity window, and the repositories
+    never verified. Cancelled and skipped runs are not verdicts. "Never
+    verified" reads `last_restore_check`, set only by a passing check and
+    kept when job-history retention prunes the operations: a repository
+    whose checks only ever failed is not verified either."""
+    verdicts = (
+        db.query(Operation.status, Operation.completed_at, Repository.name)
+        .join(Repository, Operation.repository_id == Repository.id)
+        .filter(
+            Operation.kind == "restore_check",
+            Operation.status.in_(RESTORE_CHECK_VERDICTS),
+            Operation.completed_at >= period_start,
+            Operation.completed_at <= now,
+        )
+        .order_by(Operation.completed_at.desc())
+        .all()
+    )
+    failed = [v for v in verdicts if v.status == "failed"]
+    never_verified = [
+        repo.name for repo in repositories if repo.last_restore_check is None
+    ]
+    # Job-history retention deletes operations by age: a window longer than
+    # it would silently miss the checks already pruned.
+    retention_days = settings.cleanup_retention_days or DEFAULT_CLEANUP_RETENTION_DAYS
+    retention_note = (
+        [
+            f"- Note: job history is kept {retention_days} day(s), shorter than "
+            "this window; older checks are not counted"
+        ]
+        # plain numbers: a timedelta of a huge day count overflows
+        if (now - period_start).total_seconds() > retention_days * 86400
+        else []
+    )
+    return [
+        "Restore checks",
+        f"Window: {serialize_datetime(period_start)} to {serialize_datetime(now)}",
+        *retention_note,
+        f"- Passed: {len(verdicts) - len(failed)}, failed: {len(failed)}, "
+        f"never verified: {len(never_verified)} repositories",
+        *_capped(
+            "Failed",
+            [f"{v.name} at {serialize_datetime(v.completed_at)}" for v in failed],
+        ),
+        *_capped("Never verified", never_verified),
+        "",
+    ]
 
 
 def _report_to_send(

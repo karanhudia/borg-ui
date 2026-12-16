@@ -1,8 +1,10 @@
 import os
 import secrets
+import uuid
 from typing import Any, List, Union, Optional, Mapping
 from pathlib import Path
 from urllib.parse import quote_plus
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from app.utils.redaction import install_log_redaction
 
@@ -123,6 +125,21 @@ def resolve_ssh_home_dir(env: Mapping[str, str], ssh_keys_dir: str) -> str:
     return env.get("SSH_HOME_DIR") or ssh_keys_dir
 
 
+def resolve_instance_id(env: Mapping[str, str]) -> Optional[str]:
+    """The licence instance id pinned by BORG_UI_INSTANCE_ID, or None.
+
+    A malformed value raises instead of being ignored: ignoring it would mint
+    a random id and take a fresh licence seat, the failure pinning prevents.
+    """
+    value = (env.get("BORG_UI_INSTANCE_ID") or "").strip()
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise ValueError(f"BORG_UI_INSTANCE_ID must be a UUID, got {value!r}") from None
+
+
 def resolve_secret_key_file(data_dir: str) -> Path:
     """Path of the persisted auto-generated SECRET_KEY under data_dir."""
     return Path(data_dir) / ".secret_key"
@@ -179,6 +196,15 @@ class Settings(BaseSettings):
     )
     activation_timeout_seconds: int = 10
     activation_refresh_interval_hours: int = 24
+    # Pins the licence instance id (BORG_UI_INSTANCE_ID), so a fresh database
+    # keeps the same seat and entitlement. Read from the environment or .env.
+    borg_ui_instance_id: Optional[str] = None
+
+    @field_validator("borg_ui_instance_id", mode="before")
+    @classmethod
+    def _validate_instance_id(cls, value: Any) -> Optional[str]:
+        return resolve_instance_id({"BORG_UI_INSTANCE_ID": value or ""})
+
     enable_startup_license_sync: bool = False
 
     # Database settings - auto-derived from data_dir

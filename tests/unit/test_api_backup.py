@@ -1619,6 +1619,123 @@ class TestBackupCancel:
             )
             mock_cancel.assert_awaited_once_with(job.id)
 
+    def test_cancel_keeps_the_verdict_of_a_borg_that_finished_first(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """Borg finished before the signal reached it, and the backup wrote
+        its own verdict while the route waited for the process (#1727): the
+        archive exists, so the route leaves the row as it is."""
+        from sqlalchemy.orm import Session
+
+        job = seed_job_operation(
+            test_db,
+            "backup",
+            repository="/test/repo",
+            status="running",
+            started_at=datetime.now(),
+        )
+        test_db.commit()
+
+        async def _borg_finished_first(job_id):
+            with Session(test_db.get_bind()) as service_db:
+                resolve_backup_job(service_db, job_id).status = "completed"
+                service_db.commit()
+            return True
+
+        with patch("app.api.backup.backup_service.cancel_backup", _borg_finished_first):
+            response = test_client.post(
+                f"/api/backup/cancel/{job.id}", headers=admin_headers
+            )
+
+        assert response.status_code == 200
+        test_db.expire_all()
+        job = resolve_backup_job(test_db, job.id)
+        assert (job.status, job.error_message) == ("completed", None)
+
+    def test_cancel_waits_for_the_verdict_of_the_borg_it_signalled(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """The signal reached a Borg that then finished: the route waits for
+        the backup to write its verdict rather than writing a provisional
+        cancelled the backup later overrides (#1727)."""
+        import asyncio
+
+        from sqlalchemy.orm import Session
+
+        from app.api.backup import backup_service
+
+        job = seed_job_operation(
+            test_db,
+            "backup",
+            repository="/test/repo",
+            status="running",
+            started_at=datetime.now(),
+        )
+        test_db.commit()
+        job_id = job.id
+
+        async def _settle():
+            await asyncio.sleep(0.3)
+            with Session(test_db.get_bind()) as service_db:
+                resolve_backup_job(service_db, job_id).status = "completed"
+                service_db.commit()
+            backup_service.cancel_requested.discard(job_id)
+
+        async def _signalled(job_id):
+            backup_service.cancel_requested.add(job_id)
+            asyncio.get_running_loop().create_task(_settle())
+            return True
+
+        with patch("app.api.backup.backup_service.cancel_backup", _signalled):
+            response = test_client.post(
+                f"/api/backup/cancel/{job_id}", headers=admin_headers
+            )
+
+        assert response.status_code == 200
+        test_db.expire_all()
+        job = resolve_backup_job(test_db, job_id)
+        assert (job.status, job.error_message) == ("completed", None)
+
+    def test_cancel_leaves_a_run_still_settling_to_write_its_verdict(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        """The run outlasts the route's wait: the route writes nothing, so
+        the run's own verdict, written when it ends, is the only one (#1727)."""
+        from app.api.backup import backup_service
+
+        job = seed_job_operation(
+            test_db,
+            "backup",
+            repository="/test/repo",
+            status="running",
+            started_at=datetime.now(),
+        )
+        test_db.commit()
+        job_id = job.id
+
+        async def _signalled(job_id):
+            backup_service.cancel_requested.add(job_id)
+            return True
+
+        real_wait = backup_service.wait_for_verdict
+        try:
+            with (
+                patch("app.api.backup.backup_service.cancel_backup", _signalled),
+                patch(
+                    "app.api.backup.backup_service.wait_for_verdict",
+                    lambda job_id: real_wait(job_id, timeout=0.1),
+                ),
+            ):
+                response = test_client.post(
+                    f"/api/backup/cancel/{job_id}", headers=admin_headers
+                )
+        finally:
+            backup_service.cancel_requested.discard(job_id)
+
+        assert response.status_code == 200
+        test_db.expire_all()
+        assert resolve_backup_job(test_db, job_id).status == "running"
+
     def test_cancel_queued_agent_backup_cancels_agent_job(
         self, test_client: TestClient, admin_headers, test_db
     ):
@@ -2333,3 +2450,35 @@ class TestBackupNotifications:
         # If post-hook fails, we send failure notification instead of success
         # Previously, success notification was sent before post-hook ran
         assert True  # Documentation test
+
+
+async def test_cancel_backup_marks_a_run_whose_borg_already_exited():
+    """Borg exited but the run is still writing its verdict: the cancel is
+    marked, so the route waits for that verdict instead of writing its own
+    (#1727)."""
+    from types import SimpleNamespace
+
+    from app.services.backup_service import BackupService
+
+    service = BackupService()
+    service.active_runs.add(7)
+    service.running_processes[7] = SimpleNamespace(returncode=0, pid=1)
+
+    assert await service.cancel_backup(7) is False
+    assert 7 in service.cancel_requested
+    assert await service.wait_for_verdict(7, timeout=0.05) is False
+
+    service.cancel_requested.discard(7)
+    assert await service.wait_for_verdict(7) is True
+
+
+async def test_cancel_backup_marks_a_run_before_borg_starts():
+    """The run has not registered Borg yet: the cancel is still marked, so
+    the route leaves the verdict to that run (#1727)."""
+    from app.services.backup_service import BackupService
+
+    service = BackupService()
+    service.active_runs.add(8)
+
+    assert await service.cancel_backup(8) is False
+    assert 8 in service.cancel_requested
