@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-16T11:10:16.434Z",
+  "generatedAt": "2026-12-16T17:20:29.935Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1743 visual report",
     "commitSha": "c08948fdfbe6",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49782576186"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49857476195"
   },
   "totals": {
     "baseline": 1584,
-    "actual": 1594,
+    "actual": 1596,
     "compared": 1584,
-    "changed": 10,
-    "added": 10,
+    "changed": 11,
+    "added": 12,
     "removed": 0,
-    "unchanged": 1574
+    "unchanged": 1573
   },
   "changed": [
     {
@@ -53,13 +53,31 @@
       }
     },
     {
+      "fileName": "components-codediffview--identical.png",
+      "baselinePath": "images/baseline/components-codediffview--identical.png",
+      "actualPath": "images/actual/components-codediffview--identical.png",
+      "diffPath": "images/diff/components-codediffview--identical.png",
+      "diffPixels": 279966,
+      "totalPixels": 1024000,
+      "diffRatio": 0.273404296875,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
       "fileName": "settings-backgroundworktab--busy--mobile.png",
       "baselinePath": "images/baseline/settings-backgroundworktab--busy--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--busy--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--busy--mobile.png",
-      "diffPixels": 1270,
+      "diffPixels": 1252,
       "totalPixels": 329160,
-      "diffRatio": 0.0038583059910074127,
+      "diffRatio": 0.003803621339166363,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -75,9 +93,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--busy.png",
       "actualPath": "images/actual/settings-backgroundworktab--busy.png",
       "diffPath": "images/diff/settings-backgroundworktab--busy.png",
-      "diffPixels": 1837,
+      "diffPixels": 1769,
       "totalPixels": 1024000,
-      "diffRatio": 0.0017939453125,
+      "diffRatio": 0.0017275390625,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -93,9 +111,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--idle--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--idle--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--idle--mobile.png",
-      "diffPixels": 1277,
+      "diffPixels": 1259,
       "totalPixels": 329160,
-      "diffRatio": 0.0038795722445011545,
+      "diffRatio": 0.0038248875926601045,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -111,9 +129,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--idle.png",
       "actualPath": "images/actual/settings-backgroundworktab--idle.png",
       "diffPath": "images/diff/settings-backgroundworktab--idle.png",
-      "diffPixels": 1835,
+      "diffPixels": 1769,
       "totalPixels": 1024000,
-      "diffRatio": 0.0017919921875,
+      "diffRatio": 0.0017275390625,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -129,9 +147,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused--mobile.png",
-      "diffPixels": 1270,
+      "diffPixels": 1252,
       "totalPixels": 329160,
-      "diffRatio": 0.0038583059910074127,
+      "diffRatio": 0.003803621339166363,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -147,9 +165,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused-as-operator--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused-as-operator--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused-as-operator--mobile.png",
-      "diffPixels": 1270,
+      "diffPixels": 1252,
       "totalPixels": 329160,
-      "diffRatio": 0.0038583059910074127,
+      "diffRatio": 0.003803621339166363,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -165,9 +183,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused-as-operator.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused-as-operator.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused-as-operator.png",
-      "diffPixels": 1837,
+      "diffPixels": 1771,
       "totalPixels": 1024000,
-      "diffRatio": 0.0017939453125,
+      "diffRatio": 0.0017294921875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -183,9 +201,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused.png",
-      "diffPixels": 1837,
+      "diffPixels": 1771,
       "totalPixels": 1024000,
-      "diffRatio": 0.0017939453125,
+      "diffRatio": 0.0017294921875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -205,6 +223,14 @@
     {
       "fileName": "components-appsidebar--system-notifications-route.png",
       "actualPath": "images/actual/components-appsidebar--system-notifications-route.png"
+    },
+    {
+      "fileName": "components-notificationsloaderror--default--mobile.png",
+      "actualPath": "images/actual/components-notificationsloaderror--default--mobile.png"
+    },
+    {
+      "fileName": "components-notificationsloaderror--default.png",
+      "actualPath": "images/actual/components-notificationsloaderror--default.png"
     },
     {
       "fileName": "components-notificationstab--instance--mobile.png",
@@ -1767,9 +1793,6 @@
     },
     {
       "fileName": "components-codediffview--identical--mobile.png"
-    },
-    {
-      "fileName": "components-codediffview--identical.png"
     },
     {
       "fileName": "components-commandpreview--borg-2-remote-path--mobile.png"
