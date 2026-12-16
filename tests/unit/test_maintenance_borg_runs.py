@@ -1,5 +1,5 @@
-"""The check, compact and prune services from start to verdict, with a child
-process for Borg. What `run_borg_job_process` does by itself is in
+"""The check, compact, prune and Borg 1 delete services from start to verdict,
+with a child process for Borg. What `run_borg_job_process` does by itself is in
 `test_borg_job_process.py`."""
 
 import asyncio
@@ -16,6 +16,7 @@ from structlog.testing import capture_logs
 
 import app.services.check_service as check_v1
 import app.services.compact_service as compact_v1
+import app.services.delete_archive_service as delete_v1
 import app.services.prune_service as prune_v1
 import app.services.v2.check_service as check_v2
 import app.services.v2.compact_service as compact_v2
@@ -64,7 +65,7 @@ while True:
 """
 
 
-# The archive a prune removes where a test has Borg say so.
+# The archive the delete removes, and the prune where a test has Borg say so.
 ARCHIVE = "old"
 _PRUNED = f"Pruning archive: {ARCHIVE}   Mon, 2026-07-20 03:00:00 [aa00] (1/1)"
 
@@ -91,6 +92,11 @@ class Service:
     def title(self) -> str:
         return self.operation.capitalize()
 
+    @property
+    def verb(self) -> str:
+        """As in `execute_...` and `cancel_...`."""
+        return self.operation.removesuffix("_archive")
+
 
 SERVICES = [
     Service("check-1", check_v1, "CheckService", "check", 1, 71),
@@ -98,6 +104,15 @@ SERVICES = [
     Service("compact-1", compact_v1, "CompactService", "compact", 1, 42),
     Service("compact-2", compact_v2, "CompactV2Service", "compact", 2, 21),
     Service("prune-1", prune_v1, "PruneService", "prune", 1, None, (0, 7, 4, 6, 0, 1)),
+    Service(
+        "delete-1",
+        delete_v1,
+        "DeleteArchiveService",
+        "delete_archive",
+        1,
+        None,
+        (ARCHIVE,),
+    ),
 ]
 WITH_PROGRESS = [kind.name for kind in SERVICES if kind.progress_at_42 is not None]
 # The prune stores no PID.
@@ -180,7 +195,7 @@ class Runs:
             asyncio, "create_subprocess_exec", start or start_script
         )
         job_id, seeded_id = self.seed(**job)
-        execute = getattr(self.service, f"execute_{self.kind.operation}")
+        execute = getattr(self.service, f"execute_{self.kind.verb}")
         task = asyncio.ensure_future(
             execute(
                 job_id,
@@ -193,7 +208,11 @@ class Runs:
         return job_id, task
 
     async def cancel(self, job_id: int) -> bool:
-        return await getattr(self.service, f"cancel_{self.kind.operation}")(job_id)
+        cancel = getattr(self.service, f"cancel_{self.kind.verb}")
+        if self.kind.module is not delete_v1:
+            return await cancel(job_id)
+        with self.database.sessions() as session:
+            return await cancel(job_id, session)
 
     def set_status(self, job_id: int, status: str) -> None:
         with self.database.sessions() as session:
@@ -480,7 +499,7 @@ async def test_a_borg_that_fills_stdout_ends(runs):
     assert (job["status"], job["log"]) == ("completed", "done")
 
 
-# --- prune: the verdict, the log and the mark on the backup job --------------
+# --- prune and delete: the verdict, the log and the mark on the backup job ---
 
 
 @pytest.mark.unit
@@ -532,6 +551,46 @@ async def test_what_the_log_of_a_prune_keeps(runs, dry_run):
     assert runs.marked_at() == (None if dry_run else job["completed_at"])
 
 
+@pytest.mark.unit
+@only("delete-1")
+@pytest.mark.parametrize(
+    "exit_code, status, progress, message, error",
+    [
+        (0, "completed", 100, "Archive old deleted successfully", None),
+        (
+            105,
+            "completed_with_warnings",
+            100,
+            "Archive old deleted with warnings (exit code 105)",
+            "Archive deletion completed with warnings (exit code 105)\n\n{lines}",
+        ),
+        (2, "failed", 50, "Archive deletion failed", "{lines}"),
+    ],
+)
+async def test_the_row_after_a_delete(
+    runs, exit_code, status, progress, message, error
+):
+    """The error carries the last 50 lines, the log all of them."""
+    job_id, task = runs.run(
+        f"""
+        for i in range(1500):
+            err(f"line {{i}}", "")
+        sys.exit({exit_code})
+        """
+    )
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    lines = [f"line {i}" for i in range(1500)]
+    if error is not None:
+        error = error.format(lines="\n".join(lines[-50:]))
+    assert (job["status"], job["error_message"]) == (status, error)
+    assert (job["progress"], job["progress_message"]) == (progress, message)
+    assert job["process_pid"] == runs.processes[0].pid
+    assert job["log"].split("\n") == lines
+    assert runs.marked_at() == (None if status == "failed" else job["completed_at"])
+
+
 # Ends with the exit code it is given once it is told to stop.
 _STOPS_WITH = """
 def stop(*_):
@@ -545,7 +604,7 @@ while True:
 
 
 @pytest.mark.unit
-@only("prune-1")
+@only("prune-1", "delete-1")
 @pytest.mark.parametrize("exit_code", [0, 143])
 async def test_a_cancel_the_heartbeat_read_is_the_verdict(
     kind, runs, monkeypatch, exit_code
@@ -562,7 +621,83 @@ async def test_a_cancel_the_heartbeat_read_is_the_verdict(
     assert (job["status"], job["error_message"]) == ("cancelled", None)
     assert job["completed"]
     assert _PRUNED in job["log"]
+    if kind.module is delete_v1:
+        assert job["progress_message"] == "Archive deletion cancelled"
     assert runs.marked_at() is None
+
+
+@pytest.mark.unit
+@only("delete-1")
+@pytest.mark.parametrize(
+    "exit_code, status",
+    [(0, "completed"), (1, "completed_with_warnings"), (143, "cancelled")],
+)
+async def test_a_delete_that_outran_its_cancel_keeps_its_verdict(
+    runs, exit_code, status
+):
+    job_id, task = runs.run(_STOPS_WITH.format(exit_code=exit_code, pruned=_PRUNED))
+    await until(
+        lambda: runs.ready.exists() and runs.service.running_processes, "Borg runs"
+    )
+    assert await runs.cancel(job_id) is True
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert job["status"] == status
+    assert runs.marked_at() == (None if status == "cancelled" else job["completed_at"])
+
+
+@pytest.mark.unit
+@only("delete-1")
+async def test_a_row_marked_when_the_archive_was_gone_is_not_the_verdict(
+    runs, monkeypatch
+):
+    """The run's heartbeat has not read the cancel, and Borg has succeeded."""
+    monkeypatch.setattr(delete_v1, "CANCELLATION_HEARTBEAT_INTERVAL", 3600)
+    job_id, task = runs.run(
+        """
+        while not os.path.exists(sys.argv[1]):
+            time.sleep(0.02)
+        """
+    )
+    await until(lambda: runs.job(job_id)["process_pid"], "Borg's PID is stored")
+    runs.set_status(job_id, "cancelled")
+    runs.ready.touch()
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert job["status"] == "completed"
+    assert runs.marked_at() == job["completed_at"]
+
+
+@pytest.mark.unit
+@only("delete-1")
+async def test_a_cancelled_delete_whose_borg_has_no_exit_code(runs, monkeypatch):
+    """The run has given up waiting for a Borg that outlived SIGKILL."""
+
+    async def give_up(*_command, job_id, cancel_requested, **_kwargs):
+        cancel_requested.add(job_id)
+
+    monkeypatch.setattr(delete_v1, "run_borg_job_process", give_up)
+    job_id, task = runs.run("")
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("cancelled", None)
+    assert runs.marked_at() is None
+
+
+@pytest.mark.unit
+@only("delete-1")
+async def test_a_delete_that_does_not_run_cannot_be_cancelled(runs):
+    with pytest.raises(ValueError, match="not found"):
+        await runs.cancel(7)
+    job_id, _ = runs.seed(status="completed")
+    with pytest.raises(ValueError, match="not running"):
+        await runs.cancel(job_id)
+
+    assert runs.job(job_id)["status"] == "completed"
+    assert not runs.service.cancel_requested
 
 
 # --- a cancel during the start -----------------------------------------------
@@ -572,7 +707,8 @@ async def test_a_cancel_the_heartbeat_read_is_the_verdict(
 async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypatch):
     """The cancel finds no process and says so; the run ends Borg once it
     has started it, without a heartbeat and while the output is read. The
-    verdict stays Borg's exit code: the runner makes `cancelled` of it."""
+    verdict stays Borg's exit code, and the runner makes `cancelled` of it;
+    the delete does so itself."""
     monkeypatch.setattr(kind.module, "CANCELLATION_HEARTBEAT_INTERVAL", 3600)
     cancels = []
 
@@ -588,9 +724,11 @@ async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypat
 
     assert cancels == [False]
     assert runs.processes[0].returncode == 143
+    verdict = ("failed", f"{kind.title} failed with exit code 143")
+    if kind.module is delete_v1:
+        verdict = ("cancelled", None)
     job = runs.job(job_id)
-    assert job["status"] == "failed"
-    assert job["error_message"] == f"{kind.title} failed with exit code 143"
+    assert (job["status"], job["error_message"]) == verdict
     runs.notify.assert_not_awaited()
     assert runs.left_nothing()
 
@@ -715,6 +853,7 @@ def _cancelled_once_the_job_is_read(kind, runs, monkeypatch) -> list:
 
 
 @pytest.mark.unit
+@only(*(kind.name for kind in SERVICES if kind.name != "delete-1"))
 async def test_a_cancel_without_a_run_leaves_no_mark(runs):
     """It would end a later run of the same job."""
     assert await runs.cancel(7) is False

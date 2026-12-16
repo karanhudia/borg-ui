@@ -32,6 +32,7 @@ class FakeProcess:
     def __init__(self, pid=1234, returncode=0, stderr_lines=None):
         self.pid = pid
         self.returncode = returncode
+        self.stdout = AsyncLineStream([])
         self.stderr = AsyncLineStream(stderr_lines or [])
 
     async def wait(self):
@@ -138,7 +139,7 @@ async def test_execute_delete_completes_and_persists_logs(
             return_value=db_session_commit,
         ),
         patch(
-            "app.services.delete_archive_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=execution,
         ),
         patch(
@@ -192,7 +193,7 @@ async def test_execute_delete_marks_warning_exit_codes(
             return_value=db_session_commit,
         ),
         patch(
-            "app.services.delete_archive_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=AsyncMock(return_value=process),
         ),
         patch(
@@ -215,7 +216,7 @@ class RunningProcess:
         self.returncode = None
         self.signals = []
         self._exited = asyncio.Event()
-        self.stderr = self
+        self.stdout = self.stderr = self
 
     def __aiter__(self):
         return self
@@ -271,7 +272,7 @@ async def _start_tracked_delete(delete_service, session, process):
                 return_value=session,
             ),
             patch(
-                "app.services.delete_archive_service.asyncio.create_subprocess_exec",
+                "asyncio.create_subprocess_exec",
                 new=AsyncMock(return_value=process),
             ),
             patch(
