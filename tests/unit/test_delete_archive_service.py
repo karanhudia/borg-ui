@@ -377,10 +377,9 @@ async def test_second_cancel_delete_while_borg_is_ending_is_harmless(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_cancel_delete_marks_the_row_when_no_process_is_tracked(
+async def test_cancel_delete_marks_the_row_of_a_job_without_a_run(
     delete_service, db_session
 ):
-    """Borg is not spawned yet: the run's heartbeat reads the mark."""
     job = seed_job_operation(
         db_session,
         "delete_archive",

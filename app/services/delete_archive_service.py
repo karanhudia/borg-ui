@@ -151,8 +151,8 @@ class DeleteArchiveService:
             # the reads and the end write after Borg
             await check_out_off_loop(db)
 
-            # Not by the row as it is now: a cancel may have marked it when
-            # Borg had already removed the archive.
+            # By what the heartbeats read, not by the row as it is now: Borg
+            # may have removed the archive before it was marked.
             status = classify_exit(returncode, cancelled=cancel_read)
             if status == "failed" and job_id in self.runs.cancel_requested:
                 # A Borg that `cancel_delete` ended. One that finished before
@@ -237,8 +237,9 @@ class DeleteArchiveService:
         A tracked Borg is ended first, and `execute_delete` writes
         `cancelled` once it is gone: a row that reads `cancelled` no longer
         has a Borg holding the repository lock. True when the process has
-        ended. With nothing tracked yet the row is marked and False is
-        returned: the run ends Borg once it has started it.
+        ended. A run with no process to end gets its mark and False is
+        returned: the run ends Borg once it has started it. Only a job
+        without a run is marked on its row.
         """
         process = self.running_processes.get(job_id)
         if process is not None and process.returncode is None:
@@ -246,6 +247,11 @@ class DeleteArchiveService:
             # pool for the wait on Borg.
             db.rollback()
             return await self.runs.cancel(job_id, "delete_archive")
+
+        if job_id in self.runs.active_runs:
+            if process is None:
+                self.runs.request_cancel(job_id)
+            return False
 
         job = resolve_maintenance_job(db, job_id, "delete_archive")
         if not job:
@@ -255,9 +261,6 @@ class DeleteArchiveService:
             raise ValueError(
                 f"Delete job {job_id} is not running (status: {job.status})"
             )
-
-        if process is None:
-            self.runs.request_cancel(job_id)
 
         if job.status == "cancelled":
             # marked by an earlier call, and still nothing to end

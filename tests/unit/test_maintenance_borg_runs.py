@@ -1049,6 +1049,41 @@ async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypat
 
 
 @pytest.mark.unit
+@only("delete-1")
+async def test_a_delete_reads_running_until_its_borg_has_ended(runs, monkeypatch):
+    """A cancel before Borg starts does not write the row. This Borg finishes
+    the delete in spite of it: the job completed, and the backup of the
+    archive is marked, however many heartbeats came between."""
+    beat = 0.05
+    monkeypatch.setattr(delete_v1, "CANCELLATION_HEARTBEAT_INTERVAL", beat)
+    seen = []
+
+    async def cancel_then_start(*_command, **kwargs):
+        [job_id] = runs.service.runs.active_runs
+        assert await runs.cancel(job_id) is False
+        seen.append(runs.job(job_id)["status"])
+        process = await runs.start_borg(
+            f"""
+            signal.signal(signal.SIGTERM, lambda *_: None)
+            open(sys.argv[1], "w").close()
+            time.sleep({10 * beat})
+            """,
+            **kwargs,
+        )
+        await until(runs.ready.exists, "Borg handles SIGTERM")
+        return process
+
+    job_id, task = runs.run("", start=cancel_then_start)
+    await ended(task, "the delete ends")
+
+    assert seen == ["running"]
+    assert runs.processes[0].returncode == 0
+    assert runs.job(job_id)["status"] == "completed"
+    assert runs.marked_at() is not None
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
 @only("check-1")
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_a_check_that_breaks_off_is_reported_unless_cancelled(runs, cancelled):
