@@ -1236,30 +1236,6 @@ class TestDeleteArchiveV2Service:
         assert await service.cancel_delete(999) is False
 
 
-@pytest.mark.unit
-def test_compact_log_window_keeps_head_and_tail():
-    from app.services.v2.compact_service import _LogWindow
-
-    window = _LogWindow()
-    for i in range(_LogWindow.HEAD + _LogWindow.TAIL + 7):
-        window.append(f"line {i}")
-    lines = window.lines()
-    assert lines[0] == "line 0"
-    assert lines[_LogWindow.HEAD - 1] == f"line {_LogWindow.HEAD - 1}"
-    assert lines[_LogWindow.HEAD] == "... 7 lines omitted ..."
-    assert lines[_LogWindow.HEAD + 1] == f"line {_LogWindow.HEAD + 7}"
-    assert lines[-1] == f"line {_LogWindow.HEAD + _LogWindow.TAIL + 6}"
-    assert len(window) == _LogWindow.HEAD + _LogWindow.TAIL
-    # the statistics come last, wherever the newest lines sit
-    assert window.last(2) == lines[-2:]
-
-    short = _LogWindow()
-    short.append("only")
-    assert short.lines() == ["only"] and len(short) == 1
-    assert short.last(64) == ["only"]
-    assert short.last(0) == []
-
-
 class _RunnerContext:
     """The slice of OperationContext the maintenance executor uses, for a row
     the runner has already claimed."""

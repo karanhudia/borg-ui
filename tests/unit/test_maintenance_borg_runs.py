@@ -12,14 +12,16 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from structlog.testing import capture_logs
 
 import app.services.check_service as check_v1
 import app.services.compact_service as compact_v1
 import app.services.v2.check_service as check_v2
+import app.services.v2.compact_service as compact_v2
 from app.database.models import Repository
 from app.services.operations.job_facade import resolve_maintenance_job
 from tests.unit.test_maintenance_progress_off_event_loop import MaintenanceDatabase
-from tests.utils.off_loop import databases, ended, until
+from tests.utils.off_loop import databases, ended, until, warnings
 from tests.utils.operations import seed_job_operation
 
 _PRELUDE = textwrap.dedent(
@@ -34,6 +36,12 @@ _PRELUDE = textwrap.dedent(
         line = json.dumps({
             "type": "progress_percent", "message": message, "current": current,
             "total": total, "finished": finished,
+        })
+        os.write(2, line.encode() + b"\\n")
+
+    def log(message):
+        line = json.dumps({
+            "type": "log_message", "levelname": "INFO", "message": message,
         })
         os.write(2, line.encode() + b"\\n")
     """
@@ -76,6 +84,7 @@ SERVICES = [
     Service("check-1", check_v1, "CheckService", "check", 1, 71),
     Service("check-2", check_v2, "CheckV2Service", "check", 2, 42),
     Service("compact-1", compact_v1, "CompactService", "compact", 1, 42),
+    Service("compact-2", compact_v2, "CompactV2Service", "compact", 2, 21),
 ]
 
 
@@ -174,6 +183,7 @@ class Runs:
                 "completed": job.completed_at is not None,
                 "log": log,
                 "process_pid": job.process_pid,
+                "stats": job.stats,
             }
 
     def stamped(self) -> bool:
@@ -181,6 +191,11 @@ class Runs:
         with self.database.sessions() as session:
             repository = session.query(Repository).one()
             return getattr(repository, f"last_{self.kind.operation}") is not None
+
+    def repository_size(self) -> tuple:
+        with self.database.sessions() as session:
+            repository = session.query(Repository).one()
+            return repository.total_size_bytes, repository.total_size_source
 
     def left_nothing(self) -> bool:
         """Neither the process nor a mark outlives its run."""
@@ -280,6 +295,7 @@ async def test_the_row_after_a_cancel_the_heartbeat_read(kind, runs, monkeypatch
 
 
 @pytest.mark.unit
+@only("check-1", "check-2", "compact-1")
 async def test_the_saved_log_is_the_last_1000_lines_of_stderr(runs):
     job_id, task = runs.run(
         """
@@ -338,6 +354,55 @@ async def test_who_hears_of_a_check(runs, exit_code, notified):
     assert all(each["check_type"] == "scheduled" for each in sent)
 
 
+_STATISTICS = """
+log("Repository size is 502000 B in 6 objects.")
+log("Compaction saved 1000 B.")
+"""
+
+
+@pytest.mark.unit
+@only("compact-2")
+@pytest.mark.parametrize("where", ["first", "last"])
+async def test_a_long_compact_keeps_its_statistics_and_both_ends_of_its_log(
+    runs, where
+):
+    """The statistics count wherever they are in what the log keeps."""
+    lines = """
+for i in range(6000):
+    os.write(2, f"line {i}\\n".encode())
+"""
+    script = _STATISTICS + lines if where == "first" else lines + _STATISTICS
+    job_id, task = runs.run(script)
+    await ended(task, "the compact ends")
+
+    job = runs.job(job_id)
+    assert job["status"] == "completed"
+    assert job["stats"]["repository_size"] == 502_000
+    assert job["stats"]["compaction_saved"] == 1000
+    assert runs.repository_size() == (502_000, "compact_stats")
+
+    log = job["log"].split("\n")
+    assert len(log) == 1000 + 1 + 4000
+    assert log[1000] == "... 1002 lines omitted ..."
+    if where == "first":
+        assert (log[999], log[1001], log[-1]) == ("line 997", "line 2000", "line 5999")
+    else:
+        assert (log[0], log[999], log[1001]) == ("line 0", "line 999", "line 2002")
+
+
+@pytest.mark.unit
+@only("compact-2")
+@pytest.mark.parametrize("exit_code, missed", [(0, 1), (1, 1), (2, 0)])
+async def test_a_compact_without_statistics_says_so(runs, exit_code, missed):
+    with capture_logs() as logs:
+        _, task = runs.run(f"log('Compacting'); sys.exit({exit_code})")
+        await ended(task, "the compact ends")
+
+    events = [entry["event"] for entry in warnings(logs)]
+    assert events.count("Borg2 compact reported no statistics") == missed
+    assert runs.repository_size() == (None, None)
+
+
 @pytest.mark.unit
 async def test_only_borg_1_is_told_how_long_to_wait_for_the_lock(
     kind, runs, monkeypatch
@@ -353,7 +418,7 @@ async def test_only_borg_1_is_told_how_long_to_wait_for_the_lock(
 
 
 @pytest.mark.unit
-@only("check-2")
+@only("check-2", "compact-2")
 async def test_borg_2_s_first_progress_is_written_at_once(kind, runs, monkeypatch):
     monkeypatch.setattr(kind.module, "PROGRESS_WRITE_INTERVAL", 3600)
     job_id, task = runs.run("progress(42); time.sleep(60)")
@@ -476,7 +541,7 @@ async def test_no_mark_outlives_a_run_without_a_repository(kind, runs, monkeypat
 
 
 @pytest.mark.unit
-@only("check-2")
+@only("check-2", "compact-2")
 @pytest.mark.parametrize("left", ["the row is terminal", "another claimed the row"])
 async def test_no_mark_outlives_a_run_that_leaves_early(kind, runs, monkeypatch, left):
     status = "completed" if left == "the row is terminal" else "pending"
