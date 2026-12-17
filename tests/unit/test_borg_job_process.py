@@ -513,8 +513,7 @@ async def test_a_process_nobody_reads_any_more_is_ended_though_it_writes_on(
     seen = []
     reader = asyncio.ensure_future(_read_lines(process.stderr, seen))
     try:
-        while not seen:
-            await asyncio.sleep(0.005)
+        await until(lambda: seen, "the child writes")
         # as `JobSessionTurns.follow` does: the reader is cancelled, and the
         # stop is awaited before the reader has ended
         reader.cancel()
@@ -545,8 +544,7 @@ async def test_a_pipe_another_coroutine_still_reads_does_not_fail_the_stop(
     seen = []
     reader = asyncio.ensure_future(_read_lines(process.stderr, seen))
     try:
-        while not seen:
-            await asyncio.sleep(0.005)
+        await until(lambda: seen, "the child writes")
         await asyncio.wait_for(end_unread_process(process, 7, "delete_archive"), 10)
 
         assert process.returncode == -signal.SIGKILL

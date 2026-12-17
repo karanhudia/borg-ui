@@ -572,6 +572,7 @@ async def test_what_the_log_of_a_prune_keeps(runs, dry_run):
     job = runs.job(job_id)
     lines = [f"[stdout] {_PRUNED}", *(f"[stderr] line {i}" for i in range(1500))]
     assert job["log"].split("\n") == (lines if dry_run else lines[-1000:])
+    assert job["completed"]
     assert runs.marked_at() == (None if dry_run else job["completed_at"])
 
 
@@ -774,6 +775,7 @@ async def test_the_row_after_a_delete(
     assert (job["progress"], job["progress_message"]) == (progress, message)
     assert job["process_pid"] == runs.processes[0].pid
     assert job["log"].split("\n") == lines
+    assert job["completed"]
     assert runs.marked_at() == (None if status == "failed" else job["completed_at"])
 
 
@@ -957,6 +959,7 @@ async def test_a_delete_that_outran_its_cancel_keeps_its_verdict(
 
     job = runs.job(job_id)
     assert job["status"] == status
+    assert job["completed"]
     assert runs.marked_at() == (None if status == "cancelled" else job["completed_at"])
 
 
@@ -980,6 +983,7 @@ async def test_a_row_marked_when_the_archive_was_gone_is_not_the_verdict(
 
     job = runs.job(job_id)
     assert job["status"] == "completed"
+    assert job["completed"]
     assert runs.marked_at() == job["completed_at"]
 
 

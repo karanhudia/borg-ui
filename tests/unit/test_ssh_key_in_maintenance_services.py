@@ -225,6 +225,7 @@ class TestPruneServiceSSHKey:
                         keep_yearly=1,
                     )
 
+        assert captured_env, "Borg was not started"
         assert "-i" not in _rsh_tokens(captured_env)
 
 
