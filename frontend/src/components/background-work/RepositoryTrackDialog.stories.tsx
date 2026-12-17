@@ -25,6 +25,7 @@ function Wrapper({
   useEffect(() => {
     const mock = new MockAdapter(api)
     mock.onGet(/\/operations\/repositories\/\d+/).reply(200, detail)
+    mock.onGet('/settings/permissions/me').reply(200, [])
     mock.onAny().reply(200, {})
     setReady(true)
     return () => mock.restore()

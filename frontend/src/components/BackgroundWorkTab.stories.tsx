@@ -74,6 +74,7 @@ function installApiMocks(queue: QueueResponse, user = adminUser): MockAdapter {
       name: r.repository_name,
     })),
   })
+  mock.onGet('/settings/permissions/me').reply(200, [])
   mock.onAny().reply(200, {})
   return mock
 }
