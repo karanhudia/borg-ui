@@ -1,6 +1,6 @@
 # Restore checks as compliance evidence
 
-Issue: #1174. Date: 2026-12-15. Status: phase 3 in progress.
+Issue: #1174. Date: 2026-12-15. Status: phases 1 to 3 done; phases 4 and 5 need design.
 
 ## Problem
 
@@ -28,8 +28,8 @@ means opening each repository and taking screenshots.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Restore-check section in the scheduled backup report, with its own toggle | Done (#1741) |
-| 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | In progress |
-| 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | In progress |
+| 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | Done (#1742) |
+| 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | Done |
 | 4 | Verified probe paths: hash selected paths at backup time, compare after restore | Needs design |
 | 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Needs design |
 
