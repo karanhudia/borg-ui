@@ -4695,6 +4695,37 @@
     "checkScheduleHelperText": "When should this repository check run?",
     "checkScheduleBuilderTitle": "Check Schedule Builder"
   },
+  "restoreCheckCoverage": {
+    "refreshFailed": "Could not refresh restore-check coverage. Showing the last loaded results.",
+    "loadFailed": "Could not load restore-check coverage.",
+    "retry": "Retry",
+    "title": "Coverage",
+    "description": "Every repository you can view, whether its restores are verified, and what is scheduled next.",
+    "status": {
+      "verified": "Verified",
+      "failing": "Failing",
+      "stale": "Stale",
+      "never_verified": "Never verified"
+    },
+    "summary": "{{verified}} of {{total}} repositories verified in the last {{days}} days",
+    "summaryChip": {
+      "failing": "Failing: {{count}}",
+      "stale": "Stale: {{count}}",
+      "never_verified": "Never verified: {{count}}"
+    },
+    "columns": {
+      "lastVerdict": "Last verdict",
+      "window": "Last {{days}} days"
+    },
+    "counts": "{{passed}} passed, {{failed}} failed",
+    "notScheduled": "Not scheduled",
+    "paused": "Paused",
+    "lastPassed": "Last passed {{date}}",
+    "neverPassed": "Never passed",
+    "retentionNote": "Job history is kept {{retention}} days, shorter than the {{days}}-day window. Older checks are not counted, and a failure older than that is not seen; the last pass is still shown.",
+    "emptyTitle": "No repositories",
+    "emptyDescription": "Add a repository to see its restore-check coverage here."
+  },
   "scheduledRestoreChecks": {
     "sectionTitle": "Restore Checks",
     "sectionDescription": "Periodically restore the latest archive into a disposable directory to verify that data can actually be recovered.",

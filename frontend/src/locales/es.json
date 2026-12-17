@@ -4695,6 +4695,37 @@
     "checkScheduleHelperText": "¿Cuándo debe ejecutarse esta verificación del repositorio?",
     "checkScheduleBuilderTitle": "Constructor de programación de verificación"
   },
+  "restoreCheckCoverage": {
+    "refreshFailed": "No se pudo actualizar la cobertura de las comprobaciones de restauración. Se muestran los últimos resultados cargados.",
+    "loadFailed": "No se pudo cargar la cobertura de las comprobaciones de restauración.",
+    "retry": "Reintentar",
+    "title": "Cobertura",
+    "description": "Todos los repositorios que puede ver, si sus restauraciones están verificadas y qué está programado a continuación.",
+    "status": {
+      "verified": "Verificado",
+      "failing": "Con fallos",
+      "stale": "Desactualizado",
+      "never_verified": "Nunca verificado"
+    },
+    "summary": "{{verified}} de {{total}} repositorios verificados en los últimos {{days}} días",
+    "summaryChip": {
+      "failing": "Con fallos: {{count}}",
+      "stale": "Desactualizados: {{count}}",
+      "never_verified": "Nunca verificados: {{count}}"
+    },
+    "columns": {
+      "lastVerdict": "Último resultado",
+      "window": "Últimos {{days}} días"
+    },
+    "counts": "{{passed}} correctas, {{failed}} fallidas",
+    "notScheduled": "Sin programar",
+    "paused": "En pausa",
+    "lastPassed": "Última correcta {{date}}",
+    "neverPassed": "Nunca correcta",
+    "retentionNote": "El historial de trabajos se conserva {{retention}} días, menos que la ventana de {{days}} días. Las comprobaciones anteriores no se cuentan y un fallo más antiguo no se ve; la última correcta se sigue mostrando.",
+    "emptyTitle": "No hay repositorios",
+    "emptyDescription": "Añada un repositorio para ver aquí la cobertura de sus comprobaciones de restauración."
+  },
   "scheduledRestoreChecks": {
     "sectionTitle": "Comprobaciones de restauración",
     "sectionDescription": "Restaura periódicamente el archivo más reciente en un directorio desechable para verificar que los datos realmente se puedan recuperar.",

@@ -21,6 +21,7 @@ vi.mock('../../services/api', () => ({
     restoreCheckRepository: vi.fn(),
     getRepositoryRestoreCheckJobs: vi.fn(),
     getRestoreCheckJobStatus: vi.fn(),
+    getRestoreCheckCoverage: vi.fn(),
   },
   activityAPI: {
     list: vi.fn(),
@@ -113,6 +114,17 @@ function TestHarness() {
 describe('ScheduledRestoreChecksSection', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(repositoriesAPI.getRestoreCheckCoverage).mockResolvedValue({
+      data: {
+        generated_at: '2026-05-20T08:30:00+00:00',
+        window_days: 30,
+        window_start: '2026-04-20T08:30:00+00:00',
+        retention_days: 90,
+        retention_shorter_than_window: false,
+        summary: { total: 0, verified: 0, failing: 0, stale: 0, never_verified: 0 },
+        repositories: [],
+      },
+    } as never)
 
     vi.mocked(repositoriesAPI.getRepositories).mockResolvedValue({
       data: {

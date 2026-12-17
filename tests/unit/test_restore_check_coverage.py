@@ -1,0 +1,236 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.database.models import Repository, SystemSettings, UserRepositoryPermission
+from app.services.restore_check_coverage import restore_check_coverage
+from tests.utils.operations import seed_job_operation
+
+NOW = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
+NAIVE_NOW = NOW.replace(tzinfo=None)
+
+
+def _check(db, path, status, completed_at):
+    seed_job_operation(
+        db,
+        "restore_check",
+        repository=path,
+        status=status,
+        started_at=completed_at - timedelta(minutes=5),
+        completed_at=completed_at,
+    )
+
+
+def _repo(name, **columns):
+    return Repository(name=name, path=f"/repos/{name}", encryption="none", **columns)
+
+
+def _rows(db):
+    repos = db.query(Repository).order_by(Repository.name).all()
+    return {
+        r["repository_name"]: r
+        for r in restore_check_coverage(db, repos, NOW)["repositories"]
+    }
+
+
+@pytest.mark.unit
+def test_coverage_statuses_and_counts(db_session):
+    db_session.add_all(
+        [
+            _repo(
+                "docs",
+                last_restore_check=NAIVE_NOW - timedelta(days=1),
+                restore_check_cron_expression="0 3 * * *",
+                restore_check_schedule_enabled=True,
+                restore_check_timezone="Europe/Berlin",
+                next_scheduled_restore_check=NAIVE_NOW + timedelta(hours=18),
+            ),
+            # last pass long ago, history pruned
+            _repo(
+                "pruned",
+                last_restore_check=NAIVE_NOW - timedelta(days=200),
+                restore_check_cron_expression="0 3 * * 0",
+                restore_check_schedule_enabled=False,
+                next_scheduled_restore_check=NAIVE_NOW + timedelta(days=2),
+            ),
+            # passed in the window, but the newest verdict failed
+            _repo("ledger", last_restore_check=NAIVE_NOW - timedelta(days=3)),
+            _repo("unchecked"),
+        ]
+    )
+    db_session.commit()
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(days=1))
+    _check(
+        db_session, "/repos/docs", "completed_with_warnings", NOW - timedelta(days=2)
+    )
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(days=31))
+    _check(db_session, "/repos/ledger", "completed", NOW - timedelta(days=3))
+    _check(db_session, "/repos/ledger", "failed", NOW - timedelta(hours=3))
+    # cancelled is no verdict: the latest verdict stays the failure
+    _check(db_session, "/repos/ledger", "cancelled", NOW - timedelta(hours=1))
+    db_session.commit()
+
+    rows = _rows(db_session)
+
+    docs = rows["docs"]
+    assert docs["status"] == "verified"
+    assert docs["passed_30d"] == 2 and docs["failed_30d"] == 0
+    assert docs["schedule"] == {
+        "cron_expression": "0 3 * * *",
+        "timezone": "Europe/Berlin",
+        "enabled": True,
+        "mode": "canary",
+    }
+    assert docs["next_run"] == "2026-05-21T02:30:00+00:00"
+    assert docs["last_verdict"]["status"] == "completed"
+    assert docs["last_verdict"]["completed_at"] == "2026-05-19T08:30:00+00:00"
+
+    pruned = rows["pruned"]
+    assert pruned["status"] == "stale"
+    assert pruned["last_verdict"] is None
+    assert pruned["schedule"]["enabled"] is False
+    assert pruned["next_run"] is None  # paused schedules do not run
+
+    ledger = rows["ledger"]
+    assert ledger["status"] == "failing"
+    assert ledger["passed_30d"] == 1 and ledger["failed_30d"] == 1
+    assert ledger["last_verdict"]["status"] == "failed"
+    assert ledger["schedule"] is None
+
+    assert rows["unchecked"]["status"] == "never_verified"
+    assert rows["unchecked"]["last_passed_at"] is None
+
+
+@pytest.mark.unit
+def test_coverage_summary_and_retention_note(db_session):
+    db_session.add_all(
+        [
+            SystemSettings(cleanup_retention_days=7),
+            _repo("a", last_restore_check=NAIVE_NOW - timedelta(days=1)),
+            _repo("b"),
+        ]
+    )
+    db_session.commit()
+
+    result = restore_check_coverage(db_session, db_session.query(Repository).all(), NOW)
+
+    assert result["window_days"] == 30
+    assert result["window_start"] == "2026-04-20T08:30:00+00:00"
+    assert result["retention_days"] == 7
+    assert result["retention_shorter_than_window"] is True
+    assert result["summary"] == {
+        "total": 2,
+        "verified": 1,
+        "failing": 0,
+        "stale": 0,
+        "never_verified": 1,
+    }
+
+
+@pytest.mark.unit
+def test_coverage_endpoint_is_scoped_to_viewable_repositories(
+    test_client, test_db, test_user, auth_headers, admin_headers
+):
+    mine = _repo("mine")
+    other = _repo("other")
+    test_db.add_all([mine, other])
+    test_db.commit()
+
+    url = "/api/repositories/restore-check-coverage"
+    # a user with no grant sees nothing
+    body = test_client.get(url, headers=auth_headers).json()
+    assert body["repositories"] == []
+
+    test_db.add(
+        UserRepositoryPermission(
+            user_id=test_user.id, repository_id=mine.id, role="viewer"
+        )
+    )
+    test_db.commit()
+    names = [
+        r["repository_name"]
+        for r in test_client.get(url, headers=auth_headers).json()["repositories"]
+    ]
+    assert names == ["mine"]
+
+    names = [
+        r["repository_name"]
+        for r in test_client.get(url, headers=admin_headers).json()["repositories"]
+    ]
+    assert sorted(names) == ["mine", "other"]
+
+
+@pytest.mark.unit
+def test_coverage_endpoint_requires_auth(test_client):
+    assert (
+        test_client.get("/api/repositories/restore-check-coverage").status_code == 401
+    )
+
+
+@pytest.mark.unit
+def test_coverage_takes_a_pass_newer_than_the_loaded_repository(db_session):
+    # the repository was loaded before the check finished and updated it
+    db_session.add(_repo("docs"))
+    db_session.commit()
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(hours=1))
+    db_session.commit()
+
+    row = _rows(db_session)["docs"]
+
+    assert row["status"] == "verified"
+    assert row["last_passed_at"] == "2026-05-20T07:30:00+00:00"
+
+
+@pytest.mark.unit
+def test_coverage_takes_a_newer_pass_behind_a_newest_failure(db_session):
+    # pass then failure, both after the repository was loaded
+    db_session.add(_repo("docs"))
+    db_session.commit()
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(hours=2))
+    _check(db_session, "/repos/docs", "failed", NOW - timedelta(hours=1))
+    db_session.commit()
+
+    row = _rows(db_session)["docs"]
+
+    assert row["status"] == "failing"
+    assert row["last_passed_at"] == "2026-05-20T06:30:00+00:00"
+
+
+@pytest.mark.unit
+def test_coverage_newer_durable_pass_beats_an_older_failure(db_session):
+    # the pass's operation was deleted; last_restore_check still has it
+    db_session.add(_repo("docs", last_restore_check=NAIVE_NOW - timedelta(hours=1)))
+    db_session.commit()
+    _check(db_session, "/repos/docs", "failed", NOW - timedelta(days=2))
+    db_session.commit()
+
+    assert _rows(db_session)["docs"]["status"] == "verified"
+
+
+@pytest.mark.unit
+def test_last_pass_includes_a_passing_verdict_missed_by_the_pass_query():
+    from types import SimpleNamespace
+
+    from app.services.restore_check_coverage import _last_pass
+
+    # the pass finished after the pass query ran, before the verdict query
+    verdict = SimpleNamespace(status="completed", completed_at=NAIVE_NOW)
+    repo = SimpleNamespace(last_restore_check=None)
+
+    assert _last_pass(repo, None, verdict) == NAIVE_NOW
+    assert (
+        _last_pass(repo, None, SimpleNamespace(status="failed", completed_at=NAIVE_NOW))
+        is None
+    )
+
+
+@pytest.mark.unit
+def test_coverage_counts_stop_at_the_report_time(db_session):
+    db_session.add(_repo("docs"))
+    db_session.commit()
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(hours=1))
+    # stamped by an agent whose clock runs ahead
+    _check(db_session, "/repos/docs", "completed", NOW + timedelta(minutes=5))
+    db_session.commit()
+
+    assert _rows(db_session)["docs"]["passed_30d"] == 1

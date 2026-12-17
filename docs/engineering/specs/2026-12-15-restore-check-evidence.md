@@ -1,6 +1,6 @@
 # Restore checks as compliance evidence
 
-Issue: #1174. Date: 2026-12-15. Status: phase 1 in progress.
+Issue: #1174. Date: 2026-12-15. Status: phase 2 in progress.
 
 ## Problem
 
@@ -27,8 +27,8 @@ means opening each repository and taking screenshots.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| 1 | Restore-check section in the scheduled backup report, with its own toggle | In progress |
-| 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | Not started |
+| 1 | Restore-check section in the scheduled backup report, with its own toggle | Done (#1741) |
+| 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | In progress |
 | 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | Not started |
 | 4 | Verified probe paths: hash selected paths at backup time, compare after restore | Needs design |
 | 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Needs design |
@@ -114,3 +114,66 @@ Window: 2026-12-08T08:00:00+00:00 to 2026-12-15T08:00:00+00:00
   the toggle is off.
 - Frontend: the toggle loads and saves the new setting.
 - Migration: upgrading from every tagged release leaves the toggle on.
+
+## Phase 2: restore-check coverage across the fleet
+
+### Behaviour
+
+Schedule > Restore checks gains a "Coverage" section above the schedule
+cards. It lists every repository the user can view, one row each:
+
+- **Status**: `verified` (a passing check in the last 30 days), `failing`
+  (the latest verdict is a failure), `stale` (passed before, not in the last
+  30 days) or `never_verified` (never passed). A failing latest verdict wins
+  over an older pass: the evidence an auditor wants is the current state.
+- **Schedule**: the restore-check cron and its timezone, "Paused" when the
+  schedule exists but is off, "Not scheduled" when there is none, and the
+  check mode (canary, probe paths, full archive).
+- **Last verdict**: the status and finish time of the newest
+  restore-check operation that reached a verdict (`completed`,
+  `completed_with_warnings`, `failed`), and the last pass
+  (`Repository.last_restore_check`).
+- **Next run**: `next_scheduled_restore_check` while the schedule is on.
+- **30 days**: passed and failed verdicts finished in the last 30 days.
+
+Above the table, one line: "N of M repositories verified in the last 30
+days", with failing and never-verified counts as chips. When job-history
+retention is shorter than 30 days the section says so, as the report does.
+
+### Decisions
+
+- **A section in the existing Restore checks tab, not a new page.** The tab
+  already lists the schedules and the run history; a second page for the
+  same thing would split it. The tab shows only scheduled repositories today,
+  so the coverage table is what shows the unscheduled ones. No sidebar or
+  navigation change. Viewers see the table; editing stays with the
+  maintenance permission it needs today.
+- **One endpoint, `GET /api/repositories/restore-check-coverage`**, scoped to
+  the repositories the user can view, instead of one request per repository
+  as the tab does for schedules. The rows come from
+  `app/services/restore_check_coverage.py`, which phase 3 reuses for the CSV.
+- **"Verified" reads `last_restore_check`**, like "never verified" in phase 1:
+  a pass pruned by retention is still a pass. The 30-day counts come from
+  `operations` and say so in the retention note.
+- **A failure pruned by retention is not seen** (CodeRabbit on #1742). With
+  `cleanup_retention_days` under 30, a failed check can be deleted while an
+  older pass inside the window remains, and the row reads `verified`. Keeping
+  the newest verdict on `Repository` would close it but needs a column and a
+  migration for a setup the table already flags: the retention note says
+  older failures are not seen. Revisit with phase 5, which records more on
+  each check anyway.
+- **The last pass is the newer of `last_restore_check` and the newest
+  passing operation** (CodeRabbit on #1742): a check finishing between the
+  two reads updates the row, not the copy in memory. `failing` needs a
+  failure newer than that last pass, so a pass whose operation was deleted
+  still beats an older failure.
+- **Fixed 30-day window.** The issue asks for 30-day coverage; a picker is
+  not needed until someone asks for another window.
+
+### Tests
+
+- Unit: each status, the 30-day counts ignore older and cancelled runs, the
+  latest verdict is the newest by finish time, a viewer sees only permitted
+  repositories, a non-viewer sees none.
+- Frontend: the section renders rows and the summary line; a dark-theme
+  Storybook story.

@@ -110,6 +110,19 @@ Restore check modes:
 | Selected probe paths | You want to verify important real files or folders |
 | Full archive drill | You want to test extracting the whole latest archive |
 
+### Coverage
+
+The Coverage table at the top of Schedule > Restore Checks lists every repository you can view, scheduled or not:
+
+| Status | Meaning |
+| --- | --- |
+| Verified | A restore check passed in the last 30 days |
+| Failing | The newest restore check failed |
+| Stale | A check passed before, but not in the last 30 days |
+| Never verified | No restore check has ever passed |
+
+Each row also shows the schedule and check mode, the last verdict, the next scheduled run, and how many checks passed and failed in the last 30 days. If job history is kept for fewer than 30 days, the counts only cover what is still kept; the last pass is always shown.
+
 ### Managed Canary
 
 Canary mode is the safest default. Borg UI adds a small managed payload to backups and later restores it to verify file presence, size, and hash.
@@ -145,7 +158,7 @@ For each important repository:
 1. Schedule a managed canary restore check weekly.
 2. Add probe paths for the files that matter most.
 3. Run a full-archive drill occasionally, during a maintenance window.
-4. Review failed or warning restore-check jobs from the Restore Checks history.
+4. Review the Coverage table and the failed or warning restore-check jobs in the Restore Checks history.
 5. Treat stale restore checks as a recovery risk, not cosmetic noise.
 
 The dashboard does not penalize repositories that never configured restore checks. Once restore checks are configured or have run, failed and stale checks affect repository health. Stale checks warn after 14 days without a successful run and become critical after 30 days.

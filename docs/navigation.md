@@ -44,7 +44,7 @@ every page (⌘K or Ctrl+K). See [Search Your Backups](usage-guide#search-your-b
 | Storage | Repositories | Create, import, inspect, maintain, and restore from Borg repositories. A repository is the storage target. |
 | Backups | Backup Plans | Define what to back up, where it should go, when it should run, and what maintenance should run afterward. |
 | Backups | Backup | Run older repository-based backups or legacy backup jobs. New workflows should usually start from Backup Plans. |
-| Backups | Schedule | Review scheduled repository work, scheduled restore checks, and plan schedules from one operational view. |
+| Backups | Schedule | Review scheduled repository work, scheduled restore checks with their coverage across repositories, and plan schedules from one operational view. |
 | Backups | Archives | Browse archives, select files or folders, restore data, and run archive-level actions. |
 | Backups | Archive detail (`/archives/:repositoryId/:archiveId`) | Changes, Files, and Info tabs for one archive, reached from the Archives heatmap or list. |
 

@@ -129,6 +129,7 @@ export const API_ERROR_ENDPOINTS = [
   '/managed-machines/agents/:id/scripts',
   '/repositories/:id/restore-check-jobs',
   '/repositories/restore-check-jobs/:id',
+  '/repositories/restore-check-coverage',
   '/managed-machines/agents/:id/revoke',
   '/repositories/:id/archives/heatmap',
   '/repositories/:id/permanent-delete',

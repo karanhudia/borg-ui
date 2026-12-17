@@ -3571,6 +3571,21 @@ async def _import_direct_rclone_repository_record(
     }
 
 
+@router.get("/restore-check-coverage")
+def get_restore_check_coverage(
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """Restore-check coverage of every repository the user can view."""
+    from app.api.operations import accessible_repository_ids
+    from app.services.restore_check_coverage import restore_check_coverage
+
+    accessible = accessible_repository_ids(db, current_user)
+    query = db.query(Repository)
+    if accessible is not None:
+        query = query.filter(Repository.id.in_(accessible))
+    return restore_check_coverage(db, query.all(), datetime.now(timezone.utc))
+
+
 @router.get("/")
 def get_repositories(
     current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
