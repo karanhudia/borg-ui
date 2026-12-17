@@ -17,6 +17,12 @@ from app.database.database import SessionLocal
 from app.database.models import AgentJob, AgentMachine, Repository
 from app.services.notification_service import NotificationService
 from app.services.operations.job_facade import resolve_maintenance_job
+from app.services.restore_check_probe import (
+    compare_restored_probe_paths,
+    is_pattern,
+    link_sources_to_resolve,
+    parse_archive_items,
+)
 from app.services.restore_check_canary import (
     CANARY_MANIFEST,
     get_legacy_restore_canary_archive_paths,
@@ -153,6 +159,13 @@ _MODE_LABELS = {
     "canary": "Canary",
     "probe_paths": "Probe Paths",
 }
+
+
+# Spec 2026-12-15 phase 4: the agent side of the comparison is #1753.
+AGENT_PROBE_NOT_COMPARED = (
+    "Probe path contents are not compared with the archive on agents yet; "
+    "this check verifies the extract only"
+)
 
 
 def _record_where_it_runs(
@@ -438,7 +451,12 @@ class RestoreCheckService:
                     remote_path=effective_repository_remote_path(repository),
                     bypass_lock=repository.bypass_lock,
                 )
+                returncode, _stdout = await run_borg(cmd)
+                return returncode
 
+            async def run_borg(
+                cmd: list[str], *, log_stdout: bool = True
+            ) -> tuple[int | None, bytes]:
                 process = await asyncio.create_subprocess_exec(
                     *with_lock_wait(cmd, env),
                     stdout=asyncio.subprocess.PIPE,
@@ -461,7 +479,7 @@ class RestoreCheckService:
                     await terminate_process(process, job_id, "restore check")
 
                 stdout, stderr = await output
-                if stdout:
+                if stdout and log_stdout:
                     raw_logs.extend(
                         stdout.decode("utf-8", errors="replace").splitlines()
                     )
@@ -469,7 +487,7 @@ class RestoreCheckService:
                     raw_logs.extend(
                         stderr.decode("utf-8", errors="replace").splitlines()
                     )
-                return process.returncode
+                return process.returncode, stdout or b""
 
             restore_path_attempts = [restore_paths]
             if use_canary:
@@ -525,6 +543,104 @@ class RestoreCheckService:
                 break
 
             warning_exit = is_borg_warning_exit_code(returncode)
+            probe_comparison = None
+            probe_listing_error = None
+            if (
+                restore_mode == "Probe Paths"
+                and job_id not in self.cancelled_jobs
+                and (returncode == 0 or warning_exit)
+            ):
+                # Spec 2026-12-15 phase 4: the archive's own listing is the
+                # manifest the restored files are compared with.
+                job.progress = 80
+                job.progress_message = "Comparing restored probe paths with the archive"
+                db.commit()
+
+                async def list_items(
+                    paths: list[str], *, content_hashes: bool = True
+                ) -> list[dict] | None:
+                    """The listing's items, or None when Borg failed (then
+                    `probe_listing_error` says so)."""
+                    nonlocal probe_listing_error
+                    list_returncode, listing = await run_borg(
+                        BorgRouter(repository).build_archive_items_command(
+                            repository_path=repository.path,
+                            archive_name=archive_selector,
+                            paths=paths,
+                            remote_path=effective_repository_remote_path(repository),
+                            bypass_lock=repository.bypass_lock,
+                            content_hashes=content_hashes,
+                        ),
+                        log_stdout=False,
+                    )
+                    if list_returncode != 0 and not is_borg_warning_exit_code(
+                        list_returncode
+                    ):
+                        probe_listing_error = (
+                            "Could not list the probe paths in the archive "
+                            f"(exit code {list_returncode})"
+                        )
+                        return None
+                    return parse_archive_items(
+                        listing.decode("utf-8", errors="replace")
+                    )
+
+                # Borg 1 gives the restore root the mode of an archived `.`
+                # directory; the listings run in it.
+                Path(temp_restore_dir).chmod(0o700)
+                # A cancel during either listing is decided below, before
+                # these.
+                items = await list_items(restore_paths)
+                masters: list[dict] | None = []
+                if items is not None and (sources := link_sources_to_resolve(items)):
+                    # Borg 1 hard links whose original is outside the probe
+                    # paths: the original carries the size and digest.
+                    # `pf:` names each one exactly: a name starting with
+                    # `-` is no option.
+                    masters = await list_items([f"pf:{p}" for p in sources])
+                # One listing cannot tell which pattern-style probe matched
+                # what: with other probes beside one, it is listed on its own.
+                unmatched_patterns: list[str] | None = None
+                patterns = [p for p in restore_paths if is_pattern(p)]
+                if items is not None and patterns and len(restore_paths) > 1:
+                    unmatched_patterns = []
+                    for pattern in patterns:
+                        found = await list_items([pattern], content_hashes=False)
+                        if found is None:
+                            items = None
+                            break
+                        if not found:
+                            unmatched_patterns.append(pattern)
+                if (
+                    items is not None
+                    and masters is not None
+                    and job_id not in self.cancelled_jobs
+                ):
+                    # Reading and hashing every restored byte: off the event
+                    # loop, which serves the API meanwhile.
+                    try:
+                        probe_comparison = await asyncio.to_thread(
+                            compare_restored_probe_paths,
+                            items,
+                            restore_paths,
+                            temp_restore_dir,
+                            masters,
+                            unmatched_patterns,
+                        )
+                    except OSError:
+                        # A cancel meanwhile is the verdict, not the read
+                        # error it may have caused.
+                        if job_id not in self.cancelled_jobs:
+                            raise
+                if probe_comparison is not None and job_id in self.cancelled_jobs:
+                    probe_comparison = None  # cancelled while hashing: no verdict
+                if probe_comparison is not None:
+                    raw_logs.extend(probe_comparison.log_lines())
+                    job.operation.result = {
+                        **(job.operation.result or {}),
+                        "probe_verification": probe_comparison.summary(),
+                    }
+
             if job_id in self.cancelled_jobs:
                 # Before any verdict from the exit code: a cancelled check
                 # verified nothing, whatever its last extract returned. Not
@@ -543,6 +659,18 @@ class RestoreCheckService:
                 job.error_message = canary_prerequisite_error
                 job.progress_message = "Restore verification needs a backup first"
                 raw_logs.append(job.progress_message)
+            elif probe_listing_error or (
+                probe_comparison is not None and probe_comparison.problems
+            ):
+                job.status = "failed"
+                job.progress = 100
+                job.completed_at = datetime.utcnow()
+                job.error_message = (
+                    probe_listing_error or probe_comparison.failure_message()
+                )
+                job.progress_message = "Restore verification failed"
+                if probe_listing_error:
+                    raw_logs.append(probe_listing_error)
             elif returncode == 0 or warning_exit:
                 if use_canary and verification:
                     raw_logs.append(
@@ -669,6 +797,8 @@ class RestoreCheckService:
                 "Restore paths: "
                 + (", ".join(restore_paths) if restore_paths else "full archive")
             )
+            if mode == "Probe Paths":
+                raw_logs.append(AGENT_PROBE_NOT_COMPARED)
             raw_logs.append("Taken up again after a server restart")
             await self._finish_agent_restore_check(
                 db, job, job_id, repository, kept_agent_job_id, raw_logs
@@ -676,6 +806,8 @@ class RestoreCheckService:
             return
 
         raw_logs.append(f"Mode: {mode}")
+        if mode == "Probe Paths":
+            raw_logs.append(AGENT_PROBE_NOT_COMPARED)
         job.status = "running"
         job.started_at = datetime.utcnow()
         job.progress = 5

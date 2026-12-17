@@ -1,6 +1,6 @@
 # Restore checks as compliance evidence
 
-Issue: #1174. Date: 2026-12-15. Status: phases 1 to 3 and 5 done; phase 4 needs design.
+Issue: #1174. Date: 2026-12-15. Status: phases 1 to 5 done; agent support for phase 4 is #1753.
 
 ## Problem
 
@@ -29,9 +29,9 @@ means opening each repository and taking screenshots.
 | --- | --- | --- |
 | 1 | Restore-check section in the scheduled backup report, with its own toggle | Done (#1741) |
 | 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | Done (#1742) |
-| 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | Done |
-| 4 | Verified probe paths: hash selected paths at backup time, compare after restore | Needs design |
-| 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Done |
+| 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | Done (#1749) |
+| 4 | Verified probe paths: compare restored probe files with the archive's hashes | Done (Borg UI host); agent repositories: #1753 |
+| 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Done (#1752) |
 
 Order follows the issue: (2) report section, (3) fleet page, (1) export.
 Phases 4 and 5 need a design pass before they get a plan.
@@ -218,7 +218,9 @@ repository,repository_path,status,schedule,schedule_timezone,schedule_enabled,ch
 - Frontend: the button downloads the file under the server's filename, and
   is disabled without the plan.
 
-## Phase 4: verified probe paths (design note, not designed)
+## Phase 4: verified probe paths
+
+### Background
 
 Today a probe-path check passes when `borg extract` of the selected paths
 exits cleanly. Nothing compares the restored bytes with what was backed up,
@@ -245,12 +247,107 @@ Options to weigh in the design pass:
    restored files against them. Cheapest, no second read, but size and mtime
    are weak evidence.
 
-Leaning: option 2 for every repository, since Borg's chunk hashes already
-cover source fidelity at backup time and option 1's agent and race costs are
-high. Open questions: where the manifest lives (a details row on the backup
-operation, a new table), how many probe paths and bytes are allowed before
-the hashing cost matters, whether directories hash recursively, and how a
-path missing from the archive is reported (failure or warning).
+Leaning in the design note: option 2 for every repository, since Borg's
+chunk hashes already cover source fidelity at backup time.
+
+### Behaviour
+
+After a probe-path check's extract succeeds (exit 0 or a warning), Borg UI
+lists the same probe paths in the same archive with
+`borg list --json-lines --format {size}{sha256}` (Borg 1 and Borg 2 give the
+same keys) and compares every listed item with the restored copy:
+
+- An item with a content hash (a regular file) must exist in the restore
+  directory with the same size and SHA-256.
+- Any other item (directory, symlink, device) must exist.
+- Every probe path must match at least one item in the archive.
+
+Any mismatch, missing file or probe path absent from the archive fails the
+check, with the message `Probe path verification failed: ...` and one log
+line per problem (the first 20, then a count). A pass logs
+`Verified N file(s), B bytes against the archive's SHA-256`, and the
+operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
+`mismatched` and `absent_paths` counts.
+
+### Decisions
+
+- **Option 2, with the manifest read at check time, not stored after the
+  backup.** Both read the hashes from the archive. Hashing after every
+  backup would add a second read of the probe paths to every backup and a
+  table for the manifest, and would detect nothing more: Borg verifies each
+  chunk's id when it reads it, so an archive that changed between the two
+  reads fails the read either way. What the check lacked is the comparison of
+  the restored bytes with the archive and a probe path that is not in the
+  archive, and the check-time listing gives both. Like option 2, it does not
+  prove the archive matches the source; Borg's chunking covers that.
+- **No manifest table.** Nothing is stored between backup and check; the
+  per-run summary sits in `operations.result`.
+- **No limit on probe paths or bytes.** Probe paths are a sample the user
+  chose, and the extract already reads them; the listing reads them once
+  more from the repository and the hash pass once more from local disk. A
+  probe path on a large directory makes the check about twice as long. A
+  byte budget can follow if someone hits it.
+- **Directories recurse.** `borg list` with a path lists everything under
+  it, and every file found is compared. A directory probe path whose files
+  all come back intact passes.
+- **A probe path not in the archive fails the check**, instead of today's
+  warning exit (Borg's "never matched" warning): a check that verified
+  nothing is not evidence. The log names the path.
+- **Borg UI host only in this slice.** Local and SSH repositories, Borg 1 and
+  Borg 2, through `BorgRouter.build_archive_items_command(content_hashes=True)`
+  (Borg 2 keeps its own builder). Agent repositories keep today's
+  extract-only check and their log says so: the restored files are on the
+  agent, so the comparison needs an agent verify kind (`probe_hashes`, like
+  `canary`) and a managed agent release. That is the follow-up.
+- **Every listed item is compared** (CodeRabbit on #1754). The listing is
+  Borg's own selection for the same paths the extract used, so a
+  pattern-style probe (`sh:`, `re:`, `pp:` ...) needs no matching here. A
+  literal probe is normalized as Borg reads it (`./etc`, `etc//x/` and a
+  leading `/` name `etc`) and is "not in the archive" when nothing lies
+  under it. A pattern probe beside other probes gets a listing of its own
+  (no hashes, metadata only) and is "not in the archive" when that is
+  empty; alone, the combined listing is its own.
+- **Restored files are made readable first.** Extract keeps the archived
+  modes; the disposable restore directory is opened (`u+rwx` directories,
+  `u+r` files) so a mode-000 file is still compared, not reported missing.
+  The restore root itself is reset to `0700` before the listings, which
+  run in it (Borg 1 applies an archived `.` directory's mode to it).
+- **A cancel wins over a read error** raised while hashing: the check ends
+  cancelled, with no failure notification.
+- **Borg 1 hard links** list with no digest and the original's path in
+  `source`: they are compared with the original's size and digest, which a
+  second listing fetches when the original is outside the probe paths
+  (named `pf:<path>`, so a name starting with `-` is no option). A link
+  whose original is not found fails.
+- **Names that are not UTF-8**: Borg 2 gives the exact bytes in `path_b64`,
+  which is read instead of `path`.
+- **Hashing runs in a worker thread**, so a large probe does not stall the
+  API on the event loop.
+- **Full-archive mode is not hashed**: it already reads every item, and a
+  second full read would double the check for no new evidence.
+
+### Follow-up: agent repositories (#1753)
+
+The agent restores into a directory only it can read, so the comparison
+has to run there. Shape: the restore job's `verify` gains
+`{"kind": "probe_hashes", "paths": [...]}`; the agent runs the same
+`borg list --json-lines --format {size}{sha256}` after its extract, compares
+with the code in `app/services/restore_check_probe.py` (copied into the
+agent package, which does not import the server), and reports the summary
+and problem lines in its result. `_apply_agent_restore_check_result` maps a
+reported problem to `failed`. The server sends the kind only to agents that
+advertise it in their capabilities, so older agents keep the extract-only
+check. Needs a managed agent release.
+
+### Tests
+
+- Unit: the comparison passes on an intact restore; fails on a changed
+  byte, a missing file, a missing directory and a probe path absent from the
+  archive; recurses into directories.
+- Service: a probe check runs the listing after the extract, fails on a
+  mismatch, records the summary; a canary or full-archive check does not
+  list; an agent probe check logs that content is not compared.
+- Router: the Borg 1 and Borg 2 commands carry the format keys.
 
 ## Phase 5: where the restore ran
 
