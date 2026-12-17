@@ -521,6 +521,7 @@ async def test_a_process_nobody_reads_any_more_is_ended_though_it_writes_on(
 
         assert process.returncode == -signal.SIGKILL
         assert reader.cancelled()
+        assert process.stderr.at_eof()
     finally:
         reader.cancel()
         if process.returncode is None:
