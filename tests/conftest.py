@@ -7,7 +7,9 @@ fixtures from the fixtures/ directory.
 
 import pytest
 import asyncio
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import warnings
@@ -33,6 +35,21 @@ os.environ["ERROR_REPORTING_ENABLED"] = "false"
 os.environ["BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK"] = "yes"
 os.environ["BORG_RELOCATED_REPO_ACCESS_IS_OK"] = "yes"
 os.environ["HOME"] = os.path.join(os.environ["DATA_DIR"], "home")
+
+
+def _remove_data_dir(path, owner_pid):
+    """Delete the data directory when the process that created it exits.
+
+    Every pytest process, xdist workers included, creates its own. A forked
+    child inherits this hook but must leave its parent's directory alone.
+    """
+    if os.getpid() == owner_pid:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+# At exit rather than in a pytest hook: application threads can still use the
+# directory until then, and an aborted run gets here too.
+atexit.register(_remove_data_dir, os.environ["DATA_DIR"], os.getpid())
 
 _borg_base_dir = os.path.join(os.environ["DATA_DIR"], "borg")
 _borg_config_dir = os.path.join(_borg_base_dir, "config")
