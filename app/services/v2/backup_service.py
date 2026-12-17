@@ -110,8 +110,15 @@ class BackupV2Service:
         ]
 
     def build_archive_items_command(
-        self, repository_path: str, archive_name: str, paths: List[str]
+        self,
+        repository_path: str,
+        archive_name: str,
+        paths: List[str],
+        *,
+        content_hashes: bool = False,
     ) -> List[str]:
+        from app.core.borg_router import ARCHIVE_ITEM_HASH_FORMAT
+
         validate_operand(archive_name, "archive selector")
         return [
             borg2.borg_cmd,
@@ -119,6 +126,7 @@ class BackupV2Service:
             repository_path,
             "list",
             "--json-lines",
+            *(["--format", ARCHIVE_ITEM_HASH_FORMAT] if content_hashes else []),
             "--",
             archive_name,
             *paths,

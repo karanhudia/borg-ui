@@ -27,6 +27,10 @@ from app.utils.borg_arguments import validate_operand
 logger = structlog.get_logger()
 
 
+# `borg list --json-lines` adds the keys its format names: Borg 1 and 2 alike.
+ARCHIVE_ITEM_HASH_FORMAT = "{size}{sha256}"
+
+
 def _queue_failure_message(error: BaseException) -> str:
     """The cause of a refused dispatch, for the row it leaves behind."""
     from app.services.operations.maintenance_start import failure_text
@@ -294,9 +298,11 @@ class BorgRouter:
         paths: List[str],
         remote_path: str = None,
         bypass_lock: bool = False,
+        content_hashes: bool = False,
     ) -> List[str]:
         """`list --json-lines` for some members of one archive: each line
-        carries the item's path, uid and gid."""
+        carries the item's path, uid and gid, and with `content_hashes` its
+        size and SHA-256 (a key the format names is added to each line)."""
         validate_operand(archive_name, "archive selector")
         for path in paths:
             validate_operand(path, "restore path", archive_path=True)
@@ -304,9 +310,11 @@ class BorgRouter:
             from app.services.v2.backup_service import backup_v2_service
 
             return backup_v2_service.build_archive_items_command(
-                repository_path, archive_name, paths
+                repository_path, archive_name, paths, content_hashes=content_hashes
             )
         cmd = ["borg", "list", "--json-lines"]
+        if content_hashes:
+            cmd.extend(["--format", ARCHIVE_ITEM_HASH_FORMAT])
         if remote_path:
             cmd.extend(["--remote-path", remote_path])
         if bypass_lock:
