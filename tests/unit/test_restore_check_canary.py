@@ -12,6 +12,7 @@ from app.services.restore_check_canary import (
     CANARY_DIRNAME,
     ensure_restore_canary,
     get_restore_canary_archive_paths,
+    get_restore_canary_archive_pattern,
     remote_restore_canary_staging,
     should_include_restore_canary,
     to_restore_canary_archive_source_path,
@@ -36,6 +37,26 @@ def test_restore_canary_uses_hidden_archive_namespace(tmp_path, monkeypatch):
         to_restore_canary_archive_source_path(str(canary_path))
         == ".borg-ui/restore-canaries/repository-2/.borgui-canary"
     )
+
+
+@pytest.mark.unit
+def test_canary_archive_pattern_matches_both_locations_and_nothing_else(monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", "/srv/borg.ui (data)")
+    repository = Repository(id=2, name="Documents")
+    current = ".borg-ui/restore-canaries/repository-2/.borgui-canary"
+    legacy = "srv/borg.ui (data)/restore-canaries/repository-2/.borgui-canary"
+
+    pattern = get_restore_canary_archive_pattern(repository)
+
+    assert pattern.startswith("re:")
+    matches = re.compile(pattern.removeprefix("re:")).search
+    for location in (current, legacy):
+        assert matches(location)
+        assert matches(f"{location}/nested/check.json")
+        assert not matches(f"{location}-other/file")
+        assert not matches(f"home/{location}/manifest.json")
+        assert not matches(location.replace("repository-2", "repository-20"))
+    assert not matches(current.replace(".borg-ui", "xborg-ui"))
 
 
 @pytest.mark.unit
