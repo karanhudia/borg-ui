@@ -64,6 +64,7 @@ function installApiMocks(systemInfo: SystemInfo, user: StoryUser): MockAdapter {
   mock.onGet('/backup-plans/').reply(200, { backup_plans: [] })
   mock.onGet('/repositories/').reply(200, { repositories: [{ id: 1, name: 'Main repo' }] })
   mock.onGet('/ssh-keys').reply(200, { ssh_keys: [{ id: 1, name: 'System key' }] })
+  mock.onGet('/settings/permissions/me').reply(200, [])
   mock.onAny().reply(200, {})
   return mock
 }

@@ -51,6 +51,7 @@ function Mocked({
     mock.onGet('/notifications').reply(200, [{ ...service, id: 2, name: 'Ops mailbox' }])
     mock.onGet('/personal-notifications').reply(200, [service])
     mock.onGet('/repositories/').reply(200, { repositories: [{ id: 1, name: 'Photos' }] })
+    mock.onGet('/settings/permissions/me').reply(200, [])
     mock.onAny().reply(200, {})
     setReady(true)
     return () => mock.restore()
