@@ -299,6 +299,21 @@ operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
   extract-only check and their log says so: the restored files are on the
   agent, so the comparison needs an agent verify kind (`probe_hashes`, like
   `canary`) and a managed agent release. That is the follow-up.
+- **Every listed item is compared** (CodeRabbit on #1754). The listing is
+  Borg's own selection for the same paths the extract used, so a
+  pattern-style probe (`sh:`, `re:`, `pp:` ...) needs no matching here. A
+  literal probe is normalized as Borg reads it (`./etc`, `etc//x/` and a
+  leading `/` name `etc`) and is "not in the archive" when nothing lies
+  under it; a pattern probe is only when the listing is empty, since which
+  items are its is not known here.
+- **Borg 1 hard links** list with no digest and the original's path in
+  `source`: they are compared with the original's size and digest, which a
+  second listing fetches when the original is outside the probe paths. A
+  link whose original is not found fails.
+- **Names that are not UTF-8**: Borg 2 gives the exact bytes in `path_b64`,
+  which is read instead of `path`.
+- **Hashing runs in a worker thread**, so a large probe does not stall the
+  API on the event loop.
 - **Full-archive mode is not hashed**: it already reads every item, and a
   second full read would double the check for no new evidence.
 

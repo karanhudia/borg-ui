@@ -8,12 +8,19 @@ match something in the archive.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
+import os
+import posixpath
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 PROBLEM_LINES = 20
+# Borg's pattern styles: such a probe is matched by Borg, not compared here.
+_PATTERN_STYLE = re.compile(r"^(fm|sh|re|pp|pf):")
 
 
 def parse_archive_items(text: str) -> list[dict]:
@@ -24,9 +31,42 @@ def parse_archive_items(text: str) -> list[dict]:
             item = json.loads(line)
         except ValueError:
             continue
-        if isinstance(item, dict) and isinstance(item.get("path"), str):
-            items.append(item)
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            continue
+        if item.get("path_b64"):
+            # Borg 2 gives the exact bytes of a name that is not UTF-8 here
+            try:
+                item["path"] = os.fsdecode(base64.b64decode(item["path_b64"]))
+            except (binascii.Error, ValueError):
+                pass
+        items.append(item)
     return items
+
+
+def _literal(probe: str) -> str | None:
+    """A literal probe as Borg reads it (no leading `/`, `.` and repeated
+    separators folded), or None for a pattern-style probe."""
+    if _PATTERN_STYLE.match(probe):
+        return None
+    path = posixpath.normpath("/" + probe).lstrip("/")
+    return path
+
+
+def _is_link(item: dict) -> bool:
+    # Borg 1 lists a hard link with its original's path in `source` and no
+    # chunks of its own: size 0, no digest.
+    return (
+        item.get("type") in ("-", "h")
+        and not item.get("sha256")
+        and bool(item.get("source"))
+    )
+
+
+def link_sources_to_resolve(items: list[dict]) -> list[str]:
+    """Originals of Borg 1 hard links that the listing does not hold: they
+    are listed on their own for their size and digest."""
+    listed = {item["path"] for item in items}
+    return sorted({item["source"] for item in items if _is_link(item)} - listed)
 
 
 def _sha256(path: Path) -> str:
@@ -35,7 +75,7 @@ def _sha256(path: Path) -> str:
 
 
 def _under(path: str, probe: str) -> bool:
-    return path == probe or path.startswith(probe + "/")
+    return not probe or path == probe or path.startswith(probe + "/")
 
 
 @dataclass
@@ -90,29 +130,45 @@ class ProbeComparison:
 
 
 def compare_restored_probe_paths(
-    items: list[dict], probe_paths: list[str], restore_dir: str | Path
+    items: list[dict],
+    probe_paths: list[str],
+    restore_dir: str | Path,
+    masters: list[dict] | None = None,
 ) -> ProbeComparison:
     """Compare the restored copy in `restore_dir` with the archive's listing
-    of `probe_paths`. Directories recurse: the listing holds every item
-    under a probe path."""
+    of `probe_paths`. The listing is Borg's own selection, the same one the
+    extract made, so every item in it is compared: directories recurse and
+    pattern-style probes need no matching here. `masters` lists the
+    originals of hard links that sit outside the probe paths."""
     root = Path(restore_dir)
-    probes = [p.strip("/") for p in probe_paths]
     result = ProbeComparison()
-    for probe in probes:
-        if not any(_under(item["path"], probe) for item in items):
-            result.absent_paths.append(probe)
+    for probe in probe_paths:
+        literal = _literal(probe)
+        if literal is None:
+            # Borg matched it; which items are its is not known here, so
+            # only a listing with nothing in it shows it selected nothing.
+            if not items:
+                result.absent_paths.append(probe)
+        elif not any(_under(item["path"], literal) for item in items):
+            result.absent_paths.append(literal)
+    content = {
+        item["path"]: item for item in [*items, *(masters or [])] if item.get("sha256")
+    }
     for item in items:
         path = item["path"]
-        if not any(_under(path, probe) for probe in probes):
-            continue
         target = root / path
         if not target.is_symlink() and not target.exists():
             result.missing.append(path)
             continue
-        expected = item.get("sha256")
+        expected_item = content.get(item["source"]) if _is_link(item) else item
+        if expected_item is None:
+            # a hard link whose original is not in the archive's listing
+            result.mismatched.append(path)
+            continue
+        expected = expected_item.get("sha256")
         if not expected:
             continue  # a directory, link or device: present is all it can be
-        size = int(item.get("size") or 0)
+        size = int(expected_item.get("size") or 0)
         result.files += 1
         result.bytes += size
         if (

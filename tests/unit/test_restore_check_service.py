@@ -1772,7 +1772,8 @@ async def _run_probe_check(session_local, repo, job, restored, listing, rc=0):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(content)
             return FakeRestoreCheckProcess(returncode=rc)
-        return FakeRestoreCheckProcess(returncode=0, stdout=listing)
+        out = listing(list(cmd[3:])) if callable(listing) else listing
+        return FakeRestoreCheckProcess(returncode=0, stdout=out)
 
     with (
         _restore_check_patches(session_local, borg),
@@ -1880,4 +1881,112 @@ async def test_an_agent_probe_check_says_content_is_not_compared(
     refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
     log_text = Path(refreshed.log_file_path).read_text(encoding="utf-8")
     assert "not compared with the archive on agents yet" in log_text
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_borg1_hard_link_is_compared_through_its_listed_original(
+    testing_session_local, db_session, restore_check_repository
+):
+    """Borg 1 lists a hard link without its own digest: its original, outside
+    the probe path, is listed on its own (CodeRabbit on #1754)."""
+    import json
+
+    job = _probe_job(db_session, restore_check_repository, ["b"])
+    link = json.dumps(
+        {"type": "-", "path": "b/link", "size": 0, "sha256": "", "source": "a/m"}
+    ).encode()
+    listings = []
+
+    def listing(paths):
+        listings.append(paths)
+        return link if paths == ["b"] else _listing(("a/m", b"original\n"))
+
+    commands, (status, error, _result), log_text = await _run_probe_check(
+        testing_session_local,
+        restore_check_repository,
+        job,
+        {"b/link": b"tampered\n"},
+        listing,
+    )
+    assert listings == [["b"], ["a/m"]]
+    assert commands == ["extract", "list", "list"]
+    assert status == "failed"
+    assert "Content differs from the archive: b/link" in log_text
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_probe_comparison_runs_off_the_event_loop(
+    testing_session_local, db_session, restore_check_repository
+):
+    import asyncio
+    import threading
+
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    loop_thread = threading.get_ident()
+    seen = []
+    from app.services import restore_check_probe
+
+    real = restore_check_probe.compare_restored_probe_paths
+
+    def spy(*args, **kwargs):
+        seen.append(threading.get_ident())
+        return real(*args, **kwargs)
+
+    with patch("app.services.restore_check_service.compare_restored_probe_paths", spy):
+        await _run_probe_check(
+            testing_session_local,
+            restore_check_repository,
+            job,
+            {"etc/hosts": b"x"},
+            _listing(("etc/hosts", b"x")),
+        )
+    assert seen and seen[0] != loop_thread
+    assert asyncio.get_running_loop()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_resumed_agent_probe_check_says_content_is_not_compared(
+    testing_session_local, db_session, agent_restore_check
+):
+    """CodeRabbit on #1754: the note is in the log of a check taken up after
+    a restart too."""
+    import asyncio
+
+    from app.database.models import AgentJob
+    from app.services.restore_check_service import AGENT_PROBE_NOT_COMPARED
+
+    agent, repo, job = agent_restore_check
+    db_session.commit()
+    kept = AgentJob(
+        agent_machine_id=agent.id,
+        job_type="repository",
+        status="completed",
+        payload={"operation": {"paths": ["etc"]}},
+        result={},
+    )
+    db_session.add(kept)
+    db_session.commit()
+
+    with (
+        patch("app.services.restore_check_service.SessionLocal", testing_session_local),
+        patch(
+            "app.services.restore_check_service.NotificationService"
+            ".send_restore_check_completion",
+            AsyncMock(),
+        ),
+    ):
+        await asyncio.wait_for(
+            RestoreCheckService().execute_restore_check(
+                job.id, repo.id, kept_agent_job_id=kept.id
+            ),
+            10,
+        )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert AGENT_PROBE_NOT_COMPARED in Path(refreshed.log_file_path).read_text()
     verification.close()

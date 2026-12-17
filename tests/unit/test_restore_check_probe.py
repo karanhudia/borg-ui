@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import sys
 
 import pytest
 
@@ -101,3 +102,97 @@ def test_parse_listing_skips_noise():
         [json.dumps(_item("a", b"1")), "", "not json", json.dumps({"x": 1})]
     )
     assert [i["path"] for i in parse_archive_items(lines)] == ["a"]
+
+
+@pytest.mark.unit
+def test_pattern_probes_compare_what_borg_selected(restored):
+    """Borg matched the pattern when it listed: every listed item counts
+    (CodeRabbit on #1754)."""
+    items = [_item("etc/nginx/nginx.conf", b"worker_processes 1;\n")]
+    result = compare_restored_probe_paths(items, ["sh:etc/**/*.conf"], restored)
+    assert result.problems == []
+    assert result.files == 1
+
+
+@pytest.mark.unit
+def test_a_pattern_probe_that_selects_nothing_fails(restored):
+    result = compare_restored_probe_paths([], ["sh:srv/*.db"], restored)
+    assert result.problems == ["Not in the archive: sh:srv/*.db"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("probe", ["./etc/nginx", "etc//nginx/", "/etc/./nginx"])
+def test_literal_probes_are_normalized_like_borg(restored, probe):
+    result = compare_restored_probe_paths(_archive()[:4], [probe], restored)
+    assert result.problems == []
+    assert result.files == 2
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(
+    sys.platform == "darwin", reason="APFS refuses names that are not UTF-8"
+)
+def test_a_borg2_name_that_is_not_utf8_is_read_from_path_b64(tmp_path):
+    import base64
+    import os
+
+    from app.services.restore_check_probe import parse_archive_items
+
+    name = b"etc/a\xff"
+    target = tmp_path / os.fsdecode(name)
+    target.parent.mkdir()
+    target.write_bytes(b"x")
+    line = json.dumps(
+        {
+            **_item("etc/a?", b"x"),
+            "path_b64": base64.b64encode(name).decode(),
+        }
+    )
+    result = compare_restored_probe_paths(parse_archive_items(line), ["etc"], tmp_path)
+    assert result.problems == [] and result.files == 1
+
+
+def _link(path, source):
+    # how Borg 1 lists a hard link: no chunks of its own
+    return {"type": "-", "path": path, "size": 0, "sha256": "", "source": source}
+
+
+@pytest.mark.unit
+def test_a_borg1_hard_link_is_compared_with_its_original(tmp_path):
+    from app.services.restore_check_probe import link_sources_to_resolve
+
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b/link").write_bytes(b"tampered\n")
+    items = [_link("b/link", "a/master")]
+    assert link_sources_to_resolve(items) == ["a/master"]
+    master = [_item("a/master", b"same content\n")]
+
+    result = compare_restored_probe_paths(items, ["b"], tmp_path, masters=master)
+    assert result.mismatched == ["b/link"]
+
+    (tmp_path / "b/link").write_bytes(b"same content\n")
+    result = compare_restored_probe_paths(items, ["b"], tmp_path, masters=master)
+    assert result.problems == [] and result.files == 1
+
+
+@pytest.mark.unit
+def test_a_hard_link_whose_original_is_listed_needs_no_second_listing(tmp_path):
+    from app.services.restore_check_probe import link_sources_to_resolve
+
+    items = [_item("a/master", b"x"), _link("a/link", "a/master")]
+    assert link_sources_to_resolve(items) == []
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a/master").write_bytes(b"x")
+    (tmp_path / "a/link").write_bytes(b"x")
+    result = compare_restored_probe_paths(items, ["a"], tmp_path)
+    assert result.problems == [] and result.files == 2
+
+
+@pytest.mark.unit
+def test_a_hard_link_whose_original_is_not_found_fails(tmp_path):
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b/link").write_bytes(b"x")
+    result = compare_restored_probe_paths(
+        [_link("b/link", "a/master")], ["b"], tmp_path
+    )
+    assert result.mismatched == ["b/link"]

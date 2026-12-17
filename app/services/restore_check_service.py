@@ -19,6 +19,7 @@ from app.services.notification_service import NotificationService
 from app.services.operations.job_facade import resolve_maintenance_job
 from app.services.restore_check_probe import (
     compare_restored_probe_paths,
+    link_sources_to_resolve,
     parse_archive_items,
 )
 from app.services.restore_check_canary import (
@@ -157,6 +158,13 @@ _MODE_LABELS = {
     "canary": "Canary",
     "probe_paths": "Probe Paths",
 }
+
+
+# Spec 2026-12-15 phase 4: the agent side of the comparison is #1753.
+AGENT_PROBE_NOT_COMPARED = (
+    "Probe path contents are not compared with the archive on agents yet; "
+    "this check verifies the extract only"
+)
 
 
 def _record_where_it_runs(
@@ -546,30 +554,55 @@ class RestoreCheckService:
                 job.progress = 80
                 job.progress_message = "Comparing restored probe paths with the archive"
                 db.commit()
-                list_returncode, listing = await run_borg(
-                    BorgRouter(repository).build_archive_items_command(
-                        repository_path=repository.path,
-                        archive_name=archive_selector,
-                        paths=restore_paths,
-                        remote_path=effective_repository_remote_path(repository),
-                        bypass_lock=repository.bypass_lock,
-                        content_hashes=True,
-                    ),
-                    log_stdout=False,
-                )
-                # A cancel during the listing is decided below, before these.
-                if list_returncode != 0 and not is_borg_warning_exit_code(
-                    list_returncode
-                ):
-                    probe_listing_error = (
-                        "Could not list the probe paths in the archive "
-                        f"(exit code {list_returncode})"
+
+                async def list_items(paths: list[str]) -> list[dict] | None:
+                    """The listing's items, or None when Borg failed (then
+                    `probe_listing_error` says so)."""
+                    nonlocal probe_listing_error
+                    list_returncode, listing = await run_borg(
+                        BorgRouter(repository).build_archive_items_command(
+                            repository_path=repository.path,
+                            archive_name=archive_selector,
+                            paths=paths,
+                            remote_path=effective_repository_remote_path(repository),
+                            bypass_lock=repository.bypass_lock,
+                            content_hashes=True,
+                        ),
+                        log_stdout=False,
                     )
-                else:
-                    probe_comparison = compare_restored_probe_paths(
-                        parse_archive_items(listing.decode("utf-8", errors="replace")),
+                    if list_returncode != 0 and not is_borg_warning_exit_code(
+                        list_returncode
+                    ):
+                        probe_listing_error = (
+                            "Could not list the probe paths in the archive "
+                            f"(exit code {list_returncode})"
+                        )
+                        return None
+                    return parse_archive_items(
+                        listing.decode("utf-8", errors="replace")
+                    )
+
+                # A cancel during either listing is decided below, before
+                # these.
+                items = await list_items(restore_paths)
+                masters: list[dict] | None = []
+                if items is not None and (sources := link_sources_to_resolve(items)):
+                    # Borg 1 hard links whose original is outside the probe
+                    # paths: the original carries the size and digest.
+                    masters = await list_items(sources)
+                if (
+                    items is not None
+                    and masters is not None
+                    and job_id not in self.cancelled_jobs
+                ):
+                    # Reading and hashing every restored byte: off the event
+                    # loop, which serves the API meanwhile.
+                    probe_comparison = await asyncio.to_thread(
+                        compare_restored_probe_paths,
+                        items,
                         restore_paths,
                         temp_restore_dir,
+                        masters,
                     )
                     raw_logs.extend(probe_comparison.log_lines())
                     job.operation.result = {
@@ -733,6 +766,8 @@ class RestoreCheckService:
                 "Restore paths: "
                 + (", ".join(restore_paths) if restore_paths else "full archive")
             )
+            if mode == "Probe Paths":
+                raw_logs.append(AGENT_PROBE_NOT_COMPARED)
             raw_logs.append("Taken up again after a server restart")
             await self._finish_agent_restore_check(
                 db, job, job_id, repository, kept_agent_job_id, raw_logs
@@ -741,10 +776,7 @@ class RestoreCheckService:
 
         raw_logs.append(f"Mode: {mode}")
         if mode == "Probe Paths":
-            raw_logs.append(
-                "Probe path contents are not compared with the archive on "
-                "agents yet; this check verifies the extract only"
-            )
+            raw_logs.append(AGENT_PROBE_NOT_COMPARED)
         job.status = "running"
         job.started_at = datetime.utcnow()
         job.progress = 5
