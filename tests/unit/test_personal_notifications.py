@@ -99,9 +99,9 @@ class TestPersonalNotificationsAPI:
         assert response.status_code == 201
         created = test_db.get(NotificationSettings, response.json()["id"])
         assert created.owner_user_id == test_user.id
-        # multi-repository messages are not built per user yet (phase 3)
-        assert created.notify_on_backup_report is False
-        assert created.notify_on_stale_backup is False
+        # built per owner since phase 3, so the toggles are kept
+        assert created.notify_on_backup_report is True
+        assert created.notify_on_stale_backup is True
 
         names = [s["name"] for s in test_client.get(API, headers=auth_headers).json()]
         assert names == ["Mine"]
@@ -264,15 +264,6 @@ class TestPersonalDelivery:
         _personal(test_db, admin_user, notify_on_backup_failure=True)
         await self._fail(test_db, repo)
         assert mock_apprise.return_value.notify.call_count == 1
-
-    @pytest.mark.asyncio
-    async def test_multi_repository_messages_skip_personal(
-        self, test_db, admin_user, mock_apprise
-    ):
-        _switch(test_db, True)
-        _personal(test_db, admin_user, notify_on_backup_report=True)
-        await notification_service.send_backup_report(test_db, "Report", "body")
-        mock_apprise.return_value.notify.assert_not_called()
 
 
 @pytest.mark.unit

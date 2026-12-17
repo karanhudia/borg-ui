@@ -24,9 +24,6 @@ from app.services.notification_service import notification_service
 
 router = APIRouter(prefix="/api/personal-notifications", tags=["notifications"])
 
-# Built for the whole instance today; phase 3 builds them per owner.
-_NOT_YET_PERSONAL = ("notify_on_stale_backup", "notify_on_backup_report")
-
 
 def _require_switch(db: Session) -> None:
     settings = db.query(SystemSettings).first()
@@ -107,7 +104,6 @@ def create_personal_notification(
     _require_switch(db)
     data = setting_data.model_dump()
     repository_ids = data.pop("repository_ids", None)
-    data.update({field: False for field in _NOT_YET_PERSONAL})
     setting = NotificationSettings(**data, owner_user_id=current_user.id)
     _apply_repositories(db, current_user, setting, repository_ids)
     db.add(setting)
@@ -127,8 +123,6 @@ def update_personal_notification(
     setting = _own(db, current_user, setting_id)
     data = setting_data.model_dump(exclude_unset=True)
     repository_ids = data.pop("repository_ids", None)
-    for field in _NOT_YET_PERSONAL:
-        data.pop(field, None)
     for key, value in data.items():
         setattr(setting, key, value)
     if repository_ids is not None or setting.monitor_all_repositories:

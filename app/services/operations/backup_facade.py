@@ -715,9 +715,16 @@ def list_backup_jobs(
 
 
 def backup_jobs_started_since(
-    db: Session, since, *, until=None, limit: Optional[int] = None
+    db: Session,
+    since,
+    *,
+    until=None,
+    limit: Optional[int] = None,
+    repository_ids: Optional[set] = None,
 ) -> list:
     ops = _operations_query(db).filter(Operation.started_at >= since)
+    if repository_ids is not None:
+        ops = ops.filter(Operation.repository_id.in_(repository_ids))
     if until is not None:
         ops = ops.filter(Operation.started_at <= until)
     ops = ops.order_by(Operation.started_at.desc(), Operation.id.desc())

@@ -169,14 +169,13 @@ describe('NotificationsTab', () => {
       expect(notificationsAPI.list).not.toHaveBeenCalled()
     })
 
-    it('locks the stale alert and report toggles', async () => {
+    it('offers the stale alert and report toggles', async () => {
       renderWithProviders(<NotificationsTab scope="personal" />)
 
       fireEvent.click((await screen.findAllByRole('button', { name: /add service/i }))[0])
 
-      expect(screen.getByLabelText(/stale backup alerts/i)).toBeDisabled()
-      expect(screen.getByLabelText(/backup reports/i)).toBeDisabled()
-      expect(screen.getByLabelText(/stale backup alerts/i)).not.toBeChecked()
+      expect(screen.getByLabelText(/stale backup alerts/i)).toBeEnabled()
+      expect(screen.getByLabelText(/backup reports/i)).toBeEnabled()
     })
 
     it('offers a retry when the settings cannot load', async () => {

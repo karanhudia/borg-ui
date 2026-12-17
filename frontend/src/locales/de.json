@@ -4239,8 +4239,7 @@
     "personal": {
       "title": "Meine Benachrichtigungen",
       "subtitle": "Deine eigenen Dienste, für Repositories, die du sehen kannst. Andere Benutzer sehen sie nie.",
-      "disabled": "Ein Administrator hat persönliche Benachrichtigungsdienste nicht aktiviert. Früher hinzugefügte Dienste kannst du weiterhin entfernen.",
-      "reportsLocked": "Für persönliche Dienste noch nicht verfügbar."
+      "disabled": "Ein Administrator hat persönliche Benachrichtigungsdienste nicht aktiviert. Früher hinzugefügte Dienste kannst du weiterhin entfernen."
     },
     "personalSwitch": {
       "label": "Benutzern eigene Benachrichtigungsdienste erlauben",

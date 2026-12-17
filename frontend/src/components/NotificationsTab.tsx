@@ -89,9 +89,6 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
   const personal = scope === 'personal'
   const servicesAPI = personal ? personalNotificationsAPI : notificationsAPI
   const queryKey = personal ? 'personal-notifications' : 'notifications'
-  // Stale alerts and backup reports are built for the whole instance, so a
-  // personal service cannot subscribe to them yet (spec phase 3).
-  const reportsLocked = personal
   const queryClient = useQueryClient()
   const { trackNotifications, EventAction } = useAnalytics()
   const [showDialog, setShowDialog] = useState(false)
@@ -117,8 +114,8 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
     notify_on_restore_check_success: false,
     notify_on_restore_check_failure: true,
     notify_on_schedule_failure: true,
-    notify_on_stale_backup: !reportsLocked,
-    notify_on_backup_report: !reportsLocked,
+    notify_on_stale_backup: true,
+    notify_on_backup_report: true,
     monitor_all_repositories: true,
     repository_ids: [] as number[],
   })
@@ -261,8 +258,8 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
       notify_on_restore_check_success: false,
       notify_on_restore_check_failure: true,
       notify_on_schedule_failure: true,
-      notify_on_stale_backup: !reportsLocked,
-      notify_on_backup_report: !reportsLocked,
+      notify_on_stale_backup: true,
+      notify_on_backup_report: true,
       monitor_all_repositories: true,
       repository_ids: [],
     })
@@ -966,7 +963,6 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
                   control={
                     <Switch
                       checked={formData.notify_on_stale_backup}
-                      disabled={reportsLocked}
                       onChange={(e) =>
                         setFormData({ ...formData, notify_on_stale_backup: e.target.checked })
                       }
@@ -978,15 +974,12 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
                   variant="caption"
                   sx={{ display: 'block', pl: 4.5, mt: -0.5, mb: 1, color: 'text.secondary' }}
                 >
-                  {reportsLocked
-                    ? t('notifications.personal.reportsLocked')
-                    : t('notifications.form.staleBackupAlertsHelper')}
+                  {t('notifications.form.staleBackupAlertsHelper')}
                 </Typography>
                 <FormControlLabel
                   control={
                     <Switch
                       checked={formData.notify_on_backup_report}
-                      disabled={reportsLocked}
                       onChange={(e) =>
                         setFormData({ ...formData, notify_on_backup_report: e.target.checked })
                       }
@@ -998,9 +991,7 @@ const NotificationsTab: React.FC<NotificationsTabProps> = ({ scope = 'instance' 
                   variant="caption"
                   sx={{ display: 'block', pl: 4.5, mt: -0.5, mb: 1, color: 'text.secondary' }}
                 >
-                  {reportsLocked
-                    ? t('notifications.personal.reportsLocked')
-                    : t('notifications.form.backupReportsHelper')}
+                  {t('notifications.form.backupReportsHelper')}
                 </Typography>
               </Box>
             </Box>

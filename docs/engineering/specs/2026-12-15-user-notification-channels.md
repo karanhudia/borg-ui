@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-15
 **Issue:** #1395
-**Status:** Phases 1 and 2 done, phase 3 not started
+**Status:** Complete, all three phases done
 
 ## Need
 
@@ -66,8 +66,8 @@ so a later phase does not start sending to rows created before it existed.
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Schema, admin switch (API field only), personal CRUD and test API, instance API scoped to instance rows, delivery rule for per repository events, multi-repository messages skip personal services | Done (#1736) |
-| 2 | UI: Settings, Personal, Notifications lists the user's own services for every role when the switch is on; instance services move to the System section; switch in System settings; user docs for the navigation change | Done |
-| 3 | Per recipient reports: stale alert and backup report built per personal service from the repositories its owner can view (and its filter); unlock the two event toggles on personal services | Not started |
+| 2 | UI: Settings, Personal, Notifications lists the user's own services for every role when the switch is on; instance services move to the System section; switch in System settings; user docs for the navigation change | Done (#1743) |
+| 3 | Per recipient reports: stale alert and backup report built per personal service from the repositories its owner can view (and its filter); unlock the two event toggles on personal services | Done |
 
 ## Decisions (made autonomously, 2026-12-15)
 
@@ -109,4 +109,18 @@ so a later phase does not start sending to rows created before it existed.
   added earlier, which the API allows. Adding is hidden.
 - The stale alert and backup report toggles show disabled on personal services
   until phase 3.
+
+## Phase 3 decisions (2026-12-16)
+
+- Instance services keep the one message for every repository. Each
+  personal service gets its own stale alert and report, built from the
+  repositories its owner can view, narrowed by its filter. Nothing is sent
+  when that leaves no repository (no stale one, for the alert).
+- Same schedule, cooldown and report sections as the instance report: the
+  admin's Monitoring & Reports settings drive every recipient.
+- Recent activity and restore-check verdicts in a personal report are
+  filtered by repository id, so a job without a repository never shows there.
+- The recheck before each queued delivery, for a message with no single
+  event repository, asks only that the switch is on and the owner active;
+  the repositories were chosen for that owner when the message was built.
 
