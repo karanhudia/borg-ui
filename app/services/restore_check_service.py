@@ -159,19 +159,22 @@ def _record_where_it_runs(
     db, job, repository: Repository, on_agent: bool, kept_agent_job_id: int | None
 ) -> None:
     """Spec 2026-12-15 phase 5: where the check runs, for the evidence. An
-    agent run keeps the agent's id and its name as it is now; a check taken
-    up again after a restart keeps what its first process recorded."""
+    agent run keeps the agent's id and its name as it is now. A check taken
+    up again after a restart names the agent of its kept job, keeping the
+    name its first process saved when that is the same agent."""
     operation = job.operation
     operation.execution_mode = "agent" if on_agent else "server"
-    params = dict(operation.params or {})
-    if not on_agent or "agent_id" in params:
+    if not on_agent:
         return
+    recorded = (operation.params or {}).get("agent_id")
     if kept_agent_job_id is not None:
         agent_job = db.get(AgentJob, kept_agent_job_id)
-        agent_id = agent_job.agent_machine_id if agent_job is not None else None
-    else:
-        agent_id = repository.agent_machine_id
-    _record_agent(db, operation, agent_id)
+        if agent_job is None:
+            return
+        if agent_job.agent_machine_id != recorded:
+            _record_agent(db, operation, agent_job.agent_machine_id)
+    elif "agent_id" not in (operation.params or {}):
+        _record_agent(db, operation, repository.agent_machine_id)
 
 
 def _record_agent(db, operation, agent_id: int | None) -> None:

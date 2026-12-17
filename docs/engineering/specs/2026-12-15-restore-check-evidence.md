@@ -300,8 +300,9 @@ agent can be renamed or deleted later). Every reader maps that to one word,
   exact only for agent jobs still kept: they are pruned with job history,
   and a missing one cannot prove a host run. Unknown ages out with
   retention.
-- **A check taken up again after a restart** keeps what its first process
-  recorded; with nothing recorded, it reads the agent from the kept job.
+- **A check taken up again after a restart** names the agent of its kept
+  restore job: the first process may have stopped between queueing that job
+  and saving its agent. The name saved then stays when the ids match.
 
 ### Tests
 

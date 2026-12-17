@@ -1423,8 +1423,9 @@ async def test_the_recorded_agent_is_the_one_the_restore_is_queued_on(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+@pytest.mark.parametrize("recorded", [None, "another agent", "check-agent"])
 async def test_a_resumed_check_keeps_the_agent_it_records(
-    testing_session_local, db_session, agent_restore_check
+    testing_session_local, db_session, agent_restore_check, recorded
 ):
     """A check taken up after a restart with nothing recorded reads the agent
     from its kept job, and the record survives the agent wait (CodeRabbit
@@ -1436,6 +1437,20 @@ async def test_a_resumed_check_keeps_the_agent_it_records(
 
     agent, repo, job = agent_restore_check
     job.archive_name = "archive-1"
+    if recorded == "another agent":
+        # the first process stopped before the queued job's agent was saved
+        job.params = {
+            **(job.params or {}),
+            "agent_id": agent.id + 1,
+            "agent_name": "old",
+        }
+    elif recorded:
+        # same agent: the name saved then stands, whatever it is called now
+        job.params = {
+            **(job.params or {}),
+            "agent_id": agent.id,
+            "agent_name": "then",
+        }
     db_session.commit()
     kept = AgentJob(
         agent_machine_id=agent.id,
@@ -1468,7 +1483,9 @@ async def test_a_resumed_check_keeps_the_agent_it_records(
     refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
     assert refreshed.operation.execution_mode == "agent"
     assert refreshed.operation.params["agent_id"] == agent.id
-    assert refreshed.operation.params["agent_name"] == "check-agent"
+    assert refreshed.operation.params["agent_name"] == (
+        "then" if recorded == "check-agent" else "check-agent"
+    )
     verification.close()
 
 
