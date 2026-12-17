@@ -1,29 +1,65 @@
 {
-  "generatedAt": "2026-12-16T17:28:44.662Z",
+  "generatedAt": "2026-12-17T07:40:20.121Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1742 visual report",
-    "commitSha": "b284c196ca61",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49859304446"
+    "commitSha": "8024e2f2959e",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/50002600143"
   },
   "totals": {
-    "baseline": 1584,
-    "actual": 1600,
-    "compared": 1584,
-    "changed": 10,
+    "baseline": 1596,
+    "actual": 1612,
+    "compared": 1596,
+    "changed": 17,
     "added": 16,
     "removed": 0,
-    "unchanged": 1574
+    "unchanged": 1579
   },
   "changed": [
     {
-      "fileName": "components-archives-filepeekdialog--compare.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--compare.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--compare.png",
-      "diffPixels": 60466,
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPixels": 28930,
+      "totalPixels": 329160,
+      "diffRatio": 0.08789038765342083,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "components-notificationstab--instance--mobile.png",
+      "baselinePath": "images/baseline/components-notificationstab--instance--mobile.png",
+      "actualPath": "images/actual/components-notificationstab--instance--mobile.png",
+      "diffPath": "images/diff/components-notificationstab--instance--mobile.png",
+      "diffPixels": 1363,
+      "totalPixels": 329160,
+      "diffRatio": 0.004140843358852837,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "components-notificationstab--instance.png",
+      "baselinePath": "images/baseline/components-notificationstab--instance.png",
+      "actualPath": "images/actual/components-notificationstab--instance.png",
+      "diffPath": "images/diff/components-notificationstab--instance.png",
+      "diffPixels": 1361,
       "totalPixels": 1024000,
-      "diffRatio": 0.059048828125,
+      "diffRatio": 0.0013291015625,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -35,13 +71,13 @@
       }
     },
     {
-      "fileName": "components-codediffview--compose-file--mobile.png",
-      "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
-      "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
-      "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
-      "diffPixels": 28774,
+      "fileName": "components-notificationstab--personal--mobile.png",
+      "baselinePath": "images/baseline/components-notificationstab--personal--mobile.png",
+      "actualPath": "images/actual/components-notificationstab--personal--mobile.png",
+      "diffPath": "images/diff/components-notificationstab--personal--mobile.png",
+      "diffPixels": 1363,
       "totalPixels": 329160,
-      "diffRatio": 0.08741645400413173,
+      "diffRatio": 0.004140843358852837,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -50,6 +86,96 @@
       "actual": {
         "width": 390,
         "height": 844
+      }
+    },
+    {
+      "fileName": "components-notificationstab--personal-settings-load-failed--mobile.png",
+      "baselinePath": "images/baseline/components-notificationstab--personal-settings-load-failed--mobile.png",
+      "actualPath": "images/actual/components-notificationstab--personal-settings-load-failed--mobile.png",
+      "diffPath": "images/diff/components-notificationstab--personal-settings-load-failed--mobile.png",
+      "diffPixels": 1285,
+      "totalPixels": 329160,
+      "diffRatio": 0.0039038765342082875,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "components-notificationstab--personal-settings-load-failed.png",
+      "baselinePath": "images/baseline/components-notificationstab--personal-settings-load-failed.png",
+      "actualPath": "images/actual/components-notificationstab--personal-settings-load-failed.png",
+      "diffPath": "images/diff/components-notificationstab--personal-settings-load-failed.png",
+      "diffPixels": 1361,
+      "totalPixels": 1024000,
+      "diffRatio": 0.0013291015625,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "fileName": "components-notificationstab--personal-switched-off--mobile.png",
+      "baselinePath": "images/baseline/components-notificationstab--personal-switched-off--mobile.png",
+      "actualPath": "images/actual/components-notificationstab--personal-switched-off--mobile.png",
+      "diffPath": "images/diff/components-notificationstab--personal-switched-off--mobile.png",
+      "diffPixels": 1285,
+      "totalPixels": 329160,
+      "diffRatio": 0.0039038765342082875,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "components-notificationstab--personal-switched-off.png",
+      "baselinePath": "images/baseline/components-notificationstab--personal-switched-off.png",
+      "actualPath": "images/actual/components-notificationstab--personal-switched-off.png",
+      "diffPath": "images/diff/components-notificationstab--personal-switched-off.png",
+      "diffPixels": 1361,
+      "totalPixels": 1024000,
+      "diffRatio": 0.0013291015625,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "fileName": "components-notificationstab--personal.png",
+      "baselinePath": "images/baseline/components-notificationstab--personal.png",
+      "actualPath": "images/actual/components-notificationstab--personal.png",
+      "diffPath": "images/diff/components-notificationstab--personal.png",
+      "diffPixels": 1361,
+      "totalPixels": 1024000,
+      "diffRatio": 0.0013291015625,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
       }
     },
     {
@@ -57,9 +183,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--busy--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--busy--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--busy--mobile.png",
-      "diffPixels": 1240,
+      "diffPixels": 1036,
       "totalPixels": 329160,
-      "diffRatio": 0.003767164904605663,
+      "diffRatio": 0.0031474055170737634,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -75,9 +201,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--busy.png",
       "actualPath": "images/actual/settings-backgroundworktab--busy.png",
       "diffPath": "images/diff/settings-backgroundworktab--busy.png",
-      "diffPixels": 1840,
+      "diffPixels": 1581,
       "totalPixels": 1024000,
-      "diffRatio": 0.001796875,
+      "diffRatio": 0.0015439453125,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -93,9 +219,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--idle--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--idle--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--idle--mobile.png",
-      "diffPixels": 1247,
+      "diffPixels": 1036,
       "totalPixels": 329160,
-      "diffRatio": 0.0037884311580994048,
+      "diffRatio": 0.0031474055170737634,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -111,9 +237,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--idle.png",
       "actualPath": "images/actual/settings-backgroundworktab--idle.png",
       "diffPath": "images/diff/settings-backgroundworktab--idle.png",
-      "diffPixels": 1838,
+      "diffPixels": 1581,
       "totalPixels": 1024000,
-      "diffRatio": 0.001794921875,
+      "diffRatio": 0.0015439453125,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -129,9 +255,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused--mobile.png",
-      "diffPixels": 1240,
+      "diffPixels": 1036,
       "totalPixels": 329160,
-      "diffRatio": 0.003767164904605663,
+      "diffRatio": 0.0031474055170737634,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -147,9 +273,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused-as-operator--mobile.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused-as-operator--mobile.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused-as-operator--mobile.png",
-      "diffPixels": 1240,
+      "diffPixels": 1043,
       "totalPixels": 329160,
-      "diffRatio": 0.003767164904605663,
+      "diffRatio": 0.0031686717705675053,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -165,9 +291,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused-as-operator.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused-as-operator.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused-as-operator.png",
-      "diffPixels": 1840,
+      "diffPixels": 1579,
       "totalPixels": 1024000,
-      "diffRatio": 0.001796875,
+      "diffRatio": 0.0015419921875,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -183,9 +309,9 @@
       "baselinePath": "images/baseline/settings-backgroundworktab--paused.png",
       "actualPath": "images/actual/settings-backgroundworktab--paused.png",
       "diffPath": "images/diff/settings-backgroundworktab--paused.png",
-      "diffPixels": 1842,
+      "diffPixels": 1581,
       "totalPixels": 1024000,
-      "diffRatio": 0.001798828125,
+      "diffRatio": 0.0015439453125,
       "dimensionsChanged": false,
       "baseline": {
         "width": 1280,
@@ -1130,6 +1256,12 @@
       "fileName": "components-appsidebar--mcp-route.png"
     },
     {
+      "fileName": "components-appsidebar--system-notifications-route--mobile.png"
+    },
+    {
+      "fileName": "components-appsidebar--system-notifications-route.png"
+    },
+    {
       "fileName": "components-appsidebar--viewer-settings--mobile.png"
     },
     {
@@ -1520,7 +1652,7 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
+      "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--failed--mobile.png"
@@ -1787,6 +1919,9 @@
       "fileName": "components-checkwarningdialog--conflicting-advanced-flags.png"
     },
     {
+      "fileName": "components-codediffview--compose-file--mobile.png"
+    },
+    {
       "fileName": "components-codediffview--compose-file.png"
     },
     {
@@ -2046,6 +2181,12 @@
     },
     {
       "fileName": "components-multirepositoryselector--skip-toggle.png"
+    },
+    {
+      "fileName": "components-notificationsloaderror--default--mobile.png"
+    },
+    {
+      "fileName": "components-notificationsloaderror--default.png"
     },
     {
       "fileName": "components-packagestab--install-started-toast--mobile.png"
