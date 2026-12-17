@@ -30,7 +30,8 @@ IMAGE="${BORG_OPS_E2E_IMAGE:-docker.io/ainullcode/borg-ui-runtime-base:$(bash do
 id="borgops-e2e-$$"
 
 cleanup() {
-  docker rm -f "$id" "$id-redis" >/dev/null 2>&1 || true
+  # -v: the Redis image declares a volume, and rm -f would leave it behind.
+  docker rm -fv "$id" "$id-redis" >/dev/null 2>&1 || true
   docker network rm "$id" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
