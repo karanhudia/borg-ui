@@ -234,3 +234,113 @@ def test_coverage_counts_stop_at_the_report_time(db_session):
     db_session.commit()
 
     assert _rows(db_session)["docs"]["passed_30d"] == 1
+
+
+CSV_URL = "/api/settings/backup-reports/restore-checks.csv"
+
+
+def _set_plan(db, plan):
+    from app.database.models import LicensingState
+
+    state = db.query(LicensingState).first()
+    if state is None:
+        state = LicensingState(instance_id="test-instance-restore-csv")
+        db.add(state)
+    state.plan = plan
+    state.status = "active"
+    state.is_trial = False
+    db.commit()
+
+
+@pytest.mark.unit
+def test_restore_check_csv_rows(db_session):
+    import csv
+    import io
+
+    from app.services.restore_check_coverage import restore_check_coverage_csv
+
+    db_session.add_all(
+        [
+            _repo(
+                "docs",
+                last_restore_check=NAIVE_NOW - timedelta(days=1),
+                restore_check_cron_expression="0 3 * * *",
+                restore_check_schedule_enabled=True,
+                next_scheduled_restore_check=NAIVE_NOW + timedelta(hours=18),
+            ),
+            # a name a spreadsheet would run as a formula
+            _repo("=HYPERLINK(1)"),
+            # a carriage return must not split the record
+            _repo("notes\rlog"),
+            SystemSettings(cleanup_retention_days=7),
+        ]
+    )
+    db_session.commit()
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(days=1))
+    db_session.commit()
+
+    repos = db_session.query(Repository).all()
+    text = restore_check_coverage_csv(db_session, repos, NOW)
+    rows = list(csv.DictReader(io.StringIO(text, newline="")))
+
+    # RFC 4180: CRLF records, a cell holding a CR quoted
+    assert text.endswith("\r\n")
+    assert '"notes\rlog"' in text
+
+    assert [r["repository"] for r in rows] == ["'=HYPERLINK(1)", "docs", "notes\rlog"]
+    docs = rows[1]
+    assert docs["status"] == "verified"
+    assert docs["schedule"] == "0 3 * * *"
+    assert docs["schedule_timezone"] == "UTC"
+    assert docs["schedule_enabled"] == "yes"
+    assert docs["check_mode"] == "canary"
+    assert docs["last_verdict"] == "completed"
+    assert docs["last_verdict_at"] == "2026-05-19T08:30:00+00:00"
+    assert docs["last_passed_at"] == "2026-05-19T08:30:00+00:00"
+    assert docs["next_run"] == "2026-05-21T02:30:00+00:00"
+    assert docs["passed_30d"] == "1" and docs["failed_30d"] == "0"
+    assert docs["window_start"] == "2026-04-20T08:30:00+00:00"
+    assert docs["generated_at"] == "2026-05-20T08:30:00+00:00"
+    assert docs["history_retention_days"] == "7"
+    assert docs["history_shorter_than_window"] == "yes"
+    unscheduled = rows[0]
+    assert unscheduled["status"] == "never_verified"
+    assert unscheduled["schedule"] == "" and unscheduled["schedule_enabled"] == "no"
+
+
+@pytest.mark.unit
+def test_restore_check_csv_endpoint(test_client, test_db, admin_headers):
+    _set_plan(test_db, "pro")
+    test_db.add(_repo("docs"))
+    test_db.commit()
+
+    response = test_client.get(CSV_URL, headers=admin_headers)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert (
+        'attachment; filename="restore-verification-'
+        in response.headers["content-disposition"]
+    )
+    assert response.text.splitlines()[0].startswith("repository,repository_path,status")
+    assert "docs,/repos/docs,never_verified" in response.text
+
+
+@pytest.mark.unit
+def test_restore_check_csv_requires_pro(test_client, test_db, admin_headers):
+    _set_plan(test_db, "community")
+    response = test_client.get(CSV_URL, headers=admin_headers)
+    assert response.status_code == 403
+    assert response.json()["detail"]["feature"] == "backup_reports"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("headers_fixture", ["auth_headers", "operator_headers"])
+def test_restore_check_csv_requires_admin(test_client, request, headers_fixture):
+    response = test_client.get(
+        CSV_URL, headers=request.getfixturevalue(headers_fixture)
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == {
+        "key": "backend.errors.settings.adminAccessRequired"
+    }

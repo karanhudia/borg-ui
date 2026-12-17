@@ -961,6 +961,8 @@ export const settingsAPI = {
   refreshAllStats: () => api.post('/settings/refresh-stats'),
   runBackupMonitoring: () => api.post('/settings/backup-monitoring/run'),
   sendBackupReport: () => api.post('/settings/backup-reports/send'),
+  downloadRestoreCheckReport: () =>
+    api.get<Blob>('/settings/backup-reports/restore-checks.csv', { responseType: 'blob' }),
 
   // User management
   getUsers: () => api.get('/settings/users'),

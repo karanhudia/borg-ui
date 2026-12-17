@@ -312,6 +312,7 @@ ROUTE_ACCESS_REGISTRY: dict[tuple[str, str], AccessLevel] = {
     ("PUT", "/api/scripts/{script_id}"): "admin",
     ("POST", "/api/scripts/{script_id}/test"): "admin",
     ("POST", "/api/settings/backup-monitoring/run"): "admin",
+    ("GET", "/api/settings/backup-reports/restore-checks.csv"): "admin",
     ("POST", "/api/settings/backup-reports/send"): "admin",
     ("POST", "/api/settings/cache/clear"): "admin",
     ("PUT", "/api/settings/cache/settings"): "admin",

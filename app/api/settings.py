@@ -1388,6 +1388,30 @@ async def send_backup_report_now(
         )
 
 
+@router.get("/backup-reports/restore-checks.csv")
+def download_restore_check_report(
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """Restore verification report as CSV: every repository's restore-check
+    coverage, for auditors."""
+    from fastapi.responses import Response
+
+    from app.services.restore_check_coverage import restore_check_coverage_csv
+
+    require_any_role(
+        current_user, "admin", detail_key="backend.errors.settings.adminAccessRequired"
+    )
+    require_feature_access(db, "backup_reports")
+    now = datetime.now(timezone.utc)
+    body = restore_check_coverage_csv(db, db.query(Repository).all(), now)
+    filename = f"restore-verification-{now:%Y-%m-%d}.csv"
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/users")
 def get_users(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_admin_user)
