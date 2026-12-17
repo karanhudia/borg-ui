@@ -1,21 +1,39 @@
 {
-  "generatedAt": "2026-12-17T10:12:56.853Z",
+  "generatedAt": "2026-12-17T10:29:16.720Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1752 visual report",
     "commitSha": "09b736e7b9a2",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/50028619166"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/50031609649"
   },
   "totals": {
     "baseline": 1612,
     "actual": 1616,
     "compared": 1612,
-    "changed": 10,
+    "changed": 11,
     "added": 4,
     "removed": 0,
-    "unchanged": 1602
+    "unchanged": 1601
   },
   "changed": [
+    {
+      "fileName": "components-archives-filepeekdialog--compare.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--compare.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--compare.png",
+      "diffPixels": 545025,
+      "totalPixels": 1024000,
+      "diffRatio": 0.5322509765625,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
     {
       "fileName": "components-restorecheckcoverage--fleet--mobile.png",
       "baselinePath": "images/baseline/components-restorecheckcoverage--fleet--mobile.png",
@@ -1479,9 +1497,6 @@
     },
     {
       "fileName": "components-archives-filepeekdialog--compare--mobile.png"
-    },
-    {
-      "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--failed--mobile.png"
