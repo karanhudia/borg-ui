@@ -1,0 +1,475 @@
+"""The shared run of a job's Borg process, against real child processes."""
+
+import asyncio
+import os
+import signal
+import sys
+import textwrap
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from structlog.testing import capture_logs
+
+import app.services.borg_job_process as module
+from app.database.database import JobSessionTurns
+from app.services.borg_job_process import LogWindow, classify_exit, run_borg_job_process
+from app.services.process_cancel import terminate_tracked_process
+from tests.utils.off_loop import ended, until
+
+JOB = 7
+
+# What the children's scripts use: `fill` writes more than a pipe and the
+# reader's buffer hold together, `ready` tells the test that the child handles
+# SIGTERM as it should, `wait` runs until it is ended.
+_PRELUDE = textwrap.dedent(
+    """
+    import os, signal, sys, time
+
+    def fill(fd, kib=1024):
+        for _ in range(kib):
+            os.write(fd, b"x" * 1023 + b"\\n")
+
+    def ready():
+        open(sys.argv[1], "w").close()
+
+    def wait():
+        while True:
+            time.sleep(0.02)
+    """
+)
+
+# Fills the pipe on SIGTERM before it exits, as a Borg that logs while it
+# releases its lock.
+_LOUD_ON_SIGTERM = """
+def stop(*_):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    fill({fd})
+    sys.exit(143)
+signal.signal(signal.SIGTERM, stop)
+ready()
+wait()
+"""
+
+_IGNORES_SIGTERM = """
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+ready()
+while True:
+    fill(1, 1)
+    fill(2, 1)
+    time.sleep(0.001)
+"""
+
+
+@pytest.fixture
+def short_grace(monkeypatch):
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.3)
+
+
+class Run:
+    """One run of the function, and what it was told and called."""
+
+    def __init__(self, tmp_path, session) -> None:
+        self.session = session
+        self.ready = tmp_path / "ready"
+        self.running = {}
+        self.cancel_requested = set()
+        self.status = "running"
+        self.lines = []
+        self.process = None
+        self.tracked_at_start = None
+        self.last_turns = 0
+        self.tasks = []
+
+    async def on_started(self, process) -> None:
+        self.process = process
+        self.tracked_at_start = self.running.get(JOB)
+
+    def on_line(self, stream, line) -> None:
+        self.lines.append((stream, line))
+
+    async def last(self) -> None:
+        self.last_turns += 1
+
+    def start(self, script: str, **overrides) -> asyncio.Task:
+        code = _PRELUDE + textwrap.dedent(script)
+        arguments = {
+            "env": dict(os.environ),
+            "job_id": JOB,
+            "label": "test",
+            "running_processes": self.running,
+            "cancel_requested": self.cancel_requested,
+            "turns": JobSessionTurns(self.session, job_id=JOB),
+            "read_status": lambda: self.status,
+            "heartbeat_interval": 0.05,
+            "on_started": self.on_started,
+            "on_line": self.on_line,
+            "last": self.last,
+            **overrides,
+        }
+        task = asyncio.ensure_future(
+            run_borg_job_process(
+                [sys.executable, "-c", code, str(self.ready)], **arguments
+            )
+        )
+        self.tasks.append(task)
+        return task
+
+    async def child_is_ready(self, task) -> None:
+        """And the run has got as far as `on_started`."""
+        await until(
+            lambda: (self.ready.exists() and self.process is not None) or task.done(),
+            "the child is ready",
+        )
+        assert not task.done(), task
+
+
+@pytest.fixture
+async def run(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'turns.db'}")
+    session = Session(engine)
+    run = Run(tmp_path, session)
+    try:
+        yield run
+    finally:
+        for task in run.tasks:
+            task.cancel()
+        await asyncio.gather(*run.tasks, return_exceptions=True)
+        if run.process is not None and run.process.returncode is None:
+            run.process.kill()
+        session.close()
+        engine.dispose()
+
+
+@pytest.fixture
+def handles_sigterm_at_once(run, monkeypatch):
+    """The run gets its child only once that handles SIGTERM."""
+    start = asyncio.create_subprocess_exec
+
+    async def start_and_wait(*args, **kwargs):
+        process = await start(*args, **kwargs)
+        run.process = process
+        await until(run.ready.exists, "the child is ready")
+        return process
+
+    monkeypatch.setattr(module.asyncio, "create_subprocess_exec", start_and_wait)
+
+
+# --- reading -----------------------------------------------------------------
+
+
+@pytest.mark.unit
+async def test_both_pipes_are_read_to_their_end(run):
+    """A child that fills stdout, then stderr, ends: neither pipe is left
+    for it to block on."""
+    task = run.start("fill(1); fill(2); sys.exit(3)")
+
+    assert await ended(task, "the run ends") == 3
+    streams = [stream for stream, _ in run.lines]
+    assert (streams.count("stdout"), streams.count("stderr")) == (1024, 1024)
+    assert run.process.stdout.at_eof() and run.process.stderr.at_eof()
+    assert run.last_turns == 1
+
+
+@pytest.mark.unit
+async def test_lines_arrive_decoded_and_stripped(run):
+    task = run.start(r"os.write(2, b'  one \xff\n\ntwo')")
+
+    assert await ended(task, "the run ends") == 0
+    assert run.lines == [("stderr", "one �"), ("stderr", ""), ("stderr", "two")]
+
+
+@pytest.mark.unit
+async def test_a_line_over_the_limit_does_not_stop_the_reading(run):
+    """What follows is read, and the child can end."""
+    with capture_logs() as logs:
+        task = run.start(
+            """
+            os.write(2, b"y" * (3 * 1024 * 1024) + b"\\n")
+            fill(2)
+            os.write(2, b"the end\\n")
+            """
+        )
+        assert await ended(task, "the run ends") == 0
+
+    assert run.lines[-1] == ("stderr", "the end")
+    assert any(
+        entry["event"] == "Line over the limit, not read whole" for entry in logs
+    )
+
+
+@pytest.mark.unit
+async def test_a_line_handler_that_raises_costs_its_lines_only(run):
+    """The pipe is read on, or the child would block on it; the process is
+    untracked as after any run."""
+
+    def on_line(stream, line):
+        if line.startswith("x"):
+            raise KeyError("no such field")
+        run.on_line(stream, line)
+
+    with capture_logs() as logs:
+        task = run.start("fill(2); os.write(2, b'the end\\n')", on_line=on_line)
+        assert await ended(task, "the run ends") == 0
+
+    assert run.lines == [("stderr", "the end")]
+    assert run.running == {}
+    [warning] = [entry for entry in logs if entry["log_level"] == "warning"]
+    assert "no such field" in warning["error"]
+
+
+# --- cancelling --------------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fd", [1, 2])
+async def test_a_cancel_read_by_the_heartbeat_ends_a_child_that_writes(run, fd):
+    """The child writes without a pause. What it prints after the cancel is
+    read and dropped."""
+    task = run.start(f"ready()\nwhile True:\n    fill({fd}, 1)")
+    await run.child_is_ready(task)
+    run.status = "cancelled"
+
+    assert await ended(task, "the run ends") == -signal.SIGTERM
+    assert run.running == {}
+    assert run.process.stdout.at_eof() and run.process.stderr.at_eof()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fd", [1, 2])
+async def test_a_child_that_fills_a_pipe_on_sigterm_is_not_killed(run, fd):
+    """Borg logs and releases its lock on SIGTERM: with the pipe read it gets
+    to its own exit code."""
+    task = run.start(_LOUD_ON_SIGTERM.format(fd=fd))
+    await run.child_is_ready(task)
+    run.status = "cancelled"
+
+    assert await ended(task, "the run ends") == 143
+    assert run.lines == [], "printed after the cancel"
+
+
+@pytest.mark.unit
+async def test_a_child_that_ignores_sigterm_is_killed(run, short_grace):
+    task = run.start(_IGNORES_SIGTERM)
+    await run.child_is_ready(task)
+    run.status = "cancelled"
+
+    assert await ended(task, "the run ends") == -signal.SIGKILL
+
+
+@pytest.mark.unit
+async def test_a_second_cancel_while_the_first_ends_the_child(run, tmp_path):
+    """Both find the child, which is held until the second has signalled it
+    too. The run ends once, with the child's own exit code."""
+    stopping, go_on = tmp_path / "stopping", tmp_path / "go-on"
+    task = run.start(
+        f"""
+        def stop(*_):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            open({str(stopping)!r}, "w").close()
+            while not os.path.exists({str(go_on)!r}):
+                time.sleep(0.01)
+            fill(2)
+            sys.exit(143)
+        signal.signal(signal.SIGTERM, stop)
+        ready()
+        wait()
+        """
+    )
+    await run.child_is_ready(task)
+    cancels = [
+        asyncio.ensure_future(terminate_tracked_process(run.running, JOB, "test"))
+    ]
+    await until(stopping.exists, "the first cancel has reached the child")
+    cancels.append(
+        asyncio.ensure_future(terminate_tracked_process(run.running, JOB, "test"))
+    )
+    await asyncio.sleep(0.05)
+    go_on.touch()
+
+    assert await asyncio.gather(*cancels) == [True, True]
+    assert await ended(task, "the run ends") == 143
+
+
+@pytest.mark.unit
+async def test_a_cancelled_task_leaves_no_child(run, short_grace):
+    """Its readers are gone, the child writes on and ignores SIGTERM."""
+    task = run.start(_IGNORES_SIGTERM, heartbeat_interval=3600)
+    await run.child_is_ready(task)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await ended(task, "the run ends")
+    assert run.process.returncode == -signal.SIGKILL
+    assert run.running == {}
+
+
+# --- a cancel during the start -----------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fd", [1, 2])
+async def test_a_cancel_before_the_start_ends_the_child_at_once(
+    run, handles_sigterm_at_once, fd
+):
+    """No heartbeat comes to the rescue here. The child fills a pipe on its
+    way out, so it has to be ended beside the readers, not before them."""
+    run.cancel_requested.add(JOB)
+    task = run.start(
+        _LOUD_ON_SIGTERM.format(fd=fd),
+        heartbeat_interval=3600,
+    )
+
+    assert await ended(task, "the run ends") == 143
+
+
+@pytest.mark.unit
+async def test_the_process_is_tracked_before_on_started(run):
+    task = run.start("pass")
+
+    assert await ended(task, "the run ends") == 0
+    assert run.tracked_at_start is run.process
+    assert run.running == {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("cancel_requested", [False, True])
+async def test_a_failing_on_started_ends_the_child(
+    run, handles_sigterm_at_once, cancel_requested
+):
+    """Also one that fills its pipes on the way out, and one a cancel is
+    already ending."""
+
+    async def on_started(process):
+        run.process = process
+        raise RuntimeError("the row is gone")
+
+    if cancel_requested:
+        run.cancel_requested.add(JOB)
+    task = run.start(
+        """
+        def stop(*_):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            fill(1)
+            fill(2)
+            sys.exit(143)
+        signal.signal(signal.SIGTERM, stop)
+        ready()
+        wait()
+        """,
+        on_started=on_started,
+    )
+
+    with pytest.raises(RuntimeError, match="the row is gone"):
+        await ended(task, "the run ends")
+    assert run.process.returncode == 143
+    assert run.running == {}
+
+
+@pytest.mark.unit
+async def test_a_task_cancelled_in_on_started_leaves_no_child(run):
+    async def on_started(process):
+        run.process = process
+        await asyncio.Event().wait()
+
+    task = run.start("ready()\nwait()", on_started=on_started)
+    await run.child_is_ready(task)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await ended(task, "the run ends")
+    assert run.process.returncode == -signal.SIGTERM
+    assert run.running == {}
+
+
+# --- the end -----------------------------------------------------------------
+
+
+@pytest.mark.unit
+async def test_the_wait_for_an_exit_that_is_not_reported_is_bounded(
+    run, short_grace, monkeypatch
+):
+    """Both pipes are closed and SIGKILL has not ended the child in time: the
+    job goes on without an exit code."""
+    monkeypatch.setattr(module, "EXIT_WAIT_SECONDS", 0.05)
+
+    class Stuck:
+        pid = 1
+        returncode = None
+
+        def __init__(self):
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+
+        async def wait(self):
+            await asyncio.Event().wait()
+
+        def terminate(self):
+            self.stdout.feed_eof()
+            self.stderr.feed_eof()
+
+        def kill(self):
+            pass
+
+    async def start(*args, **kwargs):
+        return Stuck()
+
+    monkeypatch.setattr(module.asyncio, "create_subprocess_exec", start)
+    run.status = "cancelled"
+    task = run.start("")
+    try:
+        assert await ended(task, "the run ends") is None
+    finally:
+        run.process = None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "returncode, status",
+    [
+        (0, "completed"),
+        (1, "completed_with_warnings"),
+        (2, "failed"),
+        (3, "failed"),
+        (99, "failed"),
+        (100, "completed_with_warnings"),
+        (127, "completed_with_warnings"),
+        (128, "failed"),
+        (143, "failed"),
+        (-15, "failed"),
+        (None, "failed"),
+    ],
+)
+def test_classify_exit(returncode, status):
+    """Legacy codes (1 warns, 2 fails) and modern ones (100 to 127 warn)."""
+    assert classify_exit(returncode) == status
+    assert classify_exit(returncode, cancelled=True) == "cancelled"
+
+
+@pytest.mark.unit
+def test_log_window_keeps_the_last_lines():
+    window = LogWindow(tail=3)
+    for i in range(5):
+        window.append(f"line {i}")
+
+    assert window.lines() == ["line 2", "line 3", "line 4"]
+    assert len(window) == 3
+
+
+@pytest.mark.unit
+def test_log_window_marks_what_fell_out_between_head_and_tail():
+    window = LogWindow(head=2, tail=2)
+    for i in range(4):
+        window.append(f"line {i}")
+    assert window.lines() == ["line 0", "line 1", "line 2", "line 3"]
+
+    for i in range(4, 7):
+        window.append(f"line {i}")
+    assert window.lines() == [
+        "line 0",
+        "line 1",
+        "... 3 lines omitted ...",
+        "line 5",
+        "line 6",
+    ]
+    assert len(window) == 4
