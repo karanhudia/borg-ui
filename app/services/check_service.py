@@ -328,6 +328,7 @@ class CheckService:
             if log_window:
                 save_log(job, self.log_dir, "check", log_window, job_id=job_id)
 
+            final_status = job.status  # the commit expires the row
             await writes.write_end(
                 job,
                 ["progress", "progress_message", "logs"],
@@ -339,10 +340,11 @@ class CheckService:
             # sends none, also where its row still reads Borg's exit code and
             # the executor makes `cancelled` of it.
             if (
-                job.status in ["completed", "failed"]
+                final_status in ["completed", "failed"]
                 and job_id not in self.runs.cancel_requested
             ):
                 try:
+                    await check_out_off_loop(db)
                     # Calculate duration
                     duration_seconds = None
                     if job.started_at and job.completed_at:
@@ -357,15 +359,15 @@ class CheckService:
                         db=db,
                         repository_name=repository.name,
                         repository_path=repository.path,
-                        status=job.status,
+                        status=final_status,
                         duration_seconds=duration_seconds,
                         error_message=job.error_message
-                        if job.status == "failed"
+                        if final_status == "failed"
                         else None,
                         check_type=check_type,
                     )
                     logger.info(
-                        "Check notification sent", job_id=job_id, status=job.status
+                        "Check notification sent", job_id=job_id, status=final_status
                     )
                 except Exception as e:
                     # Don't fail the check job if notification fails
@@ -373,7 +375,7 @@ class CheckService:
                         "Failed to send check notification", job_id=job_id, error=str(e)
                     )
 
-            logger.info("Check job completed", job_id=job_id, status=job.status)
+            logger.info("Check job completed", job_id=job_id, status=final_status)
 
         except Exception as e:
             logger.error("Check execution failed", job_id=job_id, error=str(e))
@@ -383,6 +385,7 @@ class CheckService:
             if recorded and job_id not in self.runs.cancel_requested:
                 # Send failure notification
                 try:
+                    await check_out_off_loop(db)
                     duration_seconds = None
                     if job.started_at and job.completed_at:
                         duration_seconds = int(
