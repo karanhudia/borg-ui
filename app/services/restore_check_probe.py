@@ -43,10 +43,29 @@ def parse_archive_items(text: str) -> list[dict]:
     return items
 
 
+def is_pattern(probe: str) -> bool:
+    return bool(_PATTERN_STYLE.match(probe))
+
+
+def _make_readable(root: Path) -> None:
+    """Extract keeps the archived modes, so a file can come back mode 000.
+    The restore directory is disposable: its directories are opened and its
+    files made readable so their content can still be compared."""
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames:
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                os.chmod(path, os.stat(path).st_mode | 0o700)
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            if not os.path.islink(path):
+                os.chmod(path, os.stat(path).st_mode | 0o400)
+
+
 def _literal(probe: str) -> str | None:
     """A literal probe as Borg reads it (no leading `/`, `.` and repeated
     separators folded), or None for a pattern-style probe."""
-    if _PATTERN_STYLE.match(probe):
+    if is_pattern(probe):
         return None
     path = posixpath.normpath("/" + probe).lstrip("/")
     return path
@@ -134,20 +153,27 @@ def compare_restored_probe_paths(
     probe_paths: list[str],
     restore_dir: str | Path,
     masters: list[dict] | None = None,
+    unmatched_patterns: list[str] | None = None,
 ) -> ProbeComparison:
     """Compare the restored copy in `restore_dir` with the archive's listing
     of `probe_paths`. The listing is Borg's own selection, the same one the
     extract made, so every item in it is compared: directories recurse and
     pattern-style probes need no matching here. `masters` lists the
-    originals of hard links that sit outside the probe paths."""
+    originals of hard links that sit outside the probe paths;
+    `unmatched_patterns` the pattern-style probes a listing of their own found
+    nothing for (None: the probe is the only one, judged by `items`)."""
     root = Path(restore_dir)
+    _make_readable(root)
     result = ProbeComparison()
     for probe in probe_paths:
         literal = _literal(probe)
         if literal is None:
-            # Borg matched it; which items are its is not known here, so
-            # only a listing with nothing in it shows it selected nothing.
-            if not items:
+            # Borg matched it; which items are its is not known here.
+            if (
+                probe in unmatched_patterns
+                if unmatched_patterns is not None
+                else not items
+            ):
                 result.absent_paths.append(probe)
         elif not any(_under(item["path"], literal) for item in items):
             result.absent_paths.append(literal)

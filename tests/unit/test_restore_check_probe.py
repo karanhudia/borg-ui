@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import sys
 
 import pytest
@@ -196,3 +197,34 @@ def test_a_hard_link_whose_original_is_not_found_fails(tmp_path):
         [_link("b/link", "a/master")], ["b"], tmp_path
     )
     assert result.mismatched == ["b/link"]
+
+
+@pytest.mark.unit
+def test_each_pattern_probe_is_checked_on_its_own(restored):
+    """CodeRabbit on #1754: one probe's items do not show another matched."""
+    items = [_item("etc/hosts", b"127.0.0.1 localhost\n")]
+    result = compare_restored_probe_paths(
+        items,
+        ["etc/hosts", "sh:srv/*.db", "sh:etc/*"],
+        restored,
+        unmatched_patterns=["sh:srv/*.db"],
+    )
+    assert result.problems == ["Not in the archive: sh:srv/*.db"]
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any mode")
+def test_restored_files_without_read_permission_are_still_compared(tmp_path):
+    """Extract keeps the archived modes: a mode-000 file in a mode-000
+    directory is made readable, not reported missing (CodeRabbit on #1754)."""
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d/secret").write_bytes(b"x")
+    (tmp_path / "d/secret").chmod(0)
+    (tmp_path / "d").chmod(0)
+    try:
+        result = compare_restored_probe_paths(
+            [_item("d", kind="d"), _item("d/secret", b"x")], ["d"], tmp_path
+        )
+    finally:
+        (tmp_path / "d").chmod(0o700)
+    assert result.problems == [] and result.files == 1

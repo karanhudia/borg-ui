@@ -304,12 +304,19 @@ operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
   pattern-style probe (`sh:`, `re:`, `pp:` ...) needs no matching here. A
   literal probe is normalized as Borg reads it (`./etc`, `etc//x/` and a
   leading `/` name `etc`) and is "not in the archive" when nothing lies
-  under it; a pattern probe is only when the listing is empty, since which
-  items are its is not known here.
+  under it. A pattern probe beside other probes gets a listing of its own
+  (no hashes, metadata only) and is "not in the archive" when that is
+  empty; alone, the combined listing is its own.
+- **Restored files are made readable first.** Extract keeps the archived
+  modes; the disposable restore directory is opened (`u+rwx` directories,
+  `u+r` files) so a mode-000 file is still compared, not reported missing.
+- **A cancel wins over a read error** raised while hashing: the check ends
+  cancelled, with no failure notification.
 - **Borg 1 hard links** list with no digest and the original's path in
   `source`: they are compared with the original's size and digest, which a
-  second listing fetches when the original is outside the probe paths. A
-  link whose original is not found fails.
+  second listing fetches when the original is outside the probe paths
+  (named `pf:<path>`, so a name starting with `-` is no option). A link
+  whose original is not found fails.
 - **Names that are not UTF-8**: Borg 2 gives the exact bytes in `path_b64`,
   which is read instead of `path`.
 - **Hashing runs in a worker thread**, so a large probe does not stall the

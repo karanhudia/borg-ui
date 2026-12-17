@@ -1724,7 +1724,6 @@ class FakeHashingBorgRouter(FakeBorgRouter):
         bypass_lock=False,
         content_hashes=False,
     ):
-        assert content_hashes
         return ["borg", "list", f"{repository_path}::{archive_name}", *paths]
 
 
@@ -1910,7 +1909,8 @@ async def test_a_borg1_hard_link_is_compared_through_its_listed_original(
         {"b/link": b"tampered\n"},
         listing,
     )
-    assert listings == [["b"], ["a/m"]]
+    # an original is named exactly: one called `-x` is not an option
+    assert listings == [["b"], ["pf:a/m"]]
     assert commands == ["extract", "list", "list"]
     assert status == "failed"
     assert "Content differs from the archive: b/link" in log_text
@@ -2029,3 +2029,66 @@ async def test_a_cancel_while_hashing_leaves_no_probe_verdict(
     assert status == "cancelled"
     assert "probe_verification" not in (result or {})
     assert "Content differs" not in log_text
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_each_of_several_pattern_probes_is_listed_on_its_own(
+    testing_session_local, db_session, restore_check_repository
+):
+    job = _probe_job(db_session, restore_check_repository, ["etc", "sh:srv/*.db"])
+
+    def listing(paths):
+        return b"" if paths == ["sh:srv/*.db"] else _listing(("etc/hosts", b"x"))
+
+    _commands, (status, error, _result), log_text = await _run_probe_check(
+        testing_session_local,
+        restore_check_repository,
+        job,
+        {"etc/hosts": b"x"},
+        listing,
+    )
+    assert status == "failed"
+    assert "Not in the archive: sh:srv/*.db" in log_text
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_cancel_while_hashing_wins_over_a_read_error(
+    testing_session_local, db_session, restore_check_repository
+):
+    """CodeRabbit on #1754: the cancel removed what was being read."""
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    original_init = RestoreCheckService.__init__
+    services = []
+
+    def track(self):
+        original_init(self)
+        services.append(self)
+
+    def cancelled_then_gone(*_args, **_kwargs):
+        services[0].cancelled_jobs.add(job.id)
+        raise FileNotFoundError("etc/hosts")
+
+    notify = AsyncMock()
+    with (
+        patch.object(RestoreCheckService, "__init__", track),
+        patch(
+            "app.services.restore_check_service.compare_restored_probe_paths",
+            cancelled_then_gone,
+        ),
+        patch(
+            "app.services.restore_check_service.NotificationService"
+            ".send_restore_check_completion",
+            notify,
+        ),
+    ):
+        _commands, (status, _error, _result), _log = await _run_probe_check(
+            testing_session_local,
+            restore_check_repository,
+            job,
+            {"etc/hosts": b"x"},
+            _listing(("etc/hosts", b"x")),
+        )
+    assert status == "cancelled"
+    notify.assert_not_awaited()

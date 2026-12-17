@@ -19,6 +19,7 @@ from app.services.notification_service import NotificationService
 from app.services.operations.job_facade import resolve_maintenance_job
 from app.services.restore_check_probe import (
     compare_restored_probe_paths,
+    is_pattern,
     link_sources_to_resolve,
     parse_archive_items,
 )
@@ -555,7 +556,9 @@ class RestoreCheckService:
                 job.progress_message = "Comparing restored probe paths with the archive"
                 db.commit()
 
-                async def list_items(paths: list[str]) -> list[dict] | None:
+                async def list_items(
+                    paths: list[str], *, content_hashes: bool = True
+                ) -> list[dict] | None:
                     """The listing's items, or None when Borg failed (then
                     `probe_listing_error` says so)."""
                     nonlocal probe_listing_error
@@ -566,7 +569,7 @@ class RestoreCheckService:
                             paths=paths,
                             remote_path=effective_repository_remote_path(repository),
                             bypass_lock=repository.bypass_lock,
-                            content_hashes=True,
+                            content_hashes=content_hashes,
                         ),
                         log_stdout=False,
                     )
@@ -589,7 +592,22 @@ class RestoreCheckService:
                 if items is not None and (sources := link_sources_to_resolve(items)):
                     # Borg 1 hard links whose original is outside the probe
                     # paths: the original carries the size and digest.
-                    masters = await list_items(sources)
+                    # `pf:` names each one exactly: a name starting with
+                    # `-` is no option.
+                    masters = await list_items([f"pf:{p}" for p in sources])
+                # One listing cannot tell which pattern-style probe matched
+                # what: with other probes beside one, it is listed on its own.
+                unmatched_patterns: list[str] | None = None
+                patterns = [p for p in restore_paths if is_pattern(p)]
+                if items is not None and patterns and len(restore_paths) > 1:
+                    unmatched_patterns = []
+                    for pattern in patterns:
+                        found = await list_items([pattern], content_hashes=False)
+                        if found is None:
+                            items = None
+                            break
+                        if not found:
+                            unmatched_patterns.append(pattern)
                 if (
                     items is not None
                     and masters is not None
@@ -597,13 +615,20 @@ class RestoreCheckService:
                 ):
                     # Reading and hashing every restored byte: off the event
                     # loop, which serves the API meanwhile.
-                    probe_comparison = await asyncio.to_thread(
-                        compare_restored_probe_paths,
-                        items,
-                        restore_paths,
-                        temp_restore_dir,
-                        masters,
-                    )
+                    try:
+                        probe_comparison = await asyncio.to_thread(
+                            compare_restored_probe_paths,
+                            items,
+                            restore_paths,
+                            temp_restore_dir,
+                            masters,
+                            unmatched_patterns,
+                        )
+                    except OSError:
+                        # A cancel meanwhile is the verdict, not the read
+                        # error it may have caused.
+                        if job_id not in self.cancelled_jobs:
+                            raise
                 if probe_comparison is not None and job_id in self.cancelled_jobs:
                     probe_comparison = None  # cancelled while hashing: no verdict
                 if probe_comparison is not None:
