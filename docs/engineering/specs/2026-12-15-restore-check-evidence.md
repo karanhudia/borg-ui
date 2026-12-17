@@ -284,6 +284,12 @@ agent can be renamed or deleted later). Every reader maps that to one word,
 - **SSH repositories read `host`.** Borg runs on the Borg UI host and the
   restored files land there; the data coming over SSH is the repository's
   location, which the row already shows. `remote_ssh` is not used.
+  An agent repository with an SSH URL reads `agent`: the agent runs Borg.
+- **The agent recorded is the one the restore is queued on** (CodeRabbit on
+  #1752). The start records the repository's agent; when the repository
+  moved to another agent while the archives were listed, the queued restore
+  job's agent replaces it. Each record is committed before the agent wait,
+  which expires the session's objects.
 - **Old rows read `unknown`, no backfill.** Rows copied from the legacy job
   tables carry `execution_mode = server` whatever ran them, so `ran_on`
   ignores the column on rows with `params.legacy_id`. Manual and scheduled
@@ -295,7 +301,7 @@ agent can be renamed or deleted later). Every reader maps that to one word,
   and a missing one cannot prove a host run. Unknown ages out with
   retention.
 - **A check taken up again after a restart** keeps what its first process
-  recorded; it records again only if the row has nothing.
+  recorded; with nothing recorded, it reads the agent from the kept job.
 
 ### Tests
 

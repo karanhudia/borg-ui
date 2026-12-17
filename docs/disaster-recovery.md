@@ -123,7 +123,7 @@ The Coverage table at the top of Schedule > Restore Checks lists every repositor
 
 Each row also shows the schedule and check mode, the last verdict, the next scheduled run, and how many checks passed and failed in the last 30 days. If job history is kept for fewer than 30 days, the counts only cover what is still kept; the last pass is always shown.
 
-Under the last verdict, the table says where that check ran: on the Borg UI host, or on a managed agent (by name). An agent repository's check always runs on its agent; when the agent is offline the check fails rather than running on the host. Repositories reached over SSH run their checks on the Borg UI host. Checks from older versions show "Not recorded". The Restore Checks history has the same "Ran on" column, and the scheduled backup report counts where the checks in its window ran.
+Under the last verdict, the table says where that check ran: on the Borg UI host, or on a managed agent (by name). An agent repository's check always runs on its agent; when the agent is offline the check fails rather than running on the host. Repositories Borg UI runs itself over SSH run their checks on the Borg UI host; an agent repository with an SSH URL runs them on its agent. Checks from older versions show "Not recorded". The Restore Checks history has the same "Ran on" column, and the scheduled backup report counts where the checks in its window ran.
 
 ### Restore Verification Report
 
