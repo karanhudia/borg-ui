@@ -189,7 +189,7 @@ next to "Send report now". It downloads
 repository, sorted by name, with the phase 2 coverage fields:
 
 ```
-repository,repository_path,status,schedule,schedule_timezone,schedule_enabled,check_mode,last_verdict,last_verdict_at,last_passed_at,next_run,passed_30d,failed_30d,window_start,generated_at
+repository,repository_path,status,schedule,schedule_timezone,schedule_enabled,check_mode,last_verdict,last_verdict_at,last_passed_at,next_run,passed_30d,failed_30d,history_retention_days,history_shorter_than_window,window_start,generated_at
 ```
 
 ### Decisions
@@ -203,6 +203,12 @@ repository,repository_path,status,schedule,schedule_timezone,schedule_enabled,ch
   in a spreadsheet.
 - **Cells that start with `=`, `+`, `-`, `@`, tab or carriage return get a
   leading `'`** (OWASP CSV injection): repository names are user input.
+- **Every row states the job-history retention** and whether it is shorter
+  than the 30-day window (CodeRabbit on #1749): with short retention the
+  counts miss pruned checks, failures included, and the file must say so as
+  the coverage table does.
+- **RFC 4180 output:** CRLF records, and cells holding a delimiter, quote or
+  line break are quoted.
 - **PDF later**, as the spec order says.
 
 ### Tests

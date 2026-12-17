@@ -199,6 +199,8 @@ CSV_COLUMNS = (
     "next_run",
     "passed_30d",
     "failed_30d",
+    "history_retention_days",
+    "history_shorter_than_window",
     "window_start",
     "generated_at",
 )
@@ -216,7 +218,8 @@ def restore_check_coverage_csv(
     """The restore verification report (spec phase 3): one row per repository."""
     coverage = restore_check_coverage(db, repositories, now)
     out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
+    # RFC 4180 CRLF: QUOTE_MINIMAL then quotes a CR inside a cell too
+    writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow(CSV_COLUMNS)
     for row in coverage["repositories"]:
         schedule = row["schedule"] or {}
@@ -237,6 +240,9 @@ def restore_check_coverage_csv(
                 row["next_run"],
                 row["passed_30d"],
                 row["failed_30d"],
+                # older checks, failures included, are not in the counts
+                coverage["retention_days"],
+                "yes" if coverage["retention_shorter_than_window"] else "no",
                 coverage["window_start"],
                 coverage["generated_at"],
             )

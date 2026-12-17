@@ -125,7 +125,7 @@ Each row also shows the schedule and check mode, the last verdict, the next sche
 
 ### Restore Verification Report
 
-Admins can download the same coverage as a CSV file for auditors from Settings > Monitoring & Reports > Download restore verification (CSV). It needs the backup reports feature. One row per repository: status, schedule, check mode, last verdict, last pass, next run, and passed and failed checks in the last 30 days, with the window and the time the file was made.
+Admins can download the same coverage as a CSV file for auditors from Settings > Monitoring & Reports > Download restore verification (CSV). It needs the backup reports feature. One row per repository: status, schedule, check mode, last verdict, last pass, next run, and passed and failed checks in the last 30 days, with the window, the time the file was made, and the job-history retention. When history is kept for fewer than 30 days, the counts only cover what is still kept, and the file says so on every row.
 
 ### Managed Canary
 

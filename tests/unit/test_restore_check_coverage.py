@@ -270,6 +270,9 @@ def test_restore_check_csv_rows(db_session):
             ),
             # a name a spreadsheet would run as a formula
             _repo("=HYPERLINK(1)"),
+            # a carriage return must not split the record
+            _repo("notes\rlog"),
+            SystemSettings(cleanup_retention_days=7),
         ]
     )
     db_session.commit()
@@ -277,11 +280,14 @@ def test_restore_check_csv_rows(db_session):
     db_session.commit()
 
     repos = db_session.query(Repository).all()
-    rows = list(
-        csv.DictReader(io.StringIO(restore_check_coverage_csv(db_session, repos, NOW)))
-    )
+    text = restore_check_coverage_csv(db_session, repos, NOW)
+    rows = list(csv.DictReader(io.StringIO(text, newline="")))
 
-    assert [r["repository"] for r in rows] == ["'=HYPERLINK(1)", "docs"]
+    # RFC 4180: CRLF records, a cell holding a CR quoted
+    assert text.endswith("\r\n")
+    assert '"notes\rlog"' in text
+
+    assert [r["repository"] for r in rows] == ["'=HYPERLINK(1)", "docs", "notes\rlog"]
     docs = rows[1]
     assert docs["status"] == "verified"
     assert docs["schedule"] == "0 3 * * *"
@@ -295,6 +301,8 @@ def test_restore_check_csv_rows(db_session):
     assert docs["passed_30d"] == "1" and docs["failed_30d"] == "0"
     assert docs["window_start"] == "2026-04-20T08:30:00+00:00"
     assert docs["generated_at"] == "2026-05-20T08:30:00+00:00"
+    assert docs["history_retention_days"] == "7"
+    assert docs["history_shorter_than_window"] == "yes"
     unscheduled = rows[0]
     assert unscheduled["status"] == "never_verified"
     assert unscheduled["schedule"] == "" and unscheduled["schedule_enabled"] == "no"
