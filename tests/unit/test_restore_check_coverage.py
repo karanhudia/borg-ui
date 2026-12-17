@@ -222,3 +222,15 @@ def test_last_pass_includes_a_passing_verdict_missed_by_the_pass_query():
         _last_pass(repo, None, SimpleNamespace(status="failed", completed_at=NAIVE_NOW))
         is None
     )
+
+
+@pytest.mark.unit
+def test_coverage_counts_stop_at_the_report_time(db_session):
+    db_session.add(_repo("docs"))
+    db_session.commit()
+    _check(db_session, "/repos/docs", "completed", NOW - timedelta(hours=1))
+    # stamped by an agent whose clock runs ahead
+    _check(db_session, "/repos/docs", "completed", NOW + timedelta(minutes=5))
+    db_session.commit()
+
+    assert _rows(db_session)["docs"]["passed_30d"] == 1

@@ -85,7 +85,12 @@ def restore_check_coverage(
         )
         for repo_id, status, count in (
             db.query(Operation.repository_id, Operation.status, func.count())
-            .filter(*verdict_ops, Operation.completed_at >= window_start)
+            .filter(
+                *verdict_ops,
+                Operation.completed_at >= window_start,
+                # an agent's clock can run ahead: its stamp is kept as sent
+                Operation.completed_at <= now,
+            )
             .group_by(Operation.repository_id, Operation.status)
         ):
             passed = "failed" if status == "failed" else "passed"
