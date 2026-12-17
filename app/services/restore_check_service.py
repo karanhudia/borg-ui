@@ -604,6 +604,9 @@ class RestoreCheckService:
                         temp_restore_dir,
                         masters,
                     )
+                if probe_comparison is not None and job_id in self.cancelled_jobs:
+                    probe_comparison = None  # cancelled while hashing: no verdict
+                if probe_comparison is not None:
                     raw_logs.extend(probe_comparison.log_lines())
                     job.operation.result = {
                         **(job.operation.result or {}),

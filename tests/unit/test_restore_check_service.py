@@ -1990,3 +1990,42 @@ async def test_a_resumed_agent_probe_check_says_content_is_not_compared(
     refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
     assert AGENT_PROBE_NOT_COMPARED in Path(refreshed.log_file_path).read_text()
     verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_cancel_while_hashing_leaves_no_probe_verdict(
+    testing_session_local, db_session, restore_check_repository
+):
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    from app.services import restore_check_probe
+
+    real = restore_check_probe.compare_restored_probe_paths
+    original_init = RestoreCheckService.__init__
+    services = []
+
+    def track(self):
+        original_init(self)
+        services.append(self)
+
+    def cancelled_meanwhile(*args, **kwargs):
+        services[0].cancelled_jobs.add(job.id)
+        return real(*args, **kwargs)
+
+    with (
+        patch.object(RestoreCheckService, "__init__", track),
+        patch(
+            "app.services.restore_check_service.compare_restored_probe_paths",
+            cancelled_meanwhile,
+        ),
+    ):
+        _commands, (status, _error, result), log_text = await _run_probe_check(
+            testing_session_local,
+            restore_check_repository,
+            job,
+            {"etc/hosts": b"x"},
+            _listing(("etc/hosts", b"y")),
+        )
+    assert status == "cancelled"
+    assert "probe_verification" not in (result or {})
+    assert "Content differs" not in log_text
