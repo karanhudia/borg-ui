@@ -14,7 +14,7 @@ from app.config import settings
 from app.core.borg_errors import is_borg_warning_exit_code
 from app.core.borg_router import BorgRouter
 from app.database.database import SessionLocal
-from app.database.models import Repository
+from app.database.models import AgentJob, AgentMachine, Repository
 from app.services.notification_service import NotificationService
 from app.services.operations.job_facade import resolve_maintenance_job
 from app.services.restore_check_canary import (
@@ -153,6 +153,28 @@ _MODE_LABELS = {
     "canary": "Canary",
     "probe_paths": "Probe Paths",
 }
+
+
+def _record_where_it_runs(
+    db, job, repository: Repository, on_agent: bool, kept_agent_job_id: int | None
+) -> None:
+    """Spec 2026-12-15 phase 5: where the check runs, for the evidence. An
+    agent run keeps the agent's id and its name as it is now; a check taken
+    up again after a restart keeps what its first process recorded."""
+    operation = job.operation
+    operation.execution_mode = "agent" if on_agent else "server"
+    params = dict(operation.params or {})
+    if not on_agent or "agent_id" in params:
+        return
+    if kept_agent_job_id is not None:
+        agent_job = db.get(AgentJob, kept_agent_job_id)
+        agent_id = agent_job.agent_machine_id if agent_job is not None else None
+    else:
+        agent_id = repository.agent_machine_id
+    agent = db.get(AgentMachine, agent_id) if agent_id is not None else None
+    params["agent_id"] = agent_id
+    params["agent_name"] = agent.name if agent is not None else None
+    operation.params = params
 
 
 class RestoreCheckService:
@@ -295,7 +317,9 @@ class RestoreCheckService:
 
             from app.services.repository_executor import is_agent_executor
 
-            if kept_agent_job_id is not None or is_agent_executor(repository):
+            on_agent = kept_agent_job_id is not None or is_agent_executor(repository)
+            _record_where_it_runs(db, job, repository, on_agent, kept_agent_job_id)
+            if on_agent:
                 # Agent-executor repos verify on the node: the server can't reach
                 # the node's filesystem (or, for agent-owned repos, the repo).
                 await self._execute_agent_restore_check(

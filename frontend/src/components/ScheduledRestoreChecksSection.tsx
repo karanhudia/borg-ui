@@ -35,6 +35,7 @@ import {
 } from '../utils/dateUtils'
 import { usePermissions } from '../hooks/usePermissions'
 import DataTable, { ActionButton, Column } from './DataTable'
+import RestoreCheckRanOn, { RestoreCheckRanOnValue } from './RestoreCheckRanOn'
 import ResponsiveDialog from './shared/ResponsiveDialog'
 import RepoSelect from './RepoSelect'
 import CronBuilderDialog from './shared/CronBuilderDialog'
@@ -81,6 +82,8 @@ interface RestoreCheckJobRow {
   error_message: string | null
   probe_paths: string[]
   mode: 'canary' | 'probe_paths' | 'full_archive'
+  ran_on?: RestoreCheckRanOnValue
+  agent?: string | null
 }
 
 interface RestoreCheckLogJob extends RestoreCheckJobRow {
@@ -286,6 +289,12 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
           {t(modeLabelKey[row.mode])}
         </Typography>
       ),
+    },
+    {
+      id: 'ran_on',
+      label: t('restoreCheckCoverage.ranOn.label'),
+      width: '160px',
+      render: (row) => <RestoreCheckRanOn ranOn={row.ran_on} agent={row.agent} />,
     },
     {
       id: 'archive',

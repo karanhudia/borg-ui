@@ -1,6 +1,6 @@
 # Restore checks as compliance evidence
 
-Issue: #1174. Date: 2026-12-15. Status: phases 1 to 3 done; phases 4 and 5 need design.
+Issue: #1174. Date: 2026-12-15. Status: phases 1 to 3 and 5 done; phase 4 needs design.
 
 ## Problem
 
@@ -31,7 +31,7 @@ means opening each repository and taking screenshots.
 | 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | Done (#1742) |
 | 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | Done |
 | 4 | Verified probe paths: hash selected paths at backup time, compare after restore | Needs design |
-| 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Needs design |
+| 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Done |
 
 Order follows the issue: (2) report section, (3) fleet page, (1) export.
 Phases 4 and 5 need a design pass before they get a plan.
@@ -252,28 +252,56 @@ operation, a new table), how many probe paths and bytes are allowed before
 the hashing cost matters, whether directories hash recursively, and how a
 path missing from the archive is reported (failure or warning).
 
-## Phase 5: where the restore ran (design note, not designed)
+## Phase 5: where the restore ran
 
-An auditor reading the report cannot tell whether a restore check exercised
-the Borg UI host or the machine that would really restore (a managed
-agent). The service already branches on this
-(`RestoreCheckService._execute_agent_restore_check` versus the local path),
-and `operations.execution_mode` has the vocabulary (`server`, `remote_ssh`,
-`agent`, `rclone`), but restore-check operations do not record it, and the
-agent's name is not kept on the operation.
+### Behaviour
 
-Options to weigh in the design pass:
+When a restore check starts, its operation records where it runs:
+`execution_mode` is `agent` when the check is delegated to a managed agent
+and `server` when the Borg UI host runs Borg, and an agent run also keeps
+`params.agent_id` and `params.agent_name` (the name as it was then: an
+agent can be renamed or deleted later). Every reader maps that to one word,
+`ran_on`: `host`, `agent` or `unknown`, plus the agent name.
 
-1. **Record it on the operation.** Set `execution_mode` (and the agent id,
-   through the agent job the check already queues) when the check starts;
-   the coverage rows and the CSV gain `ran_on` and `agent` columns, the
-   history table a column. Historical rows stay unknown.
-2. **Derive it from the repository.** Read `is_agent_executor(repository)`
-   when building the report. No schema change, but it describes where the
-   next check would run, not where a past one did, which is the wrong
-   evidence once a repository moves between host and agent.
+- **Coverage rows** (`last_verdict`) gain `ran_on` and `agent`; the table
+  shows it under the verdict's time.
+- **CSV** gains `ran_on` and `agent` after `last_verdict_at`; the agent
+  name is escaped like a repository name (user input).
+- **History table** (Schedule > Restore checks) gains a "Ran on" column.
+- **Scheduled report**: a "Ran on" count line after the passed/failed line
+  (`- Ran on: Borg UI host 9, agent 3, not recorded 1`), and each failed
+  line names where it ran.
 
-Leaning: option 1. Open questions: whether a check that falls back to the
-host when the agent is offline is a failure or a host run, how SSH
-repositories read (the Borg UI host runs Borg, the data comes over SSH), and
-whether old rows show "unknown" or are backfilled from the agent job table.
+### Decisions
+
+- **Option 1, recorded on the operation; no migration.** `operations`
+  already has `execution_mode` and a `params` JSON column, so the agent id
+  and name sit in `params` next to the check's other inputs.
+- **No fallback to the host when the agent is offline.** The service never
+  falls back today: an unclaimed agent job times out and the check fails,
+  recorded as an agent run. A silent host run would be the wrong evidence
+  for a repository whose real restore happens on the agent. Kept as is.
+- **SSH repositories read `host`.** Borg runs on the Borg UI host and the
+  restored files land there; the data coming over SSH is the repository's
+  location, which the row already shows. `remote_ssh` is not used.
+- **Old rows read `unknown`, no backfill.** Rows copied from the legacy job
+  tables carry `execution_mode = server` whatever ran them, so `ran_on`
+  ignores the column on rows with `params.legacy_id`. Manual and scheduled
+  checks from before this phase carry none and read `unknown`. Post-backup
+  checks have recorded the executor at creation since September
+  (`start_inline_maintenance`, for the runtime reaper): they read `host` or
+  `agent`, the agent without a name. A backfill from `agent_jobs` would be
+  exact only for agent jobs still kept: they are pruned with job history,
+  and a missing one cannot prove a host run. Unknown ages out with
+  retention.
+- **A check taken up again after a restart** keeps what its first process
+  recorded; it records again only if the row has nothing.
+
+### Tests
+
+- Unit: an agent check records `agent` with the agent's id and name; a local
+  and an SSH check record `server`; legacy and unrecorded rows read
+  `unknown`; coverage rows, CSV and report section carry the words.
+- API: the history endpoint returns `ran_on` and `agent`.
+- Frontend: the history column and the coverage caption render each value;
+  a Storybook story shows host, agent and unknown in light and dark.

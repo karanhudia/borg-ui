@@ -139,6 +139,9 @@ async def test_restore_check_success_without_borg_output_saves_summary_logs(
     assert "Archive: archive-1" in log_text
     assert "Mode: Full Archive" in log_text
     assert "Restore verification completed successfully" in log_text
+    # spec phase 5: the Borg UI host ran it
+    assert refreshed_job.operation.execution_mode == "server"
+    assert "agent_id" not in (refreshed_job.operation.params or {})
     verification.close()
 
 
@@ -1335,6 +1338,31 @@ async def test_an_agent_restore_check_that_failed_still_notifies(
     )
     notify.assert_awaited_once()
     assert notify.await_args.kwargs["status"] == "failed"
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_an_agent_restore_check_records_the_agent_it_ran_on(
+    testing_session_local, db_session, agent_restore_check
+):
+    """Spec phase 5: the row keeps the agent's id and its name as it was,
+    so a later rename or delete does not rewrite the evidence."""
+    agent, repo, job = agent_restore_check
+
+    async def agent_fails(agent_job):
+        agent_job.status = "failed"
+        agent_job.error_message = "borg extract exited with code 2"
+
+    await _run_agent_restore_check(
+        testing_session_local, db_session, repo, job, agent_fails
+    )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert refreshed.operation.execution_mode == "agent"
+    assert refreshed.operation.params["agent_id"] == agent.id
+    assert refreshed.operation.params["agent_name"] == "check-agent"
     verification.close()
 
 

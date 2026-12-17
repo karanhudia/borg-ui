@@ -340,6 +340,48 @@ describe('ScheduledRestoreChecksSection', () => {
     expect(screen.getByTestId('terminal-log-viewer')).toBeInTheDocument()
   })
 
+  it('says where each restore check in the history ran', async () => {
+    vi.mocked(repositoriesAPI.getRepositoryRestoreCheckJobs).mockResolvedValue({
+      data: {
+        jobs: [
+          {
+            id: 45,
+            repository_id: 1,
+            status: 'completed',
+            started_at: '2026-01-02T00:00:00Z',
+            completed_at: '2026-01-02T00:02:00Z',
+            archive_name: 'latest-archive',
+            has_logs: false,
+            error_message: null,
+            probe_paths: [],
+            mode: 'canary',
+            ran_on: 'agent',
+            agent: 'office-nas',
+          },
+          {
+            id: 46,
+            repository_id: 1,
+            status: 'failed',
+            started_at: '2026-01-01T00:00:00Z',
+            completed_at: '2026-01-01T00:02:00Z',
+            archive_name: 'older-archive',
+            has_logs: false,
+            error_message: null,
+            probe_paths: [],
+            mode: 'canary',
+            ran_on: 'unknown',
+            agent: null,
+          },
+        ],
+      },
+    } as AxiosResponse)
+
+    renderWithProviders(<ScheduledRestoreChecksSection />)
+
+    expect((await screen.findAllByText('Agent: office-nas')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Not recorded').length).toBeGreaterThan(0)
+  })
+
   it('shows a clear backup-required state for canary checks without logs', async () => {
     const user = userEvent.setup()
     vi.mocked(repositoriesAPI.getRepositoryRestoreCheckJobs).mockResolvedValue({

@@ -344,3 +344,98 @@ def test_restore_check_csv_requires_admin(test_client, request, headers_fixture)
     assert response.json()["detail"] == {
         "key": "backend.errors.settings.adminAccessRequired"
     }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "execution_mode, params, expected",
+    [
+        ("agent", {"agent_id": 4, "agent_name": "laptop"}, ("agent", "laptop")),
+        # an inline post-backup check recorded the mode, not the agent
+        ("agent", {}, ("agent", None)),
+        ("server", {}, ("host", None)),
+        (None, {}, ("unknown", None)),
+        # copied from the legacy tables: `server` whatever ran it
+        ("server", {"legacy_id": 9}, ("unknown", None)),
+        ("agent", None, ("agent", None)),
+    ],
+)
+def test_restore_check_ran_on(execution_mode, params, expected):
+    from app.services.backup_monitoring_service import restore_check_ran_on
+
+    assert restore_check_ran_on(execution_mode, params) == expected
+
+
+@pytest.mark.unit
+def test_coverage_and_csv_say_where_the_last_verdict_ran(db_session):
+    import csv
+    import io
+
+    from app.services.restore_check_coverage import restore_check_coverage_csv
+
+    db_session.add_all([_repo("laptop"), _repo("nas"), _repo("old")])
+    db_session.commit()
+    for path, mode, params in (
+        ("/repos/laptop", "agent", {"agent_id": 3, "agent_name": "=laptop-agent"}),
+        ("/repos/nas", "server", {}),
+        ("/repos/old", None, {}),
+    ):
+        seed_job_operation(
+            db_session,
+            "restore_check",
+            repository=path,
+            status="completed",
+            started_at=NAIVE_NOW - timedelta(hours=2),
+            completed_at=NAIVE_NOW - timedelta(hours=1),
+            execution_mode=mode,
+            params=params,
+        )
+    db_session.commit()
+
+    rows = _rows(db_session)
+    assert rows["laptop"]["last_verdict"]["ran_on"] == "agent"
+    assert rows["laptop"]["last_verdict"]["agent"] == "=laptop-agent"
+    assert rows["nas"]["last_verdict"]["ran_on"] == "host"
+    assert rows["nas"]["last_verdict"]["agent"] is None
+    assert rows["old"]["last_verdict"]["ran_on"] == "unknown"
+
+    repos = db_session.query(Repository).all()
+    text = restore_check_coverage_csv(db_session, repos, NOW)
+    header = text.split("\r\n", 1)[0].split(",")
+    assert header.index("ran_on") == header.index("last_verdict_at") + 1
+    assert header.index("agent") == header.index("ran_on") + 1
+    by_name = {
+        r["repository"]: r for r in csv.DictReader(io.StringIO(text, newline=""))
+    }
+    # an agent name is user input: escaped like a repository name
+    assert (by_name["laptop"]["ran_on"], by_name["laptop"]["agent"]) == (
+        "agent",
+        "'=laptop-agent",
+    )
+    assert (by_name["nas"]["ran_on"], by_name["nas"]["agent"]) == ("host", "")
+    assert by_name["old"]["ran_on"] == "unknown"
+
+
+@pytest.mark.unit
+def test_restore_check_history_says_where_each_check_ran(
+    test_client, test_db, admin_headers
+):
+    repo = _repo("laptop")
+    test_db.add(repo)
+    test_db.commit()
+    seed_job_operation(
+        test_db,
+        "restore_check",
+        repository_id=repo.id,
+        status="completed",
+        started_at=NAIVE_NOW - timedelta(hours=2),
+        completed_at=NAIVE_NOW - timedelta(hours=1),
+        execution_mode="agent",
+        params={"agent_id": 3, "agent_name": "laptop-agent"},
+    )
+    test_db.commit()
+
+    jobs = test_client.get(
+        f"/api/repositories/{repo.id}/restore-check-jobs", headers=admin_headers
+    ).json()["jobs"]
+    assert [(j["ran_on"], j["agent"]) for j in jobs] == [("agent", "laptop-agent")]

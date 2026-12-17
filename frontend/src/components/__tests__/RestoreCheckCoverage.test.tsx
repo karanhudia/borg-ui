@@ -22,6 +22,8 @@ const data: RestoreCheckCoverageData = {
         status: 'completed',
         completed_at: '2026-05-19T03:10:00+00:00',
         operation_id: 4,
+        ran_on: 'agent',
+        agent: 'docs-nas',
       },
       last_passed_at: '2026-05-19T03:10:00+00:00',
       passed_30d: 4,
@@ -38,6 +40,8 @@ const data: RestoreCheckCoverageData = {
         status: 'failed',
         completed_at: '2026-05-20T05:30:00+00:00',
         operation_id: 9,
+        ran_on: 'host',
+        agent: null,
       },
       last_passed_at: null,
       passed_30d: 0,
@@ -58,6 +62,9 @@ describe('RestoreCheckCoverage', () => {
     expect(screen.getAllByText('Not scheduled').length).toBeGreaterThan(0)
     expect(screen.getAllByText('0 passed, 2 failed').length).toBeGreaterThan(0)
     expect(screen.getByText(/Job history is kept 14 days/)).toBeInTheDocument()
+    // spec phase 5: where each last verdict ran
+    expect(screen.getAllByText('Agent: docs-nas').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Borg UI host').length).toBeGreaterThan(0)
   })
 
   it('shows the empty state without repositories', () => {

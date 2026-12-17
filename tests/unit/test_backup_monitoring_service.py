@@ -384,7 +384,7 @@ async def test_send_backup_report_now_dispatches_and_updates_last_sent(db_sessio
     assert settings.backup_reports_last_sent_at == now.replace(tzinfo=None)
 
 
-def _restore_check(db, path, status, completed_at):
+def _restore_check(db, path, status, completed_at, **where):
     seed_job_operation(
         db,
         "restore_check",
@@ -392,6 +392,7 @@ def _restore_check(db, path, status, completed_at):
         status=status,
         started_at=completed_at - timedelta(minutes=5),
         completed_at=completed_at,
+        **where,
     )
 
 
@@ -424,11 +425,24 @@ def test_build_backup_report_summarises_restore_checks(db_session):
             ),
         ]
     )
-    _restore_check(db_session, "/repos/docs", "completed", now - timedelta(days=1))
+    _restore_check(
+        db_session,
+        "/repos/docs",
+        "completed",
+        now - timedelta(days=1),
+        execution_mode="server",
+    )
     _restore_check(
         db_session, "/repos/docs", "completed_with_warnings", now - timedelta(days=2)
     )
-    _restore_check(db_session, "/repos/ledger", "failed", now - timedelta(hours=3))
+    _restore_check(
+        db_session,
+        "/repos/ledger",
+        "failed",
+        now - timedelta(hours=3),
+        execution_mode="agent",
+        params={"agent_id": 2, "agent_name": "ledger-box"},
+    )
     # cancelled is no verdict, and a verdict before the window is not counted
     _restore_check(db_session, "/repos/ledger", "cancelled", now - timedelta(hours=1))
     _restore_check(db_session, "/repos/old", "failed", now - timedelta(days=30))
@@ -444,7 +458,8 @@ def test_build_backup_report_summarises_restore_checks(db_session):
     assert " to 2026-05-20T08:30:00+00:00\n- Passed" in body
     assert "job history is kept" not in body
     assert "- Passed: 2, failed: 1, never verified: 3 repositories" in body
-    assert "- Failed: ledger at 2026-05-20T05:30:00" in body
+    assert "- Ran on: Borg UI host 1, agent 1, not recorded 1" in body
+    assert "- Failed: ledger at 2026-05-20T05:30:00+00:00 on agent ledger-box" in body
     # never passed: failed only (ledger, old) or never run (unchecked)
     for name in ("ledger", "old", "unchecked"):
         assert f"- Never verified: {name}" in body

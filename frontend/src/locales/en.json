@@ -4726,7 +4726,15 @@
     "neverPassed": "Never passed",
     "retentionNote": "Job history is kept {{retention}} days, shorter than the {{days}}-day window. Older checks are not counted, and a failure older than that is not seen; the last pass is still shown.",
     "emptyTitle": "No repositories",
-    "emptyDescription": "Add a repository to see its restore-check coverage here."
+    "emptyDescription": "Add a repository to see its restore-check coverage here.",
+    "ranOn": {
+      "label": "Ran on",
+      "host": "Borg UI host",
+      "agent": "Agent: {{name}}",
+      "agentUnnamed": "Agent",
+      "unknown": "Not recorded",
+      "unknownHint": "Where this check ran was not recorded. Checks from older versions do not have it."
+    }
   },
   "scheduledRestoreChecks": {
     "sectionTitle": "Restore Checks",

@@ -40,6 +40,20 @@ REPORT_LIST_LIMIT = 10
 RESTORE_CHECK_VERDICTS = SUCCESS_STATUSES | {"failed"}
 
 
+def restore_check_ran_on(
+    execution_mode: Optional[str], params: Optional[dict]
+) -> tuple[str, Optional[str]]:
+    """Where a restore check ran (spec 2026-12-15 phase 5): `host`, `agent`
+    or `unknown`, and the agent's name as it was then. Rows copied from the
+    legacy job tables say `server` whatever ran them, so they read unknown."""
+    params = params or {}
+    if not execution_mode or params.get("legacy_id") is not None:
+        return "unknown", None
+    if execution_mode == "agent":
+        return "agent", params.get("agent_name")
+    return "host", None
+
+
 @dataclass(frozen=True)
 class StaleRepository:
     id: int
@@ -510,7 +524,13 @@ def _restore_check_lines(
     kept when job-history retention prunes the operations: a repository
     whose checks only ever failed is not verified either."""
     verdicts = (
-        db.query(Operation.status, Operation.completed_at, Repository.name)
+        db.query(
+            Operation.status,
+            Operation.completed_at,
+            Operation.execution_mode,
+            Operation.params,
+            Repository.name,
+        )
         .join(Repository, Operation.repository_id == Repository.id)
         .filter(
             Operation.kind == "restore_check",
@@ -539,15 +559,38 @@ def _restore_check_lines(
         if (now - period_start).total_seconds() > retention_days * 86400
         else []
     )
+    places = [restore_check_ran_on(v.execution_mode, v.params) for v in verdicts]
+    ran_on_counts = [
+        f"{label} {count}"
+        for word, label in (
+            ("host", "Borg UI host"),
+            ("agent", "agent"),
+            ("unknown", "not recorded"),
+        )
+        if (count := sum(1 for place, _ in places if place == word))
+    ]
+
+    def where(place: str, agent: Optional[str]) -> str:
+        if place == "host":
+            return " on the Borg UI host"
+        if place == "agent":
+            return f" on agent {agent}" if agent else " on an agent"
+        return ""
+
     return [
         "Restore checks",
         f"Window: {serialize_datetime(period_start)} to {serialize_datetime(now)}",
         *retention_note,
         f"- Passed: {len(verdicts) - len(failed)}, failed: {len(failed)}, "
         f"never verified: {len(never_verified)} repositories",
+        *([f"- Ran on: {', '.join(ran_on_counts)}"] if ran_on_counts else []),
         *_capped(
             "Failed",
-            [f"{v.name} at {serialize_datetime(v.completed_at)}" for v in failed],
+            [
+                f"{v.name} at {serialize_datetime(v.completed_at)}{where(*place)}"
+                for v, place in zip(verdicts, places)
+                if v.status == "failed"
+            ],
         ),
         *_capped("Never verified", never_verified),
         "",

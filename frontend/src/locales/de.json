@@ -4726,7 +4726,15 @@
     "neverPassed": "Nie bestanden",
     "retentionNote": "Der Jobverlauf wird {{retention}} Tage aufbewahrt, kürzer als das Fenster von {{days}} Tagen. Ältere Prüfungen werden nicht gezählt, und ein älterer Fehlschlag ist nicht sichtbar; die letzte bestandene Prüfung wird weiterhin angezeigt.",
     "emptyTitle": "Keine Repositorys",
-    "emptyDescription": "Fügen Sie ein Repository hinzu, um hier die Abdeckung der Wiederherstellungsprüfungen zu sehen."
+    "emptyDescription": "Fügen Sie ein Repository hinzu, um hier die Abdeckung der Wiederherstellungsprüfungen zu sehen.",
+    "ranOn": {
+      "label": "Ausgeführt auf",
+      "host": "Borg UI Host",
+      "agent": "Agent: {{name}}",
+      "agentUnnamed": "Agent",
+      "unknown": "Nicht erfasst",
+      "unknownHint": "Wo diese Prüfung lief, wurde nicht erfasst. Prüfungen aus älteren Versionen haben diese Angabe nicht."
+    }
   },
   "scheduledRestoreChecks": {
     "sectionTitle": "Restore-Prüfungen",

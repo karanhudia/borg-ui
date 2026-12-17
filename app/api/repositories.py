@@ -7618,6 +7618,8 @@ def get_repository_restore_check_jobs(
     limit: int = 10,
 ):
     """Get recent restore verification jobs for a repository."""
+    from app.services.restore_check_coverage import ran_on_fields
+
     try:
         jobs = get_repository_maintenance_jobs(
             db, current_user, repo_id, "restore_check", limit=limit
@@ -7640,6 +7642,7 @@ def get_repository_restore_check_jobs(
                             probe_paths=probe_paths,
                             full_archive=bool(job.full_archive),
                         ),
+                        **ran_on_fields(job.operation),
                     }
                 )(json.loads(job.probe_paths) if job.probe_paths else [])
                 for job in jobs

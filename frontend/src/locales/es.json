@@ -4726,7 +4726,15 @@
     "neverPassed": "Nunca correcta",
     "retentionNote": "El historial de trabajos se conserva {{retention}} días, menos que la ventana de {{days}} días. Las comprobaciones anteriores no se cuentan y un fallo más antiguo no se ve; la última correcta se sigue mostrando.",
     "emptyTitle": "No hay repositorios",
-    "emptyDescription": "Añada un repositorio para ver aquí la cobertura de sus comprobaciones de restauración."
+    "emptyDescription": "Añada un repositorio para ver aquí la cobertura de sus comprobaciones de restauración.",
+    "ranOn": {
+      "label": "Ejecutado en",
+      "host": "Host de Borg UI",
+      "agent": "Agente: {{name}}",
+      "agentUnnamed": "Agente",
+      "unknown": "No registrado",
+      "unknownHint": "No se registró dónde se ejecutó esta comprobación. Las comprobaciones de versiones anteriores no lo tienen."
+    }
   },
   "scheduledRestoreChecks": {
     "sectionTitle": "Comprobaciones de restauración",
