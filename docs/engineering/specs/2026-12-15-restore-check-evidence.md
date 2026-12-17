@@ -1,6 +1,6 @@
 # Restore checks as compliance evidence
 
-Issue: #1174. Date: 2026-12-15. Status: phases 1 to 5 done; agent support for phase 4 is a follow-up.
+Issue: #1174. Date: 2026-12-15. Status: phases 1 to 5 done; agent support for phase 4 is #1753.
 
 ## Problem
 
@@ -30,7 +30,7 @@ means opening each repository and taking screenshots.
 | 1 | Restore-check section in the scheduled backup report, with its own toggle | Done (#1741) |
 | 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | Done (#1742) |
 | 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | Done (#1749) |
-| 4 | Verified probe paths: compare restored probe files with the archive's hashes | Done (Borg UI host); agent repositories are the follow-up below |
+| 4 | Verified probe paths: compare restored probe files with the archive's hashes | Done (Borg UI host); agent repositories: #1753 |
 | 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Done (#1752) |
 
 Order follows the issue: (2) report section, (3) fleet page, (1) export.
@@ -302,7 +302,7 @@ operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
 - **Full-archive mode is not hashed**: it already reads every item, and a
   second full read would double the check for no new evidence.
 
-### Follow-up: agent repositories
+### Follow-up: agent repositories (#1753)
 
 The agent restores into a directory only it can read, so the comparison
 has to run there. Shape: the restore job's `verify` gains
