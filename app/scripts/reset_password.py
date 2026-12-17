@@ -22,9 +22,10 @@ Exit codes:
 
 import os
 import sys
+from datetime import datetime, timezone
 
 import bcrypt
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from app.database.url_utils import sqlite_database_missing
 
@@ -37,6 +38,22 @@ def _database_url() -> str:
     from app.config import settings
 
     return settings.database_url
+
+
+def _end_login_sessions(conn, user_id: int) -> None:
+    """End the user's login sessions, as a password reset in the app does.
+    A database the app has not migrated yet has no sessions to end."""
+    inspector = inspect(conn)
+    if not inspector.has_table("login_sessions"):
+        return
+    conn.execute(
+        text("DELETE FROM login_sessions WHERE user_id = :user_id"),
+        {"user_id": user_id},
+    )
+    conn.execute(
+        text("UPDATE users SET sessions_revoked_at = :now WHERE id = :user_id"),
+        {"now": datetime.now(timezone.utc).replace(tzinfo=None), "user_id": user_id},
+    )
 
 
 def reset_password(username: str, new_password: str, database_url: str) -> None:
@@ -78,6 +95,7 @@ def reset_password(username: str, new_password: str, database_url: str) -> None:
                 ),
                 {"password_hash": password_hash, "off": False, "username": username},
             )
+            _end_login_sessions(conn, row[0])
         print(f"Password reset successfully for user '{username}'.")
 
     except SystemExit:

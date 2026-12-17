@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.core.agent_auth import AGENT_AUTH_HEADER
 from app.core.security import get_password_hash
 from app.services.operations.executors import load_default_executors
+from app.services.agent_job_secrets import unseal_job_payload
 from app.database.models import (
     AgentJob,
     AgentJobLog,
@@ -665,7 +666,9 @@ class TestBackupStart:
         assert agent_job.payload["backup"]["source_paths"] == ["/home/user/docs"]
         assert agent_job.payload["backup"]["exclude_patterns"] == ["*.tmp"]
         assert agent_job.payload["backup"]["custom_flags"] == "--one-file-system"
-        assert agent_job.payload["secrets"] == {
+        # Stored encrypted; the agent is sent the plain value.
+        assert "repo-secret" not in json.dumps(agent_job.payload)
+        assert unseal_job_payload(agent_job.payload)["secrets"] == {
             "BORG_PASSPHRASE": {"value": "repo-secret"}
         }
 
@@ -1203,7 +1206,9 @@ class TestBackupRetry:
         assert agent_job.payload["backup"]["source_paths"] == ["/home/user/docs"]
         assert agent_job.payload["backup"]["exclude_patterns"] == ["*.tmp"]
         assert agent_job.payload["backup"]["custom_flags"] == "--stats"
-        assert agent_job.payload["secrets"] == {
+        # Stored encrypted; the agent is sent the plain value.
+        assert "agent-secret" not in json.dumps(agent_job.payload)
+        assert unseal_job_payload(agent_job.payload)["secrets"] == {
             "BORG_PASSPHRASE": {"value": "agent-secret"}
         }
 

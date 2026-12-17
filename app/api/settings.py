@@ -1,5 +1,5 @@
 import asyncio
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -29,6 +29,7 @@ from app.core.security import (
     user_creation_turn,
     verify_password,
 )
+from app.core.login_sessions import current_session_id, end_user_sessions
 from app.core.user_deletion import detach_user_delete_references
 from app.core.features import (
     FEATURES,
@@ -1622,6 +1623,8 @@ async def update_user(
 
         if user_data.is_active is not None:
             user.is_active = user_data.is_active
+            if not user_data.is_active:
+                end_user_sessions(db, user.id)
 
         if user_data.role is not None:
             user.role = user_data.role
@@ -1760,6 +1763,7 @@ def reset_user_password(
             raise HTTPException(
                 status_code=404, detail={"key": "backend.errors.settings.userNotFound"}
             )
+        end_user_sessions(db, user_id)
         db.commit()
 
         logger.info("User password reset", user_id=user_id, reset_by=reset_by)
@@ -1781,11 +1785,12 @@ def reset_user_password(
 @router.post("/change-password")
 @ends_read_on_return
 def change_password(
+    request: Request,
     password_data: PasswordChange,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Change current user's password"""
+    """Change current user's password; the user's other login sessions end."""
     try:
         # Verify current password
         checked_hash = current_user.password_hash
@@ -1802,6 +1807,7 @@ def change_password(
             current_user.id,
             checked_hash,
             get_password_hash(password_data.new_password),
+            keep_session_id=current_session_id(request),
             must_change_password=False,
             updated_at=datetime.utcnow(),
         ):

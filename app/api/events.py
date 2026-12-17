@@ -144,7 +144,8 @@ async def stream_events(request: Request, token: str = None):
     try:
         # Try to get user from token query parameter (for EventSource)
         # or from Authorization header
-        from app.core.security import verify_token
+        from app.core.login_sessions import token_session_is_valid
+        from app.core.security import verify_access_token
         from app.database.database import SessionLocal
 
         token_str = None
@@ -166,8 +167,8 @@ async def stream_events(request: Request, token: str = None):
             )
 
         # Verify token and get username
-        username = verify_token(token_str)
-        if not username:
+        payload = verify_access_token(token_str)
+        if not payload:
             raise HTTPException(
                 status_code=401,
                 detail={"key": "backend.errors.events.invalidAuthCredentials"},
@@ -177,8 +178,12 @@ async def stream_events(request: Request, token: str = None):
         # Close it immediately to avoid holding connections during SSE streaming
         db = SessionLocal()
         try:
-            user = db.query(User).filter(User.username == username).first()
-            if not user or not user.is_active:
+            user = db.query(User).filter(User.username == payload["sub"]).first()
+            if (
+                not user
+                or not user.is_active
+                or not token_session_is_valid(db, payload, user)
+            ):
                 raise HTTPException(
                     status_code=401,
                     detail={"key": "backend.errors.events.userNotFoundOrInactive"},

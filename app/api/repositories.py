@@ -179,6 +179,14 @@ from app.utils.archive_job_metadata import enrich_archives_with_backup_metadata
 from app.utils import fs
 from app.utils.ssh_paths import apply_ssh_command_prefix
 from app.utils.repository_paths import build_ssh_repository_path
+from app.utils.script_param_secrets import (
+    inline_script_secret_names,
+    mask_parameter_values,
+    mask_source_location_parameters,
+    script_secret_names_lookup,
+    seal_parameter_values,
+    seal_source_location_parameters,
+)
 from app.utils.source_locations import (
     decode_source_locations,
     legacy_source_fields,
@@ -1247,11 +1255,22 @@ def _repository_source_locations(repository: Repository) -> list[Dict[str, Any]]
     )
 
 
+def _previous_source_locations(repository: Repository):
+    """The stored sources, for keeping masked values; None when they no
+    longer decode."""
+    try:
+        return _repository_source_locations(repository)
+    except ValueError:
+        return None
+
+
 def _normalize_repository_source_payload(
     *,
+    db: Session,
     source_locations: Optional[List[Dict[str, Any]]],
     source_connection_id: Optional[int],
     source_directories: Optional[List[str]],
+    previous_source_locations: Optional[List[Dict[str, Any]]] = None,
 ) -> tuple[list[Dict[str, Any]], Optional[int], list[str]]:
     try:
         normalized = normalize_source_locations(
@@ -1269,6 +1288,11 @@ def _normalize_repository_source_payload(
     if not normalized:
         return [], source_connection_id, source_directories or []
 
+    # Per-source script password values are stored encrypted; `***` keeps
+    # the stored value of the same hook.
+    normalized = seal_source_location_parameters(
+        normalized, script_secret_names_lookup(db), previous_source_locations
+    )
     _source_type, legacy_connection_id, flattened_paths = legacy_source_fields(
         normalized
     )
@@ -2854,6 +2878,7 @@ async def _create_agent_repository_record(
         source_connection_id,
         source_directories,
     ) = _normalize_repository_source_payload(
+        db=db,
         source_locations=repo_data.source_locations,
         source_connection_id=repo_data.source_connection_id,
         source_directories=repo_data.source_directories,
@@ -3094,6 +3119,7 @@ async def _create_rclone_repository_record(
         source_connection_id,
         source_directories,
     ) = _normalize_repository_source_payload(
+        db=db,
         source_locations=repo_data.source_locations,
         source_connection_id=repo_data.source_connection_id,
         source_directories=repo_data.source_directories,
@@ -3236,6 +3262,7 @@ async def _create_direct_rclone_repository_record(
         source_connection_id,
         source_directories,
     ) = _normalize_repository_source_payload(
+        db=db,
         source_locations=repo_data.source_locations,
         source_connection_id=repo_data.source_connection_id,
         source_directories=repo_data.source_directories,
@@ -3308,6 +3335,7 @@ async def _import_rclone_repository_record(
         source_connection_id,
         source_directories,
     ) = _normalize_repository_source_payload(
+        db=db,
         source_locations=repo_data.source_locations,
         source_connection_id=repo_data.source_connection_id,
         source_directories=repo_data.source_directories,
@@ -3502,6 +3530,7 @@ async def _import_direct_rclone_repository_record(
         source_connection_id,
         source_directories,
     ) = _normalize_repository_source_payload(
+        db=db,
         source_locations=repo_data.source_locations,
         source_connection_id=repo_data.source_connection_id,
         source_directories=repo_data.source_directories,
@@ -3685,6 +3714,7 @@ def get_repositories(
         }
         schedule_summaries = _repository_schedule_summaries(db, repository_ids)
         page = _load_list_page_rows(db, repositories, repository_ids)
+        secret_names = script_secret_names_lookup(db)
         for repo in repositories:
             schedule_summary = schedule_summaries[repo.id]
             source_directories = _decode_json_list_field(repo.source_directories)
@@ -3697,11 +3727,16 @@ def get_repositories(
                 "encryption": repo.encryption,
                 "compression": repo.compression,
                 "source_directories": source_directories,
-                "source_locations": decode_source_locations(
-                    repo.source_locations,
-                    source_type="remote" if repo.source_ssh_connection_id else "local",
-                    source_ssh_connection_id=repo.source_ssh_connection_id,
-                    source_directories=source_directories,
+                "source_locations": mask_source_location_parameters(
+                    decode_source_locations(
+                        repo.source_locations,
+                        source_type=(
+                            "remote" if repo.source_ssh_connection_id else "local"
+                        ),
+                        source_ssh_connection_id=repo.source_ssh_connection_id,
+                        source_directories=source_directories,
+                    ),
+                    secret_names,
                 ),
                 "exclude_patterns": _decode_json_list_field(repo.exclude_patterns),
                 "repository_type": repo.repository_type,
@@ -3735,8 +3770,14 @@ def get_repositories(
                 "updated_at": format_datetime(repo.updated_at),
                 "pre_backup_script": repo.pre_backup_script,
                 "post_backup_script": repo.post_backup_script,
-                "pre_backup_script_parameters": repo.pre_backup_script_parameters,
-                "post_backup_script_parameters": repo.post_backup_script_parameters,
+                "pre_backup_script_parameters": mask_parameter_values(
+                    repo.pre_backup_script_parameters,
+                    inline_script_secret_names(repo.pre_backup_script),
+                ),
+                "post_backup_script_parameters": mask_parameter_values(
+                    repo.post_backup_script_parameters,
+                    inline_script_secret_names(repo.post_backup_script),
+                ),
                 "hook_timeout": repo.hook_timeout,
                 "pre_hook_timeout": repo.pre_hook_timeout,
                 "post_hook_timeout": repo.post_hook_timeout,
@@ -4146,6 +4187,7 @@ async def create_repository(
             source_connection_id,
             source_directories,
         ) = _normalize_repository_source_payload(
+            db=db,
             source_locations=repo_data.source_locations,
             source_connection_id=repo_data.source_connection_id,
             source_directories=repo_data.source_directories,
@@ -4536,6 +4578,7 @@ async def import_repository(
             source_connection_id,
             source_directories,
         ) = _normalize_repository_source_payload(
+            db=db,
             source_locations=repo_data.source_locations,
             source_connection_id=repo_data.source_connection_id,
             source_directories=repo_data.source_directories,
@@ -5064,7 +5107,10 @@ def _repository_detail_answer(
             "source_directories": _decode_json_list_field(
                 repository.source_directories
             ),
-            "source_locations": _repository_source_locations(repository),
+            "source_locations": mask_source_location_parameters(
+                _repository_source_locations(repository),
+                script_secret_names_lookup(db),
+            ),
             "upload_ratelimit_kib": repository.upload_ratelimit_kib,
             "history_index_excludes": (
                 list(DEFAULT_HISTORY_INDEX_EXCLUDES)
@@ -6070,9 +6116,11 @@ async def update_repository(
                 source_connection_id,
                 source_directories,
             ) = _normalize_repository_source_payload(
+                db=db,
                 source_locations=source_locations_input,
                 source_connection_id=source_connection_id_input,
                 source_directories=source_directories_input,
+                previous_source_locations=_previous_source_locations(repository),
             )
             repository.source_directories = (
                 json.dumps(source_directories) if source_directories else None
@@ -6098,14 +6146,20 @@ async def update_repository(
         if repo_data.post_backup_script is not None:
             repository.post_backup_script = repo_data.post_backup_script
 
+        # Password values (by the inline script's parameter names) are stored
+        # encrypted; `***` keeps the stored value.
         if repo_data.pre_backup_script_parameters is not None:
-            repository.pre_backup_script_parameters = (
-                repo_data.pre_backup_script_parameters
+            repository.pre_backup_script_parameters = seal_parameter_values(
+                repo_data.pre_backup_script_parameters,
+                inline_script_secret_names(repository.pre_backup_script),
+                repository.pre_backup_script_parameters,
             )
 
         if repo_data.post_backup_script_parameters is not None:
-            repository.post_backup_script_parameters = (
-                repo_data.post_backup_script_parameters
+            repository.post_backup_script_parameters = seal_parameter_values(
+                repo_data.post_backup_script_parameters,
+                inline_script_secret_names(repository.post_backup_script),
+                repository.post_backup_script_parameters,
             )
 
         if repo_data.hook_timeout is not None:

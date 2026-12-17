@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react'
+import React, { useCallback, useState, useEffect } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
@@ -14,7 +15,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { authAPI, settingsAPI } from '../services/api'
+import { authAPI, settingsAPI, OidcPendingLinkResponse } from '../services/api'
 import { toast } from 'react-hot-toast'
 import QRCode from 'qrcode'
 import { useAuth } from '../hooks/useAuth'
@@ -34,6 +35,7 @@ import { createPasskeyCredential } from '../utils/webauthn'
 import { getDefaultPasskeyDeviceName } from '../utils/passkeyDeviceName'
 import AccountSecuritySettingsSection from './AccountSecuritySettingsSection'
 import ResponsiveDialog from './shared/ResponsiveDialog'
+import OidcLinkConfirmationDialog from './OidcLinkConfirmationDialog'
 
 const AccountTab: React.FC = () => {
   const { t } = useTranslation()
@@ -79,6 +81,10 @@ const AccountTab: React.FC = () => {
   const [showPasskeyDialog, setShowPasskeyDialog] = useState(false)
   const [passkeyPassword, setPasskeyPassword] = useState('')
   const [isStartingOidcLink, setIsStartingOidcLink] = useState(false)
+  const [pendingOidcLink, setPendingOidcLink] = useState<OidcPendingLinkResponse | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const oidcLinkParam = searchParams.get('oidc_link')
+  const oidcErrorParam = searchParams.get('oidc_error')
   const { data: authConfig } = useQuery({
     queryKey: ['authConfig'],
     queryFn: async () => {
@@ -249,6 +255,33 @@ const AccountTab: React.FC = () => {
     },
   })
 
+  const completeOidcLinkMutation = useMutation({
+    mutationFn: (linkId: string) => authAPI.completeOidcLink(linkId),
+    onSuccess: async () => {
+      setPendingOidcLink(null)
+      toast.success(t('settings.account.security.ssoLinkedToast'))
+      await refreshUser()
+      trackSettings(EventAction.CREATE, {
+        section: 'account',
+        operation: 'link_oidc',
+        surface: 'security',
+      })
+    },
+    onError: (error: unknown) => {
+      setPendingOidcLink(null)
+      toast.error(
+        translateBackendKey(getApiErrorDetail(error)) ||
+          t('settings.account.security.ssoLinkFailed')
+      )
+    },
+  })
+
+  const cancelPendingOidcLink = () => {
+    setPendingOidcLink(null)
+    // Best effort: the pending link expires by itself within minutes.
+    authAPI.cancelPendingOidcLink().catch(() => undefined)
+  }
+
   const updateProfileMutation = useMutation({
     mutationFn: async (data: AccountProfileFormData) => {
       await settingsAPI.updateProfile({
@@ -330,6 +363,56 @@ const AccountTab: React.FC = () => {
       setIsStartingOidcLink(false)
     }
   }
+
+  const clearOidcParams = useCallback(() => {
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete('oidc_link')
+        next.delete('oidc_error')
+        return next
+      },
+      { replace: true }
+    )
+  }, [setSearchParams])
+
+  // Back from the identity provider: a link is only pending until this
+  // signed-in account confirms it here.
+  useEffect(() => {
+    if (!userId) return
+    if (oidcErrorParam) {
+      // Only a known error key is shown, never text taken from the address.
+      toast.error(
+        /^backend\.errors\.auth\.\w+$/.test(oidcErrorParam)
+          ? translateBackendKey({ key: oidcErrorParam })
+          : t('settings.account.security.ssoLinkFailed')
+      )
+      clearOidcParams()
+      return
+    }
+    if (oidcLinkParam !== 'pending') return
+    let cancelled = false
+    setAccountView('security')
+    authAPI
+      .getPendingOidcLink()
+      .then((response) => {
+        if (!cancelled) setPendingOidcLink(response.data)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          toast.error(
+            translateBackendKey(getApiErrorDetail(error)) ||
+              t('settings.account.security.ssoLinkFailed')
+          )
+        }
+      })
+      .finally(() => {
+        if (!cancelled) clearOidcParams()
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [clearOidcParams, oidcErrorParam, oidcLinkParam, t, userId])
 
   useEffect(() => {
     if (!userId) return
@@ -531,6 +614,16 @@ const AccountTab: React.FC = () => {
             new_password: changePasswordForm.new_password,
           })
         }}
+      />
+
+      <OidcLinkConfirmationDialog
+        identity={pendingOidcLink?.email || pendingOidcLink?.username || null}
+        username={username}
+        isPending={completeOidcLinkMutation.isPending}
+        onCancel={cancelPendingOidcLink}
+        onConfirm={() =>
+          pendingOidcLink && completeOidcLinkMutation.mutate(pendingOidcLink.link_id)
+        }
       />
 
       <ResponsiveDialog

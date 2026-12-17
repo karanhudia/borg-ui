@@ -15,6 +15,7 @@ from jwt.exceptions import PyJWKClientError, PyJWTError
 from sqlalchemy.orm import Session
 
 from app.config import settings as app_settings
+from app.core.forwarded import request_from_trusted_proxy
 from app.database.models import SystemSettings
 
 
@@ -108,15 +109,9 @@ def generate_pkce_code_challenge(code_verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
-def _request_client_host(request) -> str:
-    if request.client and request.client.host:
-        return request.client.host
-    return ""
-
-
 def request_uses_trusted_proxy(request) -> bool:
-    client_host = _request_client_host(request)
-    return client_host in app_settings.trusted_proxies
+    # The transport peer: request.client is already the forwarded client.
+    return request_from_trusted_proxy(request)
 
 
 def build_external_base_url(request) -> str:

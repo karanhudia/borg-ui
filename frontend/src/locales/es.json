@@ -2764,7 +2764,12 @@
         "ssoLinkedDescription": "Esta cuenta puede iniciar sesión a través del proveedor de identidad configurado.",
         "ssoUnlinkButton": "Desvincular SSO",
         "ssoUnlinkedToast": "Inicio de sesión único desvinculado",
-        "ssoUnlinkFailed": "Error al desvincular el inicio de sesión único"
+        "ssoUnlinkFailed": "Error al desvincular el inicio de sesión único",
+        "ssoLinkConfirmTitle": "¿Vincular esta identidad de inicio de sesión único?",
+        "ssoLinkConfirmDescription": "{{identity}} inició sesión en el proveedor de identidad. ¿Vincularla a tu cuenta de Borg UI {{username}}?",
+        "ssoLinkConfirmButton": "Vincular",
+        "ssoLinkedToast": "Inicio de sesión único vinculado",
+        "ssoLinkFailed": "Error al vincular el inicio de sesión único"
       },
       "access": {
         "title": "Access",
@@ -6094,6 +6099,8 @@
         "invalidAuthToken": "Token de autenticación inválido",
         "invalidOrExpiredToken": "Token inválido o caducado",
         "proxyHeaderRequired": "Se requiere el encabezado de autenticación del proxy inverso \"{{header}}\"",
+        "proxyHeaderConflict": "El proxy inverso envió valores contradictorios en \"{{header}}\"",
+        "proxyPeerNotTrusted": "Esta solicitud no procede de un proxy inverso de confianza",
         "localLoginDisabled": "El inicio de sesión integrado con contraseña y passkey está desactivado porque el inicio de sesión único es obligatorio",
         "invalidTotpCode": "Código de autenticación no válido",
         "tooManyAttempts": "Demasiados intentos de inicio de sesión. Vuelve a intentarlo en {{retryAfterSeconds}} segundos.",
@@ -6123,7 +6130,9 @@
         "oidcTemplateUserNotFound": "No se encontró el usuario plantilla configurado para el inicio de sesión único",
         "mcpTokenNotForApi": "Este token es para clientes MCP y no se puede usar con la API.",
         "notAvailableOverMcp": "Esta acción no está disponible para las conexiones MCP.",
-        "browserSessionRequired": "Abre Borg UI en el navegador para hacer esto. Los tokens y las conexiones de IA no pueden."
+        "browserSessionRequired": "Abre Borg UI en el navegador para hacer esto. Los tokens y las conexiones de IA no pueden.",
+        "oidcBrowserMismatch": "Esta solicitud de inicio de sesión único no se inició en este navegador o ha caducado. Iníciala de nuevo.",
+        "oidcLinkOtherAccount": "Esta vinculación de inicio de sesión único la inició otra cuenta de Borg UI."
       },
       "plan": {
         "featureNotAvailable": "Esta función no está disponible en tu plan actual."
@@ -6673,7 +6682,9 @@
         "loggedOut": "Sesión cerrada correctamente",
         "userDeleted": "Usuario eliminado correctamente",
         "passwordChanged": "Contraseña cambiada correctamente",
-        "oidcUnlinked": "Inicio de sesión único desvinculado correctamente"
+        "oidcUnlinked": "Inicio de sesión único desvinculado correctamente",
+        "oidcLinked": "Inicio de sesión único vinculado correctamente",
+        "oidcLinkCancelled": "Vinculación de inicio de sesión único cancelada"
       },
       "repo": {
         "repositoryImported": "Repositorio importado correctamente",

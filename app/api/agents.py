@@ -55,6 +55,7 @@ from app.database.models import (
     Operation,
     Repository,
 )
+from app.services.agent_job_secrets import unseal_job_payload
 from app.services.operations.backup_facade import (
     BackupJobFacade,
     is_backup_operation,
@@ -418,7 +419,9 @@ def _serialize_agent_job(job: AgentJob) -> AgentJobPollItem:
         type=job.job_type,
         status=job.status,
         created_at=job.created_at,
-        payload=job.payload or {},
+        # The stored payload keeps its secrets encrypted; the agent gets them
+        # in plain text.
+        payload=unseal_job_payload(job.payload or {}),
     )
 
 

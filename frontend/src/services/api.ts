@@ -494,6 +494,14 @@ export interface OidcLinkStartResponse {
   authorization_url: string
 }
 
+export interface OidcPendingLinkResponse {
+  link_id: string
+  username: string
+  email?: string | null
+  full_name?: string | null
+  expires_at: string
+}
+
 // Generic type for object data
 type ApiData = Record<string, unknown>
 
@@ -698,6 +706,9 @@ export const authAPI = {
   },
   beginOidcLink: (returnTo?: string) =>
     api.post<OidcLinkStartResponse>('/auth/oidc/link', { return_to: returnTo }),
+  getPendingOidcLink: () => api.get<OidcPendingLinkResponse>('/auth/oidc/link/pending'),
+  completeOidcLink: (linkId: string) => api.post('/auth/oidc/link/complete', { link_id: linkId }),
+  cancelPendingOidcLink: () => api.delete('/auth/oidc/link/pending'),
   exchangeOidcToken: () => api.post<AuthLoginResponse>('/auth/oidc/exchange'),
   unlinkOidc: () => api.post('/auth/oidc/unlink'),
 

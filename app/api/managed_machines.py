@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, defer
 import structlog
@@ -34,6 +34,7 @@ from app.services.agent_job_dispatcher import (
     dispatch_agent_cancel_if_connected,
     dispatch_agent_job_best_effort,
 )
+from app.services.agent_job_secrets import redact_job_payload
 from app.services.agent_filesystem_service import browse_agent_filesystem
 from app.services.agent_connection_manager import agent_connection_manager
 from app.services.agent_connection_manager import (
@@ -154,6 +155,12 @@ class AgentJobBase(BaseModel):
     current_file: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("payload")
+    @classmethod
+    def _hide_secrets(cls, value: dict[str, Any]) -> dict[str, Any]:
+        # Names only: a job's secrets go to its agent, never to an API caller.
+        return redact_job_payload(value)
 
     class Config:
         from_attributes = True

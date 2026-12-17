@@ -2764,7 +2764,12 @@
         "ssoLinkedDescription": "Dieses Konto kann sich über den konfigurierten Identitätsanbieter anmelden.",
         "ssoUnlinkButton": "SSO trennen",
         "ssoUnlinkedToast": "Single Sign-on getrennt",
-        "ssoUnlinkFailed": "Single Sign-on konnte nicht getrennt werden"
+        "ssoUnlinkFailed": "Single Sign-on konnte nicht getrennt werden",
+        "ssoLinkConfirmTitle": "Diese Single-Sign-on-Identität verknüpfen?",
+        "ssoLinkConfirmDescription": "{{identity}} hat sich beim Identitätsanbieter angemeldet. Mit deinem Borg-UI-Konto {{username}} verknüpfen?",
+        "ssoLinkConfirmButton": "Verknüpfen",
+        "ssoLinkedToast": "Single Sign-on verknüpft",
+        "ssoLinkFailed": "Single Sign-on konnte nicht verknüpft werden"
       },
       "access": {
         "title": "Access",
@@ -6094,6 +6099,8 @@
         "invalidAuthToken": "Ungültiges Authentifizierungstoken",
         "invalidOrExpiredToken": "Ungültiges oder abgelaufenes Token",
         "proxyHeaderRequired": "Der Reverse-Proxy-Authentifizierungsheader \"{{header}}\" ist erforderlich",
+        "proxyHeaderConflict": "Der Reverse Proxy hat widersprüchliche Werte in \"{{header}}\" gesendet",
+        "proxyPeerNotTrusted": "Diese Anfrage kam nicht von einem vertrauenswürdigen Reverse Proxy",
         "localLoginDisabled": "Die integrierte Passwort- und Passkey-Anmeldung ist deaktiviert, weil Single Sign-on erzwungen wird",
         "invalidTotpCode": "Ungültiger Authentifizierungscode",
         "tooManyAttempts": "Zu viele Anmeldeversuche. Bitte in {{retryAfterSeconds}} Sekunden erneut versuchen.",
@@ -6123,7 +6130,9 @@
         "oidcTemplateUserNotFound": "Der konfigurierte Single-Sign-on-Vorlagenbenutzer wurde nicht gefunden",
         "mcpTokenNotForApi": "Dieses Token ist für MCP-Clients und kann nicht mit der API verwendet werden.",
         "notAvailableOverMcp": "Diese Aktion ist für MCP-Verbindungen nicht verfügbar.",
-        "browserSessionRequired": "Öffne Borg UI im Browser, um das zu tun. Tokens und KI-Verbindungen können das nicht."
+        "browserSessionRequired": "Öffne Borg UI im Browser, um das zu tun. Tokens und KI-Verbindungen können das nicht.",
+        "oidcBrowserMismatch": "Diese Single-Sign-on-Anfrage wurde nicht in diesem Browser gestartet oder ist abgelaufen. Starte sie erneut.",
+        "oidcLinkOtherAccount": "Diese Single-Sign-on-Verknüpfung wurde von einem anderen Borg-UI-Konto gestartet."
       },
       "plan": {
         "featureNotAvailable": "Diese Funktion ist in deinem aktuellen Plan nicht verfügbar."
@@ -6673,7 +6682,9 @@
         "loggedOut": "Erfolgreich abgemeldet",
         "userDeleted": "Benutzer erfolgreich gelöscht",
         "passwordChanged": "Passwort erfolgreich geändert",
-        "oidcUnlinked": "Single Sign-on erfolgreich getrennt"
+        "oidcUnlinked": "Single Sign-on erfolgreich getrennt",
+        "oidcLinked": "Single Sign-on erfolgreich verknüpft",
+        "oidcLinkCancelled": "Single-Sign-on-Verknüpfung abgebrochen"
       },
       "repo": {
         "repositoryImported": "Repository erfolgreich importiert",

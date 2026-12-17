@@ -716,7 +716,8 @@ class TestAgentJobTransport:
                 "exclude_patterns": ["*.tmp"],
                 "custom_flags": ["--one-file-system"],
             },
-            "secrets": {"BORG_PASSPHRASE": {"value": "secret"}},
+            # The admin response names the secret, never its value.
+            "secrets": {"BORG_PASSPHRASE": {"redacted": True}},
         }
 
         polled = test_client.get(
@@ -729,6 +730,8 @@ class TestAgentJobTransport:
         assert len(jobs) == 1
         assert jobs[0]["id"] == queued_job["id"]
         assert jobs[0]["payload"]["job_kind"] == "backup.create"
+        # The agent gets the value it needs.
+        assert jobs[0]["payload"]["secrets"] == {"BORG_PASSPHRASE": {"value": "secret"}}
 
     def test_admin_cannot_queue_backup_job_for_revoked_agent(
         self, test_client: TestClient, test_db, admin_headers

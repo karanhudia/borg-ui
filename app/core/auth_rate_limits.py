@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core.forwarded import TRANSPORT_PEER_KEY, forwarded_client
 from app.database.models import AuthRateLimitBucket
 
 
@@ -44,15 +45,15 @@ def get_passkey_login_policy() -> AuthRateLimitPolicy:
 
 
 def get_request_client_ip(request: Request) -> str:
-    forwarded_for = request.headers.get("x-forwarded-for")
+    """The client address for rate limiting: what TrustedProxyHeadersMiddleware
+    set, or, where it did not run, the same rule applied here."""
     client_host = request.client.host if request.client and request.client.host else ""
-    if forwarded_for and client_host in settings.trusted_proxies:
-        client_ip = forwarded_for.split(",")[0].strip()
-        if client_ip:
-            return client_ip
-    if client_host:
-        return client_host
-    return "unknown"
+    if getattr(request.state, TRANSPORT_PEER_KEY, None) is None:
+        client_host = (
+            forwarded_client(client_host, request.headers.getlist("x-forwarded-for"))
+            or ""
+        )
+    return client_host or "unknown"
 
 
 def build_rate_limit_key(scope: str, subject: str, client_ip: str) -> str:

@@ -20,6 +20,8 @@ Most configuration is available in the UI under Settings. Use environment variab
 | `DATA_DIR` | `/data` | App database, logs, SSH material, generated secret |
 | `BORG_CACHE_DIR` | `/home/borg/.cache/borg` | Borg files/chunks cache directory. Keep the matching volume persistent for backup performance |
 | `SECRET_KEY` | generated | JWT/session signing key. Auto-generated into `/data/.secret_key` if omitted |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Lifetime of a login's access token; refreshing renews it |
+| `SESSION_MAX_LIFETIME_MINUTES` | `10080` | A login session ends this long after the sign-in, however often its token is refreshed; the user signs in again |
 | `INITIAL_ADMIN_PASSWORD` | `admin123` | Password for the first `admin` user, used on first start only. Empty or whitespace-only counts as unset; surrounding whitespace is dropped |
 | `LOG_LEVEL` | `INFO` | Backend log level |
 | `LOCAL_MOUNT_POINTS` | `/local` | Comma-separated container paths shown as local mounts in the file browser. Limits non-admin local browsing, server restore destinations, and newly selected server backup sources and pattern roots; admins are not limited |
@@ -230,8 +232,9 @@ Related settings:
 | `PROXY_AUTH_EMAIL_HEADER` | empty | Optional email header |
 | `PROXY_AUTH_FULL_NAME_HEADER` | empty | Optional display-name header |
 | `PUBLIC_BASE_URL` | empty | Public URL used by auth flows when needed |
-| `TRUSTED_PROXIES` | `127.0.0.1,::1` | Proxy IPs whose forwarded headers may be trusted |
+| `TRUSTED_PROXIES` | `127.0.0.1,::1` | Proxy addresses or networks (`10.0.0.0/8`) whose forwarded headers are used. Setting it also makes trusted-header auth accept identity headers only from these proxies. A blank value counts as not set |
 | `OIDC_ALLOWED_RETURN_ORIGINS` | empty | Extra safe return origins for OIDC login redirects |
+| `CORS_ORIGINS` | `http://localhost:7879,http://localhost:8000` | Origins allowed to call the API from another origin |
 
 Built-in OIDC is configured in the UI, not through a long list of environment variables.
 

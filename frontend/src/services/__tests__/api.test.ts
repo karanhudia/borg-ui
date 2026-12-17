@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MockAdapter from 'axios-mock-adapter'
 import { toast } from 'react-hot-toast'
 import api, {
+  authAPI,
   backupPlansAPI,
   mcpAPI,
   operationsAPI,
   repositoriesAPI,
   archivesAPI as archivesApiClient,
 } from '../api'
+import { clearAccessToken, getAccessToken, setAccessToken } from '../authHeaders'
 
 describe('api response interceptor', () => {
   let toastErrorSpy: ReturnType<typeof vi.spyOn>
@@ -70,6 +72,38 @@ describe('api response interceptor', () => {
       })
 
       expect(toastErrorSpy).toHaveBeenCalledWith("You don't have permission to perform this action")
+    } finally {
+      mock.restore()
+    }
+  })
+})
+
+describe('a pending SSO link and the login session', () => {
+  beforeEach(() => setAccessToken('login-token'))
+  afterEach(() => clearAccessToken())
+
+  const requests = [
+    ['loading', () => authAPI.getPendingOidcLink()],
+    ['confirming', () => authAPI.completeOidcLink('shown-link')],
+  ] as const
+
+  it.each(requests)('keeps the login when %s a link that has expired', async (_label, request) => {
+    const mock = new MockAdapter(api)
+    try {
+      mock.onAny().reply(410, { detail: { key: 'backend.errors.auth.invalidOrExpiredToken' } })
+      await expect(request()).rejects.toMatchObject({ response: { status: 410 } })
+      expect(getAccessToken()).toBe('login-token')
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it.each(requests)('ends the login when %s a link without a session', async (_label, request) => {
+    const mock = new MockAdapter(api)
+    try {
+      mock.onAny().reply(401)
+      await expect(request()).rejects.toMatchObject({ response: { status: 401 } })
+      expect(getAccessToken()).toBeNull()
     } finally {
       mock.restore()
     }

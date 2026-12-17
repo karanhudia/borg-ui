@@ -14,7 +14,7 @@ from starlette.requests import HTTPConnection
 # Import app lazily to avoid initialization issues
 from app.database.database import Base, get_db
 from app.database.models import User
-from app.core.security import create_access_token
+from app.core.login_sessions import start_login_session
 
 
 @pytest.fixture(scope="session")
@@ -298,15 +298,15 @@ def admin_user(test_db, fixture_password_hashes):
 
 
 @pytest.fixture
-def auth_token(test_user):
+def auth_token(test_user, test_db):
     """Generate an auth token for test user"""
-    return create_access_token(data={"sub": test_user.username})
+    return start_login_session(test_db, test_user)[0]
 
 
 @pytest.fixture
-def admin_token(admin_user):
+def admin_token(admin_user, test_db):
     """Generate an auth token for admin user"""
-    return create_access_token(data={"sub": admin_user.username})
+    return start_login_session(test_db, admin_user)[0]
 
 
 @pytest.fixture
@@ -337,8 +337,8 @@ def operator_user(test_db, fixture_password_hashes):
 
 
 @pytest.fixture
-def operator_token(operator_user):
-    return create_access_token(data={"sub": operator_user.username})
+def operator_token(operator_user, test_db):
+    return start_login_session(test_db, operator_user)[0]
 
 
 @pytest.fixture

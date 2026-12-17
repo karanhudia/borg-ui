@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import configparser
 import json
 import logging
@@ -156,7 +157,6 @@ class RcloneOAuthAdapter:
     token_url: str
     scope: str | None = None
     extra_auth_params: dict[str, str] = field(default_factory=dict)
-    state_optional: bool = False
     token_type: str | None = None
 
 
@@ -208,7 +208,6 @@ BORG_UI_OAUTH_ADAPTERS: dict[str, RcloneOAuthAdapter] = {
     "pcloud": RcloneOAuthAdapter(
         auth_url=PCLOUD_AUTH_URL,
         token_url=PCLOUD_TOKEN_URL,
-        state_optional=True,
     ),
     "premiumizeme": RcloneOAuthAdapter(
         auth_url=PREMIUMIZE_AUTH_URL,
@@ -2610,7 +2609,12 @@ async def open_oauth_authorization(
         )
     if session.get("flow") == "borg_ui":
         provider_url = session.get("provider_authorization_url")
-        if not provider_url:
+        # A session takes one callback: once it has one, its link leads to a
+        # refused callback. Start the sign-in again.
+        spent = session.get("status") != "awaiting_callback" or session.get(
+            "callback_received"
+        )
+        if not provider_url or spent:
             raise HTTPException(
                 status_code=409,
                 detail={"key": "backend.errors.rclone.oauthLinkUnavailable"},
@@ -2640,26 +2644,67 @@ async def complete_borg_ui_oauth_callback(
 ):
     provider = _normalize_provider(provider)
     _require_borg_ui_oauth_provider(provider)
-    adapter = BORG_UI_OAUTH_ADAPTERS[provider]
+    # A callback belongs to the session whose state it carries, and to no
+    # other: without it nothing is looked up, and a pending session is never
+    # picked because it is pending. A session takes one callback.
     session_id = None
     session = None
-    for candidate_id, candidate in RCLONE_OAUTH_SESSIONS.items():
-        state_matches = candidate.get("state") == state
-        if not state_matches and adapter.state_optional and not state:
-            state_matches = candidate.get("status") == "awaiting_callback"
-        if (
-            candidate.get("flow") == "borg_ui"
-            and candidate.get("provider") == provider
-            and state_matches
-        ):
-            session_id = candidate_id
-            session = candidate
-            break
+    if state:
+        presented_state = state.encode("utf-8")
+        for candidate_id, candidate in RCLONE_OAUTH_SESSIONS.items():
+            candidate_state = candidate.get("state")
+            if (
+                candidate.get("flow") == "borg_ui"
+                and candidate.get("provider") == provider
+                and candidate.get("status") == "awaiting_callback"
+                and not candidate.get("callback_received")
+                and isinstance(candidate_state, str)
+                and candidate_state
+                and hmac.compare_digest(
+                    candidate_state.encode("utf-8"), presented_state
+                )
+            ):
+                session_id = candidate_id
+                session = candidate
+                break
     if session_id is None or session is None:
         raise HTTPException(
             status_code=400, detail={"key": "backend.errors.rclone.oauthStateInvalid"}
         )
 
+    # Claimed before the first await, so a second callback finds no session.
+    session["callback_received"] = True
+    try:
+        return await _finish_borg_ui_oauth_callback(
+            request,
+            provider,
+            session_id,
+            session,
+            code=code,
+            error=error,
+            error_description=error_description,
+            db=db,
+        )
+    finally:
+        # The one callback is spent: a session it did not authorize has
+        # failed, whatever stopped it.
+        if session.get("status") == "awaiting_callback":
+            session["status"] = "failed"
+            session["error"] = "Authorization failed. Start authorization again."
+            session["updated_at"] = _utc_now()
+
+
+async def _finish_borg_ui_oauth_callback(
+    request: Request,
+    provider: str,
+    session_id: str,
+    session: dict[str, Any],
+    *,
+    code: str | None,
+    error: str | None,
+    error_description: str | None,
+    db: Session,
+):
     session["error_detail"] = None
     if error:
         session["status"] = "failed"

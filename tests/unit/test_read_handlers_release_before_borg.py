@@ -30,6 +30,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 
 from app.core.borg_router import BorgRouter
+from app.core.login_sessions import start_login_session
 from app.database import database
 from app.database.database import (
     Base,
@@ -484,7 +485,7 @@ def harness_factory(
     test_client,
     test_db,
     held_runner,
-    admin_headers,
+    admin_user,
     fixture_password_hashes,
     postgres_schema,
     monkeypatch,
@@ -505,6 +506,11 @@ def harness_factory(
             repositories = _seed(
                 setup, fixture_password_hashes["admin123"], use_sudo=use_sudo
             )
+            # The login session lives in the database the requests read.
+            admin = setup.query(User).filter(User.username == "admin").one()
+            headers = {
+                "X-Borg-Authorization": f"Bearer {start_login_session(setup, admin)[0]}"
+            }
 
         def per_request_session():
             db = factory()
@@ -516,7 +522,7 @@ def harness_factory(
         app.dependency_overrides[get_db] = per_request_session
         key_dir = tmp_path / "keys"
         key_dir.mkdir(exist_ok=True)
-        harness = Harness(test_client, engine, admin_headers, monkeypatch, str(key_dir))
+        harness = Harness(test_client, engine, headers, monkeypatch, str(key_dir))
         harness.sessions = factory
         return harness, repositories
 

@@ -19,7 +19,7 @@ from sqlalchemy import (
     false as sa_false,
     true as sa_true,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 from sqlalchemy.types import TypeDecorator
 from app.database.database import Base, declare_sqlite_autoincrement
 from app.utils.schedule_time import get_container_timezone
@@ -86,11 +86,29 @@ class User(Base):
         Boolean, default=False
     )  # Whether user has responded to consent banner
     last_login = Column(DateTime, nullable=True)
+    # Set when all of the user's sessions were ended; also refuses the access
+    # tokens issued before login sessions existed (see `login_sessions`).
+    sessions_revoked_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
     passkeys = relationship(
         "PasskeyCredential", back_populates="user", cascade="all, delete-orphan"
     )
+
+
+class LoginSession(Base):
+    """One sign-in: its access tokens carry the id as `sid`. Ending the
+    session deletes the row, and a token whose session is gone is refused."""
+
+    __tablename__ = "login_sessions"
+
+    id = Column(String(64), primary_key=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+    refreshed_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=False)
 
 
 class ApiToken(Base):
@@ -200,6 +218,7 @@ class AgentJob(Base):
     start_notified_at = Column(DateTime, nullable=True)
     job_type = Column(String, nullable=False)
     status = Column(String, default="queued", index=True, nullable=False)
+    # Secrets in it are stored encrypted (see `_seal_payload_secrets`).
     payload = Column(JSON, nullable=False)
     result = Column(JSON, nullable=True)
     claimed_at = Column(DateTime, nullable=True)
@@ -220,6 +239,15 @@ class AgentJob(Base):
 
     created_at = Column(DateTime, default=utc_now, nullable=False)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now, nullable=False)
+
+    @validates("payload")
+    def _seal_payload_secrets(self, _key, value):
+        # The secrets an agent needs (the repository passphrase) are kept
+        # encrypted like `Repository.passphrase`; the agent is sent them in
+        # plain text when the job goes out (`unseal_job_payload`).
+        from app.services.agent_job_secrets import seal_job_payload
+
+        return seal_job_payload(value)
 
 
 class AgentJobLog(Base):
@@ -1868,6 +1896,9 @@ class OidcLoginState(Base):
     user_id = Column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # SHA-256 of the secret the starting browser holds in a cookie; the
+    # callback is accepted only from that browser.
+    browser_binding_hash = Column(String(64), nullable=True)
     used_at = Column(DateTime, nullable=True)
     expires_at = Column(DateTime, nullable=False, index=True)
     created_at = Column(DateTime, default=utc_now, nullable=False)
@@ -1894,6 +1925,10 @@ class OidcExchangeGrant(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     grant_id = Column(String, unique=True, nullable=False, index=True)
+    # "login": exchanged for a session. "link": attaches the identity to
+    # user_id once that user confirms it.
+    purpose = Column(String, default="login", server_default="login", nullable=False)
+    user_id = Column(Integer, nullable=True)
     username = Column(String, nullable=False, index=True)
     oidc_subject = Column(String, nullable=True, index=True)
     email = Column(String, nullable=True)

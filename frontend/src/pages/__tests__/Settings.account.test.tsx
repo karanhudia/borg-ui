@@ -77,6 +77,9 @@ vi.mock('../../services/api', () => ({
     beginOidcLink: vi.fn(),
     getOidcLinkUrl: vi.fn(),
     unlinkOidc: vi.fn(),
+    getPendingOidcLink: vi.fn(),
+    completeOidcLink: vi.fn(),
+    cancelPendingOidcLink: vi.fn(),
   },
 }))
 
@@ -152,6 +155,17 @@ describe('Settings account tab', () => {
       '/api/auth/oidc/link?return_to=%2Fsettings%2Faccount'
     )
     vi.mocked(apiModule.authAPI.unlinkOidc).mockResolvedValue({ data: {} } as never)
+    vi.mocked(apiModule.authAPI.getPendingOidcLink).mockResolvedValue({
+      data: {
+        link_id: 'shown-link',
+        username: 'sso-admin',
+        email: 'sso-admin@example.com',
+        full_name: 'SSO Admin',
+        expires_at: '2030-01-01T00:00:00Z',
+      },
+    } as never)
+    vi.mocked(apiModule.authAPI.completeOidcLink).mockResolvedValue({ data: {} } as never)
+    vi.mocked(apiModule.authAPI.cancelPendingOidcLink).mockResolvedValue({ data: {} } as never)
   })
 
   it('tracks the account tab view on render', async () => {
@@ -389,5 +403,101 @@ describe('Settings account tab', () => {
     })
     expect(assignMock).toHaveBeenCalledWith('https://id.example.com/auth?state=linked-state')
     expect(apiModule.authAPI.getOidcLinkUrl).not.toHaveBeenCalled()
+  })
+
+  it('links SSO only after the signed-in account confirms the returned identity', async () => {
+    const user = userEvent.setup()
+    const refreshUser = vi.fn()
+    useAuthMock.mockReturnValue({ ...useAuthMock(), refreshUser })
+
+    renderWithProviders(
+      <ThemeProvider>
+        <Settings />
+      </ThemeProvider>,
+      { initialRoute: '/settings/account?oidc_link=pending' }
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/sso-admin@example\.com/)).toBeInTheDocument()
+    expect(apiModule.authAPI.completeOidcLink).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+    await waitFor(() => {
+      expect(apiModule.authAPI.completeOidcLink).toHaveBeenCalledTimes(1)
+    })
+    expect(apiModule.authAPI.completeOidcLink).toHaveBeenCalledWith('shown-link')
+    await waitFor(() => {
+      expect(refreshUser).toHaveBeenCalled()
+    })
+    expect(toast.success).toHaveBeenCalledWith('Single sign-on linked')
+    expect(apiModule.authAPI.cancelPendingOidcLink).not.toHaveBeenCalled()
+  })
+
+  it('drops a pending SSO link when the account declines it', async () => {
+    const user = userEvent.setup()
+
+    renderWithProviders(
+      <ThemeProvider>
+        <Settings />
+      </ThemeProvider>,
+      { initialRoute: '/settings/account?oidc_link=pending' }
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: /cancel/i }))
+
+    await waitFor(() => {
+      expect(apiModule.authAPI.cancelPendingOidcLink).toHaveBeenCalledTimes(1)
+    })
+    expect(apiModule.authAPI.completeOidcLink).not.toHaveBeenCalled()
+  })
+
+  it('shows no confirmation when this browser holds no pending SSO link', async () => {
+    vi.mocked(apiModule.authAPI.getPendingOidcLink).mockRejectedValue({
+      response: { data: { detail: { key: 'backend.errors.auth.invalidOrExpiredToken' } } },
+    })
+
+    renderWithProviders(
+      <ThemeProvider>
+        <Settings />
+      </ThemeProvider>,
+      { initialRoute: '/settings/account?oidc_link=pending' }
+    )
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalled()
+    })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(apiModule.authAPI.completeOidcLink).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed SSO link on the account page', async () => {
+    renderWithProviders(
+      <ThemeProvider>
+        <Settings />
+      </ThemeProvider>,
+      { initialRoute: '/settings/account?oidc_error=backend.errors.auth.oidcIdentityConflict' }
+    )
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        'This single sign-on identity conflicts with an existing Borg UI account.'
+      )
+    })
+    expect(apiModule.authAPI.getPendingOidcLink).not.toHaveBeenCalled()
+  })
+
+  it('does not show text from the address as an SSO error', async () => {
+    renderWithProviders(
+      <ThemeProvider>
+        <Settings />
+      </ThemeProvider>,
+      { initialRoute: '/settings/account?oidc_error=Call%20this%20number' }
+    )
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Failed to link single sign-on')
+    })
   })
 })
