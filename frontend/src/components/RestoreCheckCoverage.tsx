@@ -4,6 +4,7 @@ import { LifeBuoy, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'lucide-r
 import DataTable, { Column } from './DataTable'
 import RepositoryCell from './RepositoryCell'
 import StatusBadge from './StatusBadge'
+import RestoreCheckRanOn, { RestoreCheckRanOnValue } from './RestoreCheckRanOn'
 import { formatCronHuman, formatDateCompact } from '../utils/dateUtils'
 
 export type CoverageStatus = 'verified' | 'failing' | 'stale' | 'never_verified'
@@ -20,7 +21,13 @@ export interface RestoreCheckCoverageRow {
     mode: 'canary' | 'probe_paths' | 'full_archive'
   } | null
   next_run: string | null
-  last_verdict: { status: string; completed_at: string | null; operation_id: number } | null
+  last_verdict: {
+    status: string
+    completed_at: string | null
+    operation_id: number
+    ran_on?: RestoreCheckRanOnValue
+    agent?: string | null
+  } | null
   last_passed_at: string | null
   passed_30d: number
   failed_30d: number
@@ -151,6 +158,7 @@ export default function RestoreCheckCoverage({
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
               {formatDateCompact(row.last_verdict.completed_at)}
             </Typography>
+            <RestoreCheckRanOn ranOn={row.last_verdict.ran_on} agent={row.last_verdict.agent} />
           </Stack>
         ) : (
           <Typography variant="body2" sx={{ color: 'text.secondary' }}>

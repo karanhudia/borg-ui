@@ -139,6 +139,9 @@ async def test_restore_check_success_without_borg_output_saves_summary_logs(
     assert "Archive: archive-1" in log_text
     assert "Mode: Full Archive" in log_text
     assert "Restore verification completed successfully" in log_text
+    # spec phase 5: the Borg UI host ran it
+    assert refreshed_job.operation.execution_mode == "server"
+    assert "agent_id" not in (refreshed_job.operation.params or {})
     verification.close()
 
 
@@ -1118,7 +1121,11 @@ async def test_an_agent_post_backup_check_targets_the_recorded_archive(
 
     def fake_queue(db, repository, *, job_kind, operation=None, **kwargs):
         queued.append(operation)
-        return type("AgentJobStub", (), {"id": 4242})()
+        return type(
+            "AgentJobStub",
+            (),
+            {"id": 4242, "agent_machine_id": repository.agent_machine_id},
+        )()
 
     with (
         patch("app.services.restore_check_service.SessionLocal", testing_session_local),
@@ -1201,7 +1208,9 @@ def agent_restore_check(db_session):
     return agent, repo, job
 
 
-async def _run_agent_restore_check(session_local, db_session, repo, job, agent_ends):
+async def _run_agent_restore_check(
+    session_local, db_session, repo, job, agent_ends, list_archives=None
+):
     """Run the check while `agent_ends` plays the agent (and the user) on the
     restore job the check queued. Returns the notification mock."""
     import asyncio
@@ -1210,7 +1219,7 @@ async def _run_agent_restore_check(session_local, db_session, repo, job, agent_e
     from app.database.models import AgentJob
 
     service = RestoreCheckService()
-    service._agent_list_archives = AsyncMock(
+    service._agent_list_archives = list_archives or AsyncMock(
         return_value=[{"name": "archive-1", "start": "2026-01-02T00:00:00Z"}]
     )
     service._await_agent_operation = partial(
@@ -1335,6 +1344,148 @@ async def test_an_agent_restore_check_that_failed_still_notifies(
     )
     notify.assert_awaited_once()
     assert notify.await_args.kwargs["status"] == "failed"
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_an_agent_restore_check_records_the_agent_it_ran_on(
+    testing_session_local, db_session, agent_restore_check
+):
+    """Spec phase 5: the row keeps the agent's id and its name as it was,
+    so a later rename or delete does not rewrite the evidence."""
+    agent, repo, job = agent_restore_check
+
+    async def agent_fails(agent_job):
+        agent_job.status = "failed"
+        agent_job.error_message = "borg extract exited with code 2"
+
+    await _run_agent_restore_check(
+        testing_session_local, db_session, repo, job, agent_fails
+    )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert refreshed.operation.execution_mode == "agent"
+    assert refreshed.operation.params["agent_id"] == agent.id
+    assert refreshed.operation.params["agent_name"] == "check-agent"
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_recorded_agent_is_the_one_the_restore_is_queued_on(
+    testing_session_local, db_session, agent_restore_check
+):
+    """The repository moved to another agent while the archives were listed:
+    the restore runs there, and the evidence must say so (CodeRabbit on
+    #1752)."""
+    from app.core.security import get_password_hash
+    from app.database.models import AgentJob, AgentMachine
+
+    first, repo, job = agent_restore_check
+    second = AgentMachine(
+        name="second-agent",
+        agent_id="agt_second",
+        token_hash=get_password_hash("secret"),
+        token_prefix="second",
+        status="online",
+        capabilities=first.capabilities,
+    )
+    db_session.add(second)
+    db_session.commit()
+
+    async def listing_while_the_repository_moves(_db, repository):
+        repository.agent_machine_id = second.id
+        _db.commit()
+        return [{"name": "archive-1", "start": "2026-01-02T00:00:00Z"}]
+
+    async def agent_fails(agent_job):
+        agent_job.status = "failed"
+        agent_job.error_message = "borg extract exited with code 2"
+
+    await _run_agent_restore_check(
+        testing_session_local,
+        db_session,
+        repo,
+        job,
+        agent_fails,
+        list_archives=listing_while_the_repository_moves,
+    )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert verification.query(AgentJob).one().agent_machine_id == second.id
+    assert refreshed.operation.params["agent_id"] == second.id
+    assert refreshed.operation.params["agent_name"] == "second-agent"
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recorded", [None, "another agent", "check-agent"])
+async def test_a_resumed_check_keeps_the_agent_it_records(
+    testing_session_local, db_session, agent_restore_check, recorded
+):
+    """A check taken up after a restart with nothing recorded reads the agent
+    from its kept job, and the record survives the agent wait (CodeRabbit
+    on #1752)."""
+    import asyncio
+    from functools import partial
+
+    from app.database.models import AgentJob
+
+    agent, repo, job = agent_restore_check
+    job.archive_name = "archive-1"
+    if recorded == "another agent":
+        # the first process stopped before the queued job's agent was saved
+        job.params = {
+            **(job.params or {}),
+            "agent_id": agent.id + 1,
+            "agent_name": "old",
+        }
+    elif recorded:
+        # same agent: the name saved then stands, whatever it is called now
+        job.params = {
+            **(job.params or {}),
+            "agent_id": agent.id,
+            "agent_name": "then",
+        }
+    db_session.commit()
+    kept = AgentJob(
+        agent_machine_id=agent.id,
+        job_type="repository",
+        status="completed",
+        payload={"operation": {"paths": ["etc"]}},
+        result={},
+    )
+    db_session.add(kept)
+    db_session.commit()
+
+    service = RestoreCheckService()
+    service._await_agent_operation = partial(
+        service._await_agent_operation, poll_interval_seconds=0.02
+    )
+    with (
+        patch("app.services.restore_check_service.SessionLocal", testing_session_local),
+        patch(
+            "app.services.restore_check_service.NotificationService"
+            ".send_restore_check_completion",
+            AsyncMock(),
+        ),
+    ):
+        await asyncio.wait_for(
+            service.execute_restore_check(job.id, repo.id, kept_agent_job_id=kept.id),
+            10,
+        )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert refreshed.operation.execution_mode == "agent"
+    assert refreshed.operation.params["agent_id"] == agent.id
+    assert refreshed.operation.params["agent_name"] == (
+        "then" if recorded == "check-agent" else "check-agent"
+    )
     verification.close()
 
 

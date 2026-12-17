@@ -14,7 +14,7 @@ from app.config import settings
 from app.core.borg_errors import is_borg_warning_exit_code
 from app.core.borg_router import BorgRouter
 from app.database.database import SessionLocal
-from app.database.models import Repository
+from app.database.models import AgentJob, AgentMachine, Repository
 from app.services.notification_service import NotificationService
 from app.services.operations.job_facade import resolve_maintenance_job
 from app.services.restore_check_canary import (
@@ -153,6 +153,36 @@ _MODE_LABELS = {
     "canary": "Canary",
     "probe_paths": "Probe Paths",
 }
+
+
+def _record_where_it_runs(
+    db, job, repository: Repository, on_agent: bool, kept_agent_job_id: int | None
+) -> None:
+    """Spec 2026-12-15 phase 5: where the check runs, for the evidence. An
+    agent run keeps the agent's id and its name as it is now. A check taken
+    up again after a restart names the agent of its kept job, keeping the
+    name its first process saved when that is the same agent."""
+    operation = job.operation
+    operation.execution_mode = "agent" if on_agent else "server"
+    if not on_agent:
+        return
+    recorded = (operation.params or {}).get("agent_id")
+    if kept_agent_job_id is not None:
+        agent_job = db.get(AgentJob, kept_agent_job_id)
+        if agent_job is None:
+            return
+        if agent_job.agent_machine_id != recorded:
+            _record_agent(db, operation, agent_job.agent_machine_id)
+    elif "agent_id" not in (operation.params or {}):
+        _record_agent(db, operation, repository.agent_machine_id)
+
+
+def _record_agent(db, operation, agent_id: int | None) -> None:
+    agent = db.get(AgentMachine, agent_id) if agent_id is not None else None
+    params = dict(operation.params or {})
+    params["agent_id"] = agent_id
+    params["agent_name"] = agent.name if agent is not None else None
+    operation.params = params
 
 
 class RestoreCheckService:
@@ -295,7 +325,11 @@ class RestoreCheckService:
 
             from app.services.repository_executor import is_agent_executor
 
-            if kept_agent_job_id is not None or is_agent_executor(repository):
+            on_agent = kept_agent_job_id is not None or is_agent_executor(repository)
+            _record_where_it_runs(db, job, repository, on_agent, kept_agent_job_id)
+            # before any wait: the agent wait expires the session's objects
+            db.commit()
+            if on_agent:
                 # Agent-executor repos verify on the node: the server can't reach
                 # the node's filesystem (or, for agent-owned repos, the repo).
                 await self._execute_agent_restore_check(
@@ -760,6 +794,11 @@ class RestoreCheckService:
             )
             return
 
+        # The repository may have moved to another agent while the archives
+        # were listed: the evidence names the agent the restore is queued on.
+        if agent_job.agent_machine_id != (job.operation.params or {}).get("agent_id"):
+            _record_agent(db, job.operation, agent_job.agent_machine_id)
+            db.commit()
         await dispatch_agent_job_best_effort(
             db, agent_job, repository_id=repository.id, archive=archive_selector
         )

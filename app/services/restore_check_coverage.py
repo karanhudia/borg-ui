@@ -14,7 +14,10 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database.models import Operation, Repository, SystemSettings
-from app.services.backup_monitoring_service import RESTORE_CHECK_VERDICTS
+from app.services.backup_monitoring_service import (
+    RESTORE_CHECK_VERDICTS,
+    restore_check_ran_on,
+)
 from app.services.operations.vocab import SUCCESS_STATUSES
 from app.services.job_history_retention import DEFAULT_CLEANUP_RETENTION_DAYS
 from app.utils.datetime_utils import serialize_datetime
@@ -47,6 +50,12 @@ def _last_pass(
     if verdict is not None and verdict.status in SUCCESS_STATUSES:
         candidates.append(verdict.completed_at)
     return max((to_utc_naive(c) for c in candidates if c), default=None)
+
+
+def ran_on_fields(operation: Operation) -> dict:
+    """`ran_on` and `agent` of a restore-check operation, for an API row."""
+    ran_on, agent = restore_check_ran_on(operation.execution_mode, operation.params)
+    return {"ran_on": ran_on, "agent": agent}
 
 
 def _status(last_pass: Optional[datetime], last_verdict, window_start: datetime) -> str:
@@ -157,6 +166,7 @@ def restore_check_coverage(
                         "status": verdict.status,
                         "completed_at": serialize_datetime(verdict.completed_at),
                         "operation_id": verdict.id,
+                        **ran_on_fields(verdict),
                     }
                     if verdict is not None
                     else None
@@ -195,6 +205,8 @@ CSV_COLUMNS = (
     "check_mode",
     "last_verdict",
     "last_verdict_at",
+    "ran_on",
+    "agent",
     "last_passed_at",
     "next_run",
     "passed_30d",
@@ -236,6 +248,8 @@ def restore_check_coverage_csv(
                 schedule.get("mode"),
                 verdict.get("status"),
                 verdict.get("completed_at"),
+                verdict.get("ran_on"),
+                verdict.get("agent"),
                 row["last_passed_at"],
                 row["next_run"],
                 row["passed_30d"],
