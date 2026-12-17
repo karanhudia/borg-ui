@@ -310,6 +310,8 @@ operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
 - **Restored files are made readable first.** Extract keeps the archived
   modes; the disposable restore directory is opened (`u+rwx` directories,
   `u+r` files) so a mode-000 file is still compared, not reported missing.
+  The restore root itself is reset to `0700` before the listings, which
+  run in it (Borg 1 applies an archived `.` directory's mode to it).
 - **A cancel wins over a read error** raised while hashing: the check ends
   cancelled, with no failure notification.
 - **Borg 1 hard links** list with no digest and the original's path in

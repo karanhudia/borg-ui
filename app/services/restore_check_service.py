@@ -585,6 +585,9 @@ class RestoreCheckService:
                         listing.decode("utf-8", errors="replace")
                     )
 
+                # Borg 1 gives the restore root the mode of an archived `.`
+                # directory; the listings run in it.
+                Path(temp_restore_dir).chmod(0o700)
                 # A cancel during either listing is decided below, before
                 # these.
                 items = await list_items(restore_paths)

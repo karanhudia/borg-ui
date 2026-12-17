@@ -2092,3 +2092,43 @@ async def test_a_cancel_while_hashing_wins_over_a_read_error(
         )
     assert status == "cancelled"
     notify.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_restore_root_is_reopened_before_the_listing(
+    testing_session_local, db_session, restore_check_repository
+):
+    """Borg 1 applies an archived `.` directory's mode to the restore root,
+    which the listing runs in (CodeRabbit on #1754)."""
+    import stat
+
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    modes = []
+
+    async def borg(*cmd, cwd=None, **_kwargs):
+        if cmd[1] == "extract":
+            (Path(cwd) / "etc").mkdir()
+            (Path(cwd) / "etc/hosts").write_bytes(b"x")
+            Path(cwd).chmod(0)
+            return FakeRestoreCheckProcess(returncode=0)
+        modes.append(stat.S_IMODE(Path(cwd).stat().st_mode))
+        return FakeRestoreCheckProcess(
+            returncode=0, stdout=_listing(("etc/hosts", b"x"))
+        )
+
+    with (
+        _restore_check_patches(testing_session_local, borg),
+        patch("app.services.restore_check_service.BorgRouter", FakeHashingBorgRouter),
+    ):
+        await RestoreCheckService().execute_restore_check(
+            job.id, restore_check_repository.id
+        )
+
+    assert modes and modes[0] & 0o700 == 0o700
+    verification = testing_session_local()
+    assert (
+        resolve_maintenance_job(verification, job.id, "restore_check").status
+        == "completed"
+    )
+    verification.close()
