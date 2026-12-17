@@ -21,7 +21,7 @@ smoke jobs run. Inside, `inside.sh` installs `requirements-dev.txt`, starts the
 server with `uvicorn` on SQLite, and runs pytest.
 
 Leading `1` / `2` select the Borg majors; everything after them goes to pytest.
-A full run of both majors takes about four minutes.
+A full run of both majors takes about five minutes.
 
 The server runs offline (`ACTIVATION_SERVICE_URL=""`, no start-up licence
 sync): it never contacts the licence server and never starts a trial.
@@ -74,8 +74,10 @@ does not open.
 | Operation | backup, check, compact, prune, delete |
 | Course | `success`, `warning` (Borg exit code 1), `failure` (exit code 2), `early_cancel` (while Borg is starting), `cancel_mid_run` (while Borg holds the repository lock), `second_cancel` (two cancels in a row) |
 | Backup hooks | pre and post hook from the script library: `success`, `failure`, `cancel` while the script runs (a pre hook: the backup is cancelled; a post hook: the backup is done, the cancel is refused and the hook ends by itself) |
+| Skipping hooks | `pre-skip`: a pre hook marked as skip fails, the job reads `skipped`; `pre-failure_then_skip`: a hook that does not allow a failure failed before it, the job reads `failed`. Borg never starts, and a post hook hears `skipped` |
+| Backup cancels | `cancel_finished` and `cancel_finished_warning` (Borg has written the archive: the job keeps the verdict of Borg's exit code), `cancel_operation_route` (through `/api/operations/{id}/cancel`), `cancel_dense_output` (Borg writes without a pause and goes on while it stops), `cancel_before_borg` (the run waits for its turn on the repository and has not started Borg) |
 
-After every cancel that is accepted a case checks the same things: the job ends `cancelled`, no
+After every cancel that stops a job a case checks the same things: the job ends `cancelled`, no
 process of the job is left, no lock of an ended process is left, the repository
 does not report the job as running, the archives are as before, and a check on
 the repository succeeds.
@@ -87,7 +89,8 @@ drivers.py            BorgDriver, Borg1Driver, Borg2Driver
 client.py             HTTP client; what both majors share (job status, cancel)
 scenarios.py          the operations table and the steps the cases share
 test_operations.py    operation × course
-test_backup_hooks.py  hook × course
+test_backup_hooks.py  hook × course, hooks that skip the backup
+test_backup_cancel.py  the cancels only a backup has
 control.py            tells a Borg command to hold or to end with an exit code
 borg_shim/            the part of that which runs inside Borg
 conftest.py           fixtures, licence import, result table
@@ -96,9 +99,10 @@ conftest.py           fixtures, licence import, result table
 **One suite, one driver per Borg major.** The cases are written once against
 `BorgDriver` and run once per major. A driver holds only what differs: the
 routes (`/api/repositories/…`, `/api/backup/…`, `/api/archives/…` against
-`/api/v2/…`), how an archive is addressed (name against id), where Borg keeps
-its locks, and whether the server can run the major. Do not add a second test
-file or a `_v2` helper for a major: add to the driver interface, or add a case.
+`/api/v2/…`), how an archive is addressed (name against id), the Borg command
+that lists the archives, where Borg keeps its locks, and whether the server can
+run the major. Do not add a second test file or a `_v2` helper for a major: add
+to the driver interface, or add a case.
 
 **A cancel window that does not depend on speed.** The server gets `borg` and
 `borg2` shims first on its `PATH`. They run the real Borg with
@@ -109,13 +113,23 @@ one command on one repository:
   its work. The case cancels while Borg holds the lock. The lock is taken
   0.2–2 s after the job starts; the hold is 600 s, so a cancel that does not
   end Borg shows as a job that never ends.
+- `dense_output`: during that wait write log lines without a pause, and a
+  megabyte more once the cancel's signal has ended it. That is more than the
+  pipe and the server's buffer hold, so Borg can only shut down in time if the
+  server reads on.
 - `hold_at_start`: wait before Borg has loaded, for a cancel right after the
   start.
+- `hold_at_end`: run the command for real, then wait before the process exits.
+  The cancel's signal only ends the wait, and Borg ends with its own exit code.
 - `exit_code`: run the command for real, then end with this exit code, for the
   warning and failure courses.
 
-Borg handles the server's signal as it would during real work and releases its
-lock itself. The shim also records the PIDs of the Borg processes it matched,
+`cancel_before_borg` needs no hold inside the server: an archive listing whose
+Borg is held has the repository's turn, the backup waits for it, and the case
+ends the listing once the server has taken the cancel.
+
+In a `hold`, Borg handles the server's signal as it would during real work and
+releases its lock itself. The shim also records the PIDs of the Borg processes it matched,
 which is how a case knows that none is left.
 
 This needs a Borg that runs as a Python script (the runtime image, a pip or
@@ -128,5 +142,4 @@ the cases that need it fail saying so.
   directly, so it runs on the same machine as the server (in the container).
   It is not collected by a bare `pytest`; `inside.sh` sets what it needs.
 - Local repositories only. Not covered: restore, mount, remote SSH
-  repositories, This machine, managed agents, a cancel while Borg writes dense
-  output.
+  repositories, This machine, managed agents.

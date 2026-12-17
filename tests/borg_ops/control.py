@@ -1,6 +1,6 @@
 """The test side of borg_shim/sitecustomize.py: tell the next Borg command on a
-repository to hold the repository open or to end with another exit code, and
-read back which processes it started."""
+repository to hold, to write dense output or to end with another exit code,
+and read back which processes it started."""
 
 from __future__ import annotations
 
@@ -38,6 +38,15 @@ class BorgControl:
     def wait_until_started(self, timeout: float = 60) -> float:
         """Seconds until a Borg process waited at its start (`hold_at_start`)."""
         return self._wait_for(".started", "started", timeout)
+
+    def wait_until_finished(self, timeout: float = 60) -> float:
+        """Seconds until a Borg process had done its work and waited before
+        its exit (`hold_at_end`)."""
+        return self._wait_for(".finished", "finished its work", timeout)
+
+    def opened_repository(self) -> bool:
+        """Whether a Borg process got as far as the `hold`."""
+        return self.stem.with_suffix(".held").exists()
 
     def _wait_for(self, suffix: str, what: str, timeout: float) -> float:
         """The cancel window is open once the marker is there. A window that
