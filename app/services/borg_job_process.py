@@ -197,7 +197,21 @@ async def end_unread_process(process, job_id: int, label: str) -> None:
     exit only once both pipes are closed: a Borg that goes on writing while
     it shuts down fills a pipe nobody empties, and that wait never ends.
     Here the pipes are drained while waiting and each wait is bounded
-    (`end_child`)."""
+    (`end_child`).
+
+    The stop runs shielded: a further cancellation of the job's task ends the
+    wait for it, not the SIGKILL that may still have to follow."""
+    stop = asyncio.ensure_future(_end_unread(process, job_id, label))
+    _stops.add(stop)
+    stop.add_done_callback(_stops.discard)
+    await asyncio.shield(stop)
+
+
+# The stops a cancelled task has stopped waiting for.
+_stops: set = set()
+
+
+async def _end_unread(process, job_id: int, label: str) -> None:
     # The cancelled readers end at the loop's next turn, and a pipe takes
     # one reader at a time.
     await asyncio.sleep(0)
