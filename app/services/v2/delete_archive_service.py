@@ -169,7 +169,16 @@ class DeleteArchiveV2Service:
 
             if status == "failed":
                 job.status = "failed"
-                job.error_message = "\n".join(delete_stderr)
+                if delete_stderr:
+                    job.error_message = "\n".join(delete_stderr)
+                elif delete_code is None:
+                    job.error_message = "Archive deletion failed: Borg did not exit"
+                elif delete_code < 0:
+                    job.error_message = f"Archive deletion failed: Borg was ended by signal {-delete_code}"
+                else:
+                    job.error_message = (
+                        f"Archive deletion failed with exit code {delete_code}"
+                    )
                 job.completed_at = datetime.now(timezone.utc)
                 await writes.write_end(job)
                 logger.error(

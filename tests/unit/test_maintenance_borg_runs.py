@@ -1320,6 +1320,50 @@ async def test_the_row_after_a_borg_2_delete(
 @pytest.mark.unit
 @only("delete-2")
 @pytest.mark.parametrize(
+    "end, error",
+    [
+        ("sys.exit(2)", "Archive deletion failed with exit code 2"),
+        (
+            "os.kill(os.getpid(), signal.SIGTERM)",
+            "Archive deletion failed: Borg was ended by signal 15",
+        ),
+    ],
+    ids=["2", "signal"],
+)
+async def test_a_borg_2_delete_that_failed_without_stderr(runs, end, error):
+    """Its row says how Borg ended rather than nothing."""
+    job_id, task = runs.run(f"print('on stdout', flush=True); {end}")
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("failed", error)
+    assert [list(command) for command in runs.commands] == [_DELETE_2]
+
+
+@pytest.mark.unit
+@only("delete-2")
+async def test_a_borg_2_delete_whose_borg_has_no_exit_code_has_failed(
+    runs, monkeypatch
+):
+    """The run has given up waiting for a Borg that had closed its output."""
+
+    async def give_up(*_command, **_kwargs):
+        return None
+
+    monkeypatch.setattr(delete_v2, "run_borg_job_process", give_up)
+    job_id, task = runs.run("")
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == (
+        "failed",
+        "Archive deletion failed: Borg did not exit",
+    )
+
+
+@pytest.mark.unit
+@only("delete-2")
+@pytest.mark.parametrize(
     "exit_code, message",
     [
         (1, "Archive deleted and repository compacted"),
