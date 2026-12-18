@@ -1105,8 +1105,7 @@ async def test_runner_claimed_delete_archive_runs_the_borg2_service(
     db_session, testing_session_local, borg_v2_repo_for_services
 ):
     """Regression for #1005, delete_archive: the real Borg 2 delete service
-    claims and runs a row the runner claimed (it is the one claiming
-    service without a cancellation poll)."""
+    claims a row the runner claimed and runs both of its Borg commands."""
 
     from app.services.operations.executors import maintenance
 
