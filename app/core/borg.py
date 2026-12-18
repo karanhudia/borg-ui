@@ -761,26 +761,6 @@ class BorgInterface:
             env=exec_env if exec_env else None,
         )
 
-    async def delete_archive(
-        self,
-        repository: str,
-        archive: str,
-        remote_path: str = None,
-        passphrase: str = None,
-    ) -> Dict:
-        """Delete an archive"""
-        validate_operand(archive, "archive selector")
-        cmd = [self.borg_cmd, "delete"]
-        if remote_path:
-            cmd.extend(["--remote-path", remote_path])
-        cmd.extend(["--", f"{repository}::{archive}"])
-
-        env = {}
-        if passphrase:
-            env["BORG_PASSPHRASE"] = passphrase
-
-        return await self._execute_command(cmd, env=env)
-
     async def prune_archives(
         self,
         repository: str,

@@ -765,26 +765,6 @@ class Borg2Interface:
         exec_env["TZ"] = "UTC"
         return await self._run(cmd, timeout=timeout, env=exec_env)
 
-    async def rdelete(
-        self,
-        repository: str,
-        passphrase: Optional[str] = None,
-        remote_path: Optional[str] = None,
-    ) -> Dict:
-        """Delete an entire repository.
-
-        Replaces `borg delete REPO` — borg2 uses `rdelete` for repo-level deletion.
-        """
-        cmd = [self.borg_cmd, "-r", repository, "repo-delete", "--force"]
-        # Repo deletion must not touch the shared pack cache: with the cache
-        # enabled, Store.destroy() removes the whole cache directory, evicting
-        # every other repository's cached packs.
-        env = {"BORG_STORE_CACHE": ""}
-        env.update(borg2_remote_path_env(remote_path))
-        if passphrase:
-            env["BORG_PASSPHRASE"] = passphrase
-        return await self._run(cmd, timeout=300, env=env)
-
     # ── Archive listing & info ─────────────────────────────────────────────────
 
     async def list_archives(

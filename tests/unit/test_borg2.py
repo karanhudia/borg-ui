@@ -559,26 +559,11 @@ async def test_rcreate_disables_the_store_cache():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_rdelete_disables_the_store_cache():
-    """repo-delete with the cache enabled would rmtree the shared cache
-    directory (Store.destroy destroys the cache backend too)."""
-    with patch.object(
-        borg2,
-        "_run",
-        new=AsyncMock(return_value={"success": True, "stdout": ""}),
-    ) as mock_run:
-        await borg2.rdelete(repository="/repo")
-
-    assert mock_run.await_args.kwargs["env"] == {"BORG_STORE_CACHE": ""}
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["rdelete", "break_lock", "check_repository"])
+@pytest.mark.parametrize("command", ["break_lock", "check_repository"])
 async def test_commands_that_need_the_key_run_with_the_passphrase(command):
     """From Borg 2.0.0b25 the lock is sealed with the repository key, so
-    break-lock and repo-delete --force ask for the passphrase like any other
-    command (and exit 50 without one); check needs it for the index."""
+    break-lock asks for the passphrase like any other command (and exits 50
+    without one); check needs it for the index."""
     with patch.object(
         borg2,
         "_run",
