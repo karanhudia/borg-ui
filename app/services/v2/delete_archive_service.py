@@ -195,9 +195,15 @@ class DeleteArchiveV2Service:
                     "Borg2 delete cancelled, compact not started", job_id=job_id
                 )
             elif status != "cancelled":
-                compact_code, compact_stderr = await run_borg(
-                    compact_cmd, "borg2 compact"
-                )
+                try:
+                    compact_code, compact_stderr = await run_borg(
+                        compact_cmd, "borg2 compact"
+                    )
+                except OSError as exc:
+                    # A compact that could not be started or read failed as
+                    # any other: the archive was deleted.
+                    compact_code, compact_stderr = None, [f"{exc}"]
+                    await check_out_off_loop(db)
                 compacted = classify_exit(compact_code) != "failed"
                 if compact_code != 0:
                     # Not fatal: the archive was deleted.

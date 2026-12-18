@@ -1500,3 +1500,53 @@ async def test_a_borg_2_delete_takes_no_option_for_an_archive(kind, runs):
     assert (job["status"], job["completed"]) == ("failed", True)
     assert job["error_message"] == "archive selector must not start with a hyphen"
     assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("delete-2")
+async def test_a_borg_2_delete_whose_compact_cannot_start_has_completed(runs):
+    """The archive is gone: the job keeps the delete's verdict."""
+
+    async def no_compact(*command, **kwargs):
+        runs.commands.append(command)
+        if "compact" in command:
+            raise OSError("no more processes")
+        return await runs.start_borg("pass", *command, **kwargs)
+
+    with capture_logs() as logs:
+        job_id, task = runs.run("", start=no_compact)
+        await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("completed", None)
+    assert (job["progress"], job["progress_message"]) == (100, _NOT_COMPACTED)
+    [warned] = [
+        e for e in warnings(logs) if e["event"] == "Borg2 post-delete compact failed"
+    ]
+    assert (warned["exit_code"], warned["stderr"]) == (None, "no more processes")
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("delete-2")
+async def test_a_failed_wait_for_a_connection_after_the_compact_is_no_failed_compact(
+    kind, runs, monkeypatch
+):
+    """It is the job's failure, as after the delete."""
+    check_out = kind.module.check_out_off_loop
+
+    async def fail_after_the_compact(db):
+        if len(runs.processes) == 2:
+            raise RuntimeError("no connection")
+        await check_out(db)
+
+    monkeypatch.setattr(kind.module, "check_out_off_loop", fail_after_the_compact)
+    with capture_logs() as logs:
+        job_id, task = runs.run("pass")
+        await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("failed", "no connection")
+    assert "Borg2 post-delete compact failed" not in [
+        entry["event"] for entry in warnings(logs)
+    ]
