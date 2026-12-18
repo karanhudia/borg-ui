@@ -3088,8 +3088,11 @@ class BackupService:
                     )
 
             async def write_last_progress():
-                await end_progress_sync()
-                await write_progress(live.copy())
+                # also when the task is cancelled while the sync ends
+                try:
+                    await end_progress_sync()
+                finally:
+                    await write_progress(live.copy())
                 logger.debug("Final progress write completed", job_id=job_id)
 
             # Borg's stderr goes into its stdout: the result document of

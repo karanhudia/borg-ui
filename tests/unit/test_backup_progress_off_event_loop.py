@@ -616,6 +616,55 @@ async def test_a_failed_progress_sync_does_not_end_the_syncs(
     ] == ["RuntimeError: no state this time"]
 
 
+def _awaits(task: asyncio.Task, name: str) -> bool:
+    """`task` waits, at some depth, in the coroutine called `name`."""
+    coroutine = task.get_coro()
+    while coroutine is not None:
+        if getattr(coroutine, "cr_code", None) and coroutine.cr_code.co_name == name:
+            return True
+        coroutine = getattr(coroutine, "cr_await", None)
+    return False
+
+
+@pytest.mark.unit
+async def test_a_task_cancelled_while_the_last_sync_ends_still_writes_the_last_progress(
+    database, backups, mqtt, broker, monkeypatch
+):
+    """Borg has ended and a progress sync is still reading when the task is
+    cancelled: the progress Borg printed last is written all the same."""
+    monkeypatch.setattr(backup_module, "PROGRESS_SYNC_INTERVAL", 0.01)
+    holding, held, go_on = threading.Event(), threading.Event(), threading.Event()
+    read_state = mqtt.read_state
+
+    def read_state_held(pending, db):
+        read_state(pending, db)
+        if holding.is_set():
+            held.set()
+            assert go_on.wait(DEADLINE_SECONDS)
+
+    monkeypatch.setattr(mqtt, "read_state", read_state_held)
+    job_id, borg, task = await backups.start()
+    try:
+        borg.prints_progress(1)
+        await until(lambda: database.job(job_id)["nfiles"] == 1, "the first write")
+        holding.set()
+        await until(held.is_set, "a progress sync is held in its read")
+        # within the write interval: only the last write takes it
+        borg.prints_progress(7)
+        await until(lambda: borg.has_read(2), "the backup took the progress")
+        borg.exits(0)
+        await until(
+            lambda: _awaits(task, "end_progress_sync"), "the backup ends the sync"
+        )
+        task.cancel()
+    finally:
+        go_on.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert database.job(job_id)["nfiles"] == 7
+
+
 # --- more backups than threads -----------------------------------------------
 
 
