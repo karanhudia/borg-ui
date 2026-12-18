@@ -332,11 +332,13 @@ async def test_a_child_on_one_pipe_that_fills_it_on_sigterm_ends(run):
 
 @pytest.mark.unit
 async def test_a_task_cancelled_again_while_it_stops_still_kills_the_child(
-    run, short_grace
+    run, monkeypatch
 ):
     """The second cancel comes while the stop waits out SIGTERM's grace: the
     task ends at once, and the child that ignores SIGTERM is killed all the
     same, as a shutdown that gives up waiting must not leave Borg running."""
+    # Long enough that the second cancel surely comes before the SIGKILL.
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 2.0)
     task = run.start(_IGNORES_SIGTERM, heartbeat_interval=3600)
     await run.child_is_ready(task)
     with capture_logs() as logs:
@@ -350,6 +352,7 @@ async def test_a_task_cancelled_again_while_it_stops_still_kills_the_child(
 
     with pytest.raises(asyncio.CancelledError):
         await ended(task, "the run ends")
+    assert run.process.returncode is None, "the second cancel came too late"
     await until(lambda: run.process.returncode is not None, "the child is killed")
     assert run.process.returncode == -signal.SIGKILL
     assert run.running == {}
