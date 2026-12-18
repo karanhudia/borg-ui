@@ -186,6 +186,14 @@ class DeleteArchiveV2Service:
                     progress=60,
                     progress_message="Compacting repository to free space...",
                 )
+            if job_id in self.runs.cancel_requested:
+                # A cancel that reached the delete once Borg had done its
+                # work, or came after it: nobody would stop a compact started
+                # now.
+                logger.info(
+                    "Borg2 delete cancelled, compact not started", job_id=job_id
+                )
+            elif status != "cancelled":
                 compact_code, compact_stderr = await run_borg(
                     compact_cmd, "borg2 compact"
                 )

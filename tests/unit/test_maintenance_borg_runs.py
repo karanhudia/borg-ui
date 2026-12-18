@@ -1419,3 +1419,53 @@ async def test_a_borg_2_delete_that_cannot_run_borg_has_failed(
     assert message in job["error_message"]
     assert job["completed"]
     assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("delete-2")
+async def test_a_cancel_that_reached_a_finished_delete_starts_no_compact(runs):
+    """Borg has removed the archive and ends with exit code 0 in spite of the
+    signal. The cancel has ended the process; nothing would stop a compact."""
+    job_id, task = runs.run(
+        """
+        if "compact" in BORG:
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        open(sys.argv[1], "w").close()
+        while True:
+            time.sleep(0.02)
+        """
+    )
+    await until(
+        lambda: runs.ready.exists() and runs.service.running_processes, "Borg runs"
+    )
+    assert await runs.cancel(job_id) is True
+    await ended(task, "the delete ends")
+
+    assert [list(command) for command in runs.commands] == [_DELETE_2]
+    assert [process.returncode for process in runs.processes] == [0]
+    assert runs.job(job_id)["status"] == "completed"
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("delete-2")
+async def test_a_cancel_between_the_two_runs_starts_no_compact(kind, runs, monkeypatch):
+    """No process to end: the cancel says so, and the run remembers it."""
+    check_out = kind.module.check_out_off_loop
+    answers = []
+
+    async def cancel_after_the_delete(db):
+        if runs.processes and not answers:
+            [job_id] = runs.service.runs.active_runs
+            answers.append(await runs.cancel(job_id))
+        await check_out(db)
+
+    monkeypatch.setattr(kind.module, "check_out_off_loop", cancel_after_the_delete)
+    job_id, task = runs.run("pass")
+    await ended(task, "the delete ends")
+
+    assert answers == [False]
+    assert [list(command) for command in runs.commands] == [_DELETE_2]
+    assert runs.job(job_id)["status"] == "completed"
+    assert runs.left_nothing()
