@@ -1,5 +1,5 @@
-"""The check, compact, prune and Borg 1 delete services from start to verdict,
-with a child process for Borg. What `run_borg_job_process` does by itself is in
+"""The check, compact, prune and delete services from start to verdict, with
+a child process for Borg. What `run_borg_job_process` does by itself is in
 `test_borg_job_process.py`."""
 
 import asyncio
@@ -23,6 +23,7 @@ import app.services.delete_archive_service as delete_v1
 import app.services.prune_service as prune_v1
 import app.services.v2.check_service as check_v2
 import app.services.v2.compact_service as compact_v2
+import app.services.v2.delete_archive_service as delete_v2
 import app.services.v2.prune_service as prune_v2
 from app.database.models import Operation, OperationBackupDetails, Repository
 from app.services.operations.job_facade import resolve_maintenance_job
@@ -33,6 +34,9 @@ from tests.utils.operations import seed_job_operation
 _PRELUDE = textwrap.dedent(
     """
     import json, os, signal, sys, time
+
+    # the Borg command this script stands for
+    BORG = sys.argv[2:]
 
     def fill(fd):
         for _ in range(1024):
@@ -120,10 +124,24 @@ SERVICES = [
         None,
         (ARCHIVE,),
     ),
+    # Two Borg runs in one job: the delete, then a compact.
+    Service(
+        "delete-2",
+        delete_v2,
+        "DeleteArchiveV2Service",
+        "delete_archive",
+        2,
+        None,
+        (ARCHIVE,),
+    ),
 ]
 WITH_PROGRESS = [kind.name for kind in SERVICES if kind.progress_at_42 is not None]
-# The prunes store no PID.
-WITH_PID = [kind.name for kind in SERVICES if kind.operation != "prune"]
+# The prunes and Borg 2's delete store no PID.
+WITH_PID = [
+    kind.name
+    for kind in SERVICES
+    if kind.operation != "prune" and kind.name != "delete-2"
+]
 
 
 def only(*names):
@@ -180,12 +198,13 @@ class Runs:
             session.commit()
             return job_id, repository.id
 
-    async def start_borg(self, script: str, **kwargs):
+    async def start_borg(self, script: str, *command, **kwargs):
         process = await self._start(
             sys.executable,
             "-c",
             _PRELUDE + textwrap.dedent(script),
             str(self.ready),
+            *command,
             **kwargs,
         )
         self.processes.append(process)
@@ -196,7 +215,7 @@ class Runs:
     ) -> tuple[int, asyncio.Task]:
         async def start_script(*command, **kwargs):
             self.commands.append(command)
-            return await self.start_borg(script, **kwargs)
+            return await self.start_borg(script, *command, **kwargs)
 
         self._monkeypatch.setattr(
             asyncio, "create_subprocess_exec", start or start_script
@@ -515,12 +534,14 @@ async def test_borg_2_s_first_progress_is_written_at_once(kind, runs, monkeypatc
 
 @pytest.mark.unit
 @only(*(kind.name for kind in SERVICES if kind.operation != "prune"))
-async def test_a_borg_that_fills_stdout_ends(runs):
+async def test_a_borg_that_fills_stdout_ends(kind, runs):
     job_id, task = runs.run("fill(1); os.write(2, b'done\\n')")
     await ended(task, "the job ends")
 
     job = runs.job(job_id)
-    assert (job["status"], job["log"]) == ("completed", "done")
+    # Borg 2's delete saves no log
+    log = None if kind.name == "delete-2" else "done"
+    assert (job["status"], job["log"]) == ("completed", log)
 
 
 # --- prune and delete: the verdict, the log and the mark on the backup job ---
@@ -816,13 +837,14 @@ async def test_a_dry_run_whose_log_cannot_be_saved_has_failed(runs):
 
 @pytest.mark.unit
 async def test_what_the_row_says_of_a_log_that_could_not_be_saved(kind, runs):
-    """The delete and Borg 2's prune leave it to the server's log."""
+    """The deletes and Borg 2's prune leave it to the server's log; Borg 2's
+    delete saves none."""
     runs.service.log_dir = runs.service.log_dir / "missing"
     job_id, task = runs.run("err('what borg said')")
     await ended(task, "the job ends")
 
     log = runs.job(job_id)["log"]
-    if kind.name in ("delete-1", "prune-2"):
+    if kind.name in ("delete-1", "delete-2", "prune-2"):
         assert log is None
     else:
         assert log.startswith("Failed to save logs: ")
@@ -850,7 +872,10 @@ async def test_the_end_of_a_job_survives_a_locked_database(kind, runs):
     assert job["status"] == "completed_with_warnings"
     assert "with warnings (exit code 1)" in job["error_message"]
     assert job["completed"]
-    assert "what borg said" in job["log"]
+    if kind.name == "delete-2":
+        assert "what borg said" in job["error_message"]
+    else:
+        assert "what borg said" in job["log"]
     if kind.name != "prune-1":
         assert job["progress"] == 100
         assert "with warnings (exit code 1)" in job["progress_message"]
@@ -882,8 +907,8 @@ async def test_a_failure_that_cannot_be_written_ends_the_run_all_the_same(runs):
 
 @pytest.mark.unit
 async def test_a_run_that_cannot_read_its_job_ends(kind, runs, monkeypatch):
-    """Borg 2's prune asks for the job once more and writes the failure; the
-    others leave the row to the executor."""
+    """Borg 2's prune and delete ask for the job once more and write the
+    failure; the others leave the row to the executor."""
     reads = []
 
     def read(*job):
@@ -898,7 +923,7 @@ async def test_a_run_that_cannot_read_its_job_ends(kind, runs, monkeypatch):
 
     job = runs.job(job_id)
     verdict = ("pending", None)
-    if kind.name == "prune-2":
+    if kind.name in ("prune-2", "delete-2"):
         verdict = ("failed", "no database")
     assert (job["status"], job["error_message"]) == verdict
     assert runs.left_nothing()
@@ -1025,7 +1050,7 @@ async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypat
     """The cancel finds no process and says so; the run ends Borg once it
     has started it, without a heartbeat and while the output is read. The
     verdict stays Borg's exit code, and the runner makes `cancelled` of it;
-    the delete does so itself."""
+    the Borg 1 delete does so itself. No second Borg is started."""
     monkeypatch.setattr(kind.module, "CANCELLATION_HEARTBEAT_INTERVAL", 3600)
     cancels = []
 
@@ -1040,11 +1065,11 @@ async def test_a_cancel_before_borg_starts_ends_it_at_once(kind, runs, monkeypat
     await ended(task, "the job ends")
 
     assert cancels == [False]
-    assert runs.processes[0].returncode == 143
+    assert [process.returncode for process in runs.processes] == [143]
     verdict = ("failed", f"{kind.title} failed with exit code 143")
     if kind.module is delete_v1:
         verdict = ("cancelled", None)
-    if kind.module is prune_v2:
+    if kind.module in (prune_v2, delete_v2):
         verdict = ("failed", "\n".join(["x" * 1023] * 1024))
     job = runs.job(job_id)
     assert (job["status"], job["error_message"]) == verdict
@@ -1179,7 +1204,7 @@ async def test_no_mark_outlives_a_run_without_a_repository(kind, runs, monkeypat
 
 
 @pytest.mark.unit
-@only("check-2", "compact-2", "prune-2")
+@only("check-2", "compact-2", "prune-2", "delete-2")
 @pytest.mark.parametrize("left", ["the row is terminal", "another claimed the row"])
 async def test_no_mark_outlives_a_run_that_leaves_early(kind, runs, monkeypatch, left):
     status = "completed" if left == "the row is terminal" else "pending"
@@ -1211,4 +1236,186 @@ def _cancelled_once_the_job_is_read(kind, runs, monkeypatch) -> list:
 async def test_a_cancel_without_a_run_leaves_no_mark(runs):
     """It would end a later run of the same job."""
     assert await runs.cancel(7) is False
+    assert runs.left_nothing()
+
+
+# --- Borg 2's delete: two Borg runs in one job --------------------------------
+
+_DELETE_2 = ["borg2", "-r", "/tmp/maintained-repo", "delete", "--", ARCHIVE]
+_COMPACT_2 = ["borg2", "-r", "/tmp/maintained-repo", "compact"]
+
+
+@pytest.mark.unit
+@only("delete-2")
+@pytest.mark.parametrize(
+    "end, status, progress, message, error",
+    [
+        (
+            "sys.exit(0)",
+            "completed",
+            100,
+            "Archive deleted and repository compacted",
+            None,
+        ),
+        (
+            "sys.exit(1)",
+            "completed_with_warnings",
+            100,
+            "Archive deleted with warnings (exit code 1)",
+            "Archive deletion completed with warnings (exit code 1)\n\n{lines}",
+        ),
+        (
+            "sys.exit(107)",
+            "completed_with_warnings",
+            100,
+            "Archive deleted with warnings (exit code 107)",
+            "Archive deletion completed with warnings (exit code 107)\n\n{lines}",
+        ),
+        ("sys.exit(2)", "failed", 10, "Deleting archive...", "{all}"),
+        ("sys.exit(143)", "failed", 10, "Deleting archive...", "{all}"),
+        (
+            "os.kill(os.getpid(), signal.SIGTERM)",
+            "failed",
+            10,
+            "Deleting archive...",
+            "{all}",
+        ),
+    ],
+    ids=["0", "1", "107", "2", "143", "signal"],
+)
+async def test_the_row_after_a_borg_2_delete(
+    runs, end, status, progress, message, error
+):
+    """A warning still runs the compact and carries the last 50 lines of the
+    delete's stderr; an error carries all of it and runs no compact. No log, no
+    PID, no mark on the backup job: the name is that of a series."""
+    job_id, task = runs.run(
+        f"""
+        if "compact" in BORG:
+            sys.exit(0)
+        for i in range(60):
+            err(f"line {{i}}")
+        {end}
+        """
+    )
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    lines = [f"line {i}" for i in range(60)]
+    if error is not None:
+        error = error.format(lines="\n".join(lines[-50:]), all="\n".join(lines))
+    assert (job["status"], job["error_message"]) == (status, error)
+    assert (job["progress"], job["progress_message"]) == (progress, message)
+    assert job["completed"]
+    assert (job["log"], job["process_pid"]) == (None, None)
+    assert runs.marked_at() is None
+    commands = [list(command) for command in runs.commands]
+    assert commands == ([_DELETE_2] if status == "failed" else [_DELETE_2, _COMPACT_2])
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("delete-2")
+@pytest.mark.parametrize("exit_code", [1, 2])
+async def test_a_borg_2_delete_whose_compact_failed_has_completed(runs, exit_code):
+    """The archive is gone; the compact's failure is logged."""
+    with capture_logs() as logs:
+        job_id, task = runs.run(
+            f"""
+            if "compact" in BORG:
+                err("compact went wrong")
+                sys.exit({exit_code})
+            """
+        )
+        await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["error_message"]) == ("completed", None)
+    assert job["progress"] == 100
+    [warned] = [
+        e for e in warnings(logs) if e["event"] == "Borg2 post-delete compact failed"
+    ]
+    assert (warned["exit_code"], warned["stderr"]) == (exit_code, "compact went wrong")
+
+
+@pytest.mark.unit
+@only("delete-2")
+async def test_a_cancel_during_the_compact_ends_it(runs):
+    """The archive is deleted: the job keeps the delete's verdict, and the
+    runner makes `cancelled` of it."""
+    job_id, task = runs.run(
+        f"""
+        if "compact" in BORG:
+            {_LOUD_ON_SIGTERM.strip().replace(chr(10), chr(10) + " " * 12)}
+        """
+    )
+    await until(
+        lambda: runs.ready.exists() and runs.service.running_processes,
+        "the compact runs",
+    )
+    assert await runs.cancel(job_id) is True
+    await ended(task, "the delete ends")
+
+    assert [process.returncode for process in runs.processes] == [0, 143]
+    assert runs.job(job_id)["status"] == "completed"
+    assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("delete-2")
+async def test_a_borg_2_delete_survives_a_locked_database_between_its_runs(runs):
+    locked = runs.fail_commits(
+        OperationalError("COMMIT", {}, Exception("database is locked")),
+        lambda row: row.progress_percent == 60,
+        times=2,
+    )
+    job_id, task = runs.run("pass")
+    await ended(task, "the delete ends")
+
+    assert len(locked) == 2
+    job = runs.job(job_id)
+    assert (job["status"], job["progress"]) == ("completed", 100)
+    assert [list(command) for command in runs.commands] == [_DELETE_2, _COMPACT_2]
+
+
+@pytest.mark.unit
+@only("delete-2")
+@pytest.mark.parametrize(
+    "path, message",
+    [
+        (
+            "rest://borg@repo.example/backups/one",
+            "rest:// repository URLs were removed",
+        ),
+        ("/tmp/maintained-repo", "No such file"),
+    ],
+    ids=["refused URL", "no Borg"],
+)
+async def test_a_borg_2_delete_that_cannot_run_borg_has_failed(
+    kind, runs, monkeypatch, path, message
+):
+    from app.core.borg2 import ensure_borg2_repository_url
+
+    monkeypatch.setattr(
+        kind.module, "ensure_borg2_repository_url", ensure_borg2_repository_url
+    )
+    monkeypatch.setattr(kind.module, "_get_borg2_binary", lambda: "/no/such/borg2")
+    original_seed = runs.seed
+
+    def seed(**job):
+        job_id, repository_id = original_seed(**job)
+        with runs.database.sessions() as session:
+            session.get(Repository, repository_id).path = path
+            session.commit()
+        return job_id, repository_id
+
+    runs.seed = seed
+    start = _runs_no_borg if path.startswith("rest") else runs._start
+    job_id, task = runs.run("", start=start)
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert job["status"] == "failed"
+    assert message in job["error_message"]
+    assert job["completed"]
     assert runs.left_nothing()
