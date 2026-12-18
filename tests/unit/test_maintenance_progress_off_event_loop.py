@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 from structlog.testing import capture_logs
 
@@ -32,6 +33,7 @@ import app.services.v2.check_service as check_v2
 import app.services.v2.compact_service as compact_v2
 import app.services.v2.prune_service as prune_v2
 from app.database.models import Repository
+from app.services.borg_job_record import JobWrites
 from app.services.operations.job_facade import resolve_maintenance_job
 from tests.utils.off_loop import (
     IMPATIENT_SECONDS,
@@ -58,9 +60,6 @@ class Service:
     operation: str
     borg_version: int
     writes_progress: bool
-    # Whether a cancelled task terminates Borg (Borg 2's prune leaves it
-    # running, as before)
-    stops_borg_when_cancelled: bool = True
 
     def __str__(self) -> str:
         return self.name
@@ -94,10 +93,7 @@ class Service:
         )
 
     def reads(self, process: Process):
-        """The output the job reads while Borg runs, or None: Borg 2's prune
-        reads it when Borg has ended."""
-        if self.module is prune_v2:
-            return None
+        """The output the test prints on."""
         return process.stdout if self.operation == "prune" else process.stderr
 
 
@@ -107,15 +103,7 @@ SERVICES = [
     Service("compact-1", compact_v1, "CompactService", "compact", 1, True),
     Service("compact-2", compact_v2, "CompactV2Service", "compact", 2, True),
     Service("prune-1", prune_v1, "PruneService", "prune", 1, False),
-    Service(
-        "prune-2",
-        prune_v2,
-        "PruneV2Service",
-        "prune",
-        2,
-        False,
-        stops_borg_when_cancelled=False,
-    ),
+    Service("prune-2", prune_v2, "PruneV2Service", "prune", 2, False),
     Service("delete-1", delete_v1, "DeleteArchiveService", "delete_archive", 1, False),
 ]
 WRITING = [service for service in SERVICES if service.writes_progress]
@@ -156,8 +144,6 @@ class Jobs:
         self.tmp_path = tmp_path
         self.processes = {}
         self.tasks = []
-        # threads of the heartbeat's reads that got through
-        self.heartbeats = []
 
     def process_for(self, *command, **kwargs) -> Process:
         [process] = [
@@ -193,15 +179,9 @@ class Jobs:
         task = asyncio.ensure_future(self.kind.run(self.service, job_id, repository_id))
         self.tasks.append(task)
         reads = self.kind.reads(process)
-        if reads is None:
-            # Borg 2's prune reads Borg's output when it has ended: wait for
-            # its first heartbeat instead (the test shortens the interval).
-            # The job's first read of the row, at its start, comes before.
-            await until(lambda: len(self.heartbeats) > 1 or task.done(), "the job runs")
-        else:
-            await until(
-                lambda: reads.asked == 1 or task.done(), "the job reads Borg's output"
-            )
+        await until(
+            lambda: reads.asked == 1 or task.done(), "the job reads Borg's output"
+        )
         assert not task.done(), task
         return job_id, process, task
 
@@ -285,7 +265,7 @@ def heartbeats(kind, monkeypatch) -> Heartbeats:
     return Heartbeats(kind.module, monkeypatch)
 
 
-async def _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
+async def _jobs(database, kind, tmp_path, monkeypatch):
     module = kind.module
     data_dir = tmp_path / "data-dir"
     data_dir.mkdir(exist_ok=True)
@@ -307,9 +287,8 @@ async def _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
         monkeypatch.setattr(module, "NotificationService", notifications)
     service = getattr(module, kind.service_class)()
     jobs = Jobs(database, kind, service, tmp_path)
-    jobs.heartbeats = heartbeats.threads
     monkeypatch.setattr(
-        module.asyncio,
+        asyncio,
         "create_subprocess_exec",
         AsyncMock(side_effect=jobs.process_for),
     )
@@ -320,16 +299,14 @@ async def _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-async def jobs(database, kind, heartbeats, tmp_path, monkeypatch):
-    async for jobs in _jobs(database, kind, heartbeats, tmp_path, monkeypatch):
+async def jobs(database, kind, tmp_path, monkeypatch):
+    async for jobs in _jobs(database, kind, tmp_path, monkeypatch):
         yield jobs
 
 
 @pytest.fixture
-async def impatient_jobs(impatient_database, kind, heartbeats, tmp_path, monkeypatch):
-    async for jobs in _jobs(
-        impatient_database, kind, heartbeats, tmp_path, monkeypatch
-    ):
+async def impatient_jobs(impatient_database, kind, tmp_path, monkeypatch):
+    async for jobs in _jobs(impatient_database, kind, tmp_path, monkeypatch):
         yield jobs
 
 
@@ -425,12 +402,11 @@ async def test_the_loop_runs_while_a_heartbeat_waits_for_a_connection(
             "a heartbeat reads while no connection is free",
         )
         reads = kind.reads(process)
-        if reads is not None:
-            kind.prints_progress(process, 1)
-            await until(
-                lambda: reads.has_read(1) or not held.still_held(),
-                "the job reads on while it has no connection",
-            )
+        kind.prints_progress(process, 1)
+        await until(
+            lambda: reads.has_read(1) or not held.still_held(),
+            "the job reads on while it has no connection",
+        )
         await a_while()
         assert held.still_held(), "the heartbeat waited for a connection on the loop"
         assert len(heartbeats.begun) > len(heartbeats.ended)
@@ -578,11 +554,10 @@ async def test_a_cancelled_job_ends_after_its_heartbeat_turn(
     kind, database, jobs, heartbeats, monkeypatch
 ):
     """The job's task is cancelled while its heartbeat reads in a thread.
-    That turn ends with its thread and the task waits for it; a job that
-    terminates Borg when it is cancelled does so at once: Borg must not run
-    on, with nobody reading its output, for as long as a read waits for the
-    database. Nothing of the job runs in a thread after the task has
-    ended."""
+    That turn ends with its thread and the task waits for it; Borg is
+    terminated at once: it must not run on, with nobody reading its output,
+    for as long as a read waits for the database. Nothing of the job runs in
+    a thread after the task has ended."""
     _heartbeat_often(kind, monkeypatch)
     job_id, process, task = await jobs.start()
     heartbeats.go_on.clear()
@@ -590,8 +565,7 @@ async def test_a_cancelled_job_ends_after_its_heartbeat_turn(
         await until(heartbeats.waiting.is_set, "the heartbeat reads in its thread")
 
         task.cancel()
-        if kind.stops_borg_when_cancelled:
-            await until(lambda: process.terminated, "Borg is told to stop")
+        await until(lambda: process.terminated, "Borg is told to stop")
         await a_while()
         assert not task.done()
     finally:
@@ -747,14 +721,6 @@ async def test_a_job_cancelled_after_borg_ended_waits_for_its_heartbeat_turn(
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    "kind",
-    # Borg 2's prune never waited for its heartbeat's interval, and with an
-    # interval that never passes the test has no heartbeat to see it run by.
-    [kind for kind in SERVICES if kind.name != "prune-2"],
-    ids=str,
-    indirect=True,
-)
 async def test_a_job_ends_with_its_process_not_with_its_heartbeat_interval(
     kind, database, jobs, monkeypatch
 ):
@@ -768,3 +734,97 @@ async def test_a_job_ends_with_its_process_not_with_its_heartbeat_interval(
     await ended(task, "the job ends when its process has ended")
 
     assert database.job(job_id, kind.operation)["status"] == "completed"
+
+
+@pytest.mark.unit
+async def test_the_loop_runs_while_the_end_of_a_job_waits_for_a_connection(
+    kind, database, jobs, monkeypatch
+):
+    """The pool is exhausted once Borg and the job's last turn have ended:
+    the reads that follow wait for a connection in a thread."""
+    run, held = kind.module.run_borg_job_process, []
+
+    async def then_exhaust_the_pool(*command, **options):
+        returncode = await run(*command, **options)
+        held.append(await database.hold_every_connection())
+        return returncode
+
+    monkeypatch.setattr(kind.module, "run_borg_job_process", then_exhaust_the_pool)
+    job_id, process, task = await jobs.start()
+    process.exits(0)
+    await until(lambda: held, "the pool is exhausted")
+    try:
+        await a_while()
+        assert held[0].still_held(), "the job waited for a connection on the loop"
+        assert not task.done()
+    finally:
+        held[0].release()
+
+    await ended(task, "the job ends")
+    assert database.job(job_id, kind.operation)["status"] == "completed"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", SERVICES[:1], ids=str, indirect=True)
+@pytest.mark.parametrize("step", ["write_end", "write_failure"])
+async def test_the_loop_runs_while_a_check_waits_to_report_its_end(
+    step, kind, database, jobs, monkeypatch
+):
+    """The pool is exhausted once the end of the check is stored: what the
+    notification reads waits for a connection in a thread."""
+    write, held = getattr(JobWrites, step), []
+
+    async def then_exhaust_the_pool(*args, **options):
+        result = await write(*args, **options)
+        held.append(await database.hold_every_connection())
+        return result
+
+    monkeypatch.setattr(JobWrites, step, then_exhaust_the_pool)
+    status = "completed"
+    if step == "write_failure":
+        status = "failed"
+        monkeypatch.setattr(
+            kind.module, "classify_exit", MagicMock(side_effect=OSError("broke off"))
+        )
+    job_id, process, task = await jobs.start()
+    process.exits(0)
+    await until(lambda: held, "the pool is exhausted")
+    try:
+        await a_while()
+        assert held[0].still_held(), "the job waited for a connection on the loop"
+        assert not task.done()
+    finally:
+        held[0].release()
+
+    await ended(task, "the job ends")
+    assert database.job(job_id, kind.operation)["status"] == status
+    [sent] = kind.module.NotificationService.send_check_completion.await_args_list
+    assert sent.kwargs["status"] == status
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", SERVICES[:1], ids=str, indirect=True)
+async def test_a_check_keeps_its_verdict_when_it_cannot_report_it(
+    kind, database, jobs, monkeypatch
+):
+    """No connection comes free for the notification."""
+    write, check_out = JobWrites.write_end, kind.module.check_out_off_loop
+    stored = []
+
+    async def write_end(*args, **options):
+        await write(*args, **options)
+        stored.append(True)
+
+    async def none_free_after_the_end(db):
+        if stored:
+            raise PoolTimeoutError("the pool is exhausted")
+        await check_out(db)
+
+    monkeypatch.setattr(JobWrites, "write_end", write_end)
+    monkeypatch.setattr(kind.module, "check_out_off_loop", none_free_after_the_end)
+    job_id, process, task = await jobs.start()
+    process.exits(0)
+    await ended(task, "the job ends")
+
+    assert database.job(job_id, kind.operation)["status"] == "completed"
+    kind.module.NotificationService.send_check_completion.assert_not_awaited()

@@ -1,13 +1,12 @@
 """Borg 2 prune service for shared scheduled/manual maintenance flows."""
 
-import asyncio
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 import structlog
 
 from app.config import settings
 from app.core.borg2 import _get_borg2_binary, borg2, ensure_borg2_repository_url
-from app.core.borg_errors import is_borg_warning_exit_code
 from app.database.database import (
     JobSessionTurns,
     SessionLocal,
@@ -15,15 +14,16 @@ from app.database.database import (
     run_off_loop,
 )
 from app.database.models import Repository
+from app.services.borg_job_process import (
+    BorgJobRuns,
+    classify_exit,
+    run_borg_job_process,
+)
+from app.services.borg_job_record import JobWrites, write_log
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
     resolve_maintenance_job,
-)
-from app.services.process_cancel import (
-    heartbeats_while_running,
-    terminate_process,
-    terminate_tracked_process,
 )
 from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
@@ -42,13 +42,13 @@ class PruneV2Service:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes: dict = {}
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def cancel_prune(self, job_id: int) -> bool:
-        """Cancel a running borg2 prune job by terminating its tracked process."""
-        return await terminate_tracked_process(
-            self.running_processes, job_id, "borg2 prune"
-        )
+        """Cancel a running borg2 prune job by terminating its tracked process.
+        False while there is none: the run ends it once it has started."""
+        return await self.runs.cancel(job_id, "borg2 prune")
 
     async def run_prune(
         self,
@@ -94,7 +94,12 @@ class PruneV2Service:
     ):
         """Execute borg2 prune and persist results to the prune operation."""
         db = SessionLocal()
+        job = None
         temp_key_file = None
+        writes = JobWrites(
+            db, action="borg2_prune", job_id=job_id, repository_id=repository_id
+        )
+        self.runs.begin(job_id)
         try:
             # The session's reads before Borg and after it run on the loop:
             # after each commit their connection is checked out in a thread,
@@ -107,21 +112,7 @@ class PruneV2Service:
 
             repo = db.query(Repository).filter(Repository.id == repository_id).first()
             if not repo:
-                completed_at = datetime.now(timezone.utc)
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="borg2_prune_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
+                await writes.write_missing_repository(job, datetime.now(timezone.utc))
                 return
 
             started_at = datetime.now(timezone.utc)
@@ -148,17 +139,11 @@ class PruneV2Service:
             await check_out_off_loop(db)
             refresh_job(db, job)
 
-            def persist_progress_state():
-                job.progress = 10
-                job.progress_message = "Pruning archives"
-
-            await commit_with_retry(
-                db,
-                prepare=persist_progress_state,
-                logger=logger,
-                action="borg2_prune_progress",
-                job_id=job_id,
-                repository_id=repository_id,
+            await writes.write(
+                "progress",
+                job,
+                progress=10,
+                progress_message="Pruning archives",
             )
 
             # It reads the setting in a session of its own: before this one
@@ -204,135 +189,78 @@ class PruneV2Service:
             turns = JobSessionTurns(db, job_id=job_id, job_type="prune")
             db.rollback()
 
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-            )
-            self.running_processes[job_id] = process
+            # Kept whole and apart: the log is all of stdout, then all of stderr.
+            output: dict[str, list[str]] = {"stdout": [], "stderr": []}
 
             def read_status_turn():
                 refresh_job(db, job)
                 return job.status
 
-            async def check_cancellation():
-                async for _ in heartbeats_while_running(
-                    process, CANCELLATION_HEARTBEAT_INTERVAL
-                ):
-                    if await turns.heartbeat(read_status_turn) == "cancelled":
-                        logger.info("Borg2 prune cancelled, terminating", job_id=job_id)
-                        await terminate_process(process, job_id, "borg2 prune")
-                        break
+            def on_line(stream, line):
+                output[stream].append(line)
 
-            check_task = asyncio.create_task(check_cancellation())
-            try:
-                stdout_bytes, stderr_bytes = await process.communicate()
-            finally:
-                # A heartbeat in its turn is waited for, also by a task that
-                # is cancelled meanwhile: its thread uses the session. That
-                # cancellation is raised when the heartbeat has ended.
-                check_task.cancel()
-                cancelled = None
-                while not check_task.done():
-                    try:
-                        await asyncio.wait({check_task})
-                    except asyncio.CancelledError as exc:
-                        cancelled = exc
-                if cancelled is not None:
-                    check_task.cancelled() or check_task.exception()
-                    raise cancelled
-                if not check_task.cancelled():
-                    check_task.result()
+            returncode = await run_borg_job_process(
+                cmd,
+                env=env,
+                job_id=job_id,
+                label="borg2 prune",
+                runs=self.runs,
+                turns=turns,
+                read_status=read_status_turn,
+                heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
+                on_line=on_line,
+            )
 
-            stdout = stdout_bytes.decode() if stdout_bytes else ""
-            stderr = stderr_bytes.decode() if stderr_bytes else ""
-            combined_output = "\n".join(
+            stdout = "\n".join(output["stdout"])
+            stderr = "\n".join(output["stderr"])
+            combined_output = "\n\n".join(
                 part for part in [stdout, stderr] if part
             ).strip()
             log_file = self.log_dir / f"prune_job_{job_id}.log"
+            log_saved = False
             if combined_output:
                 # kept also when the wait for a connection below fails
-                log_file.write_text(combined_output)
+                error = write_log(log_file, combined_output, job_id=job_id)
+                if error is not None and dry_run:
+                    raise error  # the log is its result: the preview reads it
+                log_saved = error is None
 
             await check_out_off_loop(db)
-            if combined_output:
+            if log_saved:
                 job.log_file_path = str(log_file)
                 job.has_logs = True
 
+            if job.status != "cancelled":
+                job.status = classify_exit(returncode)
             if job.status == "cancelled":
                 job.progress_message = "Prune cancelled"
-            elif process.returncode == 0:
-                job.status = "completed"
+            elif job.status == "completed":
                 job.progress = 100
                 job.progress_message = "Prune completed successfully"
-            elif is_borg_warning_exit_code(process.returncode):
-                # the prune ran to completion (legacy exit 1, modern 100-127)
-                job.status = "completed_with_warnings"
+            elif job.status == "completed_with_warnings":
                 job.progress = 100
                 job.progress_message = (
-                    f"Prune completed with warnings (exit code {process.returncode})"
+                    f"Prune completed with warnings (exit code {returncode})"
                 )
                 job.error_message = job.progress_message
                 logger.warning(
-                    "Borg2 prune warnings", job_id=job_id, exit_code=process.returncode
+                    "Borg2 prune warnings", job_id=job_id, exit_code=returncode
                 )
             else:
-                job.status = "failed"
                 job.progress_message = "Prune failed"
                 job.error_message = stderr or stdout or "Prune failed"
 
-            completed_at = datetime.now(timezone.utc)
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.completed_at = completed_at
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="borg2_prune_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
+            job.completed_at = datetime.now(timezone.utc)
+            await writes.write_end(job, ["progress", "progress_message"])
         except Exception as e:
             logger.error("Borg2 prune service error", job_id=job_id, error=str(e))
-            try:
-                job = resolve_maintenance_job(db, job_id, "prune")
-                if job:
-                    completed_at = datetime.now(timezone.utc)
-
-                    error_message = str(e)
-
-                    def persist_failure_state():
-                        job.status = "failed"
-                        job.error_message = error_message
-                        job.completed_at = completed_at
-
-                    await commit_with_retry(
-                        db,
-                        prepare=persist_failure_state,
-                        logger=logger,
-                        action="borg2_prune_fail",
-                        job_id=job_id,
-                        repository_id=repository_id,
-                    )
-            except Exception:
-                pass
+            if job is None:
+                # it failed before it had read its job
+                with suppress(Exception):
+                    job = resolve_maintenance_job(db, job_id, "prune")
+            await writes.write_failure(job, e, datetime.now(timezone.utc))
         finally:
-            self.running_processes.pop(job_id, None)
+            self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)
             db.close()
 

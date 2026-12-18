@@ -13,28 +13,28 @@ Both phases emit progress_percent on stderr with --progress --log-json.
 
 import asyncio
 import json
-from collections import deque
 from datetime import datetime
 from pathlib import Path
 import structlog
 
 from app.utils.proc_stat import get_process_start_time as _get_process_start_time
 from app.database.models import Repository
-from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
+from app.database.database import (
+    JobLiveValues,
+    JobSessionTurns,
+    SessionLocal,
+    check_out_off_loop,
+)
 from app.core.borg2 import _get_borg2_binary, ensure_borg2_repository_url
 from app.config import settings
 from app.services.borg2_compact_stats import is_stats_line, parse_compact_stats
+from app.services.borg_job_process import BorgJobRuns, LogWindow, run_borg_job_process
+from app.services.borg_job_record import JobWrites, save_log
 from app.services.maintenance_state import apply_compact_completion
 from app.services.operations.job_facade import (
     claim_running,
     refresh_job,
     resolve_maintenance_job,
-)
-from app.services.process_cancel import (
-    end_unread_process,
-    heartbeats_while_running,
-    terminate_process,
-    terminate_tracked_process,
 )
 from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
@@ -52,42 +52,20 @@ logger = structlog.get_logger()
 PROGRESS_WRITE_INTERVAL = 1.0
 CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 
+# How many lines the saved log keeps: the first and the last ones. `--info`
+# prints a line per analysed archive and `--progress` a frame per step, so a
+# large repository outgrows any flat cap; the start and the end (the
+# statistics, the verdict) are what a reader needs.
+LOG_HEAD_LINES = 1000
+LOG_TAIL_LINES = 4000
 
-class _LogWindow:
-    """The lines a compact's saved log keeps: the first `head` lines and
-    the last `tail` lines, with a marker for what fell out between them.
-    `--info` prints a line per analysed archive and `--progress` a frame
-    per step, so a large repository outgrows any flat cap; the start and
-    the end (the statistics, the verdict) are what a reader needs."""
-
-    HEAD = 1000
-    TAIL = 4000
-
-    def __init__(self) -> None:
-        self.head: list[str] = []
-        self.tail: deque[str] = deque(maxlen=self.TAIL)
-        self.dropped = 0
-
-    def append(self, line: str) -> None:
-        if len(self.head) < self.HEAD:
-            self.head.append(line)
-            return
-        if len(self.tail) == self.tail.maxlen:
-            self.dropped += 1
-        self.tail.append(line)
-
-    def __len__(self) -> int:
-        return len(self.head) + len(self.tail)
-
-    def lines(self) -> list[str]:
-        marker = [f"... {self.dropped} lines omitted ..."] if self.dropped else []
-        return [*self.head, *marker, *self.tail]
-
-    def last(self, count: int) -> list[str]:
-        """The newest `count` lines, wherever they sit."""
-        if count <= 0:
-            return []
-        return [*self.head, *self.tail][-count:]
+# A repository's size, as `set_repository_size` writes it: these move together.
+SIZE_FIELDS = (
+    "total_size",
+    "total_size_bytes",
+    "total_size_source",
+    "total_size_measured_at",
+)
 
 
 class CompactV2Service:
@@ -96,18 +74,23 @@ class CompactV2Service:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes: dict = {}
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def cancel_compact(self, job_id: int) -> bool:
-        """Cancel a running borg2 compact job by terminating its tracked process."""
-        return await terminate_tracked_process(
-            self.running_processes, job_id, "borg2 compact"
-        )
+        """Cancel a running borg2 compact job by terminating its tracked process.
+        False while there is none: the run ends it once it has started."""
+        return await self.runs.cancel(job_id, "borg2 compact")
 
     async def execute_compact(self, job_id: int, repository_id: int, _db=None):
         """Execute borg2 compact with progress streaming into the operation."""
         db = SessionLocal()
+        job = None
         temp_key_file = None
+        writes = JobWrites(
+            db, action="borg2_compact", job_id=job_id, repository_id=repository_id
+        )
+        self.runs.begin(job_id)
 
         try:
             job = resolve_maintenance_job(db, job_id, "compact")
@@ -119,21 +102,7 @@ class CompactV2Service:
                 db.query(Repository).filter(Repository.id == repository_id).first()
             )
             if not repository:
-                completed_at = datetime.utcnow()
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="borg2_compact_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
+                await writes.write_missing_repository(job, datetime.utcnow())
                 return
 
             # Refresh to ensure we have the latest state. If the job was
@@ -207,146 +176,106 @@ class CompactV2Service:
             turns = JobSessionTurns(db, job_id=job_id, job_type="compact")
             live = JobLiveValues(job, "progress", "progress_message")
 
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-            )
+            async def store_pid(process):
+                await writes.write(
+                    "store_pid",
+                    job,
+                    process_pid=process.pid,
+                    process_start_time=_get_process_start_time(process.pid),
+                )
 
-            process_start_time = _get_process_start_time(process.pid)
-
-            def persist_pid_tracking():
-                job.process_pid = process.pid
-                job.process_start_time = process_start_time
-
-            await commit_with_retry(
-                db,
-                prepare=persist_pid_tracking,
-                logger=logger,
-                action="borg2_compact_store_pid",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
-
-            self.running_processes[job_id] = process
-            cancelled = False
             last_commit_time = asyncio.get_event_loop().time()
             first_progress_committed = False
             last_progress_update: dict = {}
             PROGRESS_THROTTLE = 2.0
-            log_buffer = _LogWindow()
+            log_window = LogWindow(head=LOG_HEAD_LINES, tail=LOG_TAIL_LINES)
 
             def read_status_turn():
                 refresh_job(db, job)
                 return job.status
 
-            async def check_cancellation():
-                nonlocal cancelled
-                async for _ in heartbeats_while_running(
-                    process, CANCELLATION_HEARTBEAT_INTERVAL
-                ):
-                    if cancelled:
-                        break
-                    if await turns.heartbeat(read_status_turn) == "cancelled":
-                        logger.info(
-                            "Borg2 compact cancelled, terminating", job_id=job_id
-                        )
-                        cancelled = True
-                        await terminate_process(process, job_id, "borg2 compact")
-                        break
+            def on_line(stream, line_str):
+                """Keep the line and parse progress. Borg prints both on
+                stderr."""
+                nonlocal last_commit_time, first_progress_committed
+                if stream != "stderr":
+                    return
+                log_window.append(line_str)
 
-            async def stream_logs():
-                nonlocal cancelled, last_commit_time, first_progress_committed
-                try:
-                    async for line in process.stderr:
-                        if cancelled:
-                            # Read on to the end: the exit is only reported once
-                            # the pipe is closed.
-                            continue
-                        line_str = line.decode("utf-8", errors="replace").strip()
-                        log_buffer.append(line_str)
-
+                framed = None
+                if line_str and line_str[0] == "{":
+                    try:
+                        framed = json.loads(line_str)
+                    except (ValueError, RecursionError):
+                        # not a frame: an integer literal past the
+                        # interpreter's digit limit is a ValueError
+                        # that is not a JSONDecodeError
                         framed = None
-                        if line_str and line_str[0] == "{":
-                            try:
-                                framed = json.loads(line_str)
-                            except (ValueError, RecursionError):
-                                # not a frame: an integer literal past the
-                                # interpreter's digit limit is a ValueError
-                                # that is not a JSONDecodeError
-                                framed = None
-                        if line_str:
-                            # --info makes this stream long (a line per
-                            # analysed archive); framed INFO and progress
-                            # entries go to debug, everything else (borg's
-                            # warnings, errors, criticals, unframed text)
-                            # stays visible, as do the statistics lines
-                            # themselves, so a compact that printed none
-                            # can be told from one whose lines did not
-                            # parse.
-                            quiet = isinstance(framed, dict) and (
-                                framed.get("type") != "log_message"
-                                or (
-                                    framed.get("levelname") in ("DEBUG", "INFO")
-                                    and not is_stats_line(
-                                        str(framed.get("message", ""))
-                                    )
+                if line_str:
+                    # --info makes this stream long (a line per
+                    # analysed archive); framed INFO and progress
+                    # entries go to debug, everything else (borg's
+                    # warnings, errors, criticals, unframed text)
+                    # stays visible, as do the statistics lines
+                    # themselves, so a compact that printed none
+                    # can be told from one whose lines did not
+                    # parse.
+                    quiet = isinstance(framed, dict) and (
+                        framed.get("type") != "log_message"
+                        or (
+                            framed.get("levelname") in ("DEBUG", "INFO")
+                            and not is_stats_line(str(framed.get("message", "")))
+                        )
+                    )
+                    emit = logger.debug if quiet else logger.info
+                    emit(
+                        "Borg2 compact output",
+                        job_id=job_id,
+                        line=line_str[:200],
+                    )
+
+                try:
+                    if isinstance(framed, dict):
+                        msg = framed
+                        msg_type = msg.get("type")
+
+                        if msg_type == "progress_percent":
+                            message = msg.get("message", "")
+                            finished = msg.get("finished", False)
+                            operation = msg.get("operation", 1)
+                            current = msg.get("current", 0)
+                            total = msg.get("total", 1)
+                            now = asyncio.get_event_loop().time()
+
+                            if message:
+                                progress_msg = f"{message} ({current}/{total})"
+                                if (
+                                    now - last_progress_update.get(progress_msg, 0)
+                                    >= PROGRESS_THROTTLE
+                                ):
+                                    live.progress_message = progress_msg
+                                    last_progress_update[progress_msg] = now
+
+                            if not finished and total > 0:
+                                pct = (current / total) * 100
+                                # Two phases:
+                                # operation=1 (compact.analyze_archives) → 0-50%
+                                # operation=2 (compact.compact_packs) → 50-100%
+                                if operation == 1:
+                                    live.progress = int(pct / 2)
+                                else:
+                                    live.progress = int(50 + pct / 2)
+
+                                should_commit = (
+                                    not first_progress_committed
+                                    or now - last_commit_time >= PROGRESS_WRITE_INTERVAL
                                 )
-                            )
-                            emit = logger.debug if quiet else logger.info
-                            emit(
-                                "Borg2 compact output",
-                                job_id=job_id,
-                                line=line_str[:200],
-                            )
-
-                        try:
-                            if isinstance(framed, dict):
-                                msg = framed
-                                msg_type = msg.get("type")
-
-                                if msg_type == "progress_percent":
-                                    message = msg.get("message", "")
-                                    finished = msg.get("finished", False)
-                                    operation = msg.get("operation", 1)
-                                    current = msg.get("current", 0)
-                                    total = msg.get("total", 1)
-                                    now = asyncio.get_event_loop().time()
-
-                                    if message:
-                                        progress_msg = f"{message} ({current}/{total})"
-                                        if (
-                                            now
-                                            - last_progress_update.get(progress_msg, 0)
-                                            >= PROGRESS_THROTTLE
-                                        ):
-                                            live.progress_message = progress_msg
-                                            last_progress_update[progress_msg] = now
-
-                                    if not finished and total > 0:
-                                        pct = (current / total) * 100
-                                        # Two phases:
-                                        # operation=1 (compact.analyze_archives) → 0-50%
-                                        # operation=2 (compact.compact_packs) → 50-100%
-                                        if operation == 1:
-                                            live.progress = int(pct / 2)
-                                        else:
-                                            live.progress = int(50 + pct / 2)
-
-                                        should_commit = (
-                                            not first_progress_committed
-                                            or now - last_commit_time
-                                            >= PROGRESS_WRITE_INTERVAL
-                                        )
-                                        if should_commit:
-                                            turns.start_write(job, live)
-                                            last_commit_time = now
-                                            first_progress_committed = True
-                        except (json.JSONDecodeError, KeyError, ValueError):
-                            pass
-                except asyncio.CancelledError:
-                    raise
+                                if should_commit:
+                                    turns.start_write(job, live)
+                                    last_commit_time = now
+                                    first_progress_committed = True
+                except (json.JSONDecodeError, KeyError, ValueError):
+                    pass
 
             async def write_last_progress():
                 # The stream's last write stores the progress also when Borg
@@ -354,24 +283,23 @@ class CompactV2Service:
                 live.progress = live.progress
                 await turns.write(job, live.copy())
 
-            async def stop_compact():
-                nonlocal cancelled
-                cancelled = True
-                await end_unread_process(process, job_id, "borg2 compact")
-
-            # The last progress is written after the write still under way,
-            # also for a task that is cancelled.
-            await turns.follow(
-                check_cancellation(),
-                stream_logs(),
-                stop=stop_compact,
+            returncode = await run_borg_job_process(
+                cmd,
+                env=env,
+                job_id=job_id,
+                label="borg2 compact",
+                runs=self.runs,
+                turns=turns,
+                read_status=read_status_turn,
+                heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
+                on_started=store_pid,
+                on_line=on_line,
                 last=write_last_progress,
             )
-            # No turn runs any more: the rows are the loop's again.
+            # No turn runs any more: the rows are the loop's again, with a
+            # connection checked out in a thread, where a full pool waits.
+            await check_out_off_loop(db)
             live.apply_to(job)
-
-            if process.returncode is None:
-                await process.wait()
 
             size_written = False
             if job.status == "cancelled":
@@ -380,11 +308,11 @@ class CompactV2Service:
                 # the whole window: the parser is line-anchored and cheap,
                 # and the statistics must not depend on how many lines
                 # Borg prints after them
-                stats = parse_compact_stats(log_buffer.lines())
+                stats = parse_compact_stats(log_window.lines())
                 size_written = apply_compact_completion(
                     job,
                     repository,
-                    process.returncode,
+                    returncode,
                     stats=stats,
                 )
                 if stats is None and job.status in (
@@ -405,107 +333,34 @@ class CompactV2Service:
                     logger.warning(
                         "Borg2 compact warnings",
                         job_id=job_id,
-                        exit_code=process.returncode,
+                        exit_code=returncode,
                     )
                 else:
                     logger.error(
                         "Borg2 compact failed",
                         job_id=job_id,
-                        exit_code=process.returncode,
+                        exit_code=returncode,
                     )
 
-            if log_buffer:
-                log_file = (
-                    self.log_dir
-                    / f"compact_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-                )
-                try:
-                    log_file.write_text("\n".join(log_buffer.lines()))
-                    job.log_file_path = str(log_file)
-                    job.has_logs = True
-                    job.logs = f"Logs saved to: {log_file.name}"
-                except Exception as e:
-                    job.has_logs = False
-                    job.logs = f"Failed to save logs: {e}"
-                    logger.error(
-                        "Failed to save borg2 compact logs", job_id=job_id, error=str(e)
-                    )
+            if log_window:
+                save_log(job, self.log_dir, "compact", log_window, job_id=job_id)
 
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_completed_at = job.completed_at
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-            final_logs = job.logs
-            # A pre-phase-5 legacy row has no statistics attribute at all.
-            final_stats = getattr(job, "stats", None)
-            repository_last_compact = repository.last_compact
-            # the four size columns move together (`set_repository_size`)
-            repository_size_columns = (
-                repository.total_size,
-                repository.total_size_bytes,
-                repository.total_size_source,
-                repository.total_size_measured_at,
-            )
-
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.completed_at = final_completed_at
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.logs = final_logs
-                repository.last_compact = repository_last_compact
-                if final_stats is not None:
-                    job.stats = final_stats
-                if size_written:
-                    # Only a size this compact wrote is restored after a
-                    # rolled-back attempt; one it left alone may have been
-                    # measured by a follow-up in the meantime.
-                    (
-                        repository.total_size,
-                        repository.total_size_bytes,
-                        repository.total_size_source,
-                        repository.total_size_measured_at,
-                    ) = repository_size_columns
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="borg2_compact_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
+            job_fields = ["progress", "progress_message", "logs"]
+            if job.stats is not None:
+                job_fields.append("stats")
+            repository_fields = ["last_compact"]
+            if size_written:
+                # Only a size this compact wrote is restored after a
+                # rolled-back attempt; one it left alone may have been
+                # measured by a follow-up in the meantime.
+                repository_fields += SIZE_FIELDS
+            await writes.write_end(job, job_fields, repository, repository_fields)
 
         except Exception as e:
             logger.error("Borg2 compact execution failed", job_id=job_id, error=str(e))
-            try:
-                completed_at = datetime.utcnow()
-
-                error_message = str(e)
-
-                def persist_failure_state():
-                    job.status = "failed"
-                    job.error_message = error_message
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_failure_state,
-                    logger=logger,
-                    action="borg2_compact_fail",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
-            except Exception:
-                db.rollback()
+            await writes.write_failure(job, e, datetime.utcnow())
         finally:
-            self.running_processes.pop(job_id, None)
+            self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)
             db.close()
 

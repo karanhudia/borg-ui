@@ -1,4 +1,3 @@
-import asyncio
 import json
 from datetime import datetime
 from pathlib import Path
@@ -12,8 +11,6 @@ from app.services.job_history_retention import (
 from app.database.database import JobSessionTurns, SessionLocal, check_out_off_loop
 from app.config import settings
 from app.core.borg import borg
-from app.core.borg_errors import is_borg_warning_exit_code
-from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
     cleanup_temp_key_file,
@@ -22,17 +19,21 @@ from app.utils.borg_env import (
 )
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
 
-from app.services.process_cancel import (
-    end_unread_process,
-    heartbeats_while_running,
-    terminate_process,
-    terminate_tracked_process,
+from app.services.borg_job_process import (
+    BorgJobRuns,
+    LogWindow,
+    classify_exit,
+    run_borg_job_process,
 )
+from app.services.borg_job_record import JobWrites, save_log
 
 logger = structlog.get_logger()
 
 # How often a running prune reads its status to hear of a cancel request.
 CANCELLATION_HEARTBEAT_INTERVAL = 3.0
+
+# How many lines the saved log of a real prune keeps, the last ones.
+MAX_LOG_LINES = 1000
 
 
 def _log_message(line: str) -> str:
@@ -56,11 +57,13 @@ class PruneService:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes = {}  # Track running processes by job_id
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def cancel_prune(self, job_id: int) -> bool:
-        """Cancel a running prune job by terminating its tracked process."""
-        return await terminate_tracked_process(self.running_processes, job_id, "prune")
+        """Cancel a running prune job by terminating its tracked process.
+        False while there is none: the run ends it once it has started."""
+        return await self.runs.cancel(job_id, "prune")
 
     async def execute_prune(
         self,
@@ -81,7 +84,12 @@ class PruneService:
 
         # Create a new database session for this background task
         db = SessionLocal()
+        job = None
         temp_key_file = None
+        writes = JobWrites(
+            db, action="prune", job_id=job_id, repository_id=repository_id
+        )
+        self.runs.begin(job_id)
 
         try:
             # The reads before Borg and after it run on the loop: after each
@@ -100,38 +108,16 @@ class PruneService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                completed_at = datetime.utcnow()
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="prune_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
+                await writes.write_missing_repository(job, datetime.utcnow())
                 return
 
             # Update job status - may fail if job was deleted after we queried it
             try:
-                started_at = datetime.utcnow()
-
-                def persist_start_state():
-                    job.status = "running"
-                    job.started_at = started_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_start_state,
-                    logger=logger,
-                    action="prune_start",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "start",
+                    job,
+                    status="running",
+                    started_at=datetime.utcnow(),
                 )
             except Exception as status_error:
                 # Job was deleted while starting - exit gracefully
@@ -203,138 +189,66 @@ class PruneService:
             turns = JobSessionTurns(db, job_id=job_id, job_type="prune")
             db.rollback()
 
-            # Execute command
-            process = await asyncio.create_subprocess_exec(
-                *with_lock_wait(cmd, env),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-            )
-
-            # Track this process so it can be cancelled
-            self.running_processes[job_id] = process
-
-            # Flag to track cancellation
-            cancelled = False
-
-            # In-memory log buffer
-            log_buffer = []
-            MAX_BUFFER_SIZE = 1000
-            # Collected while streaming: the buffer above is capped, and a
-            # large prune's early "Pruning archive:" lines would fall out of
-            # it before they are parsed.
+            # A dry run's output is one verdict line per archive and the preview
+            # (spec 4.4) reads every one of them; only a real prune's chatter
+            # is capped.
+            log_window = LogWindow(tail=None if dry_run else MAX_LOG_LINES)
+            # Collected while streaming: the log is capped, and a large
+            # prune's early "Pruning archive:" lines would fall out of it
+            # before they are parsed.
             pruned_archive_names: set[str] = set()
 
             def read_status_turn():
                 refresh_job(db, job)
                 return job.status
 
-            async def check_cancellation():
-                """Periodic heartbeat to check for cancellation"""
-                nonlocal cancelled
-                async for _ in heartbeats_while_running(
-                    process, CANCELLATION_HEARTBEAT_INTERVAL
-                ):
-                    if cancelled:
-                        break
-                    if await turns.heartbeat(read_status_turn) == "cancelled":
-                        logger.info(
-                            "Prune job cancelled, terminating process", job_id=job_id
-                        )
-                        cancelled = True
-                        await terminate_process(process, job_id, "prune")
-                        break
+            def on_line(stream, line_str):
+                """Keep the line and the archive names in it."""
+                if not line_str:
+                    return
+                log_window.append(f"[{stream}] {line_str}")
+                pruned_archive_names.update(
+                    archive_names_from_prune_output(_log_message(line_str))
+                )
 
-            async def stream_logs():
-                """Stream log output from process"""
-                nonlocal cancelled
-                try:
-                    # Read from both stdout and stderr
-                    async def read_stream(stream, name):
-                        try:
-                            async for line in stream:
-                                if cancelled:
-                                    # Read on to the end: the exit is only reported once
-                                    # the pipe is closed.
-                                    continue
-                                line_str = line.decode(
-                                    "utf-8", errors="replace"
-                                ).strip()
-                                if line_str:
-                                    log_buffer.append(f"[{name}] {line_str}")
-                                    pruned_archive_names.update(
-                                        archive_names_from_prune_output(
-                                            _log_message(line_str)
-                                        )
-                                    )
-                                    # A dry run's output is one verdict line per
-                                    # archive and the preview (spec 4.4) reads
-                                    # every one of them; only a real prune's
-                                    # chatter is capped.
-                                    if (
-                                        not dry_run
-                                        and len(log_buffer) > MAX_BUFFER_SIZE
-                                    ):
-                                        log_buffer.pop(0)
-                        except asyncio.CancelledError:
-                            pass
-
-                    await asyncio.gather(
-                        read_stream(process.stdout, "stdout"),
-                        read_stream(process.stderr, "stderr"),
-                        return_exceptions=True,
-                    )
-
-                except asyncio.CancelledError:
-                    logger.info("Log streaming cancelled", job_id=job_id)
-                    raise
-
-            async def stop_prune():
-                nonlocal cancelled
-                logger.info("Prune task cancelled", job_id=job_id)
-                cancelled = True
-                await end_unread_process(process, job_id, "prune")
-
-            # Run both tasks concurrently
-            await turns.follow(check_cancellation(), stream_logs(), stop=stop_prune)
-
-            # Wait for process to complete
-            if process.returncode is None:
-                await process.wait()
+            returncode = await run_borg_job_process(
+                with_lock_wait(cmd, env),
+                env=env,
+                job_id=job_id,
+                label="prune",
+                runs=self.runs,
+                turns=turns,
+                read_status=read_status_turn,
+                heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
+                on_line=on_line,
+            )
 
             # the reads and the end write after Borg
             await check_out_off_loop(db)
 
             # Update job status
+            if job.status != "cancelled":
+                job.status = classify_exit(returncode)
+            job.completed_at = datetime.utcnow()
             if job.status == "cancelled":
                 logger.info("Prune job was cancelled", job_id=job_id)
-                job.completed_at = datetime.utcnow()
-            elif process.returncode == 0:
-                job.status = "completed"
-                job.completed_at = datetime.utcnow()
+            elif job.status == "completed":
                 logger.info(
                     "Prune completed successfully", job_id=job_id, dry_run=dry_run
                 )
-            elif is_borg_warning_exit_code(process.returncode):
-                # Warning (legacy exit code 1 or modern exit codes 100-127)
-                job.status = "completed_with_warnings"
+            elif job.status == "completed_with_warnings":
                 job.error_message = (
-                    f"Prune completed with warnings (exit code {process.returncode})"
+                    f"Prune completed with warnings (exit code {returncode})"
                 )
-                job.completed_at = datetime.utcnow()
                 logger.warning(
                     "Prune completed with warnings",
                     job_id=job_id,
-                    exit_code=process.returncode,
+                    exit_code=returncode,
                     dry_run=dry_run,
                 )
             else:
-                job.status = "failed"
-                job.error_message = f"Prune failed with exit code {process.returncode}"
-                job.completed_at = datetime.utcnow()
-                logger.error(
-                    "Prune failed", job_id=job_id, exit_code=process.returncode
-                )
+                job.error_message = f"Prune failed with exit code {returncode}"
+                logger.error("Prune failed", job_id=job_id, exit_code=returncode)
 
             # Archives that no longer exist are recorded on their backup jobs:
             # the names were collected from the --list output while it streamed.
@@ -347,68 +261,12 @@ class PruneService:
                     pruned_at=job.completed_at,
                 )
 
-            # Save logs for all completed/failed/cancelled/warning jobs
-            if job.status in [
-                "failed",
-                "cancelled",
-                "completed",
-                "completed_with_warnings",
-            ]:
-                log_file = (
-                    self.log_dir
-                    / f"prune_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-                )
-                try:
-                    log_file.write_text("\n".join(log_buffer))
-                    # Store file path and set has_logs flag (like backup jobs)
-                    job.log_file_path = str(log_file)
-                    job.has_logs = True
-                    job.logs = f"Logs saved to: {log_file.name}"  # Kept for backwards compatibility
-                    if job.status == "completed":
-                        logger.info(
-                            "Prune logs saved",
-                            job_id=job_id,
-                            log_file=str(log_file),
-                            log_lines=len(log_buffer),
-                            dry_run=dry_run,
-                        )
-                    else:
-                        logger.warning(
-                            "Prune logs saved for debugging",
-                            job_id=job_id,
-                            log_file=str(log_file),
-                            log_lines=len(log_buffer),
-                        )
-                except Exception as e:
-                    job.has_logs = False
-                    job.logs = f"Failed to save logs: {str(e)}"
-                    logger.error(
-                        "Failed to save log buffer", job_id=job_id, error=str(e)
-                    )
+            log_error = save_log(job, self.log_dir, "prune", log_window, job_id=job_id)
+            if log_error is not None and dry_run:
+                raise log_error  # the log is its result: the preview reads it
 
-            final_status = job.status
-            final_completed_at = job.completed_at
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-            final_logs = job.logs
-
-            def persist_final_state():
-                job.status = final_status
-                job.completed_at = final_completed_at
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.logs = final_logs
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="prune_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
+            final_status = job.status  # the commit expires the row
+            await writes.write_end(job, ["logs"])
             logger.info(
                 "Prune job completed",
                 job_id=job_id,
@@ -418,38 +276,9 @@ class PruneService:
 
         except Exception as e:
             logger.error("Prune execution failed", job_id=job_id, error=str(e))
-
-            # Try to update job status - may fail if job was deleted during execution
-            try:
-                completed_at = datetime.utcnow()
-
-                error_message = str(e)
-
-                def persist_failure_state():
-                    job.status = "failed"
-                    job.error_message = error_message
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_failure_state,
-                    logger=logger,
-                    action="prune_fail",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
-            except Exception as commit_error:
-                # Job may have been deleted while running - that's okay
-                logger.warning(
-                    "Could not update job status (job may have been deleted during execution)",
-                    job_id=job_id,
-                    error=str(commit_error),
-                )
-                db.rollback()
+            await writes.write_failure(job, e, datetime.utcnow())
         finally:
-            # Remove from running processes
-            if job_id in self.running_processes:
-                del self.running_processes[job_id]
+            self.runs.end(job_id)
 
             # Clean up temporary SSH key file
             cleanup_temp_key_file(temp_key_file)

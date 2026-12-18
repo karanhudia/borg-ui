@@ -20,6 +20,7 @@ import pytest
 from tests.borg_ops.client import Api
 from tests.borg_ops.control import BorgControl, end_process
 from tests.borg_ops.drivers import DRIVERS, BorgDriver, Repo
+from tests.borg_ops.notifications import Receiver
 
 SERVER = os.environ.get("BORG_OPS_E2E_URL")
 
@@ -176,6 +177,35 @@ def borg_control():
         # not outlive the run; the case has reported it already.
         for pid in instruction.pids():
             end_process(pid)
+
+
+@pytest.fixture
+def notified(api: Api):
+    """Have the notifications about a repository sent here; returns the list
+    their events are added to. The service goes with the test."""
+    receiver = Receiver()
+    services: list[int] = []
+
+    def receive(repo: Repo) -> list[dict]:
+        service = api.post(
+            "/api/notifications",
+            {
+                "name": f"borg-ops-e2e {repo.id}",
+                "service_url": receiver.url,
+                "monitor_all_repositories": False,
+                "repository_ids": [repo.id],
+            },
+            expected=(201,),
+        )
+        services.append(service["id"])
+        return receiver.received
+
+    try:
+        yield receive
+        for service_id in services:
+            api.call("DELETE", f"/api/notifications/{service_id}", expected=(204,))
+    finally:
+        receiver.close()
 
 
 # The result table: one line per case, one column per Borg major, so a run

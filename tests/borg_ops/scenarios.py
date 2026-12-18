@@ -6,11 +6,13 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, TypeVar
 
 from tests.borg_ops.client import Api, ApiError
 from tests.borg_ops.control import BorgControl, alive
-from tests.borg_ops.drivers import BorgDriver, Repo
+from tests.borg_ops.drivers import Archive, BorgDriver, Repo
+
+T = TypeVar("T")
 
 # How long a held Borg command waits. Far longer than any cancel needs, so a
 # cancel that does not stop Borg shows as a job that is still running.
@@ -85,18 +87,23 @@ def wait_until(condition, timeout: float, what: str) -> None:
         time.sleep(0.05)
 
 
-def start(driver: BorgDriver, op: Operation, repo: Repo, timeout: float = 60) -> int:
-    """Start an operation. After a backup the server refreshes the archive
-    index and its retention comparison for a few seconds and refuses new
-    work on the repository with 409 meanwhile; that is waited out."""
+def when_free(request: Callable[[], T], timeout: float = 60) -> T:
+    """Make a request that needs the repository to itself. After a backup the
+    server refreshes the archive index and its retention comparison for a few
+    seconds and refuses new work on the repository with 409 meanwhile; that
+    is waited out."""
     deadline = time.monotonic() + timeout
     while True:
         try:
-            return op.start(driver, repo)
+            return request()
         except ApiError as error:
             if error.status_code != 409 or time.monotonic() > deadline:
                 raise
             time.sleep(1)
+
+
+def start(driver: BorgDriver, op: Operation, repo: Repo) -> int:
+    return when_free(lambda: op.start(driver, repo))
 
 
 def run(driver: BorgDriver, api: Api, op: Operation, repo: Repo) -> dict:
@@ -118,6 +125,22 @@ def make_archives(driver: BorgDriver, api: Api, repo: Repo, count: int) -> str |
         newest = added[0]
     assert len(driver.list_archives(repo)) == count
     return newest
+
+
+def assert_backups_marked(
+    driver: BorgDriver, api: Api, repo: Repo, removed: list[Archive]
+) -> None:
+    """The backup jobs of the archives in `removed` say that their archive is
+    gone, and no other backup job of the repository does."""
+    marked = [
+        job["archive_name"]
+        for job in api.backup_jobs()
+        if job["repository"] == repo.path and job["archive_pruned_at"]
+    ]
+    expected = [archive.name for archive in removed]
+    if not driver.marks_backups_of_removed_archives:
+        expected = []
+    assert sorted(marked) == sorted(expected)
 
 
 def cancel(api: Api, op: Operation, job_id: int) -> int:
@@ -192,6 +215,7 @@ def assert_left_clean(
         listed = [job for job in api.backup_jobs() if job["id"] == job_id]
         assert [job["status"] for job in listed] == ["cancelled"], listed
     assert len(driver.list_archives(repo)) == archives_before
+    assert_backups_marked(driver, api, repo, removed=[])
     control.release()
     follow_up = run(driver, api, OPERATIONS["check"], repo)
     assert follow_up["status"] == "completed", follow_up

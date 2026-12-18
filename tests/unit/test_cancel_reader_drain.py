@@ -259,6 +259,13 @@ _MAINTENANCE = [
     ),
     ("app.services.v2.check_service", "CheckV2Service", (), "check", 2),
     ("app.services.v2.compact_service", "CompactV2Service", (), "compact", 2),
+    (
+        "app.services.v2.prune_service",
+        "PruneV2Service",
+        (0, 7, 4, 6, 0, 1),
+        "prune",
+        1,
+    ),
 ]
 
 
@@ -278,7 +285,7 @@ async def test_a_cancelled_maintenance_job_reads_its_pipe_to_the_end(
     loud_borgs.fd = fd
     monkeypatch.setattr(module, "SessionLocal", database.sessions)
     monkeypatch.setattr(module, "build_repository_borg_env", lambda *a, **k: ({}, None))
-    monkeypatch.setattr(module.asyncio, "create_subprocess_exec", loud_borgs.start)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", loud_borgs.start)
     monkeypatch.setattr(module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.05)
     monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.5)
 

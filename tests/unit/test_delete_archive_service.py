@@ -32,6 +32,7 @@ class FakeProcess:
     def __init__(self, pid=1234, returncode=0, stderr_lines=None):
         self.pid = pid
         self.returncode = returncode
+        self.stdout = AsyncLineStream([])
         self.stderr = AsyncLineStream(stderr_lines or [])
 
     async def wait(self):
@@ -138,7 +139,7 @@ async def test_execute_delete_completes_and_persists_logs(
             return_value=db_session_commit,
         ),
         patch(
-            "app.services.delete_archive_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=execution,
         ),
         patch(
@@ -192,7 +193,7 @@ async def test_execute_delete_marks_warning_exit_codes(
             return_value=db_session_commit,
         ),
         patch(
-            "app.services.delete_archive_service.asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_exec",
             new=AsyncMock(return_value=process),
         ),
         patch(
@@ -215,7 +216,7 @@ class RunningProcess:
         self.returncode = None
         self.signals = []
         self._exited = asyncio.Event()
-        self.stderr = self
+        self.stdout = self.stderr = self
 
     def __aiter__(self):
         return self
@@ -271,7 +272,7 @@ async def _start_tracked_delete(delete_service, session, process):
                 return_value=session,
             ),
             patch(
-                "app.services.delete_archive_service.asyncio.create_subprocess_exec",
+                "asyncio.create_subprocess_exec",
                 new=AsyncMock(return_value=process),
             ),
             patch(
@@ -332,7 +333,7 @@ async def test_cancel_delete_ends_borg_before_the_job_reads_cancelled(
         assert job.progress_message == "Archive deletion cancelled"
         assert job.completed_at is not None
         assert job_id not in delete_service.running_processes
-        assert job_id not in delete_service.cancel_requested
+        assert job_id not in delete_service.runs.cancel_requested
     finally:
         process.exit(-9)
         await asyncio.gather(run_task, return_exceptions=True)
@@ -376,10 +377,9 @@ async def test_second_cancel_delete_while_borg_is_ending_is_harmless(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_cancel_delete_marks_the_row_when_no_process_is_tracked(
+async def test_cancel_delete_marks_the_row_of_a_job_without_a_run(
     delete_service, db_session
 ):
-    """Borg is not spawned yet: the run's heartbeat reads the mark."""
     job = seed_job_operation(
         db_session,
         "delete_archive",
@@ -395,7 +395,7 @@ async def test_cancel_delete_marks_the_row_when_no_process_is_tracked(
 
     db_session.refresh(job)
     assert job.status == "cancelled"
-    assert job.id not in delete_service.cancel_requested
+    assert job.id not in delete_service.runs.cancel_requested
 
     # A caller that asks again is told the same until Borg is tracked, and
     # then ends it.
@@ -431,7 +431,7 @@ async def test_cancel_delete_after_borg_ended_sends_no_signal(
     assert await delete_service.cancel_delete(job.id, db_session) is False
 
     assert process.signals == []
-    assert job.id not in delete_service.cancel_requested
+    assert job.id not in delete_service.runs.cancel_requested
 
 
 @pytest.mark.unit

@@ -6,14 +6,17 @@ import structlog
 from sqlalchemy.orm import Session
 from app.utils.proc_stat import get_process_start_time
 from app.database.models import Repository
-from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
+from app.database.database import (
+    JobLiveValues,
+    JobSessionTurns,
+    SessionLocal,
+    check_out_off_loop,
+)
 from app.config import settings
 from app.core.borg import borg
-from app.core.borg_errors import is_borg_warning_exit_code
 from app.services.notification_service import NotificationService
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
 from app.utils.borg_flags import parse_borg_flags
-from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
     cleanup_temp_key_file,
@@ -21,12 +24,13 @@ from app.utils.borg_env import (
     with_lock_wait,
 )
 
-from app.services.process_cancel import (
-    end_unread_process,
-    heartbeats_while_running,
-    terminate_process,
-    terminate_tracked_process,
+from app.services.borg_job_process import (
+    BorgJobRuns,
+    LogWindow,
+    classify_exit,
+    run_borg_job_process,
 )
+from app.services.borg_job_record import JobWrites, save_log
 
 logger = structlog.get_logger()
 
@@ -35,6 +39,9 @@ logger = structlog.get_logger()
 PROGRESS_WRITE_INTERVAL = 3.0
 CANCELLATION_HEARTBEAT_INTERVAL = 3.0
 
+# How many lines the saved log keeps, the last ones.
+MAX_LOG_LINES = 1000
+
 
 class CheckService:
     """Service for executing repository check operations with real-time progress tracking"""
@@ -42,18 +49,25 @@ class CheckService:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes = {}  # Track running processes by job_id
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def cancel_check(self, job_id: int) -> bool:
-        """Cancel a running check job by terminating its tracked process."""
-        return await terminate_tracked_process(self.running_processes, job_id, "check")
+        """Cancel a running check job by terminating its tracked process.
+        False while there is none: the run ends it once it has started."""
+        return await self.runs.cancel(job_id, "check")
 
     async def execute_check(self, job_id: int, repository_id: int, db: Session = None):
         """Execute repository check operation with progress tracking"""
 
         # Create a new database session for this background task
         db = SessionLocal()
+        job = None
         temp_key_file = None
+        writes = JobWrites(
+            db, action="check", job_id=job_id, repository_id=repository_id
+        )
+        self.runs.begin(job_id)
 
         try:
             # Get job
@@ -68,27 +82,16 @@ class CheckService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                job.status = "failed"
-                job.error_message = f"Repository not found (ID: {repository_id})"
-                job.completed_at = datetime.utcnow()
-                db.commit()
+                await writes.write_missing_repository(job, datetime.utcnow())
                 return
 
             # Update job status - may fail if job was deleted after we queried it
             try:
-                started_at = datetime.utcnow()
-
-                def mark_job_running():
-                    job.status = "running"
-                    job.started_at = started_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=mark_job_running,
-                    logger=logger,
-                    action="check_start",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "start",
+                    job,
+                    status="running",
+                    started_at=datetime.utcnow(),
                 )
             except Exception as status_error:
                 # Job was deleted while starting - exit gracefully
@@ -149,43 +152,22 @@ class CheckService:
             turns = JobSessionTurns(db, job_id=job_id, job_type="check")
             live = JobLiveValues(job, "progress", "progress_message")
 
-            # Execute command
-            # Note: --progress writes to stderr, not stdout, so we need to capture stderr separately
-            process = await asyncio.create_subprocess_exec(
-                *with_lock_wait(cmd, env),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,  # Capture stderr separately for progress
-                env=env,
-            )
+            async def store_pid(process):
+                """PID and start time, for orphan detection on container restart"""
+                process_start_time = get_process_start_time(process.pid)
+                await writes.write(
+                    "store_pid",
+                    job,
+                    process_pid=process.pid,
+                    process_start_time=process_start_time,
+                )
 
-            # Store PID and start time for orphan detection on container restart
-            process_start_time = get_process_start_time(process.pid)
-
-            def persist_pid_tracking():
-                job.process_pid = process.pid
-                job.process_start_time = process_start_time
-
-            await commit_with_retry(
-                db,
-                prepare=persist_pid_tracking,
-                logger=logger,
-                action="check_store_pid",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
-
-            logger.info(
-                "Stored PID tracking info",
-                job_id=job_id,
-                pid=process.pid,
-                start_time=process_start_time,
-            )
-
-            # Track this process so it can be cancelled
-            self.running_processes[job_id] = process
-
-            # Flag to track cancellation
-            cancelled = False
+                logger.info(
+                    "Stored PID tracking info",
+                    job_id=job_id,
+                    pid=process.pid,
+                    start_time=process_start_time,
+                )
 
             # Performance optimization: Batch database commits
             last_commit_time = asyncio.get_event_loop().time()
@@ -196,135 +178,97 @@ class CheckService:
                 2.0  # Only update progress message every 2 seconds for same message
             )
 
-            # In-memory log buffer
-            log_buffer = []
-            MAX_BUFFER_SIZE = 1000
+            log_window = LogWindow(tail=MAX_LOG_LINES)
 
             def read_status_turn():
                 refresh_job(db, job)
                 return job.status
 
-            async def check_cancellation():
-                """Periodic heartbeat to check for cancellation"""
-                nonlocal cancelled
-                async for _ in heartbeats_while_running(
-                    process, CANCELLATION_HEARTBEAT_INTERVAL
-                ):
-                    if cancelled:
-                        break
-                    if await turns.heartbeat(read_status_turn) == "cancelled":
-                        logger.info(
-                            "Check job cancelled, terminating process", job_id=job_id
-                        )
-                        cancelled = True
-                        await terminate_process(process, job_id, "check")
-                        break
+            def on_line(stream, line_str):
+                """Keep the line and parse progress. Borg prints both on
+                stderr."""
+                nonlocal last_commit_time
+                if stream != "stderr":
+                    return
+                log_window.append(line_str)
 
-            async def stream_logs():
-                """Stream log output from process and parse progress"""
-                nonlocal cancelled, last_commit_time
+                # Log ALL output for debugging
+                if line_str:
+                    logger.info("Check output", job_id=job_id, line=line_str[:200])
+
+                # Parse JSON progress messages (similar to backup_service.py)
                 try:
-                    # Read from stderr where --progress output goes
-                    async for line in process.stderr:
-                        if cancelled:
-                            # Read on to the end: the exit is only reported once
-                            # the pipe is closed.
-                            continue
+                    if line_str and line_str[0] == "{":
+                        json_msg = json.loads(line_str)
+                        msg_type = json_msg.get("type")
+                        logger.info(
+                            "Parsed JSON message",
+                            job_id=job_id,
+                            msg_type=msg_type,
+                            json=json_msg,
+                        )
 
-                        line_str = line.decode("utf-8", errors="replace").strip()
+                        # Parse progress_percent messages for check operations
+                        if msg_type == "progress_percent":
+                            message = json_msg.get("message", "")
+                            finished = json_msg.get("finished", False)
+                            operation = json_msg.get("operation", 0)
+                            current = json_msg.get("current", 0)
+                            total = json_msg.get("total", 1)
 
-                        # Add to log buffer
-                        log_buffer.append(line_str)
-                        if len(log_buffer) > MAX_BUFFER_SIZE:
-                            log_buffer.pop(0)
+                            current_time = asyncio.get_event_loop().time()
 
-                        # Log ALL output for debugging
-                        if line_str:
-                            logger.info(
-                                "Check output", job_id=job_id, line=line_str[:200]
-                            )
+                            # Build progress message with operation counts when available
+                            # Skip appending counts when message is empty (phase transitions)
+                            if message:
+                                progress_msg = f"{message} ({current}/{total})"
 
-                        # Parse JSON progress messages (similar to backup_service.py)
-                        try:
-                            if line_str and line_str[0] == "{":
-                                json_msg = json.loads(line_str)
-                                msg_type = json_msg.get("type")
-                                logger.info(
-                                    "Parsed JSON message",
-                                    job_id=job_id,
-                                    msg_type=msg_type,
-                                    json=json_msg,
+                                # Throttle progress message updates to prevent spam
+                                # Only update if this is a new message or enough time has passed
+                                last_update_time = last_progress_update.get(
+                                    progress_msg, 0
                                 )
+                                if (
+                                    current_time - last_update_time
+                                    >= PROGRESS_THROTTLE_INTERVAL
+                                ):
+                                    live.progress_message = progress_msg
+                                    last_progress_update[progress_msg] = current_time
+                            # Don't update progress_message when message is empty (keeps last good message)
 
-                                # Parse progress_percent messages for check operations
-                                if msg_type == "progress_percent":
-                                    message = json_msg.get("message", "")
-                                    finished = json_msg.get("finished", False)
-                                    operation = json_msg.get("operation", 0)
-                                    current = json_msg.get("current", 0)
-                                    total = json_msg.get("total", 1)
+                            if not finished:
+                                # Extract percentage from current/total
+                                if total > 0:
+                                    percentage = (current / total) * 100
 
-                                    current_time = asyncio.get_event_loop().time()
+                                    # Split progress into phases based on operation
+                                    # operation 1 = Checking segments (0-50%)
+                                    # operation 2+ = Checking archives (50-100%)
+                                    if operation == 1:
+                                        # Map 0-100% to 0-50%
+                                        live.progress = int(percentage / 2)
+                                    else:
+                                        # Map 0-100% to 50-100%
+                                        live.progress = int(50 + (percentage / 2))
 
-                                    # Build progress message with operation counts when available
-                                    # Skip appending counts when message is empty (phase transitions)
-                                    if message:
-                                        progress_msg = f"{message} ({current}/{total})"
-
-                                        # Throttle progress message updates to prevent spam
-                                        # Only update if this is a new message or enough time has passed
-                                        last_update_time = last_progress_update.get(
-                                            progress_msg, 0
-                                        )
-                                        if (
-                                            current_time - last_update_time
-                                            >= PROGRESS_THROTTLE_INTERVAL
-                                        ):
-                                            live.progress_message = progress_msg
-                                            last_progress_update[progress_msg] = (
-                                                current_time
-                                            )
-                                    # Don't update progress_message when message is empty (keeps last good message)
-
-                                    if not finished:
-                                        # Extract percentage from current/total
-                                        if total > 0:
-                                            percentage = (current / total) * 100
-
-                                            # Split progress into phases based on operation
-                                            # operation 1 = Checking segments (0-50%)
-                                            # operation 2+ = Checking archives (50-100%)
-                                            if operation == 1:
-                                                # Map 0-100% to 0-50%
-                                                live.progress = int(percentage / 2)
-                                            else:
-                                                # Map 0-100% to 50-100%
-                                                live.progress = int(
-                                                    50 + (percentage / 2)
-                                                )
-
-                                        # Batched write, in a turn of its
-                                        # own: the stream reads on meanwhile
-                                        if (
-                                            current_time - last_commit_time
-                                            >= PROGRESS_WRITE_INTERVAL
-                                        ):
-                                            turns.start_write(job, live)
-                                            last_commit_time = current_time
-                                            logger.info(
-                                                "Check progress write begun",
-                                                job_id=job_id,
-                                                progress=live.progress,
-                                                message=message,
-                                                operation=operation,
-                                            )
-                        except (json.JSONDecodeError, KeyError, ValueError) as e:
-                            # Not JSON or invalid format, skip
-                            pass
-
-                except asyncio.CancelledError:
-                    logger.info("Log streaming cancelled", job_id=job_id)
-                    raise
+                                # Batched write, in a turn of its
+                                # own: the stream reads on meanwhile
+                                if (
+                                    current_time - last_commit_time
+                                    >= PROGRESS_WRITE_INTERVAL
+                                ):
+                                    turns.start_write(job, live)
+                                    last_commit_time = current_time
+                                    logger.info(
+                                        "Check progress write begun",
+                                        job_id=job_id,
+                                        progress=live.progress,
+                                        message=message,
+                                        operation=operation,
+                                    )
+                except (json.JSONDecodeError, KeyError, ValueError) as e:
+                    # Not JSON or invalid format, skip
+                    pass
 
             async def write_last_progress():
                 # The stream's last write stores the progress also when Borg
@@ -332,131 +276,75 @@ class CheckService:
                 live.progress = live.progress
                 await turns.write(job, live.copy())
 
-            async def stop_check():
-                nonlocal cancelled
-                logger.info("Check task cancelled", job_id=job_id)
-                cancelled = True
-                await end_unread_process(process, job_id, "check")
-
-            # Run both tasks concurrently; the last progress is written after
-            # the write still under way, also for a task that is cancelled.
-            await turns.follow(
-                check_cancellation(),
-                stream_logs(),
-                stop=stop_check,
+            returncode = await run_borg_job_process(
+                with_lock_wait(cmd, env),
+                env=env,
+                job_id=job_id,
+                label="check",
+                runs=self.runs,
+                turns=turns,
+                read_status=read_status_turn,
+                heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
+                on_started=store_pid,
+                on_line=on_line,
                 last=write_last_progress,
             )
-            # No turn runs any more: the rows are the loop's again.
+            # No turn runs any more: the rows are the loop's again, with a
+            # connection checked out in a thread, where a full pool waits.
+            await check_out_off_loop(db)
             live.apply_to(job)
 
-            # Wait for process to complete
-            if process.returncode is None:
-                await process.wait()
-
             # Update job status
+            if job.status != "cancelled":
+                job.status = classify_exit(returncode)
+            job.completed_at = datetime.utcnow()
             if job.status == "cancelled":
                 logger.info("Check job was cancelled", job_id=job_id)
-                job.completed_at = datetime.utcnow()
-            elif process.returncode == 0:
-                job.status = "completed"
+            elif job.status == "completed":
                 job.progress = 100
                 job.progress_message = "Check completed successfully"
-                job.completed_at = datetime.utcnow()
                 # Update repository's last_check timestamp
                 repository.last_check = datetime.utcnow()
                 logger.info("Check completed successfully", job_id=job_id)
-            elif is_borg_warning_exit_code(process.returncode):
-                # Warning (legacy exit code 1 or modern exit codes 100-127)
-                job.status = "completed_with_warnings"
+            elif job.status == "completed_with_warnings":
                 job.progress = 100
                 job.progress_message = (
-                    f"Check completed with warnings (exit code {process.returncode})"
+                    f"Check completed with warnings (exit code {returncode})"
                 )
                 job.error_message = (
-                    f"Check completed with warnings (exit code {process.returncode})"
+                    f"Check completed with warnings (exit code {returncode})"
                 )
-                job.completed_at = datetime.utcnow()
                 # Update repository's last_check timestamp even with warnings
                 repository.last_check = datetime.utcnow()
                 logger.warning(
                     "Check completed with warnings",
                     job_id=job_id,
-                    exit_code=process.returncode,
+                    exit_code=returncode,
                 )
             else:
-                job.status = "failed"
-                job.error_message = f"Check failed with exit code {process.returncode}"
-                job.completed_at = datetime.utcnow()
-                logger.error(
-                    "Check failed", job_id=job_id, exit_code=process.returncode
-                )
+                job.error_message = f"Check failed with exit code {returncode}"
+                logger.error("Check failed", job_id=job_id, exit_code=returncode)
 
-            # Save logs to file (always, like prune/compact jobs)
-            if log_buffer:
-                log_file = (
-                    self.log_dir
-                    / f"check_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-                )
-                try:
-                    log_file.write_text("\n".join(log_buffer))
-                    # Store file path and set has_logs flag (like backup/prune/compact jobs)
-                    job.log_file_path = str(log_file)
-                    job.has_logs = True
-                    job.logs = f"Logs saved to: {log_file.name}"  # Kept for backwards compatibility
-                    if job.status == "completed":
-                        logger.info(
-                            "Check logs saved",
-                            job_id=job_id,
-                            log_file=str(log_file),
-                            log_lines=len(log_buffer),
-                        )
-                    else:
-                        logger.warning(
-                            "Check logs saved for debugging",
-                            job_id=job_id,
-                            log_file=str(log_file),
-                            log_lines=len(log_buffer),
-                        )
-                except Exception as e:
-                    job.has_logs = False
-                    job.logs = f"Failed to save logs: {str(e)}"
-                    logger.error(
-                        "Failed to save log buffer", job_id=job_id, error=str(e)
-                    )
+            if log_window:
+                save_log(job, self.log_dir, "check", log_window, job_id=job_id)
 
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_completed_at = job.completed_at
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-            final_logs = job.logs
-            repository_last_check = repository.last_check
-
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.completed_at = final_completed_at
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.logs = final_logs
-                repository.last_check = repository_last_check
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="check_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
+            final_status = job.status  # the commit expires the row
+            await writes.write_end(
+                job,
+                ["progress", "progress_message", "logs"],
+                repository,
+                ["last_check"],
             )
 
-            # Send notifications for completed or failed checks (skip cancelled)
-            if job.status in ["completed", "failed"]:
+            # Send notifications for completed or failed checks. A cancelled one
+            # sends none, also where its row still reads Borg's exit code and
+            # the executor makes `cancelled` of it.
+            if (
+                final_status in ["completed", "failed"]
+                and job_id not in self.runs.cancel_requested
+            ):
                 try:
+                    await check_out_off_loop(db)
                     # Calculate duration
                     duration_seconds = None
                     if job.started_at and job.completed_at:
@@ -471,15 +359,15 @@ class CheckService:
                         db=db,
                         repository_name=repository.name,
                         repository_path=repository.path,
-                        status=job.status,
+                        status=final_status,
                         duration_seconds=duration_seconds,
                         error_message=job.error_message
-                        if job.status == "failed"
+                        if final_status == "failed"
                         else None,
                         check_type=check_type,
                     )
                     logger.info(
-                        "Check notification sent", job_id=job_id, status=job.status
+                        "Check notification sent", job_id=job_id, status=final_status
                     )
                 except Exception as e:
                     # Don't fail the check job if notification fails
@@ -487,33 +375,17 @@ class CheckService:
                         "Failed to send check notification", job_id=job_id, error=str(e)
                     )
 
-            logger.info("Check job completed", job_id=job_id, status=job.status)
+            logger.info("Check job completed", job_id=job_id, status=final_status)
 
         except Exception as e:
             logger.error("Check execution failed", job_id=job_id, error=str(e))
 
-            # Try to update job status - may fail if job was deleted during execution
-            try:
-                completed_at = datetime.utcnow()
-
-                error_message = str(e)
-
-                def persist_failure_state():
-                    job.status = "failed"
-                    job.error_message = error_message
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_failure_state,
-                    logger=logger,
-                    action="check_fail",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
-
+            # A cancelled check sends no notification.
+            recorded = await writes.write_failure(job, e, datetime.utcnow())
+            if recorded and job_id not in self.runs.cancel_requested:
                 # Send failure notification
                 try:
+                    await check_out_off_loop(db)
                     duration_seconds = None
                     if job.started_at and job.completed_at:
                         duration_seconds = int(
@@ -538,18 +410,8 @@ class CheckService:
                         job_id=job_id,
                         error=str(notif_error),
                     )
-            except Exception as commit_error:
-                # Job may have been deleted while running - that's okay
-                logger.warning(
-                    "Could not update job status (job may have been deleted during execution)",
-                    job_id=job_id,
-                    error=str(commit_error),
-                )
-                db.rollback()
         finally:
-            # Remove from running processes
-            if job_id in self.running_processes:
-                del self.running_processes[job_id]
+            self.runs.end(job_id)
 
             # Clean up temporary SSH key file
             cleanup_temp_key_file(temp_key_file)

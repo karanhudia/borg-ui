@@ -1,16 +1,13 @@
-import asyncio
 from datetime import datetime
 from pathlib import Path
 import structlog
 from sqlalchemy.orm import Session
 from app.utils.proc_stat import get_process_start_time
 from app.database.models import Repository
-from app.database.database import JobSessionTurns, SessionLocal
+from app.database.database import JobSessionTurns, SessionLocal, check_out_off_loop
 from app.config import settings
 from app.core.borg import borg
-from app.core.borg_errors import is_borg_warning_exit_code
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
-from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
     cleanup_temp_key_file,
@@ -18,12 +15,12 @@ from app.utils.borg_env import (
     with_lock_wait,
 )
 
-from app.services.process_cancel import (
-    end_unread_process,
-    heartbeats_while_running,
-    terminate_process,
-    terminate_tracked_process,
+from app.services.borg_job_process import (
+    BorgJobRuns,
+    classify_exit,
+    run_borg_job_process,
 )
+from app.services.borg_job_record import JobWrites, write_log
 
 logger = structlog.get_logger()
 
@@ -36,9 +33,8 @@ class DeleteArchiveService:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes = {}  # Track running processes by job_id
-        # Jobs whose process `cancel_delete` is ending or has ended.
-        self.cancel_requested = set()
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def execute_delete(
         self, job_id: int, repository_id: int, archive_name: str, db: Session = None
@@ -47,8 +43,12 @@ class DeleteArchiveService:
 
         # Create a new database session for this background task
         db = SessionLocal()
-
+        job = None
         temp_key_file = None
+        writes = JobWrites(
+            db, action="delete", job_id=job_id, repository_id=repository_id
+        )
+        self.runs.begin(job_id)
         try:
             # Get job
             job = resolve_maintenance_job(db, job_id, "delete_archive")
@@ -62,38 +62,16 @@ class DeleteArchiveService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                completed_at = datetime.utcnow()
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="delete_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
+                await writes.write_missing_repository(job, datetime.utcnow())
                 return
 
             # Update job status
-            started_at = datetime.utcnow()
-
-            def persist_start_state():
-                job.status = "running"
-                job.started_at = started_at
-                job.progress_message = "Starting archive deletion"
-
-            await commit_with_retry(
-                db,
-                prepare=persist_start_state,
-                logger=logger,
-                action="delete_start",
-                job_id=job_id,
-                repository_id=repository_id,
+            await writes.write(
+                "start",
+                job,
+                status="running",
+                started_at=datetime.utcnow(),
+                progress_message="Starting archive deletion",
             )
 
             env, temp_key_file = build_repository_borg_env(
@@ -116,135 +94,89 @@ class DeleteArchiveService:
                 command=" ".join(cmd),
             )
 
-            # Execute command
-            process = await asyncio.create_subprocess_exec(
-                *with_lock_wait(cmd, env),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-            )
-
-            # Store PID and start time for orphan detection
-            process_start_time = get_process_start_time(process.pid)
-
-            def persist_pid_tracking():
-                job.process_pid = process.pid
-                job.process_start_time = process_start_time
-                job.progress = 50
-                job.progress_message = f"Deleting archive {archive_name}"
-
-            await commit_with_retry(
-                db,
-                prepare=persist_pid_tracking,
-                logger=logger,
-                action="delete_store_pid",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
-
             # While Borg runs, the session and the job's rows are used in
-            # threads only, one turn at a time. The commit above has ended
-            # the session's transaction, and with it its hold on a pooled
+            # threads only, one turn at a time. The commit of the PID below
+            # ends the session's transaction, and with it its hold on a pooled
             # connection: nothing here reads the rows again before Borg has
             # ended.
             turns = JobSessionTurns(db, job_id=job_id, job_type="delete_archive")
 
-            logger.info(
-                "Stored PID tracking info",
-                job_id=job_id,
-                pid=process.pid,
-                start_time=process_start_time,
-            )
+            async def store_pid(process):
+                """PID and start time, for orphan detection"""
+                process_start_time = get_process_start_time(process.pid)
+                await writes.write(
+                    "store_pid",
+                    job,
+                    process_pid=process.pid,
+                    process_start_time=process_start_time,
+                    progress=50,
+                    progress_message=f"Deleting archive {archive_name}",
+                )
 
-            # Track this process so it can be cancelled
-            self.running_processes[job_id] = process
-
-            # Flag to track cancellation
-            cancelled = False
+                logger.info(
+                    "Stored PID tracking info",
+                    job_id=job_id,
+                    pid=process.pid,
+                    start_time=process_start_time,
+                )
 
             # In-memory log buffer
             log_buffer = []
+            cancel_read = False
 
             def read_status_turn():
+                nonlocal cancel_read
                 refresh_job(db, job)
+                cancel_read = job.status == "cancelled"
                 return job.status
 
-            async def check_cancellation():
-                """Periodic heartbeat to check for cancellation"""
-                nonlocal cancelled
-                async for _ in heartbeats_while_running(
-                    process, CANCELLATION_HEARTBEAT_INTERVAL
-                ):
-                    if cancelled:
-                        break
-                    if await turns.heartbeat(read_status_turn) == "cancelled":
-                        logger.info(
-                            "Delete job cancelled, terminating process", job_id=job_id
-                        )
-                        cancelled = True
-                        await terminate_process(process, job_id, "delete_archive")
-                        break
+            def on_line(stream, line_str):
+                """Keep what Borg prints on stderr."""
+                if stream == "stderr" and line_str:
+                    log_buffer.append(line_str)
 
-            async def stream_logs():
-                """Stream log output from process"""
-                nonlocal cancelled
-                try:
-                    async for line in process.stderr:
-                        if cancelled:
-                            # Read on to the end: the exit is only reported once
-                            # the pipe is closed.
-                            continue
+            returncode = await run_borg_job_process(
+                with_lock_wait(cmd, env),
+                env=env,
+                job_id=job_id,
+                label="delete_archive",
+                runs=self.runs,
+                turns=turns,
+                read_status=read_status_turn,
+                heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
+                on_started=store_pid,
+                on_line=on_line,
+            )
 
-                        line_str = line.decode("utf-8", errors="replace").strip()
-                        if line_str:
-                            log_buffer.append(line_str)
+            # the reads and the end write after Borg
+            await check_out_off_loop(db)
 
-                except Exception as e:
-                    logger.error("Error reading process output", error=str(e))
-
-            async def stop_delete():
-                nonlocal cancelled
-                logger.info("Delete task cancelled", job_id=job_id)
-                cancelled = True
-                await end_unread_process(process, job_id, "delete_archive")
-
-            # Run both tasks concurrently. A heartbeat in its turn is waited
-            # for, also by a task that is cancelled meanwhile: its thread
-            # uses the session.
-            await turns.follow(check_cancellation(), stream_logs(), stop=stop_delete)
-
-            # Wait for process to complete
-            if process.returncode is None:
-                await process.wait()
-
-            # Clean up process tracking
-            self.running_processes.pop(job_id, None)
-
-            # A Borg that `cancel_delete` ended. One that finished before
-            # the signal reached it keeps its own verdict.
-            if (
-                job_id in self.cancel_requested
-                and process.returncode != 0
-                and not is_borg_warning_exit_code(process.returncode)
-            ):
-                cancelled = True
+            # By what the heartbeats read, not by the row as it is now: Borg
+            # may have removed the archive before it was marked.
+            status = classify_exit(returncode, cancelled=cancel_read)
+            if status == "failed" and job_id in self.runs.cancel_requested:
+                # A Borg that `cancel_delete` ended. One that finished before
+                # the signal reached it keeps its own verdict.
+                status = "cancelled"
+            job.status = status
 
             # Handle process completion
-            if cancelled:
-                job.status = "cancelled"
+            if status == "cancelled":
                 job.progress_message = "Archive deletion cancelled"
                 logger.info("Delete job cancelled", job_id=job_id)
-            elif process.returncode == 0:
-                job.status = "completed"
+            elif status == "completed":
                 job.progress = 100
                 job.progress_message = f"Archive {archive_name} deleted successfully"
                 logger.info("Delete job completed", job_id=job_id)
-            elif is_borg_warning_exit_code(process.returncode):
-                # Warning (legacy exit code 1 or modern exit codes 100-127)
-                job.status = "completed_with_warnings"
+            elif status == "completed_with_warnings":
                 job.progress = 100
-                job.progress_message = f"Archive {archive_name} deleted with warnings (exit code {process.returncode})"
-                job.error_message = f"Archive deletion completed with warnings (exit code {process.returncode})"
+                job.progress_message = (
+                    f"Archive {archive_name} deleted with warnings "
+                    f"(exit code {returncode})"
+                )
+                job.error_message = (
+                    f"Archive deletion completed with warnings (exit code {returncode})"
+                )
                 if log_buffer:
                     job.error_message += "\n\n" + "\n".join(
                         log_buffer[-50:]
@@ -252,17 +184,14 @@ class DeleteArchiveService:
                 logger.warning(
                     "Delete job completed with warnings",
                     job_id=job_id,
-                    exit_code=process.returncode,
+                    exit_code=returncode,
                 )
             else:
-                job.status = "failed"
                 job.progress_message = "Archive deletion failed"
                 # Capture error from stderr
                 if log_buffer:
                     job.error_message = "\n".join(log_buffer[-50:])  # Last 50 lines
-                logger.error(
-                    "Delete job failed", job_id=job_id, return_code=process.returncode
-                )
+                logger.error("Delete job failed", job_id=job_id, return_code=returncode)
 
             # A deleted archive is recorded on its backup job - the same mark
             # the prune paths set. The row stays as the run's record.
@@ -284,63 +213,21 @@ class DeleteArchiveService:
 
             # Save logs
             if log_buffer:
-                log_file_path = self.log_dir / f"delete_archive_{job_id}.log"
-                with open(log_file_path, "w") as f:
-                    f.write("\n".join(log_buffer))
-                job.log_file_path = str(log_file_path)
-                job.has_logs = True
+                log_file = self.log_dir / f"delete_archive_{job_id}.log"
+                if write_log(log_file, "\n".join(log_buffer), job_id=job_id) is None:
+                    job.log_file_path = str(log_file)
+                    job.has_logs = True
 
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
+            job.completed_at = completed_at
+            await writes.write_end(job, ["progress", "progress_message"])
 
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.completed_at = completed_at
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="delete_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
-            )
-
-            logger.info("Delete job finished", job_id=job_id, status=job.status)
+            logger.info("Delete job finished", job_id=job_id, status=status)
 
         except Exception as e:
             logger.error("Failed to execute delete job", job_id=job_id, error=str(e))
-            try:
-                completed_at = datetime.utcnow()
-
-                error_message = str(e)
-
-                def persist_failure_state():
-                    job.status = "failed"
-                    job.error_message = error_message
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_failure_state,
-                    logger=logger,
-                    action="delete_fail",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
-            except:
-                pass
+            await writes.write_failure(job, e, datetime.utcnow())
         finally:
-            self.cancel_requested.discard(job_id)
+            self.runs.end(job_id)
             cleanup_temp_key_file(temp_key_file)
             db.close()
 
@@ -350,32 +237,34 @@ class DeleteArchiveService:
         A tracked Borg is ended first, and `execute_delete` writes
         `cancelled` once it is gone: a row that reads `cancelled` no longer
         has a Borg holding the repository lock. True when the process has
-        ended. With nothing tracked yet the row is marked and False is
-        returned: the run's heartbeat reads the mark, and a caller that asks
-        again ends the process once it is tracked.
+        ended. A run with no process to end gets its mark and False is
+        returned: the run ends Borg once it has started it. Only a job
+        without a run is marked on its row.
         """
         process = self.running_processes.get(job_id)
         if process is not None and process.returncode is None:
-            self.cancel_requested.add(job_id)
             # Nothing is read here: the caller's connection goes back to the
             # pool for the wait on Borg.
             db.rollback()
-            return await terminate_tracked_process(
-                self.running_processes, job_id, "delete_archive"
-            )
+            return await self.runs.cancel(job_id, "delete_archive")
+
+        if job_id in self.runs.active_runs:
+            if process is None:
+                self.runs.request_cancel(job_id)
+            return False
 
         job = resolve_maintenance_job(db, job_id, "delete_archive")
         if not job:
             raise ValueError(f"Delete job {job_id} not found")
 
-        if job.status == "cancelled":
-            # marked by an earlier call, and still nothing to end
-            return False
-
-        if job.status != "running":
+        if job.status not in ("running", "cancelled"):
             raise ValueError(
                 f"Delete job {job_id} is not running (status: {job.status})"
             )
+
+        if job.status == "cancelled":
+            # marked by an earlier call, and still nothing to end
+            return False
 
         # Mark as cancelled in database
         job.status = "cancelled"

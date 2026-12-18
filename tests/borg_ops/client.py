@@ -109,6 +109,10 @@ class Api:
     def backup_jobs(self) -> list[dict]:
         return self.get("/api/backup/jobs", params={"manual_only": "true"})["jobs"]
 
+    def prune_preview(self, repo_id: int, retention: dict) -> dict:
+        """What a prune would keep and delete: Borg's dry run."""
+        return self.post(f"/api/repositories/{repo_id}/prune/preview", retention)
+
     def capabilities(self) -> dict:
         """Which Borg majors this server runs. Only these three values leave
         here: the full answer also names the licence and its instance."""

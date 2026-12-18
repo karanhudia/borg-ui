@@ -6,12 +6,16 @@ import structlog
 from sqlalchemy.orm import Session
 from app.utils.proc_stat import get_process_start_time
 from app.database.models import Repository
-from app.database.database import JobLiveValues, JobSessionTurns, SessionLocal
+from app.database.database import (
+    JobLiveValues,
+    JobSessionTurns,
+    SessionLocal,
+    check_out_off_loop,
+)
 from app.config import settings
 from app.core.borg import borg
 from app.services.maintenance_state import apply_compact_completion
 from app.services.operations.job_facade import refresh_job, resolve_maintenance_job
-from app.utils.db_retries import commit_with_retry
 from app.utils.borg_env import (
     build_repository_borg_env,
     cleanup_temp_key_file,
@@ -19,8 +23,8 @@ from app.utils.borg_env import (
     with_lock_wait,
 )
 
-from app.services.borg_job_process import LogWindow, run_borg_job_process
-from app.services.process_cancel import terminate_tracked_process
+from app.services.borg_job_process import BorgJobRuns, LogWindow, run_borg_job_process
+from app.services.borg_job_record import JobWrites, save_log
 
 logger = structlog.get_logger()
 
@@ -39,20 +43,13 @@ class CompactService:
     def __init__(self):
         self.log_dir = Path(settings.data_dir) / "logs"
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self.running_processes = {}  # Track running processes by job_id
-        # The jobs a run is under way for, and those of them a cancel was
-        # requested for: it may come before there is a process to end.
-        self.active_runs = set()
-        self.cancel_requested = set()
+        self.runs = BorgJobRuns()
+        self.running_processes = self.runs.running_processes
 
     async def cancel_compact(self, job_id: int) -> bool:
         """Cancel a running compact job by terminating its tracked process.
         False while there is none: the run ends it once it has started."""
-        if job_id in self.active_runs:
-            self.cancel_requested.add(job_id)
-        return await terminate_tracked_process(
-            self.running_processes, job_id, "compact"
-        )
+        return await self.runs.cancel(job_id, "compact")
 
     async def execute_compact(
         self, job_id: int, repository_id: int, db: Session = None
@@ -61,8 +58,12 @@ class CompactService:
 
         # Create a new database session for this background task
         db = SessionLocal()
+        job = None
         temp_key_file = None
-        self.active_runs.add(job_id)
+        writes = JobWrites(
+            db, action="compact", job_id=job_id, repository_id=repository_id
+        )
+        self.runs.begin(job_id)
 
         try:
             # Get job
@@ -77,38 +78,16 @@ class CompactService:
             )
             if not repository:
                 logger.error("Repository not found", repository_id=repository_id)
-                completed_at = datetime.utcnow()
-
-                def persist_missing_repo_state():
-                    job.status = "failed"
-                    job.error_message = f"Repository not found (ID: {repository_id})"
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_missing_repo_state,
-                    logger=logger,
-                    action="compact_missing_repo",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
+                await writes.write_missing_repository(job, datetime.utcnow())
                 return
 
             # Update job status - may fail if job was deleted after we queried it
             try:
-                started_at = datetime.utcnow()
-
-                def persist_start_state():
-                    job.status = "running"
-                    job.started_at = started_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_start_state,
-                    logger=logger,
-                    action="compact_start",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "start",
+                    job,
+                    status="running",
+                    started_at=datetime.utcnow(),
                 )
             except Exception as status_error:
                 # Job was deleted while starting - exit gracefully
@@ -151,18 +130,11 @@ class CompactService:
             async def store_pid(process):
                 """PID and start time, for orphan detection on container restart"""
                 process_start_time = get_process_start_time(process.pid)
-
-                def persist_pid_tracking():
-                    job.process_pid = process.pid
-                    job.process_start_time = process_start_time
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_pid_tracking,
-                    logger=logger,
-                    action="compact_store_pid",
-                    job_id=job_id,
-                    repository_id=repository_id,
+                await writes.write(
+                    "store_pid",
+                    job,
+                    process_pid=process.pid,
+                    process_start_time=process_start_time,
                 )
 
                 logger.info(
@@ -263,8 +235,7 @@ class CompactService:
                 env=env,
                 job_id=job_id,
                 label="compact",
-                running_processes=self.running_processes,
-                cancel_requested=self.cancel_requested,
+                runs=self.runs,
                 turns=turns,
                 read_status=read_status_turn,
                 heartbeat_interval=CANCELLATION_HEARTBEAT_INTERVAL,
@@ -272,7 +243,9 @@ class CompactService:
                 on_line=on_line,
                 last=write_last_progress,
             )
-            # No turn runs any more: the rows are the loop's again.
+            # No turn runs any more: the rows are the loop's again, with a
+            # connection checked out in a thread, where a full pool waits.
+            await check_out_off_loop(db)
             live.apply_to(job)
 
             # Update job status
@@ -296,108 +269,22 @@ class CompactService:
                 else:
                     logger.error("Compact failed", job_id=job_id, exit_code=returncode)
 
-            # Save logs for all completed/failed/cancelled/warning jobs
-            if job.status in [
-                "failed",
-                "cancelled",
-                "completed",
-                "completed_with_warnings",
-            ]:
-                log_file = (
-                    self.log_dir
-                    / f"compact_job_{job_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-                )
-                try:
-                    log_file.write_text("\n".join(log_window.lines()))
-                    # Store file path and set has_logs flag (like backup/prune jobs)
-                    job.log_file_path = str(log_file)
-                    job.has_logs = True
-                    job.logs = f"Logs saved to: {log_file.name}"  # Kept for backwards compatibility
-                    if job.status == "completed":
-                        logger.info(
-                            "Compact logs saved",
-                            job_id=job_id,
-                            log_file=str(log_file),
-                            log_lines=len(log_window),
-                        )
-                    else:
-                        logger.warning(
-                            "Compact logs saved for debugging",
-                            job_id=job_id,
-                            log_file=str(log_file),
-                            log_lines=len(log_window),
-                        )
-                except Exception as e:
-                    job.has_logs = False
-                    job.logs = f"Failed to save logs: {str(e)}"
-                    logger.error(
-                        "Failed to save log buffer", job_id=job_id, error=str(e)
-                    )
+            save_log(job, self.log_dir, "compact", log_window, job_id=job_id)
 
-            final_status = job.status
-            final_progress = job.progress
-            final_progress_message = job.progress_message
-            final_completed_at = job.completed_at
-            final_error_message = job.error_message
-            final_log_file_path = job.log_file_path
-            final_has_logs = job.has_logs
-            final_logs = job.logs
-            repository_last_compact = repository.last_compact
-
-            def persist_final_state():
-                job.status = final_status
-                job.progress = final_progress
-                job.progress_message = final_progress_message
-                job.completed_at = final_completed_at
-                job.error_message = final_error_message
-                job.log_file_path = final_log_file_path
-                job.has_logs = final_has_logs
-                job.logs = final_logs
-                repository.last_compact = repository_last_compact
-
-            await commit_with_retry(
-                db,
-                prepare=persist_final_state,
-                logger=logger,
-                action="compact_finalize",
-                job_id=job_id,
-                repository_id=repository_id,
+            final_status = job.status  # the commit expires the row
+            await writes.write_end(
+                job,
+                ["progress", "progress_message", "logs"],
+                repository,
+                ["last_compact"],
             )
-            logger.info("Compact job completed", job_id=job_id, status=job.status)
+            logger.info("Compact job completed", job_id=job_id, status=final_status)
 
         except Exception as e:
             logger.error("Compact execution failed", job_id=job_id, error=str(e))
-
-            # Try to update job status - may fail if job was deleted during execution
-            try:
-                completed_at = datetime.utcnow()
-
-                error_message = str(e)
-
-                def persist_failure_state():
-                    job.status = "failed"
-                    job.error_message = error_message
-                    job.completed_at = completed_at
-
-                await commit_with_retry(
-                    db,
-                    prepare=persist_failure_state,
-                    logger=logger,
-                    action="compact_fail",
-                    job_id=job_id,
-                    repository_id=repository_id,
-                )
-            except Exception as commit_error:
-                # Job may have been deleted while running - that's okay
-                logger.warning(
-                    "Could not update job status (job may have been deleted during execution)",
-                    job_id=job_id,
-                    error=str(commit_error),
-                )
-                db.rollback()
+            await writes.write_failure(job, e, datetime.utcnow())
         finally:
-            self.cancel_requested.discard(job_id)
-            self.active_runs.discard(job_id)
+            self.runs.end(job_id)
 
             # Clean up temporary SSH key file
             cleanup_temp_key_file(temp_key_file)
