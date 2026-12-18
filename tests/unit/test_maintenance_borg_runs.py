@@ -1242,6 +1242,9 @@ async def test_a_cancel_without_a_run_leaves_no_mark(runs):
 # --- Borg 2's delete: two Borg runs in one job --------------------------------
 
 _DELETE_2 = ["borg2", "-r", "/tmp/maintained-repo", "delete", "--", ARCHIVE]
+_NOT_COMPACTED = (
+    "Archive deleted; the repository was not compacted, its space is not freed"
+)
 _COMPACT_2 = ["borg2", "-r", "/tmp/maintained-repo", "compact"]
 
 
@@ -1316,9 +1319,18 @@ async def test_the_row_after_a_borg_2_delete(
 
 @pytest.mark.unit
 @only("delete-2")
-@pytest.mark.parametrize("exit_code", [1, 2])
-async def test_a_borg_2_delete_whose_compact_failed_has_completed(runs, exit_code):
-    """The archive is gone; the compact's failure is logged."""
+@pytest.mark.parametrize(
+    "exit_code, message",
+    [
+        (1, "Archive deleted and repository compacted"),
+        (2, _NOT_COMPACTED),
+    ],
+)
+async def test_a_borg_2_delete_whose_compact_failed_has_completed(
+    runs, exit_code, message
+):
+    """The archive is gone; the compact's failure is logged, and the job does
+    not claim a compact that failed."""
     with capture_logs() as logs:
         job_id, task = runs.run(
             f"""
@@ -1331,7 +1343,7 @@ async def test_a_borg_2_delete_whose_compact_failed_has_completed(runs, exit_cod
 
     job = runs.job(job_id)
     assert (job["status"], job["error_message"]) == ("completed", None)
-    assert job["progress"] == 100
+    assert (job["progress"], job["progress_message"]) == (100, message)
     [warned] = [
         e for e in warnings(logs) if e["event"] == "Borg2 post-delete compact failed"
     ]
@@ -1357,7 +1369,8 @@ async def test_a_cancel_during_the_compact_ends_it(runs):
     await ended(task, "the delete ends")
 
     assert [process.returncode for process in runs.processes] == [0, 143]
-    assert runs.job(job_id)["status"] == "completed"
+    job = runs.job(job_id)
+    assert (job["status"], job["progress_message"]) == ("completed", _NOT_COMPACTED)
     assert runs.left_nothing()
 
 
@@ -1444,7 +1457,8 @@ async def test_a_cancel_that_reached_a_finished_delete_starts_no_compact(runs):
 
     assert [list(command) for command in runs.commands] == [_DELETE_2]
     assert [process.returncode for process in runs.processes] == [0]
-    assert runs.job(job_id)["status"] == "completed"
+    job = runs.job(job_id)
+    assert (job["status"], job["progress_message"]) == ("completed", _NOT_COMPACTED)
     assert runs.left_nothing()
 
 
@@ -1467,7 +1481,8 @@ async def test_a_cancel_between_the_two_runs_starts_no_compact(kind, runs, monke
 
     assert answers == [False]
     assert [list(command) for command in runs.commands] == [_DELETE_2]
-    assert runs.job(job_id)["status"] == "completed"
+    job = runs.job(job_id)
+    assert (job["status"], job["progress_message"]) == ("completed", _NOT_COMPACTED)
     assert runs.left_nothing()
 
 

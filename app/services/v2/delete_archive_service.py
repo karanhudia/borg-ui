@@ -179,6 +179,7 @@ class DeleteArchiveV2Service:
                 )
                 return
 
+            compacted = False
             if status != "cancelled":
                 await writes.write(
                     "compact_transition",
@@ -197,6 +198,7 @@ class DeleteArchiveV2Service:
                 compact_code, compact_stderr = await run_borg(
                     compact_cmd, "borg2 compact"
                 )
+                compacted = classify_exit(compact_code) != "failed"
                 if compact_code != 0:
                     # Not fatal: the archive was deleted.
                     logger.warning(
@@ -231,7 +233,13 @@ class DeleteArchiveV2Service:
                 )
             else:
                 job.progress = 100
-                job.progress_message = "Archive deleted and repository compacted"
+                if compacted:
+                    job.progress_message = "Archive deleted and repository compacted"
+                else:
+                    job.progress_message = (
+                        "Archive deleted; the repository was not compacted, "
+                        "its space is not freed"
+                    )
                 logger.info(
                     "Borg2 archive deleted successfully",
                     job_id=job_id,
