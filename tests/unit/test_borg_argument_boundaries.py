@@ -35,11 +35,17 @@ CORE_BUILDERS = [
     ("delete_archive", {"archive": "daily"}),
     ("create", {"archive_name": "daily", "source_paths": ["/source with spaces"]}),
 ]
+CORE_CASES = [
+    (major, method, kwargs)
+    for method, kwargs in CORE_BUILDERS
+    for major in (1, 2)
+    # Borg 2's archive delete builds its command in its service
+    if (major, method) != (2, "delete_archive")
+]
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("major", [1, 2])
-@pytest.mark.parametrize("method,kwargs", CORE_BUILDERS)
+@pytest.mark.parametrize("major,method,kwargs", CORE_CASES)
 async def test_core_operand_boundary(monkeypatch, major, method, kwargs):
     interface = object.__new__(BorgInterface if major == 1 else Borg2Interface)
     interface.borg_cmd = "borg" if major == 1 else "borg2"
@@ -183,8 +189,7 @@ def test_restore_request_validates_operands(field, value):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("major", [1, 2])
-@pytest.mark.parametrize("method,kwargs", CORE_BUILDERS)
+@pytest.mark.parametrize("major,method,kwargs", CORE_CASES)
 async def test_every_core_builder_rejects_option_like_operands(
     monkeypatch, major, method, kwargs
 ):

@@ -1469,3 +1469,19 @@ async def test_a_cancel_between_the_two_runs_starts_no_compact(kind, runs, monke
     assert [list(command) for command in runs.commands] == [_DELETE_2]
     assert runs.job(job_id)["status"] == "completed"
     assert runs.left_nothing()
+
+
+@pytest.mark.unit
+@only("delete-2")
+async def test_a_borg_2_delete_takes_no_option_for_an_archive(kind, runs):
+    """An archive name that Borg would read as an option is refused before
+    Borg runs."""
+    kind = Service(**{**kind.__dict__, "arguments": ("--sentinel",)})
+    runs.kind = kind
+    job_id, task = runs.run("", start=_runs_no_borg)
+    await ended(task, "the delete ends")
+
+    job = runs.job(job_id)
+    assert (job["status"], job["completed"]) == ("failed", True)
+    assert job["error_message"] == "archive selector must not start with a hyphen"
+    assert runs.left_nothing()
