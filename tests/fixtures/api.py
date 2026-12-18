@@ -4,6 +4,7 @@ API fixtures for testing
 
 import asyncio
 import shutil
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,34 @@ from starlette.requests import HTTPConnection
 from app.database.database import Base, get_db
 from app.database.models import User
 from app.core.login_sessions import start_login_session
+
+# Modules that bind SessionLocal at import; test_db patches each of them.
+SESSION_MODULES = (
+    "app.services.agent_job_reaper",
+    "app.services.backup_service",
+    "app.services.restore_service",
+    "app.services.check_service",
+    "app.services.restore_check_service",
+    "app.services.delete_archive_service",
+    "app.services.repository_wipe_service",
+    "app.services.prune_service",
+    "app.services.compact_service",
+    "app.services.backup_plan_execution_service",
+    "app.services.repository_service",
+    "app.services.v2.delete_archive_service",
+    "app.services.v2.prune_service",
+    "app.services.v2.check_service",
+    "app.services.v2.compact_service",
+    "app.services.v2.repository_service",
+    "app.services.mount_service",
+    "app.services.mqtt_service",
+    "app.services.remote_backup_service",
+    "app.services.operations.reconcile",
+    "app.services.restore_check_scheduler",
+    "app.api.schedule",
+    "app.api.repositories",
+    "app.utils.ssh_utils",
+)
 
 
 @pytest.fixture(scope="session")
@@ -121,55 +150,21 @@ def test_db(tmp_path, monkeypatch, api_database_template):
     # Override BEFORE yielding the session
     application.dependency_overrides[get_db] = override_get_db
 
-    # PATCHING SERVICES: Ensure background tasks use the same engine/session factory
-    from unittest.mock import patch, AsyncMock
-
-    # Patch module-level SessionLocal aliases so request helpers and background
-    # tasks connect to this test's isolated DB file.
-    patches = [
-        patch("app.database.database.SessionLocal", TestingSessionLocal),
-        patch("app.services.backup_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.restore_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.check_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.restore_check_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.delete_archive_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.repository_wipe_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.prune_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.compact_service.SessionLocal", TestingSessionLocal),
-        patch(
-            "app.services.backup_plan_execution_service.SessionLocal",
-            TestingSessionLocal,
-        ),
-        patch("app.services.repository_service.SessionLocal", TestingSessionLocal),
-        patch(
-            "app.services.v2.delete_archive_service.SessionLocal", TestingSessionLocal
-        ),
-        patch("app.services.v2.prune_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.v2.check_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.v2.compact_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.v2.repository_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.mount_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.mqtt_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.remote_backup_service.SessionLocal", TestingSessionLocal),
-        patch("app.services.operations.reconcile.SessionLocal", TestingSessionLocal),
-        patch("app.services.restore_check_scheduler.SessionLocal", TestingSessionLocal),
-        patch("app.api.schedule.SessionLocal", TestingSessionLocal),
-        patch("app.api.repositories.SessionLocal", TestingSessionLocal),
-        patch("app.utils.ssh_utils.SessionLocal", TestingSessionLocal),
-        # Prevent the startup event from creating users (conflicts with fixtures)
-        patch("app.main.create_first_user", new_callable=AsyncMock),
-        patch("app.main.sync_licensing_state", new_callable=AsyncMock),
-    ]
-
-    for p in patches:
-        p.start()
+    # Point every SessionLocal at this test's database, so that request helpers
+    # and background tasks use it too. Patch through the test's own monkeypatch:
+    # it is undone after this fixture, so a SessionLocal that the test replaces
+    # with it as well would otherwise be put back to this test's factory.
+    for module in SESSION_MODULES:
+        monkeypatch.setattr(f"{module}.SessionLocal", TestingSessionLocal)
+    # Last: a module first imported while this is patched keeps the factory.
+    monkeypatch.setattr("app.database.database.SessionLocal", TestingSessionLocal)
+    # Prevent the startup event from creating users (conflicts with fixtures)
+    monkeypatch.setattr("app.main.create_first_user", AsyncMock())
+    monkeypatch.setattr("app.main.sync_licensing_state", AsyncMock())
 
     try:
         yield shared_session
     finally:
-        for p in patches:
-            p.stop()
-
         shared_session.close()
         # pytest owns this test's unique temporary database file.
         engine.dispose()

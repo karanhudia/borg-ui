@@ -1,4 +1,4 @@
-"""Real TestClient cleanup must release fixture locks before draining services."""
+"""The shared API fixtures must leave nothing behind for the next test."""
 
 import asyncio
 from threading import Event
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database.models import OperationsRunnerLease, Repository
 from tests.fixtures.api import test_client as client_fixture
+from tests.fixtures.api import test_db as db_fixture
 
 
 @pytest.mark.parametrize("body_raises", [False, True])
@@ -60,3 +61,19 @@ def test_client_cleanup_releases_pending_writes_before_real_shutdown(
         assert all(task.done() for task in background_tasks)
     finally:
         fixture.close()
+
+
+def test_a_session_factory_replaced_by_the_test_is_put_back(
+    tmp_path, api_database_template
+):
+    """The test's monkeypatch is undone after test_db: together they must end
+    at the application's factory, not at the one of this test's database."""
+    from app.database import database
+
+    factory = database.SessionLocal
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        fixture = db_fixture.__wrapped__(tmp_path, monkeypatch, api_database_template)
+        next(fixture)
+        monkeypatch.setattr(database, "SessionLocal", object())
+        fixture.close()
+    assert database.SessionLocal is factory
