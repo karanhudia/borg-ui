@@ -9,6 +9,7 @@ drives (`tests/unit/test_backup_progress_off_event_loop.py`).
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -333,3 +334,84 @@ async def test_a_cancel_during_the_post_backup_hooks_leaves_the_verdict(
     assert job["status"] == "completed"
     assert job["error_message"] is None
     assert job["logs"].splitlines() == ["pre-backup: done", "post-backup: done"]
+
+
+# --- a line over the reader's limit -------------------------------------------
+
+# Prints a line of 3 MiB, then more than a pipe holds, then a last line, and
+# exits.
+_LONG_LINE = """
+import os
+os.write(1, b"y" * (3 * 1024 * 1024) + b"\\n")
+for _ in range(1024):
+    os.write(1, b"x" * 1023 + b"\\n")
+os.write(1, b"the end\\n")
+"""
+
+
+@pytest.mark.unit
+async def test_a_line_over_the_limit_does_not_stop_the_backup(
+    database, backups, monkeypatch
+):
+    """Borg prints a line longer than the reader takes. The reading goes on,
+    so Borg is not left blocked on a full pipe, and the backup ends with
+    what Borg printed after that line."""
+    processes = []
+
+    async def start(*command, **kwargs):
+        kwargs.pop("cwd", None)
+        process = await asyncio.subprocess.create_subprocess_exec(
+            sys.executable, "-c", _LONG_LINE, **kwargs
+        )
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(backup_module.asyncio, "create_subprocess_exec", start)
+    job_id, borg, task = await backups.start(wait_for_borg=False)
+    try:
+        await until(task.done, "the backup ends")
+    finally:
+        for process in processes:
+            if process.returncode is None:
+                process.kill()
+                # an exit is reported only once the pipe is closed, and a
+                # reader that stopped leaves it open
+                await asyncio.wait({asyncio.ensure_future(process.wait())}, timeout=5)
+
+    task.result()
+    job = _job(database, job_id)
+    assert job["status"] == "completed"
+    assert job["logs"].splitlines()[-1] == "the end"
+
+
+class BorgThatOutlivesSigkill(Borg):
+    """Closes its pipe on SIGTERM, but neither signal ends it."""
+
+    def terminate(self) -> None:
+        self.terminated = True
+        self._lines.put_nowait(None)
+
+    def kill(self) -> None:
+        pass
+
+
+@pytest.mark.unit
+async def test_a_cancelled_backup_whose_borg_outlives_sigkill_ends_cancelled(
+    database, backups, monkeypatch
+):
+    """The heartbeat reads the cancel and SIGKILL does not end Borg: the
+    backup stops waiting for its exit after a bound, and is cancelled."""
+    monkeypatch.setattr(backup_module, "CANCELLATION_HEARTBEAT_INTERVAL", 0.01)
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.05)
+    monkeypatch.setattr("app.services.borg_job_process.EXIT_WAIT_SECONDS", 0.05)
+    job_id, borg, task = await backups.start()
+    borg.__class__ = BorgThatOutlivesSigkill
+
+    database.set_status(job_id, "cancelled")
+    await until(task.done, "the backup ends")
+
+    task.result()
+    assert borg.terminated and borg.returncode is None
+    job = _job(database, job_id)
+    assert job["status"] == "cancelled"
+    assert job_id not in backups.service.running_processes

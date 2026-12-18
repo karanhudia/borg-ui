@@ -87,6 +87,8 @@ class Borg:
     and runs until the test ends it."""
 
     pid = 4321
+    # its stderr goes into stdout
+    stderr = None
 
     def __init__(self) -> None:
         self.returncode = None
@@ -106,6 +108,14 @@ class Borg:
         if line is None:
             raise StopAsyncIteration
         return line
+
+    async def read(self, n: int = -1) -> bytes:
+        """What a stop that drains the pipe reads: the next line, and
+        nothing once Borg has exited."""
+        if self.returncode is not None and self._lines.empty():
+            return b""
+        line = await self._lines.get()
+        return b"" if line is None else line
 
     def prints_progress(self, files: int) -> None:
         self.printed += 1
@@ -172,8 +182,8 @@ class Backups:
         ]
         return borg
 
-    async def start(self, name: str = "repo"):
-        """A backup up to the point where its Borg runs."""
+    async def start(self, name: str = "repo", wait_for_borg: bool = True):
+        """A backup up to the point where its Borg runs, or only begun."""
         repo_path = self.tmp_path / name
         (repo_path / "data").mkdir(parents=True)
         (repo_path / "config").write_text("[repository]\nversion = 1\n")
@@ -200,6 +210,8 @@ class Backups:
             self.service.execute_backup(job_id, str(repo_path), None)
         )
         self.tasks.append(task)
+        if not wait_for_borg:
+            return job_id, borg, task
         await until(
             lambda: borg.asked == 1 or task.done(), "the backup reads Borg's output"
         )
