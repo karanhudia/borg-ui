@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
-import { Paper, Typography, Switch, Button, FormControlLabel, Stack } from '@mui/material'
-import { BarChart3 } from 'lucide-react'
+import { Trans, useTranslation } from 'react-i18next'
+import { Paper, Typography, Button, Stack } from '@mui/material'
+import { BarChart3, ChevronRight } from 'lucide-react'
 import { settingsAPI } from '../services/api'
 import { resetOptOutCache, trackConsentResponse } from '../utils/analytics'
 
@@ -11,11 +11,11 @@ interface AnalyticsConsentBannerProps {
 
 export default function AnalyticsConsentBanner({ onConsentGiven }: AnalyticsConsentBannerProps) {
   const { t } = useTranslation()
-  const [analyticsEnabled, setAnalyticsEnabled] = useState(true)
-  const [saving, setSaving] = useState(false)
+  // Nothing is pre-set: the answer only exists once one of the buttons is pressed.
+  const [saving, setSaving] = useState<boolean | null>(null)
 
-  const handleContinue = async () => {
-    setSaving(true)
+  const answer = async (analyticsEnabled: boolean) => {
+    setSaving(analyticsEnabled)
     try {
       // Track consent response BEFORE saving (so we capture the event)
       trackConsentResponse(analyticsEnabled)
@@ -34,7 +34,7 @@ export default function AnalyticsConsentBanner({ onConsentGiven }: AnalyticsCons
       // Still close banner even if save fails
       onConsentGiven()
     }
-    setSaving(false)
+    setSaving(null)
   }
 
   return (
@@ -81,40 +81,25 @@ export default function AnalyticsConsentBanner({ onConsentGiven }: AnalyticsCons
         </Typography>
 
         <Stack
-          direction={{ xs: 'column', sm: 'row' }}
-          spacing={2}
-          sx={{
-            alignItems: { xs: 'stretch', sm: 'center' },
-            justifyContent: 'space-between',
-          }}
+          direction={{ xs: 'column-reverse', sm: 'row' }}
+          spacing={1.5}
+          sx={{ justifyContent: 'flex-end' }}
         >
-          <FormControlLabel
-            control={
-              <Switch
-                checked={analyticsEnabled}
-                onChange={(e) => setAnalyticsEnabled(e.target.checked)}
-                disabled={saving}
-              />
-            }
-            label={
-              <Typography
-                variant="body2"
-                sx={{
-                  fontWeight: 500,
-                }}
-              >
-                {t('analyticsConsent.enableToggle')}
-              </Typography>
-            }
-          />
-
+          <Button
+            variant="outlined"
+            onClick={() => answer(false)}
+            disabled={saving !== null}
+            sx={{ minWidth: 160 }}
+          >
+            {saving === false ? t('analyticsConsent.saving') : t('analyticsConsent.decline')}
+          </Button>
           <Button
             variant="contained"
-            onClick={handleContinue}
-            disabled={saving}
-            sx={{ minWidth: 120 }}
+            onClick={() => answer(true)}
+            disabled={saving !== null}
+            sx={{ minWidth: 160 }}
           >
-            {saving ? t('analyticsConsent.saving') : t('analyticsConsent.continue')}
+            {saving === true ? t('analyticsConsent.saving') : t('analyticsConsent.accept')}
           </Button>
         </Stack>
 
@@ -124,7 +109,19 @@ export default function AnalyticsConsentBanner({ onConsentGiven }: AnalyticsCons
             color: 'text.secondary',
           }}
         >
-          {t('analyticsBanner.changeAnytimeNote')}
+          {/* An icon, not the → glyph: fallback fonts draw that arrow below the text's centre. */}
+          <Trans
+            i18nKey="analyticsBanner.changeAnytimeNote"
+            components={{
+              arrow: (
+                <ChevronRight
+                  size={12}
+                  aria-hidden
+                  style={{ display: 'inline-block', verticalAlign: 'middle', margin: '0 2px' }}
+                />
+              ),
+            }}
+          />
         </Typography>
       </Stack>
     </Paper>

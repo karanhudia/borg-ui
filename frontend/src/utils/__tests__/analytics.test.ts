@@ -242,9 +242,132 @@ describe('analytics gating', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
+  it('sends no usage events while the consent banner is unanswered', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackPageView()
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+    expect(a.getAnalyticsInstanceKey()).toBeNull()
+  })
+
+  it('keeps a queued error report when the preference reloads before consent', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.enqueueErrorReport({ message: 'boom' })
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toEqual(['Error - Report'])
+  })
+
+  it('ignores a preference response begun before Allow was pressed', async () => {
+    const a = await load({ analytics_consent_given: false })
+    const req = await import('../../services/authRequest')
+    let finishStale: (v: unknown) => void = () => {}
+    const staleBody = { preferences: { ...prefs.value } }
+    vi.mocked(req.fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (finishStale = resolve)) as never
+    )
+    const stale = a.loadUserPreference()
+    await Promise.resolve()
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    finishStale({ json: async () => staleBody })
+    await stale
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
+  it('lets a refresh after Allow apply when an older read resumes mid-way', async () => {
+    const a = await load({ analytics_enabled: false, analytics_consent_given: false })
+    const api = await import('../../services/api')
+    let resumeStale: (v: unknown) => void = () => {}
+    vi.mocked(api.authAPI.getAuthConfig).mockImplementationOnce(
+      () => new Promise((resolve) => (resumeStale = resolve)) as never
+    )
+    const stale = a.loadUserPreference()
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_enabled: true, analytics_consent_given: true }
+    const refresh = a.resetOptOutCache()
+    resumeStale({ data: { proxy_auth_enabled: false, insecure_no_auth_enabled: false } })
+    await Promise.all([stale, refresh])
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
+  it('holds events made before the answer and sends them, as they were, on Allow', async () => {
+    const a = await load({ analytics_consent_given: false })
+    window.history.pushState({}, '', '/dashboard')
+    a.trackPageView()
+    const firstAt = new Date().toISOString()
+    vi.advanceTimersByTime(1000)
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+
+    const names = sent().map((e) => e.name)
+    expect(names).toEqual(['Consent - Accept', 'pageview', 'Backup - Start'])
+    expect(sent()[1]).toMatchObject({ path: '/dashboard', occurred_at: firstAt })
+  })
+
+  it('sends held events after a slow Allow, with their original time', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackEvent('Backup', 'Start')
+    const at = new Date().toISOString()
+    vi.advanceTimersByTime(90_000)
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    const held = sent().find((e) => e.name === 'Backup - Start')
+    expect(held).toMatchObject({ occurred_at: at })
+  })
+
+  it('never releases events held on one backend under another backend', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackEvent('Backup', 'Start')
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: 'c'.repeat(64),
+      analytics_user_key: 'd'.repeat(64),
+    }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
+  })
+
+  it('throws held events away on No thanks', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackPageView()
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(false)
+    prefs.value = { ...prefs.value, analytics_enabled: false, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toEqual(['Consent - Decline'])
+  })
+
+  it('holds at most 100 events while the banner is open', async () => {
+    const a = await load({ analytics_consent_given: false })
+    for (let i = 0; i < 120; i++) a.trackEvent('Backup', 'Start', { i })
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().filter((e) => e.name === 'Backup - Start')).toHaveLength(100)
+  })
+
   it('sends the first page view once preferences load, not before', async () => {
     vi.resetModules()
-    prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: KEY,
+    }
     localStorage.setItem('access_token', 'token')
     const a = await import('../analytics')
     a.trackPageView()
@@ -255,7 +378,11 @@ describe('analytics gating', () => {
 
   it('keeps the path and time of each page view made while preferences load', async () => {
     vi.resetModules()
-    prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: KEY,
+    }
     localStorage.setItem('access_token', 'token')
     const a = await import('../analytics')
     window.history.pushState({}, '', '/dashboard')

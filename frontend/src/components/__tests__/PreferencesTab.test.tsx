@@ -67,7 +67,10 @@ describe('PreferencesTab', () => {
 
     await waitFor(() => {
       expect(trackOptOutMock).toHaveBeenCalledTimes(1)
-      expect(updatePreferencesMock).toHaveBeenCalledWith({ analytics_enabled: false })
+      expect(updatePreferencesMock).toHaveBeenCalledWith({
+        analytics_enabled: false,
+        analytics_consent_given: true,
+      })
       expect(resetOptOutCacheMock).toHaveBeenCalledTimes(1)
       expect(toast.success).toHaveBeenCalled()
     })

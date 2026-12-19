@@ -58,6 +58,8 @@ let currentPlan: string | null = null
 const queue: OutgoingEvent[] = []
 const retryTimers = new Set<ReturnType<typeof setTimeout>>()
 let deliveryGeneration = 0
+// Bumped on each banner answer: a preference read begun before it is stale.
+let consentAnswers = 0
 const MAX_ATTEMPTS = 3
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_EVENT_AGE_MS = 60_000
@@ -84,6 +86,20 @@ let pendingPageviews: { path: string; at: string }[] = []
 // Consent and opt-out answers given before an install key is known (the preference
 // request failed); sent once a later load provides the key.
 let pendingForced: { name: string; data?: Props; at: { path: string; at: string } }[] = []
+// Usage events made while the consent banner is unanswered. They stay in this tab and
+// go out only on Allow; No thanks, an opt-out or closing the tab discards them.
+const MAX_CONSENT_HOLD = 100
+// Each held event keeps the install and user it was made under, so another backend's
+// answer can never release it.
+let heldForConsent: {
+  name: string
+  data?: Props
+  at: { path: string; at: string }
+  scope: string
+}[] = []
+// Released events count their delivery age from release, not from occurred_at.
+const deliveryClock = new WeakMap<OutgoingEvent, number>()
+const consentScope = (): string => `${instanceKey ?? ''}:${userKey ?? ''}`
 
 // Error reports that arrived before the first preference load settled.
 let heldErrorReports: Props[] = []
@@ -324,7 +340,10 @@ const sendBatch = (
   generation = deliveryGeneration
 ): void => {
   if (generation !== deliveryGeneration || activeDeliveries.size >= MAX_IN_FLIGHT_BATCHES) return
-  events = events.filter((event) => Date.now() - Date.parse(event.occurred_at) <= MAX_EVENT_AGE_MS)
+  events = events.filter(
+    (event) =>
+      Date.now() - (deliveryClock.get(event) ?? Date.parse(event.occurred_at)) <= MAX_EVENT_AGE_MS
+  )
   if (!events.length) return
   const controller = new AbortController()
   activeDeliveries.add(controller)
@@ -389,14 +408,32 @@ const scheduleFlush = (): void => {
   if (!flushTimer) flushTimer = setTimeout(() => flushAnalytics(), FLUSH_MS)
 }
 
-const canTrack = (): boolean => preferenceLoaded && userOptedOut === false && !!instanceKey
+// Usage events need an answer to the consent banner, not just the default `true`.
+// Kept out of `userOptedOut`, whose reset also drops queued error reports.
+// Analytics is on but the banner has not been answered yet.
+const awaitingConsent = (): boolean =>
+  preferenceLoaded && userOptedOut === false && consentGiven !== true
+
+const holdForConsent = (
+  name: string,
+  data?: Props,
+  at = { path: currentRoute(), at: new Date().toISOString() }
+): void => {
+  if (heldForConsent.length < MAX_CONSENT_HOLD)
+    heldForConsent.push({ name, data, at, scope: consentScope() })
+}
+
+const canTrack = (): boolean =>
+  preferenceLoaded && userOptedOut === false && consentGiven === true && !!instanceKey
 
 const enqueue = (
   name: string,
   data?: Props,
   force = false,
-  at = { path: currentRoute(), at: new Date().toISOString() }
+  at = { path: currentRoute(), at: new Date().toISOString() },
+  releasedAt?: number
 ): void => {
+  if (!force && awaitingConsent()) return holdForConsent(name, data, at)
   if (!instanceKey) {
     if (force && pendingForced.length < MAX_BATCH) pendingForced.push({ name, data, at })
     return
@@ -416,6 +453,7 @@ const enqueue = (
     ...(currentPlan ? { plan: currentPlan } : {}),
     ...(props ? { props } : {}),
   })
+  if (releasedAt !== undefined) deliveryClock.set(queue[queue.length - 1], releasedAt)
   if (force) flushAnalytics(true)
   else if (queue.length >= MAX_BATCH) flushAnalytics()
   else scheduleFlush()
@@ -475,32 +513,43 @@ export const enqueueErrorReport = (props: Props): void => {
  * Called on app startup and after login, before any tracking.
  */
 export const loadUserPreference = async (): Promise<void> => {
-  try {
-    await readPreference()
-  } finally {
-    if (userOptedOut) {
-      queue.length = 0
-      cancelRetries()
-    }
-    if (analyticsDeclined) dropErrorReports()
-    releaseErrorReports()
-    // Views held before the first load go out now if tracking is allowed, otherwise never.
-    const held = pendingPageviews
-    pendingPageviews = []
-    if (canTrack()) for (const view of held) enqueue('pageview', undefined, false, view)
-    if (instanceKey) {
-      const forced = pendingForced
-      pendingForced = []
-      for (const event of forced) enqueue(event.name, event.data, true, event.at)
-    }
+  // A superseded read leaves cleanup to its successor; running it here could
+  // cancel that successor's delivery generation.
+  if (await readPreference()) settleAfterLoad()
+}
+
+const settleAfterLoad = (): void => {
+  if (userOptedOut) {
+    queue.length = 0
+    cancelRetries()
+  }
+  if (analyticsDeclined) dropErrorReports()
+  releaseErrorReports()
+  // Views held before the first load go out now if tracking is allowed, otherwise never.
+  const held = pendingPageviews
+  pendingPageviews = []
+  if (canTrack() || awaitingConsent())
+    for (const view of held) enqueue('pageview', undefined, false, view)
+  const waiting = heldForConsent
+  heldForConsent = []
+  const scope = consentScope()
+  const mine = waiting.filter((e) => e.scope === scope)
+  if (canTrack()) for (const e of mine) enqueue(e.name, e.data, false, e.at, Date.now())
+  else if (awaitingConsent()) heldForConsent = mine
+  if (instanceKey) {
+    const forced = pendingForced
+    pendingForced = []
+    for (const event of forced) enqueue(event.name, event.data, true, event.at)
   }
 }
 
-const readPreference = async (): Promise<void> => {
+const readPreference = async (): Promise<boolean> => {
   const generation = deliveryGeneration
+  const answers = consentAnswers
+  const stale = () => generation !== deliveryGeneration || answers !== consentAnswers
   try {
     const authConfig = (await authAPI.getAuthConfig()).data
-    if (generation !== deliveryGeneration) return
+    if (stale()) return false
     const proxyAuthEnabled = authConfig.proxy_auth_enabled
     const insecureNoAuthEnabled = authConfig.insecure_no_auth_enabled
     const token = localStorage.getItem('access_token')
@@ -510,7 +559,7 @@ const readPreference = async (): Promise<void> => {
       analyticsDeclined = false
       consentGiven = false
       preferenceLoaded = true
-      return
+      return true
     }
 
     const response = await fetchJsonForAuthMode(
@@ -520,19 +569,20 @@ const readPreference = async (): Promise<void> => {
     )
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit decline must not reopen the tracking gate.
-    if (generation !== deliveryGeneration) return
+    if (stale()) return false
     userOptedOut = !prefs.analytics_enabled
     analyticsDeclined = prefs.analytics_enabled === false
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)
     userKey = validKey(prefs.analytics_user_key)
   } catch {
-    if (generation !== deliveryGeneration) return
+    if (stale()) return false
     userOptedOut = true
     consentGiven = false
   }
 
   preferenceLoaded = true
+  return true
 }
 
 /**
@@ -561,6 +611,7 @@ export const trackPageView = (_path?: string): void => {
   // The first route renders before preferences first load; hold that view (where and when
   // it happened) instead of losing it. Once a preference is known, a view while analytics
   // is off is dropped, even during a reload that turns it on.
+  if (awaitingConsent()) return holdForConsent('pageview')
   if (!canTrack()) {
     if (!preferenceLoaded && pendingPageviews.length < MAX_BATCH) {
       pendingPageviews.push({ path: currentRoute(), at: new Date().toISOString() })
@@ -697,6 +748,7 @@ export const trackOptOut = (): void => {
   cancelRetries()
   heldErrorReports = []
   pendingPageviews = []
+  heldForConsent = []
   queue.length = 0
   if (flushTimer) {
     clearTimeout(flushTimer)
@@ -717,11 +769,13 @@ export const trackLanguageChange = (languageCode: string): void => {
  * decline rates can be counted.
  */
 export const trackConsentResponse = (accepted: boolean): void => {
+  consentAnswers++
   // A decline closes the gate now, so a failed preference reload cannot release held reports.
   if (!accepted) {
     userOptedOut = true
     analyticsDeclined = true
     pendingPageviews = []
+    heldForConsent = []
     queue.length = 0
     cancelRetries()
     dropErrorReports()

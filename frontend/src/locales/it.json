@@ -4589,11 +4589,9 @@
   "analyticsConsent": {
     "title": "Aiuta a Migliorare Borg UI",
     "message": "Raccogliamo dati di utilizzo e segnalazioni di errore per capire come viene usata Borg UI e correggere i problemi. Non raccogliamo mai il contenuto dei backup, password o indirizzi IP.",
-    "accept": "Accetta",
-    "decline": "Rifiuta",
+    "accept": "Consenti analisi",
+    "decline": "No, grazie",
     "learnMore": "Scopri di più",
-    "enableToggle": "Abilita analisi",
-    "continue": "Continua",
     "saving": "Salvataggio in corso...",
     "changeAnytime": "Puoi modificare questa impostazione in qualsiasi momento in Impostazioni → Preferenze"
   },
@@ -5964,7 +5962,7 @@
     }
   },
   "analyticsBanner": {
-    "changeAnytimeNote": "Puoi modificare questa impostazione in qualsiasi momento in Impostazioni → Preferenze"
+    "changeAnytimeNote": "Puoi modificare questa impostazione in qualsiasi momento in Impostazioni <arrow /> Preferenze"
   },
   "repositoryScripts": {
     "errors": {

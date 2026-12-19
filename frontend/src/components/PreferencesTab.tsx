@@ -86,7 +86,8 @@ export default function PreferencesTab() {
       trackOptOut()
     }
     setAnalyticsEnabled(checked)
-    updatePreferencesMutation.mutate({ analytics_enabled: checked })
+    // Flipping the switch here is an answer too, so the banner is not shown again.
+    updatePreferencesMutation.mutate({ analytics_enabled: checked, analytics_consent_given: true })
   }
 
   const handleLanguageChange = (langCode: string) => {
