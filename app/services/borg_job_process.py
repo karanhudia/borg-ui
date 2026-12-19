@@ -81,6 +81,9 @@ async def run_borg_job_process(
         Callable[[asyncio.subprocess.Process], Awaitable[None]]
     ] = None,
     last: Optional[Callable[[], Awaitable[None]]] = None,
+    cwd: Optional[str] = None,
+    merge_stderr: bool = False,
+    on_line_after_cancel: Optional[Callable[[str, str], None]] = None,
 ) -> Optional[int]:
     """Run `cmd` for the job and return its exit code, None for a cancelled
     one that even SIGKILL has not ended in time.
@@ -97,14 +100,20 @@ async def run_borg_job_process(
     line only: a pipe nobody reads would hold Borg.
 
     Every `heartbeat_interval` seconds `read_status()` is called in a turn;
-    "cancelled" ends the process, and the lines it still prints are dropped.
-    `last()` is the job's last turn (`JobSessionTurns.follow`). `label` is what
-    the logs call the process."""
+    "cancelled" ends the process, and the lines it still prints go to
+    `on_line_after_cancel`, or are dropped without one. `last()` is the job's
+    last turn (`JobSessionTurns.follow`). `label` is what the logs call the
+    process.
+
+    `cwd` is the process's working directory. With `merge_stderr` its stderr
+    goes into stdout, one pipe whose lines keep the order the process wrote
+    them in, all as "stdout"."""
     process = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT if merge_stderr else asyncio.subprocess.PIPE,
         env=env,
+        cwd=cwd,
         limit=LINE_LIMIT,
     )
     runs.running_processes[job_id] = process
@@ -141,10 +150,11 @@ async def run_borg_job_process(
                     stream=stream,
                 )
                 continue
-            if cancelled:
+            handle = on_line_after_cancel if cancelled else on_line
+            if handle is None:
                 continue
             try:
-                on_line(stream, raw.decode("utf-8", errors="replace").strip())
+                handle(stream, raw.decode("utf-8", errors="replace").strip())
             except Exception as exc:
                 if not handler_failed:
                     logger.warning(
@@ -167,13 +177,10 @@ async def run_borg_job_process(
             # Nobody would follow it, and it holds the repository's lock.
             await stop()
             raise
-        await turns.follow(
-            watch_for_cancel(),
-            read_to_end("stdout", process.stdout),
-            read_to_end("stderr", process.stderr),
-            stop=stop,
-            last=last,
-        )
+        readers = [read_to_end("stdout", process.stdout)]
+        if not merge_stderr:
+            readers.append(read_to_end("stderr", process.stderr))
+        await turns.follow(watch_for_cancel(), *readers, stop=stop, last=last)
         await _wait_for_exit(process, job_id, label)
         return process.returncode
     finally:
@@ -190,7 +197,21 @@ async def end_unread_process(process, job_id: int, label: str) -> None:
     exit only once both pipes are closed: a Borg that goes on writing while
     it shuts down fills a pipe nobody empties, and that wait never ends.
     Here the pipes are drained while waiting and each wait is bounded
-    (`end_child`)."""
+    (`end_child`).
+
+    The stop runs shielded: a further cancellation of the job's task ends the
+    wait for it, not the SIGKILL that may still have to follow."""
+    stop = asyncio.ensure_future(_end_unread(process, job_id, label))
+    _stops.add(stop)
+    stop.add_done_callback(_stops.discard)
+    await asyncio.shield(stop)
+
+
+# The stops a cancelled task has stopped waiting for.
+_stops: set = set()
+
+
+async def _end_unread(process, job_id: int, label: str) -> None:
     # The cancelled readers end at the loop's next turn, and a pipe takes
     # one reader at a time.
     await asyncio.sleep(0)
