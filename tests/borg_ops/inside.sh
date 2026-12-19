@@ -44,13 +44,15 @@ mkdir -p "$WORK/data" "$WORK/control" "$WORK/shim" "$WORK/scratch"
 
 # borg and borg2 shims first on the server's PATH: each runs the real binary
 # with tests/borg_ops/borg_shim on PYTHONPATH, which lets a test hold a Borg
-# command open or change its exit code (borg_shim/sitecustomize.py).
+# command open or change its exit code (borg_shim/sitecustomize.py). A copy in
+# the work dir, so the SSH user loads it too, whatever the checkout's modes.
+cp -R "$SRC/tests/borg_ops/borg_shim" "$WORK/borg_shim"
 for name in borg borg2; do
   real="$(command -v "$name" || true)"
   [ -n "$real" ] || continue
   cat >"$WORK/shim/$name" <<EOF
 #!/bin/sh
-BORG_OPS_E2E_CONTROL="$WORK/control" PYTHONPATH="$SRC/tests/borg_ops/borg_shim\${PYTHONPATH:+:\$PYTHONPATH}" exec "$real" "\$@"
+BORG_OPS_E2E_CONTROL="$WORK/control" PYTHONPATH="$WORK/borg_shim\${PYTHONPATH:+:\$PYTHONPATH}" exec "$real" "\$@"
 EOF
   chmod +x "$WORK/shim/$name"
 done

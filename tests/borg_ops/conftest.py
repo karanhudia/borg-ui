@@ -71,11 +71,11 @@ def pytest_generate_tests(metafunc):
     for major in majors:
         for case in itertools.product(*axes.values()):
             params.append((major, "local", *case))
-            ids.append("-".join((f"borg{major}", *case)))
+            ids.append("-".join((f"borg{major}", *map(str, case))))
         for case in itertools.product(*axes.values()):
             if on_ssh(major=major, **dict(zip(names, case))):
                 params.append((major, "ssh", *case))
-                ids.append("-".join((f"borg{major}", "ssh", *case)))
+                ids.append("-".join((f"borg{major}", "ssh", *map(str, case))))
     metafunc.parametrize(["major", "location", *names], params, ids=ids)
 
 
