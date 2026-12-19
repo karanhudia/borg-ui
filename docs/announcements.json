@@ -1,7 +1,133 @@
 {
   "version": 1,
-  "generated_at": "2026-11-16T00:00:00Z",
+  "generated_at": "2026-12-19T00:00:00Z",
   "announcements": [
+    {
+      "id": "update-available-2.4.14",
+      "type": "update_available",
+      "priority": 220,
+      "title": "Borg UI 2.4.14: back up this machine and talk to your backups",
+      "title_localized": {
+        "es": "Borg UI 2.4.14: copia de este equipo y habla con tus copias",
+        "de": "Borg UI 2.4.14: Sichern Sie diesen Rechner und sprechen Sie mit Ihren Backups",
+        "it": "Borg UI 2.4.14: fai il backup di questa macchina e parla con i tuoi backup"
+      },
+      "message": "Borg UI can now protect the machine it runs on, and AI clients like Claude can work with your backups through MCP. This release also contains important security fixes, so updating is strongly recommended. Read the upgrade notes before you pull the new image.",
+      "message_localized": {
+        "es": "Borg UI ya puede proteger el equipo en el que se ejecuta, y clientes de IA como Claude pueden trabajar con tus copias mediante MCP. Esta versión también incluye correcciones de seguridad importantes, por lo que se recomienda encarecidamente actualizar. Lee las notas de actualización antes de descargar la nueva imagen.",
+        "de": "Borg UI kann jetzt den Rechner schützen, auf dem es läuft, und KI-Clients wie Claude können über MCP mit Ihren Backups arbeiten. Diese Version enthält außerdem wichtige Sicherheitskorrekturen, das Update wird daher dringend empfohlen. Lesen Sie die Upgrade-Hinweise, bevor Sie das neue Image laden.",
+        "it": "Borg UI ora può proteggere la macchina su cui gira, e client di IA come Claude possono lavorare con i tuoi backup tramite MCP. Questa versione contiene anche importanti correzioni di sicurezza, quindi l'aggiornamento è fortemente consigliato. Leggi le note di aggiornamento prima di scaricare la nuova immagine."
+      },
+      "highlights": [
+        "This machine: back up the host Borg UI runs on and Borg UI itself, with a recovery kit and a first-start restore screen",
+        "MCP (Pro): connect Claude or another AI client to check, back up and restore, with a preview before destructive actions unless you turn that off",
+        "Universal search (Pro): find a file across every repository and download any version of it",
+        "Restore checks: coverage across every repository, where each check ran, and a CSV report",
+        "Personal notifications: each user can set up their own alerts and reports",
+        "Security fixes for sign-in sessions, OIDC account linking and stored credentials"
+      ],
+      "highlights_localized": {
+        "es": [
+          "Este equipo: copia el servidor donde se ejecuta Borg UI y el propio Borg UI, con un kit de recuperación y una pantalla de restauración al primer inicio",
+          "MCP (Pro): conecta Claude u otro cliente de IA para comprobar, copiar y restaurar, con una vista previa antes de las acciones destructivas salvo que la desactives",
+          "Búsqueda universal (Pro): encuentra un archivo en todos los repositorios y descarga cualquier versión",
+          "Comprobaciones de restauración: cobertura en todos los repositorios, dónde se ejecutó cada una y un informe CSV",
+          "Notificaciones personales: cada usuario puede configurar sus propias alertas e informes",
+          "Correcciones de seguridad en las sesiones de inicio, la vinculación de cuentas OIDC y las credenciales guardadas"
+        ],
+        "de": [
+          "Dieser Rechner: Sichern Sie den Host, auf dem Borg UI läuft, und Borg UI selbst, mit Wiederherstellungskit und einem Wiederherstellungsbildschirm beim ersten Start",
+          "MCP (Pro): Verbinden Sie Claude oder einen anderen KI-Client zum Prüfen, Sichern und Wiederherstellen, mit einer Vorschau vor destruktiven Aktionen, sofern Sie diese nicht abschalten",
+          "Universelle Suche (Pro): Finden Sie eine Datei in allen Repositories und laden Sie jede Version herunter",
+          "Wiederherstellungsprüfungen: Abdeckung über alle Repositories, wo jede Prüfung lief, und ein CSV-Bericht",
+          "Persönliche Benachrichtigungen: Jeder Benutzer kann eigene Warnungen und Berichte einrichten",
+          "Sicherheitskorrekturen für Anmeldesitzungen, OIDC-Kontoverknüpfung und gespeicherte Zugangsdaten"
+        ],
+        "it": [
+          "Questa macchina: fai il backup dell'host su cui gira Borg UI e di Borg UI stesso, con un kit di ripristino e una schermata di ripristino al primo avvio",
+          "MCP (Pro): collega Claude o un altro client di IA per controllare, fare backup e ripristinare, con un'anteprima prima delle azioni distruttive, a meno che non la disattivi",
+          "Ricerca universale (Pro): trova un file in tutti i repository e scarica qualsiasi sua versione",
+          "Verifiche di ripristino: copertura su tutti i repository, dove è stata eseguita ogni verifica e un report CSV",
+          "Notifiche personali: ogni utente può configurare i propri avvisi e report",
+          "Correzioni di sicurezza per sessioni di accesso, collegamento degli account OIDC e credenziali salvate"
+        ]
+      },
+      "cta_label": "Update notes and download",
+      "cta_label_localized": {
+        "es": "Notas de actualización y descarga",
+        "de": "Upgrade-Hinweise und Download",
+        "it": "Note di aggiornamento e download"
+      },
+      "cta_url": "https://github.com/karanhudia/borg-ui/releases/tag/v2.4.14",
+      "dismissible": true,
+      "snooze_days": 3,
+      "starts_at": "2026-12-19T00:00:00Z",
+      "ends_at": "2027-12-19T00:00:00Z",
+      "target_plans": ["community", "pro", "enterprise"],
+      "min_app_version": "2.0.0",
+      "max_app_version": "2.4.14-rc.999"
+    },
+    {
+      "id": "release-2.4.14-whats-new",
+      "type": "release_highlight",
+      "priority": 160,
+      "title": "What's new: This machine and MCP",
+      "title_localized": {
+        "es": "Novedades: Este equipo y MCP",
+        "de": "Neu: Dieser Rechner und MCP",
+        "it": "Novità: Questa macchina e MCP"
+      },
+      "message": "You're on Borg UI 2.4.14. Two big additions are waiting: Borg UI can back up itself and its host, and AI clients can manage your backups through MCP.",
+      "message_localized": {
+        "es": "Ya tienes Borg UI 2.4.14. Te esperan dos grandes novedades: Borg UI puede copiarse a sí mismo y a su servidor, y los clientes de IA pueden gestionar tus copias mediante MCP.",
+        "de": "Sie nutzen jetzt Borg UI 2.4.14. Zwei große Neuerungen warten auf Sie: Borg UI kann sich selbst und seinen Host sichern, und KI-Clients können Ihre Backups über MCP verwalten.",
+        "it": "Ora usi Borg UI 2.4.14. Ti aspettano due grandi novità: Borg UI può fare il backup di sé stesso e del suo host, e i client di IA possono gestire i tuoi backup tramite MCP."
+      },
+      "highlights": [
+        "This machine: open the This machine card on the dashboard to protect this host and Borg UI's own data",
+        "Download the recovery kit; a fresh install can restore a whole Borg UI instance from its backups",
+        "MCP (Pro): Settings > MCP connects Claude or another AI client, at read, operate, manage or full access",
+        "Destructive MCP actions show a preview and wait for your yes, unless you choose to skip routine confirmations; passphrases never pass through the AI client",
+        "Universal search (Pro): the search box in the header finds files across every indexed repository"
+      ],
+      "highlights_localized": {
+        "es": [
+          "Este equipo: abre la tarjeta Este equipo en el panel para proteger este servidor y los datos del propio Borg UI",
+          "Descarga el kit de recuperación; una instalación nueva puede restaurar una instancia completa de Borg UI desde sus copias",
+          "MCP (Pro): Ajustes > MCP conecta Claude u otro cliente de IA, con acceso de lectura, operación, gestión o completo",
+          "Las acciones destructivas de MCP muestran una vista previa y esperan tu confirmación, salvo que elijas omitir las confirmaciones rutinarias; las frases de contraseña nunca pasan por el cliente de IA",
+          "Búsqueda universal (Pro): el cuadro de búsqueda de la cabecera encuentra archivos en todos los repositorios indexados"
+        ],
+        "de": [
+          "Dieser Rechner: Öffnen Sie die Karte Dieser Rechner im Dashboard, um diesen Host und die Daten von Borg UI zu schützen",
+          "Laden Sie das Wiederherstellungskit herunter; eine neue Installation kann eine komplette Borg-UI-Instanz aus ihren Backups wiederherstellen",
+          "MCP (Pro): Unter Einstellungen > MCP verbinden Sie Claude oder einen anderen KI-Client, mit Lese-, Bedien-, Verwaltungs- oder Vollzugriff",
+          "Destruktive MCP-Aktionen zeigen eine Vorschau und warten auf Ihre Bestätigung, außer Sie überspringen Routinebestätigungen; Passphrasen laufen nie über den KI-Client",
+          "Universelle Suche (Pro): Das Suchfeld in der Kopfzeile findet Dateien in allen indizierten Repositories"
+        ],
+        "it": [
+          "Questa macchina: apri la scheda Questa macchina nella dashboard per proteggere questo host e i dati di Borg UI",
+          "Scarica il kit di ripristino; una nuova installazione può ripristinare un'intera istanza di Borg UI dai suoi backup",
+          "MCP (Pro): Impostazioni > MCP collega Claude o un altro client di IA, con accesso in lettura, operativo, di gestione o completo",
+          "Le azioni distruttive di MCP mostrano un'anteprima e attendono la tua conferma, a meno che tu non scelga di saltare le conferme di routine; le passphrase non passano mai dal client di IA",
+          "Ricerca universale (Pro): la casella di ricerca nell'intestazione trova file in tutti i repository indicizzati"
+        ]
+      },
+      "cta_label": "View release notes",
+      "cta_label_localized": {
+        "es": "Ver notas de la versión",
+        "de": "Versionshinweise ansehen",
+        "it": "Vedi le note di rilascio"
+      },
+      "cta_url": "https://github.com/karanhudia/borg-ui/releases/tag/v2.4.14",
+      "dismissible": true,
+      "snooze_days": 7,
+      "starts_at": "2026-12-19T00:00:00Z",
+      "ends_at": "2027-12-19T00:00:00Z",
+      "target_plans": ["community", "pro", "enterprise"],
+      "min_app_version": "2.4.14",
+      "max_app_version": "2.4.14"
+    },
     {
       "id": "sale-black-friday-2026",
       "type": "custom_announcement",
