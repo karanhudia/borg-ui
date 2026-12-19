@@ -517,7 +517,11 @@ def _verdict(ctx, job: RestoreJobFacade, cancel_requested: bool) -> Outcome:
         if operation.error_message not in CANCEL_MESSAGES:
             operation.error_message = CANCELLED_BY_USER
         ctx.db.commit()
-        return Outcome(status="failed", error_message=operation.error_message)
+        return Outcome(
+            status="failed",
+            result=_side_by_side_result(operation) or None,
+            error_message=operation.error_message,
+        )
 
     status = operation.status
     if status not in _TERMINAL:

@@ -318,3 +318,31 @@ async def test_a_failed_restore_keeps_the_side_by_side_paths_left_out(
 
     assert outcome.status == "failed"
     assert outcome.result == {"side_by_side": [], "side_by_side_left_out": 4}
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_restore_keeps_the_side_by_side_result(
+    db, repository, monkeypatch
+):
+    load_default_executors()
+    op = _operation(db, repository)
+    entry = {"original": "/etc/nginx", "restored": "/etc/nginx.restored"}
+    ctx = FakeContext(db, op)
+
+    async def _execute_restore(job_id, *args, **kw):
+        operation = db.get(Operation, job_id)
+        job = RestoreJobFacade(db, operation)
+        job.status = "failed"
+        operation.result = {"side_by_side": [entry], "side_by_side_left_out": 1}
+        db.commit()
+        ctx._cancelled = True
+
+    monkeypatch.setattr(
+        "app.services.restore_service.restore_service.execute_restore",
+        _execute_restore,
+    )
+
+    outcome = await get_executor("restore")(ctx)
+
+    assert db.get(Operation, op.id).status == "cancelled"
+    assert outcome.result == {"side_by_side": [entry], "side_by_side_left_out": 1}
