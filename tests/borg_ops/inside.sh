@@ -81,7 +81,7 @@ trap finish EXIT
 SSH_PORT="${BORG_OPS_E2E_SSH_PORT:-2222}"
 SSH_USER=borgops
 setup_ssh_target() {
-  if [ -z "${BORG_OPS_E2E_IN_CONTAINER:-}" ]; then
+  if [ "${BORG_OPS_E2E_IN_CONTAINER:-}" != 1 ]; then
     ssh_problem="the SSH target is set up only in the suite's container (run.sh or the CI job)"
     return
   fi

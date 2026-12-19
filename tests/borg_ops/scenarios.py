@@ -270,6 +270,11 @@ def describe(pids: list[int]) -> str:
 
 
 def assert_remote_gone(control: BorgControl) -> None:
+    if control.over_ssh:
+        # A serve the shim never saw would pass the check below unseen.
+        assert control.remote_pids(), (
+            "no `borg serve` on the SSH side ran through the suite's shim"
+        )
     deadline = time.monotonic() + REMOTE_END_TIMEOUT
     while left := [pid for pid in control.remote_pids() if alive(pid)]:
         assert time.monotonic() < deadline, (

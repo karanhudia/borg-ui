@@ -13,7 +13,15 @@ from pathlib import Path
 
 
 class BorgControl:
-    def __init__(self, control_dir: Path, repo_path: str, command: str, **spec):
+    def __init__(
+        self,
+        control_dir: Path,
+        repo_path: str,
+        command: str,
+        over_ssh: bool = False,
+        **spec,
+    ):
+        self.over_ssh = over_ssh
         self.stem = Path(control_dir) / f"{command}-{uuid.uuid4().hex[:12]}"
         self.instruction = self.stem.with_suffix(".json")
         payload = {"repo": repo_path, "command": command, **spec}

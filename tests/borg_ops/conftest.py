@@ -228,13 +228,14 @@ def make_repo(driver: BorgDriver, api: Api, workdir: Path, location: str):
                 f"borg operations e2e {index}\n", encoding="utf-8"
             )
         if location == "ssh":
+            connection_id = _ssh_connection(api)  # fails with the setup's reason
             path = Path(os.environ["BORG_OPS_E2E_SSH_ROOT"]) / workdir.name
             return driver.create_repository(
                 workdir.name,
                 path,
                 [source],
                 encrypted=encrypted,
-                connection_id=_ssh_connection(api),
+                connection_id=connection_id,
             )
         return driver.create_repository(
             workdir.name, workdir / "repo", [source], encrypted=encrypted
@@ -250,7 +251,13 @@ def borg_control():
     control_dir = Path(os.environ["BORG_OPS_E2E_CONTROL"])
 
     def control(repo: Repo, command: str, **spec) -> BorgControl:
-        instruction = BorgControl(control_dir, repo.local_path, command, **spec)
+        instruction = BorgControl(
+            control_dir,
+            repo.local_path,
+            command,
+            over_ssh=repo.path.startswith("ssh://"),
+            **spec,
+        )
         made.append(instruction)
         return instruction
 
