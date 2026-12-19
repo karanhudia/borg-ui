@@ -292,3 +292,29 @@ async def test_the_side_by_side_entries_survive_the_terminal_result(
         "side_by_side": [entry],
         "side_by_side_left_out": 3,
     }
+
+
+@pytest.mark.asyncio
+async def test_a_failed_restore_keeps_the_side_by_side_paths_left_out(
+    db, repository, monkeypatch
+):
+    load_default_executors()
+    op = _operation(db, repository)
+
+    async def _execute_restore(job_id, *args, **kw):
+        operation = db.get(Operation, job_id)
+        job = RestoreJobFacade(db, operation)
+        job.status = "failed"
+        job.error_message = "no file restored"
+        operation.result = {"side_by_side": [], "side_by_side_left_out": 4}
+        db.commit()
+
+    monkeypatch.setattr(
+        "app.services.restore_service.restore_service.execute_restore",
+        _execute_restore,
+    )
+
+    outcome = await get_executor("restore")(FakeContext(db, op))
+
+    assert outcome.status == "failed"
+    assert outcome.result == {"side_by_side": [], "side_by_side_left_out": 4}
