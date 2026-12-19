@@ -87,6 +87,8 @@ class Borg:
     and runs until the test ends it."""
 
     pid = 4321
+    # its stderr goes into stdout
+    stderr = None
 
     def __init__(self) -> None:
         self.returncode = None
@@ -106,6 +108,14 @@ class Borg:
         if line is None:
             raise StopAsyncIteration
         return line
+
+    async def read(self, n: int = -1) -> bytes:
+        """What a stop that drains the pipe reads: the next line, and
+        nothing once Borg has exited."""
+        if self.returncode is not None and self._lines.empty():
+            return b""
+        line = await self._lines.get()
+        return b"" if line is None else line
 
     def prints_progress(self, files: int) -> None:
         self.printed += 1
@@ -172,8 +182,8 @@ class Backups:
         ]
         return borg
 
-    async def start(self, name: str = "repo"):
-        """A backup up to the point where its Borg runs."""
+    async def start(self, name: str = "repo", wait_for_borg: bool = True):
+        """A backup up to the point where its Borg runs, or only begun."""
         repo_path = self.tmp_path / name
         (repo_path / "data").mkdir(parents=True)
         (repo_path / "config").write_text("[repository]\nversion = 1\n")
@@ -200,6 +210,8 @@ class Backups:
             self.service.execute_backup(job_id, str(repo_path), None)
         )
         self.tasks.append(task)
+        if not wait_for_borg:
+            return job_id, borg, task
         await until(
             lambda: borg.asked == 1 or task.done(), "the backup reads Borg's output"
         )
@@ -602,6 +614,55 @@ async def test_a_failed_progress_sync_does_not_end_the_syncs(
         for entry in warnings(logs)
         if entry["event"] == "Job's periodic database turn failed"
     ] == ["RuntimeError: no state this time"]
+
+
+def _awaits(task: asyncio.Task, name: str) -> bool:
+    """`task` waits, at some depth, in the coroutine called `name`."""
+    coroutine = task.get_coro()
+    while coroutine is not None:
+        if getattr(coroutine, "cr_code", None) and coroutine.cr_code.co_name == name:
+            return True
+        coroutine = getattr(coroutine, "cr_await", None)
+    return False
+
+
+@pytest.mark.unit
+async def test_a_task_cancelled_while_the_last_sync_ends_still_writes_the_last_progress(
+    database, backups, mqtt, broker, monkeypatch
+):
+    """Borg has ended and a progress sync is still reading when the task is
+    cancelled: the progress Borg printed last is written all the same."""
+    monkeypatch.setattr(backup_module, "PROGRESS_SYNC_INTERVAL", 0.01)
+    holding, held, go_on = threading.Event(), threading.Event(), threading.Event()
+    read_state = mqtt.read_state
+
+    def read_state_held(pending, db):
+        read_state(pending, db)
+        if holding.is_set():
+            held.set()
+            assert go_on.wait(DEADLINE_SECONDS)
+
+    monkeypatch.setattr(mqtt, "read_state", read_state_held)
+    job_id, borg, task = await backups.start()
+    try:
+        borg.prints_progress(1)
+        await until(lambda: database.job(job_id)["nfiles"] == 1, "the first write")
+        holding.set()
+        await until(held.is_set, "a progress sync is held in its read")
+        # within the write interval: only the last write takes it
+        borg.prints_progress(7)
+        await until(lambda: borg.has_read(2), "the backup took the progress")
+        borg.exits(0)
+        await until(
+            lambda: _awaits(task, "end_progress_sync"), "the backup ends the sync"
+        )
+        task.cancel()
+    finally:
+        go_on.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert database.job(job_id)["nfiles"] == 7
 
 
 # --- more backups than threads -----------------------------------------------

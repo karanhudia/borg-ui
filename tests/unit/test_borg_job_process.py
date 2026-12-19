@@ -223,6 +223,40 @@ async def test_a_line_handler_that_raises_costs_its_lines_only(run):
     assert "no such field" in warning["error"]
 
 
+@pytest.mark.unit
+async def test_the_child_runs_in_the_working_directory_it_is_given(run, tmp_path):
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    task = run.start("print(os.getcwd(), flush=True)", cwd=str(workdir))
+
+    assert await ended(task, "the run ends") == 0
+    assert run.lines == [("stdout", os.path.realpath(workdir))]
+
+
+@pytest.mark.unit
+async def test_merged_stderr_keeps_the_order_the_child_wrote_in(run):
+    """One pipe for both: the lines come in the order they were written, as
+    "stdout", and the pipe is read to its end."""
+    task = run.start(
+        """
+        os.write(1, b"one\\n")
+        os.write(2, b"two\\n")
+        os.write(1, b"three\\n")
+        fill(2)
+        os.write(1, b"the end\\n")
+        """,
+        merge_stderr=True,
+    )
+
+    assert await ended(task, "the run ends") == 0
+    assert run.process.stderr is None
+    assert run.process.stdout.at_eof()
+    assert run.lines[:3] == [("stdout", "one"), ("stdout", "two"), ("stdout", "three")]
+    assert run.lines[-1] == ("stdout", "the end")
+    assert len(run.lines) == 3 + 1024 + 1
+    assert run.last_turns == 1
+
+
 # --- cancelling --------------------------------------------------------------
 
 
@@ -251,6 +285,89 @@ async def test_a_child_that_fills_a_pipe_on_sigterm_is_not_killed(run, fd):
 
     assert await ended(task, "the run ends") == 143
     assert run.lines == [], "printed after the cancel"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("merge_stderr", [False, True])
+async def test_lines_after_a_cancel_go_to_their_own_handler(run, merge_stderr):
+    """A child that still prints when the cancel reaches it, as a Borg that
+    had finished: those lines are not parsed as before, and not lost."""
+    after = []
+    task = run.start(
+        """
+        os.write(1, b"before\\n")
+        def stop(*_):
+            fill(1, 2)
+            os.write(2, b"done\\n")
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, stop)
+        ready()
+        wait()
+        """,
+        merge_stderr=merge_stderr,
+        on_line_after_cancel=lambda stream, line: after.append((stream, line)),
+    )
+    await run.child_is_ready(task)
+    await until(lambda: run.lines, "the first line is read")
+    run.status = "cancelled"
+
+    assert await ended(task, "the run ends") == 0
+    assert run.lines == [("stdout", "before")]
+    stream_of_done = "stdout" if merge_stderr else "stderr"
+    assert sorted(after) == sorted(
+        [("stdout", "x" * 1023)] * 2 + [(stream_of_done, "done")]
+    )
+
+
+@pytest.mark.unit
+async def test_a_child_on_one_pipe_that_fills_it_on_sigterm_ends(run):
+    task = run.start(_LOUD_ON_SIGTERM.format(fd=2), merge_stderr=True)
+    await run.child_is_ready(task)
+    run.status = "cancelled"
+
+    assert await ended(task, "the run ends") == 143
+    assert run.lines == [], "printed after the cancel"
+    assert run.process.stdout.at_eof()
+
+
+@pytest.mark.unit
+async def test_a_task_cancelled_again_while_it_stops_still_kills_the_child(
+    run, monkeypatch
+):
+    """The second cancel comes while the stop waits out SIGTERM's grace: the
+    task ends at once, and the child that ignores SIGTERM is killed all the
+    same, as a shutdown that gives up waiting must not leave Borg running."""
+    # Long enough that the second cancel surely comes before the SIGKILL.
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 2.0)
+    task = run.start(_IGNORES_SIGTERM, heartbeat_interval=3600)
+    await run.child_is_ready(task)
+    with capture_logs() as logs:
+        task.cancel()
+        await until(
+            lambda: any(entry["event"] == "Ending process" for entry in logs),
+            "the stop has begun",
+        )
+    await asyncio.sleep(0.05)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await ended(task, "the run ends")
+    assert run.process.returncode is None, "the second cancel came too late"
+    await until(lambda: run.process.returncode is not None, "the child is killed")
+    assert run.process.returncode == -signal.SIGKILL
+    assert run.running == {}
+
+
+@pytest.mark.unit
+async def test_a_cancelled_task_on_one_pipe_leaves_no_child(run, short_grace):
+    task = run.start(_IGNORES_SIGTERM, heartbeat_interval=3600, merge_stderr=True)
+    await run.child_is_ready(task)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await ended(task, "the run ends")
+    assert run.process.returncode == -signal.SIGKILL
+    assert run.running == {}
 
 
 @pytest.mark.unit
