@@ -45,34 +45,40 @@ def pytest_generate_tests(metafunc):
     CASE_AXES, parametrised after the major in that order.
 
     Where the repository lies is one more axis: every case runs on a local
-    repository, and those a module's ON_SSH(**case) picks also on one reached
-    over SSH, named with `ssh` after the major (`borg2-ssh-prune-success`).
-    ON_SSH sees the case's own axes, so an operation added to the table joins
-    the SSH cases its courses select without a change here."""
-    if "major" in metafunc.fixturenames:
-        majors = metafunc.config.getoption("--borg-major") or sorted(DRIVERS)
-        metafunc.parametrize(
-            "major", sorted(set(majors)), ids=lambda m: f"borg{m}", scope="session"
-        )
+    repository, and those a module's ON_SSH(major, **case) picks also on one
+    reached over SSH, named with `ssh` after the major
+    (`borg2-ssh-prune-success`). ON_SSH sees the case's own axes, so an
+    operation added to the table joins the SSH cases its courses select
+    without a change here."""
     axes = {
         axis: list(values)
         for axis, values in getattr(metafunc.module, "CASE_AXES", {}).items()
         if axis in metafunc.fixturenames
     }
     on_ssh = getattr(metafunc.module, "ON_SSH", None)
+    if "major" not in metafunc.fixturenames:
+        for axis, values in axes.items():
+            metafunc.parametrize(axis, values)
+        return
+    majors = sorted(set(metafunc.config.getoption("--borg-major") or DRIVERS))
     if on_ssh is None or "location" not in metafunc.fixturenames:
+        metafunc.parametrize(
+            "major", majors, ids=lambda m: f"borg{m}", scope="session"
+        )
         for axis, values in axes.items():
             metafunc.parametrize(axis, values)
         return
     names = list(axes)
-    cases = list(itertools.product(*axes.values()))
-    params = [("local", *case) for case in cases]
-    params += [("ssh", *case) for case in cases if on_ssh(**dict(zip(names, case)))]
-    metafunc.parametrize(
-        ["location", *names],
-        params,
-        ids=["-".join(p if p[0] == "ssh" else p[1:]) or "local" for p in params],
-    )
+    params, ids = [], []
+    for major in majors:
+        for case in itertools.product(*axes.values()):
+            params.append((major, "local", *case))
+            ids.append("-".join((f"borg{major}", *case)))
+        for case in itertools.product(*axes.values()):
+            if on_ssh(major=major, **dict(zip(names, case))):
+                params.append((major, "ssh", *case))
+                ids.append("-".join((f"borg{major}", "ssh", *case)))
+    metafunc.parametrize(["major", "location", *names], params, ids=ids)
 
 
 @pytest.fixture(scope="session")

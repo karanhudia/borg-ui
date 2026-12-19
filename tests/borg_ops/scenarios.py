@@ -270,11 +270,13 @@ def describe(pids: list[int]) -> str:
 
 
 def assert_remote_gone(control: BorgControl) -> None:
-    wait_until(
-        lambda: not any(alive(pid) for pid in control.remote_pids()),
-        REMOTE_END_TIMEOUT,
-        "the `borg serve` on the SSH side did not end after its client",
-    )
+    deadline = time.monotonic() + REMOTE_END_TIMEOUT
+    while left := [pid for pid in control.remote_pids() if alive(pid)]:
+        assert time.monotonic() < deadline, (
+            f"the `borg serve` on the SSH side did not end after its client within "
+            f"{REMOTE_END_TIMEOUT} s: {describe(left)}"
+        )
+        time.sleep(0.05)
 
 
 def assert_left_clean(

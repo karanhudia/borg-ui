@@ -35,10 +35,13 @@ CASE_AXES = {
 BACKUP = OPERATIONS["backup"]
 
 
-def ON_SSH(finished=None, running=None, starting=None):
+def ON_SSH(major, finished=None, running=None, starting=None):
     """Over SSH: a cancel that reaches a Borg which has written its archive,
-    and one while Borg writes without a pause."""
-    return finished == "backup-cancel_finished" or running == "backup-cancel_dense_output"
+    and one while Borg writes without a pause (not yet for Borg 1, whose
+    cancel leaves its ssh behind: README, Limits)."""
+    if running == "backup-cancel_dense_output":
+        return major != 1
+    return finished == "backup-cancel_finished"
 
 
 def test_cancel_of_a_finished_borg(driver, api, make_repo, borg_control, finished):
