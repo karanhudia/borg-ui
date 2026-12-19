@@ -147,14 +147,16 @@ def workdir(request) -> Path:
 def make_repo(driver: BorgDriver, workdir: Path):
     """A fresh repository with a small source tree."""
 
-    def make(files: int = 3) -> Repo:
+    def make(files: int = 3, encrypted: bool = False) -> Repo:
         source = workdir / "src"
         source.mkdir(exist_ok=True)
         for index in range(files):
             (source / f"file-{index}.txt").write_text(
                 f"borg operations e2e {index}\n", encoding="utf-8"
             )
-        return driver.create_repository(workdir.name, workdir / "repo", [source])
+        return driver.create_repository(
+            workdir.name, workdir / "repo", [source], encrypted=encrypted
+        )
 
     return make
 

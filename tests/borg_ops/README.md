@@ -1,10 +1,10 @@
 # Borg operations end-to-end suite
 
-Runs backup, check, compact, prune and delete through the HTTP API of a live
-Borg UI server with real Borg, on Borg 1 and Borg 2, and checks what the job
-and the repository look like afterwards. It covers the server-side process
-handling of these operations: how a job ends when Borg succeeds, warns or
-fails, and what a cancel leaves behind.
+Runs backup, check, compact, prune, delete and restore through the HTTP API of
+a live Borg UI server with real Borg, on Borg 1 and Borg 2, and checks what the
+job, the repository and, for a restore, its destination look like afterwards.
+It covers the server-side process handling of these operations: how a job
+ends when Borg succeeds, warns or fails, and what a cancel leaves behind.
 
 ## Run it
 
@@ -62,7 +62,8 @@ artifact.
 ## What a run reports
 
 Every case is named `<major>-<operation>-<course>` (or `<major>-<hook>-<course>`
-for the backup hooks, `<major>-notify-check-<course>` for the notifications of a
+for the backup hooks, `<major>-<hook>-restore-<course>` for the restore
+hooks, `<major>-notify-check-<course>` for the notifications of a
 check, `<major>-delete-cancel_finished` for the delete cancel,
 `<major>-prune-preview` for the preview of a prune), for example
 `borg2-prune-warning`. The run ends with a table of all cases per major and pytest's summary line, which counts passed,
@@ -73,14 +74,21 @@ does not open.
 
 | Axis | Values |
 |---|---|
-| Operation | backup, check, compact, prune, delete |
+| Operation | backup, check, compact, prune, delete, restore (the whole archive into a new local directory; no `warning` course yet: on Borg 2 a restore that warns is reported as failed) |
 | Course | `success`, `warning` (Borg exit code 1), `failure` (exit code 2), `early_cancel` (while Borg is starting), `cancel_mid_run` (while Borg holds the repository lock), `second_cancel` (two cancels in a row) |
 | Backup hooks | pre and post hook from the script library: `success`, `failure`, `cancel` while the script runs (a pre hook: the backup is cancelled; a post hook: the backup is done, the cancel is refused and the hook ends by itself) |
 | Skipping hooks | `pre-skip`: a pre hook marked as skip fails, the job reads `skipped`; `pre-failure_then_skip`: a hook that does not allow a failure failed before it, the job reads `failed`. Borg never starts, and a post hook hears `skipped` |
 | Backup cancels | `cancel_finished` and `cancel_finished_warning` (Borg has written the archive: the job keeps the verdict of Borg's exit code), `cancel_operation_route` (through `/api/operations/{id}/cancel`), `cancel_dense_output` (Borg writes without a pause and goes on while it stops), `cancel_before_borg` (the run waits for its turn on the repository and has not started Borg) |
+| Restore hooks | pre and post hook from the script library: `success`, `failure` (a pre hook: Borg never starts, the job reads `failed`; a post hook: the files stay, the job reads `failed`); `pre-restore-cancel`: a cancel while the pre hook runs, Borg never starts and the job reads `cancelled`. A post hook hears how the restore went |
+| Restore | `encrypted`: from a repokey repository with a passphrase. Cancels: `cancel_finished`: Borg has written every file when the cancel arrives; the job ends `cancelled` and the files stay. `cancel_operation_route` (through `/api/operations/{id}/cancel`) and `cancel_restore_route` (through `/api/restore/cancel/{id}`) while Borg holds the repository |
 | Delete cancel | `cancel_finished`: Borg has removed the archive when the cancel arrives. The job ends `cancelled`, the archive is gone and its backup job is marked (Borg 1), and on Borg 2 the compact that would free its space is not started |
 | Prune preview | what Borg's dry run says about every archive is in the answer, and no archive is removed |
 | Check notifications | `failure`: a check that failed sends one notification (Borg 1; a Borg 2 check sends none); `cancel`: a check the user cancelled sends none |
+
+A restore that ended well has written every file of the source into its
+destination, under its full path, with its content, and nothing else. After a
+failure or a cancel the suite asserts nothing about the destination: the
+server does not clean it up, and what is there is what Borg had written.
 
 A prune or delete that ended well has marked the backup jobs of the archives it
 removed, and no others (Borg 1; on Borg 2 the archives of a series share a name,
@@ -103,6 +111,8 @@ test_operations.py    operation × course
 test_backup_hooks.py  hook × course, hooks that skip the backup
 test_backup_cancel.py  the cancels only a backup has
 test_delete_cancel.py  a cancel that reaches a delete which has done its work
+test_restore.py       a restore from an encrypted repository, the cancels only a restore has
+test_restore_hooks.py  pre- and post-restore hook × course
 test_check_notifications.py  who hears of a check that failed or was cancelled
 test_prune_preview.py  the preview of a prune lists every archive
 notifications.py      a webhook that receives the server's notifications
@@ -114,7 +124,8 @@ conftest.py           fixtures, licence import, result table
 **One suite, one driver per Borg major.** The cases are written once against
 `BorgDriver` and run once per major. A driver holds only what differs: the
 routes (`/api/repositories/…`, `/api/backup/…`, `/api/archives/…` against
-`/api/v2/…`), how an archive is addressed (name against id), the Borg command
+`/api/v2/…`), how an archive is addressed (name against id; in a restore, name
+against the `aid:` selector), the Borg command
 that lists the archives, where Borg keeps its locks, whether a failed check sends
 a notification, whether a backup job is marked when its archive is removed, and
 whether the server can run the major. Do not add a second test file or a `_v2`
@@ -157,5 +168,5 @@ the cases that need it fail saying so.
 - The suite reads the repositories, the server's database and its processes
   directly, so it runs on the same machine as the server (in the container).
   It is not collected by a bare `pytest`; `inside.sh` sets what it needs.
-- Local repositories only. Not covered: restore, mount, remote SSH
-  repositories, This machine, managed agents.
+- Local repositories only. Not covered: mount, remote SSH repositories, restore
+  to or from SSH, restore of selected paths, This machine, managed agents.
