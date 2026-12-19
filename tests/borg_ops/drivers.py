@@ -46,7 +46,6 @@ class Repo:
     local_path: str  # where it lies on this machine, for its lock files
 
 
-
 @dataclass(frozen=True)
 class Archive:
     name: str

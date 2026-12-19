@@ -62,9 +62,7 @@ def pytest_generate_tests(metafunc):
         return
     majors = sorted(set(metafunc.config.getoption("--borg-major") or DRIVERS))
     if on_ssh is None or "location" not in metafunc.fixturenames:
-        metafunc.parametrize(
-            "major", majors, ids=lambda m: f"borg{m}", scope="session"
-        )
+        metafunc.parametrize("major", majors, ids=lambda m: f"borg{m}", scope="session")
         for axis, values in axes.items():
             metafunc.parametrize(axis, values)
         return
@@ -189,7 +187,9 @@ def _ssh_connection(api: Api) -> int:
         return _ssh["connection"]
     problem = os.environ.get("BORG_OPS_E2E_SSH_PROBLEM")
     if problem or not os.environ.get("BORG_OPS_E2E_SSH_HOST"):
-        pytest.fail(f"no SSH target: {problem or 'inside.sh set none up'}", pytrace=False)
+        pytest.fail(
+            f"no SSH target: {problem or 'inside.sh set none up'}", pytrace=False
+        )
     existing = api.get("/api/ssh-keys/system-key")
     if existing.get("exists"):
         key = existing["ssh_key"]

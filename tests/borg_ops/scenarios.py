@@ -249,9 +249,7 @@ def assert_processes_gone(
     `ssh` on the server, and (unless `remote` is False) no `borg serve` on
     the other side of an SSH repository once it has seen its client go."""
     left = [pid for pid in (*control.pids(), *extra_pids) if alive(pid)]
-    assert not left, (
-        f"processes still running after the job ended: {describe(left)}"
-    )
+    assert not left, f"processes still running after the job ended: {describe(left)}"
     if remote:
         assert_remote_gone(control)
 
