@@ -32,7 +32,6 @@ CORE_BUILDERS = [
             "destination": "/restore",
         },
     ),
-    ("delete_archive", {"archive": "daily"}),
     ("create", {"archive_name": "daily", "source_paths": ["/source with spaces"]}),
 ]
 

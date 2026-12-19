@@ -46,7 +46,7 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 from urllib.parse import urlsplit
 
 import structlog
@@ -542,15 +542,8 @@ class Borg2Interface:
         timeout: int = 3600,
         cwd: Optional[str] = None,
         env: Optional[Dict] = None,
-        on_process: Optional[Callable[[asyncio.subprocess.Process], None]] = None,
     ) -> Dict:
-        """Execute a borg2 command and capture output.
-
-        `on_process` receives the spawned process so a caller that needs to
-        cancel the command (the maintenance services) can track and terminate
-        it. A terminated process comes back as an ordinary failure with the
-        signal's return code.
-        """
+        """Execute a borg2 command and capture output."""
         refusal = borg2_repository_url_refusal(_command_repository(cmd))
         if refusal:
             logger.error("Refused borg2 command", command=" ".join(cmd))
@@ -565,8 +558,6 @@ class Borg2Interface:
                 cwd=cwd,
                 env=exec_env,
             )
-            if on_process is not None:
-                on_process(process)
             stdout, stderr = await communicate_or_kill(process, timeout=timeout)
             result = {
                 "return_code": process.returncode,
@@ -773,26 +764,6 @@ class Borg2Interface:
         # Machine-parsed output: render timestamps in UTC (see rinfo).
         exec_env["TZ"] = "UTC"
         return await self._run(cmd, timeout=timeout, env=exec_env)
-
-    async def rdelete(
-        self,
-        repository: str,
-        passphrase: Optional[str] = None,
-        remote_path: Optional[str] = None,
-    ) -> Dict:
-        """Delete an entire repository.
-
-        Replaces `borg delete REPO` — borg2 uses `rdelete` for repo-level deletion.
-        """
-        cmd = [self.borg_cmd, "-r", repository, "repo-delete", "--force"]
-        # Repo deletion must not touch the shared pack cache: with the cache
-        # enabled, Store.destroy() removes the whole cache directory, evicting
-        # every other repository's cached packs.
-        env = {"BORG_STORE_CACHE": ""}
-        env.update(borg2_remote_path_env(remote_path))
-        if passphrase:
-            env["BORG_PASSPHRASE"] = passphrase
-        return await self._run(cmd, timeout=300, env=env)
 
     # ── Archive listing & info ─────────────────────────────────────────────────
 
@@ -1021,28 +992,6 @@ class Borg2Interface:
             cmd, env=self._command_env(cmd, exec_env), timeout=timeout
         )
 
-    async def delete_archive(
-        self,
-        repository: str,
-        archive: str,
-        passphrase: Optional[str] = None,
-        remote_path: Optional[str] = None,
-        env: Optional[Dict] = None,
-        on_process: Optional[Callable[[asyncio.subprocess.Process], None]] = None,
-    ) -> Dict:
-        """Delete a single archive.
-
-        Note: in Borg 2, space is NOT freed automatically after delete.
-        Call compact() afterwards to reclaim disk space.
-        """
-        validate_operand(archive, "archive selector")
-        cmd = [self.borg_cmd, "-r", repository, "delete", "--", archive]
-        exec_env = env.copy() if env else {}
-        exec_env.update(borg2_remote_path_env(remote_path))
-        if passphrase:
-            exec_env["BORG_PASSPHRASE"] = passphrase
-        return await self._run(cmd, env=exec_env or None, on_process=on_process)
-
     async def prune_archives(
         self,
         repository: str,
@@ -1060,7 +1009,7 @@ class Borg2Interface:
         """Prune old archives.
 
         Note: in Borg 2, space is NOT freed automatically after prune.
-        Call compact() afterwards to reclaim disk space.
+        Run a compact afterwards to reclaim disk space.
         """
         cmd = [self.borg_cmd, "-r", repository, "prune"]
         if keep_hourly > 0:
@@ -1085,26 +1034,6 @@ class Borg2Interface:
         env = {"BORG_PASSPHRASE": passphrase} if passphrase else {}
         env.update(borg2_remote_path_env(remote_path))
         return await self._run(cmd, env=env or None)
-
-    async def compact(
-        self,
-        repository: str,
-        passphrase: Optional[str] = None,
-        remote_path: Optional[str] = None,
-        env: Optional[Dict] = None,
-        on_process: Optional[Callable[[asyncio.subprocess.Process], None]] = None,
-    ) -> Dict:
-        """Compact repository to free space.
-
-        In Borg 2 this step is REQUIRED after delete/prune — space is not freed
-        automatically unlike Borg 1. This is by design to allow faster deletes.
-        """
-        cmd = [self.borg_cmd, "-r", repository, "compact"]
-        exec_env = env.copy() if env else {}
-        exec_env.update(borg2_remote_path_env(remote_path))
-        if passphrase:
-            exec_env["BORG_PASSPHRASE"] = passphrase
-        return await self._run(cmd, env=exec_env or None, on_process=on_process)
 
     async def check_repository(
         self,
