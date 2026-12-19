@@ -18,6 +18,10 @@
 # so it never asks the licence server for a trial.
 set -euo pipefail
 
+# The SSH user reads the shims, the sshd's files and the instructions the
+# tests write: whatever umask the caller has, they are made readable.
+umask 022
+
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$SRC"
 
