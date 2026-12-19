@@ -35,8 +35,9 @@ when its wait starts, so a test knows when the window is open and which
 processes must be gone after a cancel.
 For a repository at an ssh:// URL the client hands the instruction on to the
 `borg serve` it starts through ssh: Borg 1 opens and locks the repository
-there, so that is where a `hold` takes effect. That serve records its PID in
-`<name>.serve.pids`.
+there, so that is where a `hold` takes effect. That serve runs as another user
+and writes its markers to `serve/` in the control dir: `<name>.serve.pids`, and
+`<name>.held` for a hold.
 Dry runs are never matched: the server runs `prune --dry-run` on its own for
 the retention preview.
 """
@@ -106,7 +107,7 @@ def _write_while_stopping():
         os.write(2, _DENSE_LINE)
 
 
-def _hold_after_open(stem, seconds, dense_output):
+def _hold_after_open(stem, seconds, dense_output, marker=None):
     """Wait inside Repository.__enter__, after the lock is taken.
 
     A signal that ends the wait (the server's SIGTERM) leaves through
@@ -131,7 +132,7 @@ def _hold_after_open(stem, seconds, dense_output):
             if held:
                 return result
             held.append(True)
-            _record_pid(stem + ".held")
+            _record_pid((marker or stem) + ".held")
             try:
                 if dense_output:
                     _write_densely(stem, seconds)
@@ -199,10 +200,13 @@ def _apply():
     served = _serve_instruction()
     if served is not None:
         stem, spec = served
-        # Its own file: the client's, made by another user, is not writable.
-        _record_pid(stem + ".serve.pids")
+        # Its markers go to a directory of its own: it runs as another user.
+        marker = os.path.join(os.path.dirname(stem), "serve", os.path.basename(stem))
+        _record_pid(marker + ".serve.pids")
         if spec.get("hold"):
-            _hold_after_open(stem, float(spec["hold"]), bool(spec.get("dense_output")))
+            _hold_after_open(
+                stem, float(spec["hold"]), bool(spec.get("dense_output")), marker
+            )
         return
     found = _instruction()
     if found is None:

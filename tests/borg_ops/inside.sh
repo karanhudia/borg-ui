@@ -115,8 +115,9 @@ setup_ssh_target() {
     }
   fi
   install -d -o "$SSH_USER" -g "$SSH_USER" -m 0755 "$remote" "$remote/repos"
-  # The remote Borg is shimmed too, and writes its markers here.
-  chown "$SSH_USER" "$WORK/control"
+  # The remote Borg is shimmed too, and writes its markers in a directory of
+  # its own: the instructions and the server side's markers stay root's.
+  install -d -o "$SSH_USER" -g "$SSH_USER" -m 0755 "$WORK/control/serve"
   ssh-keygen -q -t ed25519 -N '' -C borg-ops-e2e-host -f "$dir/host_ed25519" || {
     ssh_problem="generating the sshd host key failed"
     return

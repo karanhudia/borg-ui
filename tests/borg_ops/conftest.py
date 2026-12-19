@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from tests.borg_ops.client import Api
-from tests.borg_ops.control import BorgControl, end_process
+from tests.borg_ops.control import BorgControl, end_process, end_remote_process
 from tests.borg_ops.drivers import DRIVERS, BorgDriver, Repo
 from tests.borg_ops.notifications import Receiver
 
@@ -266,8 +266,10 @@ def borg_control():
         instruction.release()
         # A Borg a failed case left holding its repository goes, so it does
         # not outlive the run; the case has reported it already.
-        for pid in instruction.pids() + instruction.remote_pids():
+        for pid in instruction.pids():
             end_process(pid)
+        for pid in instruction.remote_pids():
+            end_remote_process(pid)
 
 
 @pytest.fixture
