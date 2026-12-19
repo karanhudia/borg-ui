@@ -14,7 +14,8 @@ file into $BORG_OPS_E2E_CONTROL (see `control.py`):
     {"repo": "/tmp/.../repo", "command": "prune", "exit_code": 1}
 
 - `hold`: once the repository is open, and so locked by this process, wait
-  that many seconds before the command does its work. This is the cancel
+  that many seconds, or until the test releases the instruction, before the
+  command does its work. This is the cancel
   window: a test cancels while Borg holds the lock, on any machine speed.
 - `dense_output`: write log lines without a pause during that wait, and a
   megabyte more once a signal has ended it, before Borg shuts down.
@@ -32,6 +33,10 @@ Every Borg process an instruction matched appends its PID to `<name>.pids`,
 and a held one writes `<name>.held` (or `<name>.started`, `<name>.finished`)
 when its wait starts, so a test knows when the window is open and which
 processes must be gone after a cancel.
+For a repository at an ssh:// URL the client hands the instruction on to the
+`borg serve` it starts through ssh: Borg 1 opens and locks the repository
+there, so that is where a `hold` takes effect. That serve records its PID in
+`<name>.serve.pids`.
 Dry runs are never matched: the server runs `prune --dry-run` on its own for
 the retention preview.
 """
@@ -80,9 +85,15 @@ def _record_pid(path):
         handle.write(f"{os.getpid()}\n")
 
 
-def _write_densely(seconds):
+def _held(stem, seconds):
+    """Wait up to `seconds`, or until the test releases the instruction."""
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and os.path.exists(stem + ".json"):
+        yield
+
+
+def _write_densely(stem, seconds):
+    for _ in _held(stem, seconds):
         os.write(2, _DENSE_LINE)
 
 
@@ -123,12 +134,16 @@ def _hold_after_open(stem, seconds, dense_output):
             _record_pid(stem + ".held")
             try:
                 if dense_output:
-                    _write_densely(seconds)
+                    _write_densely(stem, seconds)
                 else:
-                    time.sleep(seconds)
+                    for _ in _held(stem, seconds):
+                        time.sleep(0.05)
             except BaseException:
-                if dense_output:
-                    _write_while_stopping()
+                try:
+                    if dense_output:
+                        _write_while_stopping()
+                except OSError:
+                    pass  # a `borg serve` whose client has gone: nobody reads
                 self.__exit__(*sys.exc_info())
                 raise
             return result

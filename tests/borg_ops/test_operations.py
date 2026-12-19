@@ -3,7 +3,8 @@ through six courses: success, Borg warning, Borg error, a cancel while Borg is
 still starting, a cancel while Borg holds the repository, and a second
 cancel then.
 
-Cases are named `<major>-<operation>-<course>`, e.g. `borg2-prune-warning`.
+Cases are named `<major>-<operation>-<course>`, e.g. `borg2-prune-warning`,
+and `<major>-ssh-<operation>-<course>` on a repository reached over SSH.
 """
 
 from __future__ import annotations
@@ -42,6 +43,17 @@ CASES = tuple(
 )
 
 CASE_AXES = {"case": CASES}
+
+# On a repository reached over SSH: whether Borg's end reaches the job, and
+# whether a cancel ends Borg, its ssh and the remote side. A warning or a
+# cancel before Borg has connected takes the same path as locally.
+SSH_COURSES = ("success", "failure", "cancel_mid_run", "second_cancel")
+
+
+def ON_SSH(case):
+    # Restore over SSH is not covered yet.
+    operation, course = case.split("-", 1)
+    return operation != "restore" and course in SSH_COURSES
 
 
 def test_operation(driver, api, make_repo, borg_control, case):
@@ -104,5 +116,5 @@ def test_operation(driver, api, make_repo, borg_control, case):
     # Not the first status the job ends with: a service may record its killed
     # process as failed before the executor writes the cancel over it.
     api.wait_for_status(job_id, "cancelled", timeout=CANCEL_TIMEOUT)
-    assert_processes_gone(control)
+    assert_processes_gone(control, remote=False)
     assert_left_clean(driver, api, repo, control, op, job_id, before)

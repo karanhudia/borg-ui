@@ -42,7 +42,9 @@ KEEP_ONE = {
 @dataclass
 class Repo:
     id: int
-    path: str
+    path: str  # as the server names it: a directory, or an ssh:// URL
+    local_path: str  # where it lies on this machine, for its lock files
+
 
 
 @dataclass(frozen=True)
@@ -75,10 +77,17 @@ class BorgDriver(ABC):
 
     @abstractmethod
     def create_repository(
-        self, name: str, path: Path, sources: list[Path], encrypted: bool = False
+        self,
+        name: str,
+        path: Path,
+        sources: list[Path],
+        encrypted: bool = False,
+        connection_id: Optional[int] = None,
     ) -> Repo:
-        """`encrypted`: with a repokey encryption and a passphrase, instead of
-        the major's default (Borg 1: none; Borg 2: authenticated)."""
+        """A local repository at `path`, or with `connection_id` one at that
+        path on the SSH connection's host. `encrypted`: with a repokey
+        encryption and a passphrase, instead of the major's default (Borg 1:
+        none; Borg 2: authenticated)."""
 
     @abstractmethod
     def start_backup(self, repo: Repo) -> int: ...
@@ -141,24 +150,26 @@ class Borg1Driver(BorgDriver):
 
     PASSPHRASE = "borg1-test-passphrase"
 
-    def create_repository(self, name, path, sources, encrypted=False) -> Repo:
+    def create_repository(
+        self, name, path, sources, encrypted=False, connection_id=None
+    ) -> Repo:
         encryption = {"encryption": "none"}
         if encrypted:
             encryption = {"encryption": "repokey", "passphrase": self.PASSPHRASE}
-        body = self.api.post(
-            "/api/repositories/",
-            {
-                "name": name,
-                "path": str(path),
-                **encryption,
-                "compression": "lz4",
-                "repository_type": "local",
-                "source_directories": [str(s) for s in sources],
-                "exclude_patterns": [],
-            },
-            expected=(200, 201),
-        )
-        return Repo(id=body["repository"]["id"], path=str(path))
+        body = {
+            "name": name,
+            "path": str(path),
+            **encryption,
+            "compression": "lz4",
+            "repository_type": "local",
+            "source_directories": [str(s) for s in sources],
+            "exclude_patterns": [],
+        }
+        if connection_id is not None:
+            body.update(repository_type="ssh", connection_id=connection_id)
+        created = self.api.post("/api/repositories/", body, expected=(200, 201))
+        repository = created["repository"]
+        return Repo(id=repository["id"], path=repository["path"], local_path=str(path))
 
     def start_backup(self, repo) -> int:
         return self.api.post("/api/backup/start", {"repository": repo.path})["job_id"]
@@ -191,7 +202,7 @@ class Borg1Driver(BorgDriver):
     def lock_holders(self, repo) -> list[int]:
         # lock.roster: {"exclusive": [[host, pid, thread]], "shared": [...]}
         try:
-            roster = json.loads((Path(repo.path) / "lock.roster").read_text())
+            roster = json.loads((Path(repo.local_path) / "lock.roster").read_text())
         except (FileNotFoundError, ValueError):
             return []
         return sorted(entry[1] for entries in roster.values() for entry in entries)
@@ -221,22 +232,24 @@ class Borg2Driver(BorgDriver):
             return self.NO_LICENCE
         return None
 
-    def create_repository(self, name, path, sources, encrypted=False) -> Repo:
-        body = self.api.post(
-            "/api/v2/repositories/",
-            {
-                "name": name,
-                "path": str(path),
-                "borg_version": 2,
-                "encryption": "repokey-aes-ocb" if encrypted else "authenticated",
-                "passphrase": self.PASSPHRASE,
-                "compression": "lz4",
-                "source_directories": [str(s) for s in sources],
-                "exclude_patterns": [],
-            },
-            expected=(200, 201),
-        )
-        return Repo(id=body["id"], path=str(path))
+    def create_repository(
+        self, name, path, sources, encrypted=False, connection_id=None
+    ) -> Repo:
+        body = {
+            "name": name,
+            "path": str(path),
+            "borg_version": 2,
+            "encryption": "repokey-aes-ocb" if encrypted else "authenticated",
+            "passphrase": self.PASSPHRASE,
+            "compression": "lz4",
+            "source_directories": [str(s) for s in sources],
+            "exclude_patterns": [],
+        }
+        if connection_id is not None:
+            # The remote host has both majors; `borg` there is Borg 1.
+            body.update(connection_id=connection_id, remote_path="borg2")
+        created = self.api.post("/api/v2/repositories/", body, expected=(200, 201))
+        return Repo(id=created["id"], path=created["path"], local_path=str(path))
 
     def start_backup(self, repo) -> int:
         """`POST /api/v2/backup/run` answers only once the backup has ended,
@@ -325,7 +338,7 @@ class Borg2Driver(BorgDriver):
     def lock_holders(self, repo) -> list[int]:
         # locks/<id>: a sealed header, then {"exclusive": …, "processid": pid, …}
         holders = []
-        for entry in (Path(repo.path) / "locks").glob("*"):
+        for entry in (Path(repo.local_path) / "locks").glob("*"):
             record = self._lock_record(entry)
             if record is None and entry.exists():
                 # Borg writes a lock to a temporary file beside it and renames

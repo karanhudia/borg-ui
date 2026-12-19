@@ -26,14 +26,21 @@ class BorgControl:
         self.instruction.unlink(missing_ok=True)
 
     def pids(self) -> list[int]:
-        """The Borg processes the instruction matched: on the server, and for
-        a repository reached over SSH the `borg serve` on the other side."""
-        pids = []
-        for suffix in (".pids", ".serve.pids"):
-            path = Path(f"{self.stem}{suffix}")
-            if path.exists():
-                pids += [int(line) for line in path.read_text().split()]
-        return pids
+        """The processes the instruction matched on this machine's side: the
+        Borg commands, and for a repository reached over SSH their `ssh`
+        children (which carry the instruction's name, see borg_shim)."""
+        return self._read(".pids") + ssh_children(self.stem)
+
+    def remote_pids(self) -> list[int]:
+        """The `borg serve` processes on the other side of an SSH repository
+        (the same machine here) that the instruction reached."""
+        return self._read(".serve.pids")
+
+    def _read(self, suffix: str) -> list[int]:
+        path = Path(f"{self.stem}{suffix}")
+        if not path.exists():
+            return []
+        return [int(line) for line in path.read_text().split()]
 
     def wait_until_held(self, timeout: float = 60) -> float:
         """Seconds until a Borg process held the repository open (`hold`)."""
@@ -86,3 +93,21 @@ def end_process(pid: int) -> None:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+
+def ssh_children(stem: Path) -> list[int]:
+    """Live `ssh` processes whose command line names the instruction."""
+    needle = f"BORG_OPS_E2E_INSTRUCTION={stem}".encode()
+    found = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/cmdline", "rb") as handle:
+                argv = handle.read().split(b"\0")
+        except OSError:
+            continue
+        if argv and os.path.basename(argv[0]) == b"ssh" and needle in b" ".join(argv):
+            if alive(int(entry)):
+                found.append(int(entry))
+    return found

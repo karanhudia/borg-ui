@@ -19,6 +19,9 @@ T = TypeVar("T")
 # cancel that does not stop Borg shows as a job that is still running.
 HOLD_SECONDS = 600
 CANCEL_TIMEOUT = 60
+# How long the `borg serve` of an SSH repository may take to notice that its
+# client has gone, once it is not busy with a call.
+REMOTE_END_TIMEOUT = 30
 
 
 @dataclass(frozen=True)
@@ -239,10 +242,39 @@ def stale_lock_holders(driver: BorgDriver, repo: Repo) -> list[int]:
     return sorted(p for p in driver.lock_holders(repo) if p in dead and not alive(p))
 
 
-def assert_processes_gone(control: BorgControl, *extra_pids: int) -> None:
-    """A job that has ended has no process of its own left."""
+def assert_processes_gone(
+    control: BorgControl, *extra_pids: int, remote: bool = True
+) -> None:
+    """A job that has ended has no process of its own left: no Borg and no
+    `ssh` on the server, and (unless `remote` is False) no `borg serve` on
+    the other side of an SSH repository once it has seen its client go."""
     left = [pid for pid in (*control.pids(), *extra_pids) if alive(pid)]
-    assert not left, f"processes still running after the job ended: {left}"
+    assert not left, (
+        f"processes still running after the job ended: {describe(left)}"
+    )
+    if remote:
+        assert_remote_gone(control)
+
+
+def describe(pids: list[int]) -> str:
+    """PIDs with the start of their command lines, for a failure message."""
+    named = []
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                argv = handle.read().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            argv = "?"
+        named.append(f"{pid} ({argv[:80].strip()})")
+    return ", ".join(named)
+
+
+def assert_remote_gone(control: BorgControl) -> None:
+    wait_until(
+        lambda: not any(alive(pid) for pid in control.remote_pids()),
+        REMOTE_END_TIMEOUT,
+        "the `borg serve` on the SSH side did not end after its client",
+    )
 
 
 def assert_left_clean(
@@ -256,7 +288,14 @@ def assert_left_clean(
 ) -> None:
     """What else a cancelled job must have left: no stale lock, no listing
     that still shows it as running, the archives as they were, and a
-    repository the next operation can use."""
+    repository the next operation can use.
+
+    A `borg serve` on the other side of an SSH repository may still be busy
+    with the call it was in, and keep its lock until then: Borg 1 runs a
+    repository check or a compaction there in one call, and notices that the
+    client has gone only after it. To the server that is a lock someone else
+    holds. The hold stands for that call: once released, the serve has to end
+    by itself and leave no lock behind."""
     stale = stale_lock_holders(driver, repo)
     assert not stale, f"lock entries of ended processes left: {stale}"
     # The repository's running jobs cover check, compact and prune; a backup
@@ -270,8 +309,12 @@ def assert_left_clean(
     if operation.kind == "backup":
         listed = [job for job in api.backup_jobs() if job["id"] == job_id]
         assert [job["status"] for job in listed] == ["cancelled"], listed
+    # What reads the repository comes after the remote side has let it go.
+    control.release()
+    assert_remote_gone(control)
+    stale = stale_lock_holders(driver, repo)
+    assert not stale, f"lock entries of ended processes left: {stale}"
     assert len(driver.list_archives(repo)) == archives_before
     assert_backups_marked(driver, api, repo, removed=[])
-    control.release()
     follow_up = run(driver, api, OPERATIONS["check"], repo)
     assert follow_up["status"] == "completed", follow_up
