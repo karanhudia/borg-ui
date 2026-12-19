@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — proposed 2.4.14
+## 2.4.14 (2026-12-19)
 
 ### Security
 
