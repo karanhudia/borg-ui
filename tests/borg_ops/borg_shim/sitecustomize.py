@@ -46,6 +46,10 @@ import time
 _DENSE_LINE = b"dense output ".ljust(1023, b".") + b"\n"
 
 
+def _haystack():
+    return sys.argv[1:] + [os.environ.get("BORG_REPO", "")]
+
+
 def _instruction():
     control_dir = os.environ.get("BORG_OPS_E2E_CONTROL", "")
     if not control_dir or not os.path.isdir(control_dir):
@@ -53,7 +57,7 @@ def _instruction():
     argv = sys.argv[1:]
     if "--dry-run" in argv or "-n" in argv:
         return None
-    haystack = argv + [os.environ.get("BORG_REPO", "")]
+    haystack = _haystack()
     for name in sorted(os.listdir(control_dir)):
         if not name.endswith(".json"):
             continue
@@ -152,12 +156,47 @@ def _at_exit(stem, code, hold):
     sys.exit = exit_with
 
 
+def _forward_over_ssh(stem):
+    """A repository at an ssh:// URL is opened, and locked, by the `borg serve`
+    the client starts through ssh, so the hold has to happen there. The
+    client names the instruction in the environment of its ssh, and the
+    suite's sshd accepts that one variable (inside.sh)."""
+    rsh = os.environ.get("BORG_RSH") or "ssh"
+    os.environ["BORG_RSH"] = f"{rsh} -o SetEnv=BORG_OPS_E2E_INSTRUCTION={stem}"
+
+
+def _serve_instruction():
+    """The instruction a client forwarded to this `borg serve`, if any."""
+    if "serve" not in sys.argv[1:]:
+        return None
+    stem = os.environ.get("BORG_OPS_E2E_INSTRUCTION", "")
+    control_dir = os.environ.get("BORG_OPS_E2E_CONTROL", "")
+    if not stem or not control_dir or os.path.dirname(stem) != control_dir:
+        return None
+    try:
+        with open(stem + ".json", encoding="utf-8") as handle:
+            return stem, json.load(handle)
+    except (OSError, ValueError):
+        return None  # released since the client started
+
+
 def _apply():
+    served = _serve_instruction()
+    if served is not None:
+        stem, spec = served
+        # Its own file: the client's, made by another user, is not writable.
+        _record_pid(stem + ".serve.pids")
+        if spec.get("hold"):
+            _hold_after_open(stem, float(spec["hold"]), bool(spec.get("dense_output")))
+        return
     found = _instruction()
     if found is None:
         return
     stem, spec = found
     _record_pid(stem + ".pids")
+    repo = spec.get("repo", "")
+    if any(arg.startswith("ssh://") and repo in arg for arg in _haystack()):
+        _forward_over_ssh(stem)
     if spec.get("hold_at_start"):
         _record_pid(stem + ".started")
         time.sleep(float(spec["hold_at_start"]))

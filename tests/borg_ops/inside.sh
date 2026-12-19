@@ -55,6 +55,120 @@ EOF
   chmod +x "$WORK/shim/$name"
 done
 
+server_pid=""
+sshd_pid=""
+finish() {
+  for pid in $server_pid $sshd_pid; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  # It holds the imported licence; the rest of the work dir stays for a look.
+  rm -f "$WORK/data/borg-ui.db"*
+  if [ -n "${BORG_OPS_E2E_ARTIFACTS:-}" ]; then
+    mkdir -p "$BORG_OPS_E2E_ARTIFACTS"
+    cp "$WORK/backend.log" "$WORK/sshd.log" "$BORG_OPS_E2E_ARTIFACTS/" 2>/dev/null || true
+  fi
+}
+trap finish EXIT
+
+# The SSH target: an sshd beside the server, in this container, for the
+# repositories reached over SSH. Its user, host key, authorized_keys and
+# configuration live in the work dir; nothing of the machine's own SSH setup
+# is read or changed. It changes the system (a user, a package, /run/sshd),
+# so it is set up only where BORG_OPS_E2E_IN_CONTAINER says this is the
+# suite's own container (run.sh, the CI job). Without it the SSH cases fail
+# with the reason in BORG_OPS_E2E_SSH_PROBLEM.
+SSH_PORT="${BORG_OPS_E2E_SSH_PORT:-2222}"
+SSH_USER=borgops
+setup_ssh_target() {
+  if [ -z "${BORG_OPS_E2E_IN_CONTAINER:-}" ]; then
+    ssh_problem="the SSH target is set up only in the suite's container (run.sh or the CI job)"
+    return
+  fi
+  if [ "$(id -u)" != 0 ]; then
+    ssh_problem="setting up the SSH target needs root in the container"
+    return
+  fi
+  if [ ! -x /usr/sbin/sshd ]; then
+    echo "▶ installing openssh-server" >&2
+    if ! { apt-get update -qq && DEBIAN_FRONTEND=noninteractive \
+      apt-get install -y -qq --no-install-recommends openssh-server; } >"$WORK/apt.log" 2>&1; then
+      ssh_problem="installing openssh-server failed (see $WORK/apt.log)"
+      return
+    fi
+  fi
+  local dir="$WORK/sshd" remote="$WORK/remote"
+  mkdir -p "$dir" /run/sshd
+  # Its home is in the work dir, so Borg's config, cache and security dirs
+  # on the remote side go with the run. "*": no password, but not locked.
+  if ! id "$SSH_USER" >/dev/null 2>&1; then
+    useradd -M -d "$remote" -s /bin/bash -p '*' "$SSH_USER" || {
+      ssh_problem="creating the SSH user failed"
+      return
+    }
+  fi
+  install -d -o "$SSH_USER" -g "$SSH_USER" -m 0755 "$remote" "$remote/repos"
+  # The remote Borg is shimmed too, and writes its markers here.
+  chown "$SSH_USER" "$WORK/control"
+  ssh-keygen -q -t ed25519 -N '' -C borg-ops-e2e-host -f "$dir/host_ed25519" || {
+    ssh_problem="generating the sshd host key failed"
+    return
+  }
+  install -m 0644 /dev/null "$dir/authorized_keys"
+  cat >"$dir/sshd_config" <<EOF
+ListenAddress 127.0.0.1
+Port $SSH_PORT
+HostKey $dir/host_ed25519
+PidFile $dir/sshd.pid
+AuthorizedKeysFile $dir/authorized_keys
+# The work dir lies under /tmp, which no path check accepts.
+StrictModes no
+AllowUsers $SSH_USER
+PermitRootLogin no
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+X11Forwarding no
+AllowTcpForwarding no
+PermitTTY no
+# The remote Borg runs through the same shims as the server's.
+SetEnv PATH=$WORK/shim:/usr/local/bin:/usr/bin:/bin
+AcceptEnv BORG_OPS_E2E_INSTRUCTION
+EOF
+  /usr/sbin/sshd -D -e -f "$dir/sshd_config" >"$WORK/sshd.log" 2>&1 &
+  sshd_pid=$!
+  for _ in $(seq 1 50); do
+    if ! kill -0 "$sshd_pid" 2>/dev/null; then
+      sshd_pid=""
+      ssh_problem="sshd exited during start-up: $(tail -n 3 "$WORK/sshd.log" | tr '\n' ' ')"
+      return
+    fi
+    if (exec 3<>"/dev/tcp/127.0.0.1/$SSH_PORT") 2>/dev/null; then
+      export BORG_OPS_E2E_SSH_HOST=127.0.0.1
+      export BORG_OPS_E2E_SSH_PORT="$SSH_PORT"
+      export BORG_OPS_E2E_SSH_USER="$SSH_USER"
+      export BORG_OPS_E2E_SSH_AUTHORIZED_KEYS="$dir/authorized_keys"
+      export BORG_OPS_E2E_SSH_ROOT="$remote/repos"
+      return
+    fi
+    sleep 0.1
+  done
+  ssh_problem="sshd did not listen on 127.0.0.1:$SSH_PORT within 5 s"
+}
+# The SSH user passes through the work dir to its home and the shims; the
+# server's data (database, keys, licence) stays closed to it.
+chmod 0711 "$WORK"
+chmod 0700 "$WORK/data"
+ssh_problem=""
+setup_ssh_target
+if [ -n "$ssh_problem" ]; then
+  export BORG_OPS_E2E_SSH_PROBLEM="$ssh_problem"
+  echo "▶ no SSH target: $ssh_problem"
+else
+  echo "▶ sshd for the SSH cases on 127.0.0.1:$SSH_PORT, user $SSH_USER"
+fi
+
 PORT="${BORG_OPS_E2E_PORT:-8082}"
 export BORG_OPS_E2E_URL="http://127.0.0.1:$PORT"
 export BORG_OPS_E2E_DATABASE="$WORK/data/borg-ui.db"
@@ -88,17 +202,6 @@ env -u BORG_UI_E2E_INSTANCE_ID -u BORG_UI_E2E_ENTITLEMENT -u REDIS_URL \
   >"$WORK/backend.log" 2>&1 &
 server_pid=$!
 
-finish() {
-  kill "$server_pid" 2>/dev/null || true
-  wait "$server_pid" 2>/dev/null || true
-  # It holds the imported licence; the rest of the work dir stays for a look.
-  rm -f "$BORG_OPS_E2E_DATABASE"*
-  if [ -n "${BORG_OPS_E2E_ARTIFACTS:-}" ]; then
-    mkdir -p "$BORG_OPS_E2E_ARTIFACTS"
-    cp "$WORK/backend.log" "$BORG_OPS_E2E_ARTIFACTS/" 2>/dev/null || true
-  fi
-}
-trap finish EXIT
 
 for _ in $(seq 1 90); do
   if curl -fsS --max-time 5 "$BORG_OPS_E2E_URL/api/docs" >/dev/null 2>&1; then

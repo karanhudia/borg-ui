@@ -26,10 +26,14 @@ class BorgControl:
         self.instruction.unlink(missing_ok=True)
 
     def pids(self) -> list[int]:
-        path = self.stem.with_suffix(".pids")
-        if not path.exists():
-            return []
-        return [int(line) for line in path.read_text().split()]
+        """The Borg processes the instruction matched: on the server, and for
+        a repository reached over SSH the `borg serve` on the other side."""
+        pids = []
+        for suffix in (".pids", ".serve.pids"):
+            path = Path(f"{self.stem}{suffix}")
+            if path.exists():
+                pids += [int(line) for line in path.read_text().split()]
+        return pids
 
     def wait_until_held(self, timeout: float = 60) -> float:
         """Seconds until a Borg process held the repository open (`hold`)."""
