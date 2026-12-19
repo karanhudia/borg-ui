@@ -131,9 +131,6 @@ OPERATIONS = {
                 repo, driver.list_archives(repo)[0], restore_destination(repo)
             ),
             archives_after=lambda before: before,
-            # On Borg 2 a restore that warns is reported as failed today, so
-            # the warning course comes with that fix.
-            left_out=frozenset({"warning"}),
         ),
     )
 }
