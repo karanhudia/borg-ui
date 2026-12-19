@@ -20,7 +20,7 @@
       },
       "highlights": [
         "This machine: back up the host Borg UI runs on and Borg UI itself, with a recovery kit and a first-start restore screen",
-        "MCP (Pro): connect Claude or another AI client to check, back up and restore, with a preview before anything destructive",
+        "MCP (Pro): connect Claude or another AI client to check, back up and restore, with a preview before destructive actions unless you turn that off",
         "Universal search (Pro): find a file across every repository and download any version of it",
         "Restore checks: coverage across every repository, where each check ran, and a CSV report",
         "Personal notifications: each user can set up their own alerts and reports",
@@ -29,7 +29,7 @@
       "highlights_localized": {
         "es": [
           "Este equipo: copia el servidor donde se ejecuta Borg UI y el propio Borg UI, con un kit de recuperación y una pantalla de restauración al primer inicio",
-          "MCP (Pro): conecta Claude u otro cliente de IA para comprobar, copiar y restaurar, con una vista previa antes de cualquier acción destructiva",
+          "MCP (Pro): conecta Claude u otro cliente de IA para comprobar, copiar y restaurar, con una vista previa antes de las acciones destructivas salvo que la desactives",
           "Búsqueda universal (Pro): encuentra un archivo en todos los repositorios y descarga cualquier versión",
           "Comprobaciones de restauración: cobertura en todos los repositorios, dónde se ejecutó cada una y un informe CSV",
           "Notificaciones personales: cada usuario puede configurar sus propias alertas e informes",
@@ -37,7 +37,7 @@
         ],
         "de": [
           "Dieser Rechner: Sichern Sie den Host, auf dem Borg UI läuft, und Borg UI selbst, mit Wiederherstellungskit und einem Wiederherstellungsbildschirm beim ersten Start",
-          "MCP (Pro): Verbinden Sie Claude oder einen anderen KI-Client zum Prüfen, Sichern und Wiederherstellen, mit einer Vorschau vor jeder destruktiven Aktion",
+          "MCP (Pro): Verbinden Sie Claude oder einen anderen KI-Client zum Prüfen, Sichern und Wiederherstellen, mit einer Vorschau vor destruktiven Aktionen, sofern Sie diese nicht abschalten",
           "Universelle Suche (Pro): Finden Sie eine Datei in allen Repositories und laden Sie jede Version herunter",
           "Wiederherstellungsprüfungen: Abdeckung über alle Repositories, wo jede Prüfung lief, und ein CSV-Bericht",
           "Persönliche Benachrichtigungen: Jeder Benutzer kann eigene Warnungen und Berichte einrichten",
@@ -45,7 +45,7 @@
         ],
         "it": [
           "Questa macchina: fai il backup dell'host su cui gira Borg UI e di Borg UI stesso, con un kit di ripristino e una schermata di ripristino al primo avvio",
-          "MCP (Pro): collega Claude o un altro client di IA per controllare, fare backup e ripristinare, con un'anteprima prima di ogni azione distruttiva",
+          "MCP (Pro): collega Claude o un altro client di IA per controllare, fare backup e ripristinare, con un'anteprima prima delle azioni distruttive, a meno che non la disattivi",
           "Ricerca universale (Pro): trova un file in tutti i repository e scarica qualsiasi sua versione",
           "Verifiche di ripristino: copertura su tutti i repository, dove è stata eseguita ogni verifica e un report CSV",
           "Notifiche personali: ogni utente può configurare i propri avvisi e report",
@@ -87,7 +87,7 @@
         "This machine: open the This machine card on the dashboard to protect this host and Borg UI's own data",
         "Download the recovery kit; a fresh install can restore a whole Borg UI instance from its backups",
         "MCP (Pro): Settings > MCP connects Claude or another AI client, at read, operate, manage or full access",
-        "Every destructive MCP action shows a preview and waits for your yes; passphrases never pass through the AI client",
+        "Destructive MCP actions show a preview and wait for your yes, unless you choose to skip routine confirmations; passphrases never pass through the AI client",
         "Universal search (Pro): the search box in the header finds files across every indexed repository"
       ],
       "highlights_localized": {
@@ -95,21 +95,21 @@
           "Este equipo: abre la tarjeta Este equipo en el panel para proteger este servidor y los datos del propio Borg UI",
           "Descarga el kit de recuperación; una instalación nueva puede restaurar una instancia completa de Borg UI desde sus copias",
           "MCP (Pro): Ajustes > MCP conecta Claude u otro cliente de IA, con acceso de lectura, operación, gestión o completo",
-          "Cada acción destructiva de MCP muestra una vista previa y espera tu confirmación; las frases de contraseña nunca pasan por el cliente de IA",
+          "Las acciones destructivas de MCP muestran una vista previa y esperan tu confirmación, salvo que elijas omitir las confirmaciones rutinarias; las frases de contraseña nunca pasan por el cliente de IA",
           "Búsqueda universal (Pro): el cuadro de búsqueda de la cabecera encuentra archivos en todos los repositorios indexados"
         ],
         "de": [
           "Dieser Rechner: Öffnen Sie die Karte Dieser Rechner im Dashboard, um diesen Host und die Daten von Borg UI zu schützen",
           "Laden Sie das Wiederherstellungskit herunter; eine neue Installation kann eine komplette Borg-UI-Instanz aus ihren Backups wiederherstellen",
           "MCP (Pro): Unter Einstellungen > MCP verbinden Sie Claude oder einen anderen KI-Client, mit Lese-, Bedien-, Verwaltungs- oder Vollzugriff",
-          "Jede destruktive MCP-Aktion zeigt eine Vorschau und wartet auf Ihre Bestätigung; Passphrasen laufen nie über den KI-Client",
+          "Destruktive MCP-Aktionen zeigen eine Vorschau und warten auf Ihre Bestätigung, außer Sie überspringen Routinebestätigungen; Passphrasen laufen nie über den KI-Client",
           "Universelle Suche (Pro): Das Suchfeld in der Kopfzeile findet Dateien in allen indizierten Repositories"
         ],
         "it": [
           "Questa macchina: apri la scheda Questa macchina nella dashboard per proteggere questo host e i dati di Borg UI",
           "Scarica il kit di ripristino; una nuova installazione può ripristinare un'intera istanza di Borg UI dai suoi backup",
           "MCP (Pro): Impostazioni > MCP collega Claude o un altro client di IA, con accesso in lettura, operativo, di gestione o completo",
-          "Ogni azione distruttiva di MCP mostra un'anteprima e attende la tua conferma; le passphrase non passano mai dal client di IA",
+          "Le azioni distruttive di MCP mostrano un'anteprima e attendono la tua conferma, a meno che tu non scelga di saltare le conferme di routine; le passphrase non passano mai dal client di IA",
           "Ricerca universale (Pro): la casella di ricerca nell'intestazione trova file in tutti i repository indicizzati"
         ]
       },
