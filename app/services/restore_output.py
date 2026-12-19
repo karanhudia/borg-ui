@@ -30,6 +30,10 @@ DENIED_PATHS_LIMIT = 1000
 
 OVERLONG_MARKER = f"... a line over {LINE_LIMIT} bytes left out ..."
 
+# Marks a taken path's node in `RestoreOutput._denied_tree`; never a path
+# component.
+_TAKEN = None
+
 
 class StderrLines:
     """Borg's stderr split into lines at "\\r" and "\\n", as its progress
@@ -83,6 +87,8 @@ class RestoreOutput:
         self.stderr = LogWindow(head=head, tail=tail)
         self._messages: deque[str] = deque(maxlen=DIAGNOSTIC_MESSAGES)
         self._denied: dict[str, None] = {}
+        # The same paths by component, a folder's node marked `_TAKEN`.
+        self._denied_tree: dict = {}
         # Messages of paths beyond the limit.
         self.denied_left_out = 0
         self._stderr_lines = 0
@@ -136,17 +142,28 @@ class RestoreOutput:
                 return
             text = str(value.get("message", ""))
         path = denied_path(text)
-        if path is None or self._covered(path):
+        if path is None:
+            return
+        parts = path.split("/")
+        if self._covered(parts):
             return
         if len(self._denied) >= DENIED_PATHS_LIMIT:
             self.denied_left_out += 1
             return
         self._denied[path] = None
+        node = self._denied_tree
+        for part in parts:
+            node = node.setdefault(part, {})
+        node[_TAKEN] = True
 
-    def _covered(self, path: str) -> bool:
+    def _covered(self, parts: list[str]) -> bool:
         """Whether the path or a folder above it is taken up already: the
         side-by-side restore of the folder brings it along."""
-        parts = path.split("/")
-        return any(
-            "/".join(parts[:end]) in self._denied for end in range(1, len(parts) + 1)
-        )
+        node = self._denied_tree
+        for part in parts:
+            node = node.get(part)
+            if node is None:
+                return False
+            if _TAKEN in node:
+                return True
+        return False

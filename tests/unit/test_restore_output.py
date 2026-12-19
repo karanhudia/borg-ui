@@ -180,3 +180,17 @@ def test_paths_inside_a_denied_folder_take_no_room():
     output.add_stderr("local/etcetera: open: [Errno 13] Permission denied")
     assert output.denied_paths() == ["local/etc", "local/etcetera"]
     assert output.denied_left_out == 0
+
+
+@pytest.mark.unit
+def test_a_deep_path_is_checked_in_time_linear_in_its_length():
+    import time
+
+    output = RestoreOutput()
+    output.add_stderr("a: open: [Errno 13] Permission denied")
+    deep = "/".join(["b"] * 30000)
+    started = time.perf_counter()
+    for _ in range(20):
+        output.add_stderr(f"{deep}: open: [Errno 13] Permission denied")
+    assert time.perf_counter() - started < 1.0
+    assert output.denied_paths() == ["a", deep]

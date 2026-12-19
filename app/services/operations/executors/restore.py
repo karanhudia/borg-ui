@@ -493,6 +493,10 @@ def _after_post_hooks(
     return job, hooks_failed, unsettled
 
 
+# Keys of a side-by-side restore in the operation's result.
+_SIDE_BY_SIDE_RESULT = ("side_by_side", "side_by_side_left_out")
+
+
 def _verdict(ctx, job: RestoreJobFacade, cancel_requested: bool) -> Outcome:
     """What the restore came to, read from its row and finished on it: one
     turn."""
@@ -517,10 +521,14 @@ def _verdict(ctx, job: RestoreJobFacade, cancel_requested: bool) -> Outcome:
             error_message=job.error_message or "restore returned no result",
         )
     if status in ("completed", "completed_with_warnings"):
-        return Outcome(
-            status=status,
-            result={"nfiles": job.nfiles or 0, "restored_size": job.restored_size or 0},
-        )
+        result = {"nfiles": job.nfiles or 0, "restored_size": job.restored_size or 0}
+        # What the service recorded of a side-by-side restore: the runner's
+        # terminal write replaces the row's result with this one.
+        recorded = operation.result or {}
+        for key in _SIDE_BY_SIDE_RESULT:
+            if key in recorded:
+                result[key] = recorded[key]
+        return Outcome(status=status, result=result)
     # `Outcome` has no cancelled status (spec 6.3 gives that to the row, not to
     # the executor's verdict); a row the service itself marked cancelled (an
     # agent that reported `canceled`) reaches the runner as a failure shape
