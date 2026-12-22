@@ -24,6 +24,7 @@ from app.database.models import (
 )
 from app.services import this_machine as tm
 from app.services import this_machine_status as tms
+from app.services.operations.series import template_prefix
 from app.services.self_backup import WARNING_PREFIX
 
 NOW = datetime(2026, 11, 28, 12, 0)
@@ -320,21 +321,10 @@ def test_stand_in_history_alone_is_not_protection(test_db, host, tmp_path):
     _delete_system_repository(test_db, system)
     external = _stand_in_setup(test_db, plan, tmp_path)
     _other_plans_archive(test_db, external)
-    status = tms.build_status(test_db, now=NOW)
-    assert status["repository_id"] == external.id
-    assert status["last_snapshot_at"] is None
-    assert status["timeline"] == []
-    assert status["state"] == "warning"
-
-
-@pytest.mark.unit
-def test_stand_in_history_outlives_job_cleanup(test_db, host, tmp_path):
-    """Cleanup deletes old run rows; the plan's archive series remains."""
-    plan, system = _system(test_db, host)
-    _delete_system_repository(test_db, system)
-    external = _stand_in_setup(test_db, plan, tmp_path)
-    _other_plans_archive(test_db, external)
-    series = tms._series_of(plan, external)
+    # Even an archive named like this plan's: a name can't say who wrote it.
+    series = template_prefix(
+        plan.archive_name_template, job_name=plan.name, repo_name=external.name
+    )
     test_db.add(
         Archive(
             repository_id=external.id,
@@ -346,32 +336,10 @@ def test_stand_in_history_outlives_job_cleanup(test_db, host, tmp_path):
     )
     test_db.commit()
     status = tms.build_status(test_db, now=NOW)
-    assert status["last_snapshot_at"] == NOW - timedelta(days=120)
-    assert [row.series for row in _timeline_rows(test_db, status)] == [series]
-
-    # Another plan naming its archives the same way makes the series
-    # ambiguous, so it no longer counts.
-    twin = BackupPlan(
-        name="Twin",
-        source_directories=json.dumps([]),
-        archive_name_template=series,
-    )
-    test_db.add(twin)
-    test_db.commit()
-    assert tms._series_of(twin, external) == series
-    test_db.add(
-        BackupPlanRepository(
-            backup_plan_id=twin.id, repository_id=external.id, execution_order=1
-        )
-    )
-    test_db.commit()
-    status = tms.build_status(test_db, now=NOW)
+    assert status["repository_id"] == external.id
     assert status["last_snapshot_at"] is None
     assert status["timeline"] == []
-
-
-def _timeline_rows(test_db, status):
-    return [test_db.get(Archive, entry["archive_id"]) for entry in status["timeline"]]
+    assert status["state"] == "warning"
 
 
 @pytest.mark.unit

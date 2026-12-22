@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -28,11 +28,6 @@ from app.database.models import (
     User,
 )
 from app.services import this_machine as tm
-from app.services.operations.series import (
-    _plans_for,
-    _schedules_for,
-    template_prefix,
-)
 from app.services.self_backup import (
     SUPPORTED_DATABASES,
     WARNING_PREFIX,
@@ -140,58 +135,30 @@ def _plan_backups(db: Session, plan: BackupPlan, repository: Repository):
     )
 
 
-def _series_of(source: Any, repository: Repository) -> Optional[str]:
-    """The series a plan's or schedule's archives get in the repository."""
-    return template_prefix(
-        source.archive_name_template,
-        job_name=source.name,
-        repo_name=repository.name,
-    )
-
-
-def _plan_series(
-    db: Session, plan: BackupPlan, repository: Repository
-) -> Optional[str]:
-    """The series this plan's archives get in the repository, which outlives
-    the run rows job-history cleanup deletes. None when another plan or
-    schedule there names its archives the same way."""
-    series = _series_of(plan, repository)
-    siblings = [p for p in _plans_for(db, repository) if p.id != plan.id]
-    siblings += _schedules_for(db, repository)
-    if not series or any(_series_of(s, repository) == series for s in siblings):
-        return None
-    return series
-
-
 def _plan_archives(db: Session, plan: BackupPlan, repository: Repository):
-    """This plan's archives in the repository: the ones its runs made, and
-    the ones of its series."""
+    """The archives this plan's successful backups made in the repository.
+    Archive names or series can't say which plan wrote an archive in a
+    shared repository, so only the run records count. Job-history cleanup
+    deletes those after cleanup_retention_days, which a plan that backs up
+    on schedule never reaches."""
     made_by_plan = _plan_backups(db, plan, repository).with_entities(
         BackupPlanRunRepository.backup_operation_id
     )
-    own = Archive.backup_operation_id.in_(made_by_plan)
-    series = _plan_series(db, plan, repository)
-    if series is not None:
-        own = or_(own, Archive.series == series)
-    return db.query(Archive).filter(Archive.repository_id == repository.id, own)
+    return db.query(Archive).filter(
+        Archive.repository_id == repository.id,
+        Archive.backup_operation_id.in_(made_by_plan),
+    )
 
 
 def _plan_snapshot_at(
     db: Session, plan: BackupPlan, repository: Repository
 ) -> Optional[datetime]:
-    """This plan's newest backup to the repository, from its runs or, once
-    cleanup took those, from its archives."""
-    run = (
+    """This plan's newest successful backup to the repository."""
+    return (
         _plan_backups(db, plan, repository)
         .with_entities(func.max(BackupPlanRunRepository.completed_at))
         .scalar()
     )
-    archive = (
-        _plan_archives(db, plan, repository)
-        .with_entities(func.max(Archive.start))
-        .scalar()
-    )
-    return max((t for t in (run, archive) if t is not None), default=None)
 
 
 def _sources_missing(plan: BackupPlan, repository: Optional[Repository]) -> bool:
