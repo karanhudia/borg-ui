@@ -198,6 +198,83 @@ def test_status_fields(test_db, host):
 
 
 @pytest.mark.unit
+def test_recreated_repository_stands_in_for_a_deleted_one(test_db, host, tmp_path):
+    """#1764: the system repository was deleted and the plan backs up to
+    repositories made by hand. The card shows the first enabled one."""
+    plan, system = _system(test_db, host)
+    test_db.query(BackupPlanRepository).filter_by(repository_id=system.id).delete()
+    test_db.delete(system)
+    test_db.commit()
+    disabled = Repository(
+        name="Old disk",
+        path=str(tmp_path / "old"),
+        repository_type="local",
+        total_size_bytes=1,
+        last_backup=NOW - timedelta(days=90),
+    )
+    external = Repository(
+        name="External HD",
+        path="/srv/borg",
+        repository_type="ssh",
+        total_size_bytes=7_000_000,
+        last_backup=NOW - timedelta(minutes=5),
+    )
+    local = Repository(
+        name="This machine by hand",
+        path=str(tmp_path / "this-machine"),
+        repository_type="local",
+        total_size_bytes=3_000_000,
+        last_backup=NOW - timedelta(minutes=10),
+    )
+    test_db.add_all([disabled, external, local])
+    test_db.commit()
+    links = ((1, disabled, False), (2, external, True), (3, local, True))
+    for order, repo, enabled in links:
+        test_db.add(
+            BackupPlanRepository(
+                backup_plan_id=plan.id,
+                repository_id=repo.id,
+                execution_order=order,
+                enabled=enabled,
+            )
+        )
+    test_db.add(
+        Archive(
+            repository_id=external.id,
+            borg_id="1" * 64,
+            name="this-machine-1",
+            series="this-machine",
+            start=NOW - timedelta(minutes=5),
+        )
+    )
+    test_db.commit()
+    _run(test_db, plan, "completed")
+
+    status = tms.build_status(test_db, now=NOW)
+    assert status["state"] == "protected"
+    assert status["repository_id"] == external.id
+    assert status["last_snapshot_at"] == external.last_backup
+    assert status["space_used_bytes"] == 7_000_000
+    assert [entry["name"] for entry in status["timeline"]] == ["this-machine-1"]
+    # The stand-in has no Borg config here, but only a missing system
+    # repository asks for a re-point.
+    assert status["sources_missing"] is False
+    assert test_db.get(Repository, external.id).system_role is None
+
+
+@pytest.mark.unit
+def test_no_stand_in_without_an_enabled_repository(test_db, host):
+    plan, system = _system(test_db, host)
+    test_db.query(BackupPlanRepository).filter_by(repository_id=system.id).delete()
+    test_db.delete(system)
+    test_db.commit()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["repository_id"] is None
+    assert status["last_snapshot_at"] is None
+    assert status["space_used_bytes"] is None
+
+
+@pytest.mark.unit
 def test_self_backup_missing_from_last_run(test_db, host):
     plan, _ = _system(test_db, host)
     _run(test_db, plan, "completed_with_warnings", f"{WARNING_PREFIX}: disk full")

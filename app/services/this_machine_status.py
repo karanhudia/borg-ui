@@ -99,6 +99,23 @@ def _plan_repositories(db: Session, plan: BackupPlan) -> list[Repository]:
     )
 
 
+def _stand_in_repository(db: Session, plan: BackupPlan) -> Optional[Repository]:
+    """With the system repository deleted, the plan's first enabled
+    repository, so a plan that still backs up does not read as never backed
+    up (#1764). It only feeds what the card shows: it gets no system role and
+    re-point never acts on it."""
+    return (
+        db.query(Repository)
+        .join(BackupPlanRepository, BackupPlanRepository.repository_id == Repository.id)
+        .filter(
+            BackupPlanRepository.backup_plan_id == plan.id,
+            BackupPlanRepository.enabled.is_(True),
+        )
+        .order_by(BackupPlanRepository.execution_order, BackupPlanRepository.id)
+        .first()
+    )
+
+
 def _sources_missing(plan: BackupPlan, repository: Optional[Repository]) -> bool:
     """The plan points at folders of another host (restored onto a new one)."""
     sources = json.loads(plan.source_directories or "[]")
@@ -221,7 +238,9 @@ def _timeline(db: Session, repository: Optional[Repository]) -> list[dict]:
 
 def build_status(db: Session, now: Optional[datetime] = None) -> dict:
     plan = tm.system_plan(db)
-    repository = tm.system_repository(db)
+    system_repository = tm.system_repository(db)
+    # What the card shows comes from the system repository or its stand-in.
+    repository = system_repository or (plan and _stand_in_repository(db, plan))
     host_root = tm._host_root()
     read_all = tm.has_read_all(host_root)
     if repository is not None:
@@ -285,7 +304,9 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
         off_machine=any(
             is_off_machine(repo, host_dev) for repo in _plan_repositories(db, plan)
         ),
-        sources_missing=_sources_missing(plan, repository),
+        # A stand-in may be remote, and re-point replaces only the system
+        # repository, so only that one can be missing.
+        sources_missing=_sources_missing(plan, system_repository),
     )
     # Imported here: the kit builds on this module.
     from app.services.recovery_kit import kit_current
