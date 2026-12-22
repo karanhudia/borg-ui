@@ -77,8 +77,9 @@ describe('ThisMachineCard', () => {
 
   it('offers the plan repositories when This machine has none of its own', () => {
     const onAdopt = vi.fn()
-    renderCard(noRepositoryStatus, { onAdopt })
+    renderCard({ ...noRepositoryStatus, off_machine: false }, { onAdopt })
     expect(screen.queryByText('Last snapshot')).not.toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(sameDisk))).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Use External disk' }))
     expect(onAdopt).toHaveBeenCalledWith(8)
   })
