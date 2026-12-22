@@ -347,7 +347,7 @@ def test_stand_in_history_outlives_job_cleanup(test_db, host, tmp_path):
     test_db.commit()
     status = tms.build_status(test_db, now=NOW)
     assert status["last_snapshot_at"] == NOW - timedelta(days=120)
-    assert [entry["series"] for entry in _timeline_rows(test_db, status)] == [series]
+    assert [row.series for row in _timeline_rows(test_db, status)] == [series]
 
     # Another plan naming its archives the same way makes the series
     # ambiguous, so it no longer counts.
