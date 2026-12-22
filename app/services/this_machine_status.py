@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -42,6 +43,7 @@ ACTIVE_RUN_STATUSES = ("pending", "running")
 # Runs that did nothing say nothing about how protected the machine is.
 IGNORED_RUN_STATUSES = ("skipped", "cancelled")
 FAILED_RUN_STATUSES = ("failed", "partial")
+SUCCESS_RUN_STATUSES = ("completed", "completed_with_warnings")
 # Borg 1: "<path>: <syscall>: [Errno 13] Permission denied: '<name>'"
 PERMISSION_DENIED = re.compile(r"^(/.+?): [\w.]+: \[Errno 13\] Permission denied")
 
@@ -102,8 +104,9 @@ def _plan_repositories(db: Session, plan: BackupPlan) -> list[Repository]:
 def _stand_in_repository(db: Session, plan: BackupPlan) -> Optional[Repository]:
     """With the system repository deleted, the plan's first enabled
     repository, so a plan that still backs up does not read as never backed
-    up (#1764). It only feeds what the card shows: it gets no system role and
-    re-point never acts on it."""
+    up (#1764). It is an ordinary repository that may hold other plans'
+    archives: the card reads only this plan's backups from it, it gets no
+    system role, and re-point never acts on it."""
     return (
         db.query(Repository)
         .join(BackupPlanRepository, BackupPlanRepository.repository_id == Repository.id)
@@ -113,6 +116,32 @@ def _stand_in_repository(db: Session, plan: BackupPlan) -> Optional[Repository]:
         )
         .order_by(BackupPlanRepository.execution_order, BackupPlanRepository.id)
         .first()
+    )
+
+
+def _plan_backups(db: Session, plan: BackupPlan, repository: Repository):
+    """This plan's successful backups to the repository."""
+    return (
+        db.query(BackupPlanRunRepository)
+        .join(
+            BackupPlanRun,
+            BackupPlanRun.id == BackupPlanRunRepository.backup_plan_run_id,
+        )
+        .filter(
+            BackupPlanRun.backup_plan_id == plan.id,
+            BackupPlanRunRepository.repository_id == repository.id,
+            BackupPlanRunRepository.status.in_(SUCCESS_RUN_STATUSES),
+        )
+    )
+
+
+def _plan_snapshot_at(
+    db: Session, plan: BackupPlan, repository: Repository
+) -> Optional[datetime]:
+    return (
+        _plan_backups(db, plan, repository)
+        .with_entities(func.max(BackupPlanRunRepository.completed_at))
+        .scalar()
     )
 
 
@@ -215,16 +244,20 @@ def _last_restore_check(db: Session, repository: Optional[Repository]):
     return {"status": operation.status, "finished_at": operation.completed_at}
 
 
-def _timeline(db: Session, repository: Optional[Repository]) -> list[dict]:
+def _timeline(
+    db: Session, repository: Optional[Repository], plan: Optional[BackupPlan] = None
+) -> list[dict]:
+    """The repository's latest archives; with a plan, only those its backups
+    made."""
     if repository is None:
         return []
-    archives = (
-        db.query(Archive)
-        .filter(Archive.repository_id == repository.id)
-        .order_by(Archive.start.desc())
-        .limit(TIMELINE_LENGTH)
-        .all()
-    )
+    query = db.query(Archive).filter(Archive.repository_id == repository.id)
+    if plan is not None:
+        made_by_plan = _plan_backups(db, plan, repository).with_entities(
+            BackupPlanRunRepository.backup_operation_id
+        )
+        query = query.filter(Archive.backup_operation_id.in_(made_by_plan))
+    archives = query.order_by(Archive.start.desc()).limit(TIMELINE_LENGTH).all()
     return [
         {
             "archive_id": archive.id,
@@ -239,24 +272,39 @@ def _timeline(db: Session, repository: Optional[Repository]) -> list[dict]:
 def build_status(db: Session, now: Optional[datetime] = None) -> dict:
     plan = tm.system_plan(db)
     system_repository = tm.system_repository(db)
-    # What the card shows comes from the system repository or its stand-in.
-    repository = system_repository or (plan and _stand_in_repository(db, plan))
+    stand_in = (
+        _stand_in_repository(db, plan)
+        if system_repository is None and plan is not None
+        else None
+    )
+    repository = system_repository or stand_in
     host_root = tm._host_root()
     read_all = tm.has_read_all(host_root)
-    if repository is not None:
-        in_data_volume = tm.repository_in_data_volume(repository)
+    if system_repository is not None:
+        in_data_volume = tm.repository_in_data_volume(system_repository)
+    elif stand_in is not None:
+        # A remote path means nothing on this filesystem.
+        local = not is_off_machine(stand_in, None)
+        in_data_volume = local and tm.repository_in_data_volume(stand_in)
     else:
         _, _, _, in_data_volume = tm.plan_sources()
+    if stand_in is not None:
+        last_snapshot_at = _plan_snapshot_at(db, plan, stand_in)
+        timeline = _timeline(db, stand_in, plan)
+    else:
+        last_snapshot_at = system_repository.last_backup if system_repository else None
+        timeline = _timeline(db, system_repository)
     status = {
         "enabled": settings.this_machine_enabled,
         "configured": plan is not None,
         "plan_id": plan.id if plan else None,
         "repository_id": repository.id if repository else None,
         "state": "not_set_up",
-        "last_snapshot_at": repository.last_backup if repository else None,
+        "last_snapshot_at": last_snapshot_at,
         "next_snapshot_at": plan.next_run if plan else None,
         "space_used_bytes": repository.total_size_bytes if repository else None,
-        "last_restore_check": _last_restore_check(db, repository),
+        # A stand-in's restore check says nothing about this plan's backups.
+        "last_restore_check": _last_restore_check(db, system_repository),
         "self_backup_supported": database_kind() in SUPPORTED_DATABASES,
         "self_backup_included_last_run": False,
         "read_all_access": read_all,
@@ -272,7 +320,7 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
         # ponytail: database discovery is Pro (app/core/features.py) and keeps
         # no record of what it found, so nothing to compare against yet.
         "new_databases": [],
-        "timeline": _timeline(db, repository),
+        "timeline": timeline,
     }
     if plan is None:
         return status

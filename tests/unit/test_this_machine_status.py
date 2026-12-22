@@ -20,6 +20,7 @@ from app.database.models import (
     Repository,
     RepositoryStorage,
     SystemSettings,
+    UserRepositoryPermission,
 )
 from app.services import this_machine as tm
 from app.services import this_machine_status as tms
@@ -197,14 +198,16 @@ def test_status_fields(test_db, host):
     assert status["sources_missing"] is False
 
 
-@pytest.mark.unit
-def test_recreated_repository_stands_in_for_a_deleted_one(test_db, host, tmp_path):
-    """#1764: the system repository was deleted and the plan backs up to
-    repositories made by hand. The card shows the first enabled one."""
-    plan, system = _system(test_db, host)
+def _delete_system_repository(test_db, system):
     test_db.query(BackupPlanRepository).filter_by(repository_id=system.id).delete()
     test_db.delete(system)
     test_db.commit()
+
+
+def _stand_in_setup(test_db, plan, tmp_path):
+    """#1764: the plan backs up to repositories made by hand. The first
+    enabled one, the external disk, stands in; it also holds another plan's
+    archive and an older backup time of its own."""
     disabled = Repository(
         name="Old disk",
         path=str(tmp_path / "old"),
@@ -217,7 +220,7 @@ def test_recreated_repository_stands_in_for_a_deleted_one(test_db, host, tmp_pat
         path="/srv/borg",
         repository_type="ssh",
         total_size_bytes=7_000_000,
-        last_backup=NOW - timedelta(minutes=5),
+        last_backup=NOW - timedelta(minutes=1),
     )
     local = Repository(
         name="This machine by hand",
@@ -238,40 +241,139 @@ def test_recreated_repository_stands_in_for_a_deleted_one(test_db, host, tmp_pat
                 enabled=enabled,
             )
         )
+    test_db.commit()
+    return external
+
+
+def _plan_backup(test_db, plan, repo, archive_name):
+    run = _run(test_db, plan, "completed")
+    op = Operation(
+        repository_id=repo.id,
+        kind="backup",
+        category="backup",
+        status="completed",
+        run_id=f"r-{archive_name}",
+    )
+    test_db.add(op)
+    test_db.commit()
+    test_db.add(
+        BackupPlanRunRepository(
+            backup_plan_run_id=run.id,
+            repository_id=repo.id,
+            backup_operation_id=op.id,
+            status="completed",
+            completed_at=NOW - timedelta(minutes=20),
+        )
+    )
     test_db.add(
         Archive(
-            repository_id=external.id,
-            borg_id="1" * 64,
-            name="this-machine-1",
+            repository_id=repo.id,
+            borg_id=archive_name.ljust(64, "0"),
+            name=archive_name,
             series="this-machine",
-            start=NOW - timedelta(minutes=5),
+            start=NOW - timedelta(minutes=25),
+            backup_operation_id=op.id,
         )
     )
     test_db.commit()
-    _run(test_db, plan, "completed")
+
+
+def _other_plans_archive(test_db, repo):
+    test_db.add(
+        Archive(
+            repository_id=repo.id,
+            borg_id="2" * 64,
+            name="photos-1",
+            series="photos",
+            start=NOW - timedelta(minutes=1),
+        )
+    )
+    test_db.commit()
+
+
+@pytest.mark.unit
+def test_recreated_repository_stands_in_for_a_deleted_one(test_db, host, tmp_path):
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    external = _stand_in_setup(test_db, plan, tmp_path)
+    _other_plans_archive(test_db, external)
+    _plan_backup(test_db, plan, external, "this-machine-1")
 
     status = tms.build_status(test_db, now=NOW)
     assert status["state"] == "protected"
     assert status["repository_id"] == external.id
-    assert status["last_snapshot_at"] == external.last_backup
     assert status["space_used_bytes"] == 7_000_000
+    # Only this plan's backups count, not the repository's newest archive.
+    assert status["last_snapshot_at"] == NOW - timedelta(minutes=20)
     assert [entry["name"] for entry in status["timeline"]] == ["this-machine-1"]
-    # The stand-in has no Borg config here, but only a missing system
+    assert status["last_restore_check"] is None
+    # A remote path is never in the data volume, and only a missing system
     # repository asks for a re-point.
+    assert status["in_data_volume"] is False
     assert status["sources_missing"] is False
     assert test_db.get(Repository, external.id).system_role is None
 
 
 @pytest.mark.unit
+def test_stand_in_history_alone_is_not_protection(test_db, host, tmp_path):
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    external = _stand_in_setup(test_db, plan, tmp_path)
+    _other_plans_archive(test_db, external)
+    status = tms.build_status(test_db, now=NOW)
+    assert status["repository_id"] == external.id
+    assert status["last_snapshot_at"] is None
+    assert status["timeline"] == []
+    assert status["state"] == "warning"
+
+
+@pytest.mark.unit
 def test_no_stand_in_without_an_enabled_repository(test_db, host):
     plan, system = _system(test_db, host)
-    test_db.query(BackupPlanRepository).filter_by(repository_id=system.id).delete()
-    test_db.delete(system)
-    test_db.commit()
+    _delete_system_repository(test_db, system)
     status = tms.build_status(test_db, now=NOW)
     assert status["repository_id"] is None
     assert status["last_snapshot_at"] is None
     assert status["space_used_bytes"] is None
+
+
+@pytest.mark.unit
+def test_stand_in_details_follow_its_access_and_host_paths_stay_admin_only(
+    test_client,
+    admin_headers,
+    auth_headers,
+    test_db,
+    test_user,
+    host,
+    tmp_path,
+    monkeypatch,
+):
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    external = _stand_in_setup(test_db, plan, tmp_path)
+    _plan_backup(test_db, plan, external, "this-machine-1")
+    monkeypatch.setattr(tms, "_skipped_paths", lambda *a: ["/etc/secret"])
+
+    admin = test_client.get("/api/this-machine", headers=admin_headers).json()
+    other = test_client.get("/api/this-machine", headers=auth_headers).json()
+    assert admin["repository_id"] == external.id
+    assert admin["skipped_paths"] == ["/etc/secret"]
+    assert other["repository_id"] is None and other["space_used_bytes"] is None
+    assert other["timeline"] == [] and other["skipped_paths"] == []
+    assert other["state"] == admin["state"]
+
+    test_db.add(
+        UserRepositoryPermission(
+            user_id=test_user.id, repository_id=external.id, role="viewer"
+        )
+    )
+    test_db.commit()
+    viewer = test_client.get("/api/this-machine", headers=auth_headers).json()
+    assert viewer["repository_id"] == external.id
+    assert viewer["space_used_bytes"] == 7_000_000
+    assert [entry["name"] for entry in viewer["timeline"]] == ["this-machine-1"]
+    # The paths come from every repository of the run, not just this one.
+    assert viewer["skipped_paths"] == []
 
 
 @pytest.mark.unit

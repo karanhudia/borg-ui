@@ -87,8 +87,17 @@ def get_status(
     repository = (
         db.get(Repository, status["repository_id"]) if status["repository_id"] else None
     )
-    if not _can_view(db, current_user, repository):
+    can_view = _can_view(db, current_user, repository)
+    if not can_view:
         status.update(timeline=[], skipped_paths=[])
+    if repository is not None and repository.system_role is None:
+        # A stand-in for a deleted system repository (#1764) is an ordinary
+        # repository: its details are for its viewers, and host paths, read
+        # from the whole plan run, stay admin-only.
+        if current_user.role != "admin":
+            status["skipped_paths"] = []
+        if not can_view:
+            status.update(repository_id=None, space_used_bytes=None)
     return status
 
 
