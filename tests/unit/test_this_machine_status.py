@@ -374,6 +374,7 @@ def test_stand_in_details_follow_its_access_and_host_paths_stay_admin_only(
     assert admin["repository_id"] == external.id
     assert admin["skipped_paths"] == ["/etc/secret"]
     assert other["repository_id"] is None and other["space_used_bytes"] is None
+    assert other["last_snapshot_at"] is None
     assert other["in_data_volume"] == tm.plan_sources()[3]
     assert other["timeline"] == [] and other["skipped_paths"] == []
     assert other["state"] == admin["state"]
@@ -387,6 +388,7 @@ def test_stand_in_details_follow_its_access_and_host_paths_stay_admin_only(
     viewer = test_client.get("/api/this-machine", headers=auth_headers).json()
     assert viewer["repository_id"] == external.id
     assert viewer["space_used_bytes"] == 7_000_000
+    assert viewer["last_snapshot_at"] is not None
     assert [entry["name"] for entry in viewer["timeline"]] == ["this-machine-1"]
     # The paths come from every repository of the run, not just this one.
     assert viewer["skipped_paths"] == []

@@ -101,6 +101,7 @@ def get_status(
             # the default location's answer, as with no repository at all.
             status.update(
                 repository_id=None,
+                last_snapshot_at=None,
                 space_used_bytes=None,
                 in_data_volume=tm.plan_sources()[3],
             )
