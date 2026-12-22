@@ -328,6 +328,53 @@ def test_stand_in_history_alone_is_not_protection(test_db, host, tmp_path):
 
 
 @pytest.mark.unit
+def test_stand_in_history_outlives_job_cleanup(test_db, host, tmp_path):
+    """Cleanup deletes old run rows; the plan's archive series remains."""
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    external = _stand_in_setup(test_db, plan, tmp_path)
+    _other_plans_archive(test_db, external)
+    series = tms._series_of(plan, external)
+    test_db.add(
+        Archive(
+            repository_id=external.id,
+            borg_id="3" * 64,
+            name=f"{series}-2026-08-01T02:00:00",
+            series=series,
+            start=NOW - timedelta(days=120),
+        )
+    )
+    test_db.commit()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["last_snapshot_at"] == NOW - timedelta(days=120)
+    assert [entry["series"] for entry in _timeline_rows(test_db, status)] == [series]
+
+    # Another plan naming its archives the same way makes the series
+    # ambiguous, so it no longer counts.
+    twin = BackupPlan(
+        name="Twin",
+        source_directories=json.dumps([]),
+        archive_name_template=series,
+    )
+    test_db.add(twin)
+    test_db.commit()
+    assert tms._series_of(twin, external) == series
+    test_db.add(
+        BackupPlanRepository(
+            backup_plan_id=twin.id, repository_id=external.id, execution_order=1
+        )
+    )
+    test_db.commit()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["last_snapshot_at"] is None
+    assert status["timeline"] == []
+
+
+def _timeline_rows(test_db, status):
+    return [test_db.get(Archive, entry["archive_id"]) for entry in status["timeline"]]
+
+
+@pytest.mark.unit
 def test_no_stand_in_without_an_enabled_repository(test_db, host):
     plan, system = _system(test_db, host)
     _delete_system_repository(test_db, system)
@@ -359,6 +406,7 @@ def test_stand_in_details_follow_its_access_and_host_paths_stay_admin_only(
     assert admin["repository_id"] == external.id
     assert admin["skipped_paths"] == ["/etc/secret"]
     assert other["repository_id"] is None and other["space_used_bytes"] is None
+    assert other["in_data_volume"] == tm.plan_sources()[3]
     assert other["timeline"] == [] and other["skipped_paths"] == []
     assert other["state"] == admin["state"]
 

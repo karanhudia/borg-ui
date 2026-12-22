@@ -97,7 +97,13 @@ def get_status(
         if current_user.role != "admin":
             status["skipped_paths"] = []
         if not can_view:
-            status.update(repository_id=None, space_used_bytes=None)
+            # Where the stand-in lives is its viewers' to know; others get
+            # the default location's answer, as with no repository at all.
+            status.update(
+                repository_id=None,
+                space_used_bytes=None,
+                in_data_volume=tm.plan_sources()[3],
+            )
     return status
 
 
