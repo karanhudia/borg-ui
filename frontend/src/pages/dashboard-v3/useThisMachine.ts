@@ -11,6 +11,13 @@ export interface ThisMachineSnapshot {
   changed_bytes: number | null
 }
 
+/** A repository of the plan that can become This machine's own. */
+export interface ThisMachineAdoptable {
+  id: number
+  name: string
+  path: string
+}
+
 export interface ThisMachineStatus {
   /** False when the server turns the feature off (THIS_MACHINE_ENABLED).
    *  Older servers leave it out: only an explicit false turns it off. */
@@ -44,6 +51,9 @@ export interface ThisMachineStatus {
   } | null
   new_databases: string[]
   timeline: ThisMachineSnapshot[]
+  /** Set when This machine's own repository was deleted: the plan's
+   *  repositories that can take its place. Older servers leave it out. */
+  adoptable_repositories?: ThisMachineAdoptable[]
 }
 
 export interface ThisMachineEstimate {
@@ -95,5 +105,6 @@ export function useThisMachine({ canManage }: { canManage: boolean }) {
     onSuccess: refresh,
   })
   const repoint = useMutation({ mutationFn: thisMachineAPI.repoint, onSuccess: refresh })
-  return { status, estimate, setup, dismissNudge, repoint }
+  const adopt = useMutation({ mutationFn: thisMachineAPI.adoptRepository, onSuccess: refresh })
+  return { status, estimate, setup, dismissNudge, repoint, adopt }
 }

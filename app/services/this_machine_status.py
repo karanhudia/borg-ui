@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -43,7 +42,6 @@ ACTIVE_RUN_STATUSES = ("pending", "running")
 # Runs that did nothing say nothing about how protected the machine is.
 IGNORED_RUN_STATUSES = ("skipped", "cancelled")
 FAILED_RUN_STATUSES = ("failed", "partial")
-SUCCESS_RUN_STATUSES = ("completed", "completed_with_warnings")
 # Borg 1: "<path>: <syscall>: [Errno 13] Permission denied: '<name>'"
 PERMISSION_DENIED = re.compile(r"^(/.+?): [\w.]+: \[Errno 13\] Permission denied")
 
@@ -101,64 +99,25 @@ def _plan_repositories(db: Session, plan: BackupPlan) -> list[Repository]:
     )
 
 
-def _stand_in_repository(db: Session, plan: BackupPlan) -> Optional[Repository]:
-    """With the system repository deleted, the plan's first enabled
-    repository, so a plan that still backs up does not read as never backed
-    up (#1764). It is an ordinary repository that may hold other plans'
-    archives: the card reads only this plan's backups from it, it gets no
-    system role, and re-point never acts on it."""
+def _adoptable(repository: Repository) -> bool:
+    """A repository that can become This machine's own: a full Borg
+    repository on this machine. A remote one would read as gone to re-point
+    (`_repository_gone`), which would then replace it."""
     return (
-        db.query(Repository)
-        .join(BackupPlanRepository, BackupPlanRepository.repository_id == Repository.id)
-        .filter(
-            BackupPlanRepository.backup_plan_id == plan.id,
-            BackupPlanRepository.enabled.is_(True),
-        )
-        .order_by(BackupPlanRepository.execution_order, BackupPlanRepository.id)
-        .first()
+        repository.mode != "observe"
+        and not is_off_machine(repository, None)
+        and not _repository_gone(repository)
     )
 
 
-def _plan_backups(db: Session, plan: BackupPlan, repository: Repository):
-    """This plan's successful backups to the repository."""
-    return (
-        db.query(BackupPlanRunRepository)
-        .join(
-            BackupPlanRun,
-            BackupPlanRun.id == BackupPlanRunRepository.backup_plan_run_id,
-        )
-        .filter(
-            BackupPlanRun.backup_plan_id == plan.id,
-            BackupPlanRunRepository.repository_id == repository.id,
-            BackupPlanRunRepository.status.in_(SUCCESS_RUN_STATUSES),
-        )
-    )
-
-
-def _plan_archives(db: Session, plan: BackupPlan, repository: Repository):
-    """The archives this plan's successful backups made in the repository.
-    Archive names or series can't say which plan wrote an archive in a
-    shared repository, so only the run records count. Job-history cleanup
-    deletes those after cleanup_retention_days, which a plan that backs up
-    on schedule never reaches."""
-    made_by_plan = _plan_backups(db, plan, repository).with_entities(
-        BackupPlanRunRepository.backup_operation_id
-    )
-    return db.query(Archive).filter(
-        Archive.repository_id == repository.id,
-        Archive.backup_operation_id.in_(made_by_plan),
-    )
-
-
-def _plan_snapshot_at(
-    db: Session, plan: BackupPlan, repository: Repository
-) -> Optional[datetime]:
-    """This plan's newest successful backup to the repository."""
-    return (
-        _plan_backups(db, plan, repository)
-        .with_entities(func.max(BackupPlanRunRepository.completed_at))
-        .scalar()
-    )
+def _adoptable_repositories(db: Session, plan: BackupPlan) -> list[dict]:
+    """With the system repository deleted, the plan's repositories that can
+    take its place (#1764)."""
+    return [
+        {"id": repo.id, "name": repo.name, "path": repo.path}
+        for repo in _plan_repositories(db, plan)
+        if _adoptable(repo)
+    ]
 
 
 def _sources_missing(plan: BackupPlan, repository: Optional[Repository]) -> bool:
@@ -201,9 +160,14 @@ def _state(
     active: bool,
     read_all: bool,
     has_snapshot: bool,
+    has_repository: bool = True,
 ) -> str:
     if active:
         return "running"
+    if not has_repository:
+        # The card cannot show what protects the machine until a repository
+        # is This machine's own again (#1764).
+        return "warning"
     status = last_run.status if last_run else None
     if status in FAILED_RUN_STATUSES:
         return "failed"
@@ -260,17 +224,16 @@ def _last_restore_check(db: Session, repository: Optional[Repository]):
     return {"status": operation.status, "finished_at": operation.completed_at}
 
 
-def _timeline(
-    db: Session, repository: Optional[Repository], plan: Optional[BackupPlan] = None
-) -> list[dict]:
-    """The repository's latest archives; with a plan, only the plan's."""
+def _timeline(db: Session, repository: Optional[Repository]) -> list[dict]:
     if repository is None:
         return []
-    if plan is not None:
-        query = _plan_archives(db, plan, repository)
-    else:
-        query = db.query(Archive).filter(Archive.repository_id == repository.id)
-    archives = query.order_by(Archive.start.desc()).limit(TIMELINE_LENGTH).all()
+    archives = (
+        db.query(Archive)
+        .filter(Archive.repository_id == repository.id)
+        .order_by(Archive.start.desc())
+        .limit(TIMELINE_LENGTH)
+        .all()
+    )
     return [
         {
             "archive_id": archive.id,
@@ -284,40 +247,23 @@ def _timeline(
 
 def build_status(db: Session, now: Optional[datetime] = None) -> dict:
     plan = tm.system_plan(db)
-    system_repository = tm.system_repository(db)
-    stand_in = (
-        _stand_in_repository(db, plan)
-        if system_repository is None and plan is not None
-        else None
-    )
-    repository = system_repository or stand_in
+    repository = tm.system_repository(db)
     host_root = tm._host_root()
     read_all = tm.has_read_all(host_root)
-    if system_repository is not None:
-        in_data_volume = tm.repository_in_data_volume(system_repository)
-    elif stand_in is not None:
-        # A remote path means nothing on this filesystem.
-        local = not is_off_machine(stand_in, None)
-        in_data_volume = local and tm.repository_in_data_volume(stand_in)
+    if repository is not None:
+        in_data_volume = tm.repository_in_data_volume(repository)
     else:
         _, _, _, in_data_volume = tm.plan_sources()
-    if stand_in is not None:
-        last_snapshot_at = _plan_snapshot_at(db, plan, stand_in)
-        timeline = _timeline(db, stand_in, plan)
-    else:
-        last_snapshot_at = system_repository.last_backup if system_repository else None
-        timeline = _timeline(db, system_repository)
     status = {
         "enabled": settings.this_machine_enabled,
         "configured": plan is not None,
         "plan_id": plan.id if plan else None,
         "repository_id": repository.id if repository else None,
         "state": "not_set_up",
-        "last_snapshot_at": last_snapshot_at,
+        "last_snapshot_at": repository.last_backup if repository else None,
         "next_snapshot_at": plan.next_run if plan else None,
         "space_used_bytes": repository.total_size_bytes if repository else None,
-        # A stand-in's restore check says nothing about this plan's backups.
-        "last_restore_check": _last_restore_check(db, system_repository),
+        "last_restore_check": _last_restore_check(db, repository),
         "self_backup_supported": database_kind() in SUPPORTED_DATABASES,
         "self_backup_included_last_run": False,
         "read_all_access": read_all,
@@ -333,7 +279,8 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
         # ponytail: database discovery is Pro (app/core/features.py) and keeps
         # no record of what it found, so nothing to compare against yet.
         "new_databases": [],
-        "timeline": timeline,
+        "timeline": _timeline(db, repository),
+        "adoptable_repositories": [],
     }
     if plan is None:
         return status
@@ -354,7 +301,11 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
     host_dev = _device(host_root) if host_root else _device(Path(settings.data_dir))
     status.update(
         state=_state(
-            finished, active, read_all, status["last_snapshot_at"] is not None
+            finished,
+            active,
+            read_all,
+            status["last_snapshot_at"] is not None,
+            has_repository=repository is not None,
         ),
         self_backup_included_last_run=(
             finished is not None
@@ -365,15 +316,15 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
         off_machine=any(
             is_off_machine(repo, host_dev) for repo in _plan_repositories(db, plan)
         ),
-        # A stand-in may be remote, and re-point replaces only the system
-        # repository, so only that one can be missing.
-        sources_missing=_sources_missing(plan, system_repository),
+        sources_missing=_sources_missing(plan, repository),
     )
     # Imported here: the kit builds on this module.
     from app.services.recovery_kit import kit_current
 
     status["kit_current"] = kit_current(db, _settings_row(db).recovery_kit_fingerprint)
     status["kit_prompt"] = status["off_machine"] and not status["kit_current"]
+    if repository is None:
+        status["adoptable_repositories"] = _adoptable_repositories(db, plan)
     return status
 
 
@@ -382,6 +333,37 @@ def dismiss_nudge(db: Session, now: Optional[datetime] = None) -> datetime:
     row.this_machine_nudge_dismissed_until = (now or datetime.utcnow()) + NUDGE_SNOOZE
     db.commit()
     return row.this_machine_nudge_dismissed_until
+
+
+async def adopt_repository(db: Session, user: User, repository_id: int) -> dict:
+    """Make one of the plan's repositories This machine's own after the
+    system repository was deleted (#1764), so the card and every guard of a
+    system repository apply to it. Only an admin's explicit choice does
+    this: setup never takes over a repository a user made."""
+    async with tm._setup_lock:
+        plan = tm.system_plan(db)
+        if plan is None:
+            raise HTTPException(
+                status_code=404, detail={"key": "backend.errors.thisMachine.notSetUp"}
+            )
+        if tm.system_repository(db) is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={"key": "backend.errors.thisMachine.hasRepository"},
+            )
+        repository = next(
+            (r for r in _plan_repositories(db, plan) if r.id == repository_id), None
+        )
+        if repository is None or not _adoptable(repository):
+            raise HTTPException(
+                status_code=422,
+                detail={"key": "backend.errors.thisMachine.cannotAdopt"},
+            )
+        repository.system_role = tm.THIS_MACHINE_ROLE
+        db.commit()
+        await tm._ensure_restore_check(db, user, repository)
+        tm._ensure_repository_excluded(db, plan, repository)
+        return {"plan_id": plan.id, "repository_id": repository.id}
 
 
 async def repoint(db: Session, user: User) -> dict:

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen } from '@testing-library/react'
 import { renderWithProviders } from '../../test/test-utils'
 import { ThisMachineCard, type ThisMachineCardProps } from './ThisMachineCard'
-import { notSetUpStatus, protectedStatus } from './thisMachineFixtures'
+import { noRepositoryStatus, notSetUpStatus, protectedStatus } from './thisMachineFixtures'
 import type { ThisMachineStatus } from './useThisMachine'
 
 const NOW = new Date(Date.UTC(2026, 10, 28, 12, 0))
@@ -73,6 +73,29 @@ describe('ThisMachineCard', () => {
     const { onRepoint } = renderCard({ sources_missing: true })
     fireEvent.click(screen.getByRole('button', { name: /Re-point/ }))
     expect(onRepoint).toHaveBeenCalled()
+  })
+
+  it('offers the plan repositories when This machine has none of its own', () => {
+    const onAdopt = vi.fn()
+    renderCard(noRepositoryStatus, { onAdopt })
+    expect(screen.queryByText('Last snapshot')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Use External disk' }))
+    expect(onAdopt).toHaveBeenCalledWith(8)
+  })
+
+  it('offers a new repository when none can take its place', () => {
+    const { onRepoint } = renderCard(
+      { ...noRepositoryStatus, adoptable_repositories: [] },
+      { onAdopt: vi.fn() }
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Create a new one' }))
+    expect(onRepoint).toHaveBeenCalled()
+  })
+
+  it('tells non-admins the repository is gone without offering choices', () => {
+    renderCard(noRepositoryStatus, { canManage: false, onAdopt: vi.fn() })
+    expect(screen.getByText(/own repository was deleted/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Use / })).not.toBeInTheDocument()
   })
 
   it('nudges only while every copy is on this disk and not dismissed', () => {

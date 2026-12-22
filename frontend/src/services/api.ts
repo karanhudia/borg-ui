@@ -787,6 +787,8 @@ export const thisMachineAPI = {
   setup: () => api.post('/this-machine/setup'),
   dismissNudge: () => api.post('/this-machine/nudge/dismiss'),
   repoint: () => api.post('/this-machine/repoint'),
+  adoptRepository: (repositoryId: number) =>
+    api.post('/this-machine/repository', { repository_id: repositoryId }),
   attachRepository: (repositoryId: number) =>
     api.post(`/this-machine/repositories/${repositoryId}`),
   createRecoveryKit: () => api.post('/this-machine/recovery-kit'),

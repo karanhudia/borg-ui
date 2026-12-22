@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 from app.database.models import (
     Archive,
@@ -20,11 +21,9 @@ from app.database.models import (
     Repository,
     RepositoryStorage,
     SystemSettings,
-    UserRepositoryPermission,
 )
 from app.services import this_machine as tm
 from app.services import this_machine_status as tms
-from app.services.operations.series import template_prefix
 from app.services.self_backup import WARNING_PREFIX
 
 NOW = datetime(2026, 11, 28, 12, 0)
@@ -205,193 +204,145 @@ def _delete_system_repository(test_db, system):
     test_db.commit()
 
 
-def _stand_in_setup(test_db, plan, tmp_path):
-    """#1764: the plan backs up to repositories made by hand. The first
-    enabled one, the external disk, stands in; it also holds another plan's
-    archive and an older backup time of its own."""
-    disabled = Repository(
-        name="Old disk",
-        path=str(tmp_path / "old"),
-        repository_type="local",
-        total_size_bytes=1,
-        last_backup=NOW - timedelta(days=90),
+def _link(test_db, plan, repo, order, enabled=True):
+    test_db.add(
+        BackupPlanRepository(
+            backup_plan_id=plan.id,
+            repository_id=repo.id,
+            execution_order=order,
+            enabled=enabled,
+        )
     )
-    external = Repository(
-        name="External HD",
-        path="/srv/borg",
-        repository_type="ssh",
-        total_size_bytes=7_000_000,
-        last_backup=NOW - timedelta(minutes=1),
-    )
-    local = Repository(
+    test_db.commit()
+
+
+def _rebuilt(test_db, plan, tmp_path):
+    """#1764: the system repository was deleted and rebuilt by hand, next to
+    a remote copy, a watched repository and a folder that is no repository."""
+    rebuilt_path = tmp_path / "this-machine"
+    rebuilt_path.mkdir()
+    (rebuilt_path / "config").write_text("[repository]\n")
+    rebuilt = Repository(
         name="This machine by hand",
-        path=str(tmp_path / "this-machine"),
+        path=str(rebuilt_path),
         repository_type="local",
         total_size_bytes=3_000_000,
         last_backup=NOW - timedelta(minutes=10),
     )
-    test_db.add_all([disabled, external, local])
-    test_db.commit()
-    links = ((1, disabled, False), (2, external, True), (3, local, True))
-    for order, repo, enabled in links:
-        test_db.add(
-            BackupPlanRepository(
-                backup_plan_id=plan.id,
-                repository_id=repo.id,
-                execution_order=order,
-                enabled=enabled,
-            )
-        )
-    test_db.commit()
-    return external
-
-
-def _plan_backup(test_db, plan, repo, archive_name):
-    run = _run(test_db, plan, "completed")
-    op = Operation(
-        repository_id=repo.id,
-        kind="backup",
-        category="backup",
-        status="completed",
-        run_id=f"r-{archive_name}",
+    remote = Repository(name="NAS", path="/srv/borg", repository_type="ssh")
+    watched_path = tmp_path / "watched"
+    watched_path.mkdir()
+    (watched_path / "config").write_text("[repository]\n")
+    watched = Repository(
+        name="Watched", path=str(watched_path), repository_type="local", mode="observe"
     )
-    test_db.add(op)
-    test_db.commit()
-    test_db.add(
-        BackupPlanRunRepository(
-            backup_plan_run_id=run.id,
-            repository_id=repo.id,
-            backup_operation_id=op.id,
-            status="completed",
-            completed_at=NOW - timedelta(minutes=20),
-        )
+    empty = Repository(
+        name="Empty folder", path=str(tmp_path / "empty"), repository_type="local"
     )
-    test_db.add(
-        Archive(
-            repository_id=repo.id,
-            borg_id=archive_name.ljust(64, "0"),
-            name=archive_name,
-            series="this-machine",
-            start=NOW - timedelta(minutes=25),
-            backup_operation_id=op.id,
-        )
-    )
+    test_db.add_all([rebuilt, remote, watched, empty])
     test_db.commit()
-
-
-def _other_plans_archive(test_db, repo):
-    test_db.add(
-        Archive(
-            repository_id=repo.id,
-            borg_id="2" * 64,
-            name="photos-1",
-            series="photos",
-            start=NOW - timedelta(minutes=1),
-        )
-    )
-    test_db.commit()
+    for order, repo in enumerate((remote, rebuilt, watched, empty), start=1):
+        _link(test_db, plan, repo, order)
+    return rebuilt
 
 
 @pytest.mark.unit
-def test_recreated_repository_stands_in_for_a_deleted_one(test_db, host, tmp_path):
+def test_deleted_system_repository_offers_the_plans_local_ones(test_db, host, tmp_path):
     plan, system = _system(test_db, host)
     _delete_system_repository(test_db, system)
-    external = _stand_in_setup(test_db, plan, tmp_path)
-    _other_plans_archive(test_db, external)
-    _plan_backup(test_db, plan, external, "this-machine-1")
+    rebuilt = _rebuilt(test_db, plan, tmp_path)
+    _run(test_db, plan, "completed")
 
     status = tms.build_status(test_db, now=NOW)
-    assert status["state"] == "protected"
-    assert status["repository_id"] == external.id
-    assert status["space_used_bytes"] == 7_000_000
-    # Only this plan's backups count, not the repository's newest archive.
-    assert status["last_snapshot_at"] == NOW - timedelta(minutes=20)
-    assert [entry["name"] for entry in status["timeline"]] == ["this-machine-1"]
-    assert status["last_restore_check"] is None
-    # A remote path is never in the data volume, and only a missing system
-    # repository asks for a re-point.
-    assert status["in_data_volume"] is False
-    assert status["sources_missing"] is False
-    assert test_db.get(Repository, external.id).system_role is None
-
-
-@pytest.mark.unit
-def test_stand_in_history_alone_is_not_protection(test_db, host, tmp_path):
-    plan, system = _system(test_db, host)
-    _delete_system_repository(test_db, system)
-    external = _stand_in_setup(test_db, plan, tmp_path)
-    _other_plans_archive(test_db, external)
-    # Even an archive named like this plan's: a name can't say who wrote it.
-    series = template_prefix(
-        plan.archive_name_template, job_name=plan.name, repo_name=external.name
-    )
-    test_db.add(
-        Archive(
-            repository_id=external.id,
-            borg_id="3" * 64,
-            name=f"{series}-2026-08-01T02:00:00",
-            series=series,
-            start=NOW - timedelta(days=120),
-        )
-    )
-    test_db.commit()
-    status = tms.build_status(test_db, now=NOW)
-    assert status["repository_id"] == external.id
-    assert status["last_snapshot_at"] is None
-    assert status["timeline"] == []
-    assert status["state"] == "warning"
-
-
-@pytest.mark.unit
-def test_no_stand_in_without_an_enabled_repository(test_db, host):
-    plan, system = _system(test_db, host)
-    _delete_system_repository(test_db, system)
-    status = tms.build_status(test_db, now=NOW)
+    # No more "Protected" next to "never" and "0 B": the card says what is
+    # missing and offers the repositories that can take its place.
     assert status["repository_id"] is None
-    assert status["last_snapshot_at"] is None
-    assert status["space_used_bytes"] is None
+    assert status["state"] == "warning"
+    assert status["adoptable_repositories"] == [
+        {"id": rebuilt.id, "name": rebuilt.name, "path": rebuilt.path}
+    ]
 
 
 @pytest.mark.unit
-def test_stand_in_details_follow_its_access_and_host_paths_stay_admin_only(
-    test_client,
-    admin_headers,
-    auth_headers,
-    test_db,
-    test_user,
-    host,
-    tmp_path,
-    monkeypatch,
+def test_no_choice_offered_while_the_system_repository_exists(test_db, host):
+    _system(test_db, host)
+    assert tms.build_status(test_db, now=NOW)["adoptable_repositories"] == []
+
+
+@pytest.mark.unit
+async def test_adopt_makes_the_rebuilt_repository_this_machines_own(
+    test_db, host, admin_user, tmp_path
 ):
     plan, system = _system(test_db, host)
     _delete_system_repository(test_db, system)
-    external = _stand_in_setup(test_db, plan, tmp_path)
-    _plan_backup(test_db, plan, external, "this-machine-1")
-    monkeypatch.setattr(tms, "_skipped_paths", lambda *a: ["/etc/secret"])
+    rebuilt = _rebuilt(test_db, plan, tmp_path)
+    _run(test_db, plan, "completed")
+
+    result = await tms.adopt_repository(test_db, admin_user, rebuilt.id)
+
+    assert result == {"plan_id": plan.id, "repository_id": rebuilt.id}
+    test_db.expire_all()
+    assert tm.system_repository(test_db).id == rebuilt.id
+    assert test_db.get(Repository, rebuilt.id).restore_check_cron_expression
+    plan = test_db.get(BackupPlan, plan.id)
+    assert rebuilt.path in json.loads(plan.exclude_patterns)
+    status = tms.build_status(test_db, now=NOW)
+    assert status["repository_id"] == rebuilt.id
+    assert status["state"] == "protected"
+    assert status["last_snapshot_at"] == NOW - timedelta(minutes=10)
+    assert status["space_used_bytes"] == 3_000_000
+    assert status["adoptable_repositories"] == []
+
+
+@pytest.mark.unit
+async def test_adopt_refuses_what_cannot_be_this_machines_own(
+    test_db, host, admin_user, tmp_path
+):
+    plan, system = _system(test_db, host)
+    # While the system repository exists, there is nothing to replace.
+    with pytest.raises(HTTPException) as taken:
+        await tms.adopt_repository(test_db, admin_user, system.id)
+    assert taken.value.status_code == 409
+
+    _delete_system_repository(test_db, system)
+    _rebuilt(test_db, plan, tmp_path)
+    other_path = tmp_path / "other"
+    other_path.mkdir()
+    (other_path / "config").write_text("[repository]\n")
+    unlinked = Repository(name="Other", path=str(other_path), repository_type="local")
+    test_db.add(unlinked)
+    test_db.commit()
+    by_name = {r.name: r for r in test_db.query(Repository).all()}
+    for name in ("NAS", "Watched", "Empty folder", "Other"):
+        with pytest.raises(HTTPException) as refused:
+            await tms.adopt_repository(test_db, admin_user, by_name[name].id)
+        assert refused.value.status_code == 422, name
+    assert tm.system_repository(test_db) is None
+
+
+@pytest.mark.unit
+def test_only_admins_see_and_choose_a_replacement(
+    test_client, admin_headers, auth_headers, test_db, host, tmp_path
+):
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    rebuilt = _rebuilt(test_db, plan, tmp_path)
+
+    other = test_client.get("/api/this-machine", headers=auth_headers).json()
+    assert other["adoptable_repositories"] == []
+    body = {"repository_id": rebuilt.id}
+    refused = test_client.post(
+        "/api/this-machine/repository", json=body, headers=auth_headers
+    )
+    assert refused.status_code == 403
 
     admin = test_client.get("/api/this-machine", headers=admin_headers).json()
-    other = test_client.get("/api/this-machine", headers=auth_headers).json()
-    assert admin["repository_id"] == external.id
-    assert admin["skipped_paths"] == ["/etc/secret"]
-    assert other["repository_id"] is None and other["space_used_bytes"] is None
-    assert other["last_snapshot_at"] is None
-    assert other["in_data_volume"] == tm.plan_sources()[3]
-    assert other["timeline"] == [] and other["skipped_paths"] == []
-    assert other["state"] == admin["state"]
-
-    test_db.add(
-        UserRepositoryPermission(
-            user_id=test_user.id, repository_id=external.id, role="viewer"
-        )
+    assert [r["id"] for r in admin["adoptable_repositories"]] == [rebuilt.id]
+    adopted = test_client.post(
+        "/api/this-machine/repository", json=body, headers=admin_headers
     )
-    test_db.commit()
-    viewer = test_client.get("/api/this-machine", headers=auth_headers).json()
-    assert viewer["repository_id"] == external.id
-    assert viewer["space_used_bytes"] == 7_000_000
-    assert viewer["last_snapshot_at"] is not None
-    assert [entry["name"] for entry in viewer["timeline"]] == ["this-machine-1"]
-    # The paths come from every repository of the run, not just this one.
-    assert viewer["skipped_paths"] == []
+    assert adopted.status_code == 200
+    assert adopted.json()["repository_id"] == rebuilt.id
 
 
 @pytest.mark.unit

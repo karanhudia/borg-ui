@@ -3,7 +3,7 @@ import { useTheme } from '@mui/material/styles'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 import { ThisMachineCard } from './ThisMachineCard'
-import { notSetUpStatus, protectedStatus } from './thisMachineFixtures'
+import { noRepositoryStatus, notSetUpStatus, protectedStatus } from './thisMachineFixtures'
 import { makeT, TokenContext } from './tokens'
 
 // Follows the Storybook theme toolbar, so each story renders both modes.
@@ -126,4 +126,12 @@ export const WarningNoReadAll: Story = {
 
 export const OneSnapshot: Story = {
   args: { status: { ...protectedStatus, timeline: protectedStatus.timeline.slice(-1) } },
+}
+
+export const NoRepository: Story = {
+  args: { status: noRepositoryStatus, onAdopt: fn() },
+}
+
+export const NoRepositoryNothingToChoose: Story = {
+  args: { status: { ...noRepositoryStatus, adoptable_repositories: [] }, onAdopt: fn() },
 }

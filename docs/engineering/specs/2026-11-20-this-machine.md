@@ -238,6 +238,13 @@ so before they confirm.
   disk, add a NAS or server (existing add-repository flow pre-attached to the
   plan), copy to cloud (existing rclone sync on the local repository). Dismiss
   hides it for 30 days.
+- With the system repository deleted (#1764), the card shows Warning and no
+  figures, since they would read as never backed up. An admin chooses one of
+  the plan's Borg repositories on this machine to become This machine's own
+  (`POST /api/this-machine/repository`): it takes the system role and its
+  guards, gets the weekly restore check and is excluded from the plan. With
+  none to choose, the card offers re-point, which creates a new one. Setup
+  still never takes over a repository a user made by itself.
 
 ### UI rules that apply
 

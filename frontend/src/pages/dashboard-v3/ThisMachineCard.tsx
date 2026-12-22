@@ -20,7 +20,12 @@ import { formatBytes, parseBackendDate } from '../../utils/dateUtils'
 import { ThisMachineNudge } from './ThisMachineNudge'
 import { ThisMachineTimeline } from './ThisMachineTimeline'
 import { useT, type Tokens } from './tokens'
-import type { ThisMachineEstimate, ThisMachineState, ThisMachineStatus } from './useThisMachine'
+import type {
+  ThisMachineAdoptable,
+  ThisMachineEstimate,
+  ThisMachineState,
+  ThisMachineStatus,
+} from './useThisMachine'
 
 export const READ_ALL_DOCS_URL =
   'https://docs.borgui.com/installation#reading-every-file-on-the-host'
@@ -31,6 +36,7 @@ export interface ThisMachineCardProps {
   estimate?: ThisMachineEstimate
   settingUp?: boolean
   repointing?: boolean
+  adopting?: boolean
   now?: Date
   browseHref: (archiveId?: number) => string
   onAddDisk: () => void
@@ -39,6 +45,7 @@ export interface ThisMachineCardProps {
   onDismissNudge: () => void
   onSetUp: () => void
   onRepoint: () => void
+  onAdopt?: (repositoryId: number) => void
   onAddDatabase?: (name: string) => void
   onSaveKit?: () => void
   onRestoreSettings?: () => void
@@ -88,6 +95,68 @@ function Notice({
         {children}
       </Typography>
     </Stack>
+  )
+}
+
+const INLINE_BUTTON = {
+  textTransform: 'none',
+  p: 0,
+  minWidth: 0,
+  verticalAlign: 'baseline',
+} as const
+
+/** This machine's own repository was deleted (#1764): say so in place of
+ *  figures that would read as never backed up, and let an admin choose the
+ *  repository that holds its snapshots now. */
+function NoRepositoryNotice({
+  repositories,
+  canManage,
+  adopting,
+  repointing,
+  onAdopt,
+  onRepoint,
+}: {
+  repositories: ThisMachineAdoptable[]
+  canManage: boolean
+  adopting?: boolean
+  repointing?: boolean
+  onAdopt?: (repositoryId: number) => void
+  onRepoint: () => void
+}) {
+  const T = useT()
+  const { t } = useTranslation()
+  return (
+    <Notice icon={Database} color={T.amber}>
+      {t('dashboard.thisMachine.noRepository')}
+      {canManage && (
+        <Stack spacing={0.5} sx={{ mt: 0.75, alignItems: 'flex-start' }}>
+          {repositories.length > 0 && onAdopt ? (
+            <>
+              <span>{t('dashboard.thisMachine.noRepositoryChoose')}</span>
+              {repositories.map((repository) => (
+                <Button
+                  key={repository.id}
+                  size="small"
+                  title={repository.path}
+                  onClick={() => onAdopt(repository.id)}
+                  disabled={adopting}
+                  sx={INLINE_BUTTON}
+                >
+                  {t('dashboard.thisMachine.useRepository', { name: repository.name })}
+                </Button>
+              ))}
+            </>
+          ) : (
+            <span>
+              {t('dashboard.thisMachine.noRepositoryNone')}{' '}
+              <Button size="small" onClick={onRepoint} disabled={repointing} sx={INLINE_BUTTON}>
+                {t('dashboard.thisMachine.createRepository')}
+              </Button>
+            </span>
+          )}
+        </Stack>
+      )}
+    </Notice>
   )
 }
 
@@ -264,40 +333,53 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
         />
       ) : (
         <Stack spacing={1.75}>
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: {
-                xs: 'repeat(2, minmax(0, 1fr))',
-                md: 'repeat(4, minmax(0, 1fr))',
-              },
-              gap: { xs: 1.5, md: 2 },
-            }}
-          >
-            <Fact
-              label={t('dashboard.thisMachine.lastSnapshot')}
-              value={
-                status.last_snapshot_at
-                  ? relative(status.last_snapshot_at)
-                  : t('dashboard.thisMachine.never')
-              }
+          {status.repository_id === null ? (
+            <NoRepositoryNotice
+              repositories={status.adoptable_repositories ?? []}
+              canManage={canManage}
+              adopting={props.adopting}
+              repointing={props.repointing}
+              onAdopt={props.onAdopt}
+              onRepoint={props.onRepoint}
             />
-            <Fact
-              label={t('dashboard.thisMachine.nextSnapshot')}
-              value={
-                status.next_snapshot_at
-                  ? relative(status.next_snapshot_at)
-                  : t('dashboard.thisMachine.notYet')
-              }
-            />
-            <Fact
-              label={t('dashboard.thisMachine.spaceUsed')}
-              value={status.space_used_bytes ? formatBytes(status.space_used_bytes) : '0 B'}
-            />
-            <Fact label={t('dashboard.thisMachine.restoreCheck')} value={checkValue} />
-          </Box>
+          ) : (
+            <>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: {
+                    xs: 'repeat(2, minmax(0, 1fr))',
+                    md: 'repeat(4, minmax(0, 1fr))',
+                  },
+                  gap: { xs: 1.5, md: 2 },
+                }}
+              >
+                <Fact
+                  label={t('dashboard.thisMachine.lastSnapshot')}
+                  value={
+                    status.last_snapshot_at
+                      ? relative(status.last_snapshot_at)
+                      : t('dashboard.thisMachine.never')
+                  }
+                />
+                <Fact
+                  label={t('dashboard.thisMachine.nextSnapshot')}
+                  value={
+                    status.next_snapshot_at
+                      ? relative(status.next_snapshot_at)
+                      : t('dashboard.thisMachine.notYet')
+                  }
+                />
+                <Fact
+                  label={t('dashboard.thisMachine.spaceUsed')}
+                  value={status.space_used_bytes ? formatBytes(status.space_used_bytes) : '0 B'}
+                />
+                <Fact label={t('dashboard.thisMachine.restoreCheck')} value={checkValue} />
+              </Box>
 
-          <ThisMachineTimeline snapshots={status.timeline} browseHref={props.browseHref} />
+              <ThisMachineTimeline snapshots={status.timeline} browseHref={props.browseHref} />
+            </>
+          )}
 
           {status.sources_missing && (
             <Notice icon={FolderX} color={T.amber}>

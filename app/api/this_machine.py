@@ -52,6 +52,12 @@ class LastRestore(BaseModel):
     rollback_dir: Optional[str] = None
 
 
+class AdoptableRepository(BaseModel):
+    id: int
+    name: str
+    path: str
+
+
 class ThisMachineStatus(BaseModel):
     enabled: bool
     configured: bool
@@ -76,6 +82,7 @@ class ThisMachineStatus(BaseModel):
     last_restore: Optional[LastRestore] = None
     new_databases: list[str]
     timeline: list[TimelineEntry]
+    adoptable_repositories: list[AdoptableRepository] = []
 
 
 @router.get("", response_model=ThisMachineStatus)
@@ -87,24 +94,11 @@ def get_status(
     repository = (
         db.get(Repository, status["repository_id"]) if status["repository_id"] else None
     )
-    can_view = _can_view(db, current_user, repository)
-    if not can_view:
+    if not _can_view(db, current_user, repository):
         status.update(timeline=[], skipped_paths=[])
-    if repository is not None and repository.system_role is None:
-        # A stand-in for a deleted system repository (#1764) is an ordinary
-        # repository: its details are for its viewers, and host paths, read
-        # from the whole plan run, stay admin-only.
-        if current_user.role != "admin":
-            status["skipped_paths"] = []
-        if not can_view:
-            # Where the stand-in lives is its viewers' to know; others get
-            # the default location's answer, as with no repository at all.
-            status.update(
-                repository_id=None,
-                last_snapshot_at=None,
-                space_used_bytes=None,
-                in_data_volume=tm.plan_sources()[3],
-            )
+    if current_user.role != "admin":
+        # Only an admin can choose one; names and paths stay theirs to see.
+        status["adoptable_repositories"] = []
     return status
 
 
@@ -128,6 +122,20 @@ def dismiss_nudge(
     db: Session = Depends(get_db),
 ) -> dict:
     return {"nudge_dismissed_until": tms.dismiss_nudge(db)}
+
+
+class AdoptRepository(BaseModel):
+    repository_id: int
+
+
+@router.post("/repository")
+async def adopt_repository(
+    body: AdoptRepository,
+    current_user: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Make a rebuilt repository This machine's own (#1764)."""
+    return await tms.adopt_repository(db, current_user, body.repository_id)
 
 
 @router.post("/repoint")
