@@ -276,14 +276,34 @@ async def test_adopt_makes_the_rebuilt_repository_this_machines_own(
     plan, system = _system(test_db, host)
     _delete_system_repository(test_db, system)
     rebuilt = _rebuilt(test_db, plan, tmp_path)
+    # A cloud mirror leaves it a repository on this machine, and a paused
+    # restore check is turned back on.
+    remote = RcloneRemote(name="cloud", provider="s3")
+    test_db.add(remote)
+    test_db.commit()
+    test_db.add(
+        RepositoryStorage(
+            repository_id=rebuilt.id, backend="rclone", rclone_remote_id=remote.id
+        )
+    )
+    rebuilt.restore_check_cron_expression = "0 3 * * 0"
+    rebuilt.restore_check_schedule_enabled = False
+    test_db.commit()
     _run(test_db, plan, "completed")
+    test_db.expire_all()
+    choices = tms.build_status(test_db, now=NOW)["adoptable_repositories"]
+    assert [choice["id"] for choice in choices] == [rebuilt.id]
 
     result = await tms.adopt_repository(test_db, admin_user, rebuilt.id)
+    # Choosing it again only finishes what a failed first try left undone.
+    assert await tms.adopt_repository(test_db, admin_user, rebuilt.id) == result
 
     assert result == {"plan_id": plan.id, "repository_id": rebuilt.id}
     test_db.expire_all()
     assert tm.system_repository(test_db).id == rebuilt.id
-    assert test_db.get(Repository, rebuilt.id).restore_check_cron_expression
+    adopted = test_db.get(Repository, rebuilt.id)
+    assert adopted.restore_check_cron_expression == "0 3 * * 0"
+    assert adopted.restore_check_schedule_enabled is True
     plan = test_db.get(BackupPlan, plan.id)
     assert rebuilt.path in json.loads(plan.exclude_patterns)
     status = tms.build_status(test_db, now=NOW)
@@ -299,13 +319,8 @@ async def test_adopt_refuses_what_cannot_be_this_machines_own(
     test_db, host, admin_user, tmp_path
 ):
     plan, system = _system(test_db, host)
-    # While the system repository exists, there is nothing to replace.
-    with pytest.raises(HTTPException) as taken:
-        await tms.adopt_repository(test_db, admin_user, system.id)
-    assert taken.value.status_code == 409
-
     _delete_system_repository(test_db, system)
-    _rebuilt(test_db, plan, tmp_path)
+    rebuilt = _rebuilt(test_db, plan, tmp_path)
     other_path = tmp_path / "other"
     other_path.mkdir()
     (other_path / "config").write_text("[repository]\n")
@@ -318,6 +333,21 @@ async def test_adopt_refuses_what_cannot_be_this_machines_own(
             await tms.adopt_repository(test_db, admin_user, by_name[name].id)
         assert refused.value.status_code == 422, name
     assert tm.system_repository(test_db) is None
+
+    # Once one is This machine's own, there is nothing left to replace.
+    second_path = tmp_path / "second"
+    second_path.mkdir()
+    (second_path / "config").write_text("[repository]\n")
+    second = Repository(
+        name="Second disk", path=str(second_path), repository_type="local"
+    )
+    test_db.add(second)
+    test_db.commit()
+    _link(test_db, plan, second, 9)
+    await tms.adopt_repository(test_db, admin_user, rebuilt.id)
+    with pytest.raises(HTTPException) as taken:
+        await tms.adopt_repository(test_db, admin_user, second.id)
+    assert taken.value.status_code == 409
 
 
 @pytest.mark.unit

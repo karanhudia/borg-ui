@@ -99,13 +99,23 @@ def _plan_repositories(db: Session, plan: BackupPlan) -> list[Repository]:
     )
 
 
+def _on_this_machine(repository: Repository) -> bool:
+    """Where the repository itself lives: a cloud mirror of a local
+    repository leaves it local."""
+    return not (
+        repository.repository_type in ("ssh", "sftp", "rclone")
+        or repository.connection_id
+        or repository.executor_type == "agent"
+    )
+
+
 def _adoptable(repository: Repository) -> bool:
     """A repository that can become This machine's own: a full Borg
     repository on this machine. A remote one would read as gone to re-point
     (`_repository_gone`), which would then replace it."""
     return (
         repository.mode != "observe"
-        and not is_off_machine(repository, None)
+        and _on_this_machine(repository)
         and not _repository_gone(repository)
     )
 
@@ -346,7 +356,8 @@ async def adopt_repository(db: Session, user: User, repository_id: int) -> dict:
             raise HTTPException(
                 status_code=404, detail={"key": "backend.errors.thisMachine.notSetUp"}
             )
-        if tm.system_repository(db) is not None:
+        current = tm.system_repository(db)
+        if current is not None and current.id != repository_id:
             raise HTTPException(
                 status_code=409,
                 detail={"key": "backend.errors.thisMachine.hasRepository"},
@@ -359,11 +370,28 @@ async def adopt_repository(db: Session, user: User, repository_id: int) -> dict:
                 status_code=422,
                 detail={"key": "backend.errors.thisMachine.cannotAdopt"},
             )
+        # The role comes last, so a step that fails leaves nothing half
+        # adopted; choosing the same repository again finishes the rest.
+        await _activate_restore_check(db, user, repository)
+        tm._ensure_repository_excluded(db, plan, repository)
         repository.system_role = tm.THIS_MACHINE_ROLE
         db.commit()
-        await tm._ensure_restore_check(db, user, repository)
-        tm._ensure_repository_excluded(db, plan, repository)
         return {"plan_id": plan.id, "repository_id": repository.id}
+
+
+async def _activate_restore_check(
+    db: Session, user: User, repository: Repository
+) -> None:
+    """The weekly restore check a system repository has, running: an adopted
+    repository may carry a schedule someone paused."""
+    await tm._ensure_restore_check(db, user, repository)
+    if not repository.restore_check_schedule_enabled:
+        from app.api.repositories import update_restore_check_schedule
+
+        update_restore_check_schedule(
+            repository.id, {"schedule_enabled": True}, user, db
+        )
+        db.refresh(repository)
 
 
 async def repoint(db: Session, user: User) -> dict:
