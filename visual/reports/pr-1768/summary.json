@@ -1,47 +1,29 @@
 {
-  "generatedAt": "2026-12-22T13:33:48.455Z",
+  "generatedAt": "2026-12-22T13:41:31.143Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1768 visual report",
     "commitSha": "c47b73278fe3",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/51070395647"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/51071948229"
   },
   "totals": {
     "baseline": 1622,
     "actual": 1626,
     "compared": 1622,
-    "changed": 2,
+    "changed": 1,
     "added": 4,
     "removed": 0,
-    "unchanged": 1620
+    "unchanged": 1621
   },
   "changed": [
     {
-      "fileName": "components-codediffview--compose-file--mobile.png",
-      "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
-      "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
-      "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
-      "diffPixels": 102403,
+      "fileName": "components-archives-filepeekdialog--view--mobile.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--view--mobile.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--view--mobile.png",
+      "diffPixels": 542,
       "totalPixels": 329160,
-      "diffRatio": 0.31110402235994655,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-codediffview--identical--mobile.png",
-      "baselinePath": "images/baseline/components-codediffview--identical--mobile.png",
-      "actualPath": "images/actual/components-codediffview--identical--mobile.png",
-      "diffPath": "images/diff/components-codediffview--identical--mobile.png",
-      "diffPixels": 101406,
-      "totalPixels": 329160,
-      "diffRatio": 0.308075100255195,
+      "diffRatio": 0.0016466156276582816,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -1352,9 +1334,6 @@
       "fileName": "components-archives-filepeekdialog--not-text.png"
     },
     {
-      "fileName": "components-archives-filepeekdialog--view--mobile.png"
-    },
-    {
       "fileName": "components-archives-filepeekdialog--view.png"
     },
     {
@@ -1604,7 +1583,13 @@
       "fileName": "components-checkwarningdialog--conflicting-advanced-flags.png"
     },
     {
+      "fileName": "components-codediffview--compose-file--mobile.png"
+    },
+    {
       "fileName": "components-codediffview--compose-file.png"
+    },
+    {
+      "fileName": "components-codediffview--identical--mobile.png"
     },
     {
       "fileName": "components-codediffview--identical.png"
