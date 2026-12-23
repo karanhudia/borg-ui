@@ -297,6 +297,28 @@ def test_equal_files_listed_alike_are_told_apart_by_their_change_time(tmp_path):
 
 
 @pytest.mark.unit
+def test_a_file_listed_twice_takes_no_other_file(tmp_path, unshown):
+    for number in (0, 1):
+        (tmp_path / unshown(number)).write_bytes(b"same")
+    first, second = (
+        _item("name-?", b"same") | {"isoctime": f"2026-12-23T10:00:00.00000{n}"}
+        for n in (1, 2)
+    )
+    for listing in ([first, first, second], [first, second, first]):
+        result = compare_restored_probe_paths(listing, ["."], tmp_path)
+        assert result.problems == []
+        assert result.files == 2
+
+
+@pytest.mark.unit
+def test_a_lost_file_is_not_compared_with_one_listed_alike(tmp_path, unshown):
+    (tmp_path / unshown(1)).write_bytes(b"second")
+    listing = [_item("name-?", b"first"), _item("name-?", b"second")]
+    result = compare_restored_probe_paths(listing, ["."], tmp_path)
+    assert (result.missing, result.mismatched) == (["name-?"], [])
+
+
+@pytest.mark.unit
 def test_a_file_listed_twice_is_one_restored_file(tmp_path, unshown):
     """Borg lists a file once for each source that holds it."""
     for name in ("page?a=1", unshown(0)):

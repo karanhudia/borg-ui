@@ -236,6 +236,7 @@ def compare_restored_probe_paths(
     # The change time tells it from another file listed alike.
     taken: dict[tuple, Path] = {}
     digests: dict[Path, str] = {}
+    unplaced: list[dict] = []
     counted: set[str] = set()
     # Also where only the file with a real `?` was restored.
     for item in items:
@@ -256,17 +257,13 @@ def compare_restored_probe_paths(
                 item.get(k)
                 for k in ("path", "type", "size", "sha256", "source", "isoctime")
             )
-            found = _take(unlisted[path], expected, digests)
-            if found is not None:
+            if key not in taken:
+                found = _take(unlisted[path], expected, digests)
+                if found is None:
+                    unplaced.append(item)
+                    continue
                 taken[key] = found
-            elif key in taken:
-                found = taken[key]
-            elif unlisted[path]:
-                found = unlisted[path].pop(0)
-            else:
-                result.missing.append(path)
-                continue
-            target = found
+            target = taken[key]
         elif not os.path.lexists(target):
             result.missing.append(path)
             continue
@@ -283,4 +280,14 @@ def compare_restored_probe_paths(
             result.bytes += int((match or expected[0]).get("size") or 0)
         if match is None:
             result.mismatched.append(path)
+    # Only now, so that no file that another item matches is taken for these.
+    for item in unplaced:
+        path = item["path"]
+        if not unlisted[path]:
+            result.missing.append(path)
+            continue
+        unlisted[path].pop(0)
+        result.files += 1
+        result.bytes += int(item.get("size") or 0)
+        result.mismatched.append(path)
     return result
