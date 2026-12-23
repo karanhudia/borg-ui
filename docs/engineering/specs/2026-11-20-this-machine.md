@@ -245,9 +245,7 @@ so before they confirm.
   guards, gets the weekly restore check and is excluded from the plan. With
   none to choose, the card offers re-point, which then creates a new one and
   keeps the plan's folders and excludes, unless none of the folders exist on
-  this host. The same-disk nudge still shows meanwhile; only "copy to cloud"
-  waits for a repository. Setup still never takes over a repository a user
-  made by itself.
+  this host. Setup still never takes over a repository a user made by itself.
 
 ### UI rules that apply
 

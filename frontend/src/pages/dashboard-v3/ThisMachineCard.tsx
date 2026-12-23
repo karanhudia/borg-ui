@@ -231,7 +231,9 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
   const dismissed =
     status.nudge_dismissed_until != null &&
     parseBackendDate(status.nudge_dismissed_until).getTime() > now
-  const showNudge = status.configured && !status.off_machine && !dismissed
+  // With no repository of its own, the nudge's actions have nothing to act on.
+  const showNudge =
+    status.configured && status.repository_id !== null && !status.off_machine && !dismissed
   const check = status.last_restore_check
   const checkValue = check?.finished_at
     ? t(
@@ -452,7 +454,6 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
               onAddDisk={props.onAddDisk}
               onAddServer={props.onAddServer}
               onCopyToCloud={props.onCopyToCloud}
-              copyToCloudDisabled={status.repository_id === null}
               onDismiss={props.onDismissNudge}
             />
           )}
