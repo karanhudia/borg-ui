@@ -228,3 +228,120 @@ def test_restored_files_without_read_permission_are_still_compared(tmp_path):
     finally:
         (tmp_path / "d").chmod(0o700)
     assert result.problems == [] and result.files == 1
+
+
+@pytest.fixture(params=["bytes", "stand-in"])
+def unshown(request, monkeypatch):
+    """A name whose last character a Borg 1 listing gives as `?`. APFS takes
+    only UTF-8, so the stand-in runs everywhere and the bytes on Linux."""
+    from app.services import restore_check_probe
+
+    if request.param == "bytes":
+        if sys.platform == "darwin":
+            pytest.skip("APFS refuses names that are not UTF-8")
+        return lambda number: os.fsdecode(b"name-" + bytes([0xF0 + number]))
+    monkeypatch.setattr(
+        restore_check_probe,
+        "_printable",
+        lambda line: line.replace("x", "?").replace("y", "?"),
+        raising=False,
+    )
+    return lambda number: "name-" + "xy"[number]
+
+
+@pytest.mark.unit
+def test_a_borg1_name_that_is_not_utf8_is_found(tmp_path, unshown):
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc" / unshown(0)).write_bytes(b"first")
+    listing = [_item("etc", kind="d"), _item("etc/name-?", b"first")]
+    assert compare_restored_probe_paths(listing, ["etc"], tmp_path).problems == []
+
+    (tmp_path / "etc" / unshown(0)).write_bytes(b"wrong")
+    result = compare_restored_probe_paths(listing, ["etc"], tmp_path)
+    assert result.mismatched == ["etc/name-?"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("lost", [None, "literal", 0, 1])
+def test_names_listed_alike_are_each_compared(tmp_path, unshown, lost):
+    """No restored file stands for two listed ones."""
+    names = {"literal": "name-?", 0: unshown(0), 1: unshown(1)}
+    contents = {"literal": b"first", 0: b"second", 1: b"other"}
+    (tmp_path / "etc").mkdir()
+    for key, name in names.items():
+        if key != lost:
+            (tmp_path / "etc" / name).write_bytes(contents[key])
+    listing = [_item("etc/name-?", content) for content in contents.values()]
+    result = compare_restored_probe_paths(listing, ["etc"], tmp_path)
+    assert bool(result.problems) is (lost is not None)
+    assert len(result.missing) == (0 if lost is None else 1)
+
+
+@pytest.mark.unit
+def test_two_names_listed_alike_need_two_restored_files(tmp_path):
+    (tmp_path / "name-?").write_bytes(b"same")
+    listing = [_item("name-?", b"same"), _item("name-?", b"else")]
+    result = compare_restored_probe_paths(listing, ["."], tmp_path)
+    assert result.problems
+
+
+@pytest.mark.unit
+def test_a_file_listed_twice_is_one_restored_file(tmp_path, unshown):
+    """Borg lists a file once for each source that holds it."""
+    for name in ("page?a=1", unshown(0)):
+        (tmp_path / name).write_bytes(b"same")
+    (tmp_path / "plain").write_bytes(b"same")
+    names = ("page?a=1", "name-?", "plain")
+    listing = [_item(name, b"same") for name in names] * 2
+    result = compare_restored_probe_paths(listing, ["."], tmp_path)
+    assert result.problems == []
+    assert (result.files, result.bytes) == (3, 12)
+
+
+@pytest.mark.unit
+def test_a_hard_link_matches_either_original_listed_alike(tmp_path):
+    for name in ("name-?", "link"):
+        (tmp_path / name).write_bytes(b"first")
+    link = _item("link") | {"type": "h", "size": 0, "sha256": "", "source": "name-?"}
+    originals = [_item("name-?", b"first"), _item("name-?", b"longer")]
+    for masters in (originals, originals[::-1]):
+        result = compare_restored_probe_paths([link], ["link"], tmp_path, masters)
+        assert result.problems == []
+        assert result.bytes == 5
+
+    (tmp_path / "link").write_bytes(b"wrong")
+    result = compare_restored_probe_paths([link], ["link"], tmp_path, originals)
+    assert result.mismatched == ["link"]
+
+
+@pytest.mark.unit
+def test_a_file_listed_exactly_stands_for_no_other_name(tmp_path, unshown):
+    """Borg 2 lists the bytes of a name, beside a literal `?` that is lost."""
+    (tmp_path / unshown(0)).write_bytes(b"same")
+    listing = [_item(unshown(0), b"same"), _item("name-?", b"same")]
+    for items in (listing, listing[::-1]):
+        result = compare_restored_probe_paths(items, ["."], tmp_path)
+        assert result.missing == ["name-?"]
+        assert result.files == 1
+
+
+@pytest.mark.unit
+def test_a_readable_file_that_refuses_a_chmod_is_compared(restored, monkeypatch):
+    """Borg restores the immutable flag, and such a file refuses any chmod."""
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError(1, "Operation not permitted")
+
+    (restored / "etc").chmod(0o500)  # a missing bit, so that a chmod is tried
+    monkeypatch.setattr(os, "chmod", refuse)
+    result = compare_restored_probe_paths(_archive(), ["etc"], restored)
+    assert result.problems == []
+
+
+@pytest.mark.unit
+def test_problem_lines_can_be_written_to_the_log(tmp_path):
+    """Borg 2 gives the exact bytes of a name, which UTF-8 cannot hold."""
+    name = os.fsdecode(b"etc/a\xff")
+    result = compare_restored_probe_paths([_item(name, b"x")], ["etc"], tmp_path)
+    assert result.missing == [name]
+    "\n".join(result.log_lines()).encode("utf-8")
