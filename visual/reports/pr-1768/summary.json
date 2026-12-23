@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-23T02:59:55.842Z",
+  "generatedAt": "2026-12-23T03:16:52.946Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1768 visual report",
     "commitSha": "ecfeb3ff8099",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/51232831266"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/51235779620"
   },
   "totals": {
     "baseline": 1622,
     "actual": 1626,
     "compared": 1622,
-    "changed": 3,
+    "changed": 1,
     "added": 4,
     "removed": 0,
-    "unchanged": 1619
+    "unchanged": 1621
   },
   "changed": [
     {
@@ -21,9 +21,9 @@
       "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
       "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
       "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
-      "diffPixels": 6450,
+      "diffPixels": 28930,
       "totalPixels": 329160,
-      "diffRatio": 0.01959533357637623,
+      "diffRatio": 0.08789038765342083,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -32,42 +32,6 @@
       "actual": {
         "width": 390,
         "height": 844
-      }
-    },
-    {
-      "fileName": "components-codediffview--identical--mobile.png",
-      "baselinePath": "images/baseline/components-codediffview--identical--mobile.png",
-      "actualPath": "images/actual/components-codediffview--identical--mobile.png",
-      "diffPath": "images/diff/components-codediffview--identical--mobile.png",
-      "diffPixels": 101406,
-      "totalPixels": 329160,
-      "diffRatio": 0.308075100255195,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
-      }
-    },
-    {
-      "fileName": "components-codediffview--identical.png",
-      "baselinePath": "images/baseline/components-codediffview--identical.png",
-      "actualPath": "images/actual/components-codediffview--identical.png",
-      "diffPath": "images/diff/components-codediffview--identical.png",
-      "diffPixels": 279966,
-      "totalPixels": 1024000,
-      "diffRatio": 0.273404296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
       }
     }
   ],
@@ -1623,6 +1587,12 @@
     },
     {
       "fileName": "components-codediffview--compose-file.png"
+    },
+    {
+      "fileName": "components-codediffview--identical--mobile.png"
+    },
+    {
+      "fileName": "components-codediffview--identical.png"
     },
     {
       "fileName": "components-commandpreview--borg-2-remote-path--mobile.png"
