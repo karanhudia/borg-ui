@@ -484,6 +484,38 @@ describe('analytics gating', () => {
     expect(names).toContain('Backup - Finish')
   })
 
+  it('retries a failed preference read on its own', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(true)
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(sent().map((e) => e.name)).toContain('Backup - Start')
+  })
+
+  it('sends error reports without the old identity while the preference is unavailable', async () => {
+    const a = await load()
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    a.enqueueErrorReport({ message: 'boom' })
+    await vi.advanceTimersByTimeAsync(5500)
+    const report = sent().find((e) => e.name === 'Error - Report')
+    expect(report).toBeDefined()
+    expect(report.instance_key).toBeUndefined()
+    expect(report.user_key).toBeUndefined()
+  })
+
+  it('keeps the outgoing queue bounded while every slot is busy', async () => {
+    const a = await load()
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as unknown as typeof fetch
+    for (let i = 0; i < 2000; i++) a.trackEvent('Backup', 'Start', { i })
+    expect(a.queuedEventCount()).toBeLessThanOrEqual(500)
+  })
+
   it('gives fresh events their own retry budget next to a requeued retry', async () => {
     const a = await load()
     const names = (init: unknown): string[] =>

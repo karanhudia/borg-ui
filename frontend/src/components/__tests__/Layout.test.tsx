@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
+import { act } from '@testing-library/react'
 import { renderWithProviders, screen, userEvent, waitFor } from '../../test/test-utils'
 import Layout from '../Layout'
 
@@ -195,6 +196,23 @@ describe('Layout', () => {
 
     expect(await screen.findByText('Consent Banner')).toBeInTheDocument()
     expect(loadUserPreferenceMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the consent banner once Settings saves an answer', async () => {
+    hasConsentBeenGivenMock.mockReturnValue(false)
+    const { markConsentSaved } = await import('../../utils/analytics')
+
+    renderLayout(
+      <Layout>
+        <div>Page Content</div>
+      </Layout>
+    )
+
+    expect(await screen.findByText('Consent Banner')).toBeInTheDocument()
+    act(() => markConsentSaved())
+    await waitFor(() => {
+      expect(screen.queryByText('Consent Banner')).not.toBeInTheDocument()
+    })
   })
 
   it('hides the consent banner after consent is handled', async () => {

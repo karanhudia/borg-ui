@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { hasConsentBeenGiven, loadUserPreference, setAnalyticsPlan } from '../utils/analytics'
+import {
+  hasConsentBeenGiven,
+  loadUserPreference,
+  onConsentSaved,
+  setAnalyticsPlan,
+} from '../utils/analytics'
 import AnalyticsConsentBanner from './AnalyticsConsentBanner'
 import AnnouncementModal from './AnnouncementModal'
 import AppHeader from './AppHeader'
@@ -74,6 +79,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     }
     checkConsent()
   }, [])
+
+  // An answer saved anywhere (the banner or Settings) closes the banner.
+  useEffect(
+    () =>
+      onConsentSaved(() => {
+        setShowConsentBanner(false)
+      }),
+    []
+  )
 
   useEffect(() => {
     if (previousBackendTargetId.current === activeBackendTarget.id) {

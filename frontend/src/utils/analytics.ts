@@ -66,6 +66,8 @@ const MAX_ATTEMPTS = 3
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_EVENT_AGE_MS = 60_000
 const MAX_IN_FLIGHT_BATCHES = 4
+// What may wait for a send slot; beyond it the oldest are dropped.
+const MAX_QUEUED = 500
 const activeDeliveries = new Set<AbortController>()
 
 const cancelRetries = (): void => {
@@ -342,6 +344,13 @@ export const flushAnalytics = (keepalive = false): void => {
 // Attempts a requeued retry has used, so going back through the queue does not reset them.
 const usedAttempts = new WeakMap<OutgoingEvent, number>()
 
+const trimQueue = (): void => {
+  if (queue.length > MAX_QUEUED) queue.splice(0, queue.length - MAX_QUEUED)
+}
+
+/** Events waiting for a send slot (for tests). */
+export const queuedEventCount = (): number => queue.length
+
 const sendBatch = (
   events: OutgoingEvent[],
   keepalive: boolean,
@@ -353,6 +362,7 @@ const sendBatch = (
   if (activeDeliveries.size >= MAX_IN_FLIGHT_BATCHES) {
     events.forEach((event) => usedAttempts.set(event, attempt))
     queue.unshift(...events)
+    trimQueue()
     return
   }
   events = events.filter(
@@ -473,6 +483,7 @@ const enqueue = (
     ...(props ? { props } : {}),
   })
   if (releasedAt !== undefined) deliveryClock.set(queue[queue.length - 1], releasedAt)
+  trimQueue()
   if (force) flushAnalytics(true)
   else if (queue.length >= MAX_BATCH) flushAnalytics()
   else scheduleFlush()
@@ -486,13 +497,15 @@ const sendErrorReport = (props: Props): void => {
     source: 'app',
     name: 'Error - Report',
     session_key: sessionKey,
-    ...(instanceKey ? { instance_key: instanceKey } : {}),
-    ...(userKey ? { user_key: userKey } : {}),
+    // While the preference cannot be read the keys may belong to the previous backend.
+    ...(instanceKey && !preferenceUnavailable ? { instance_key: instanceKey } : {}),
+    ...(userKey && !preferenceUnavailable ? { user_key: userKey } : {}),
     path: currentRoute(),
     ...(currentAppVersion ? { app_version: currentAppVersion } : {}),
     ...(currentPlan ? { plan: currentPlan } : {}),
     props,
   })
+  trimQueue()
   if (queue.length >= MAX_BATCH) flushAnalytics()
   else scheduleFlush()
 }
@@ -534,7 +547,29 @@ export const enqueueErrorReport = (props: Props): void => {
 export const loadUserPreference = async (): Promise<void> => {
   // A superseded read leaves cleanup to its successor; running it here could
   // cancel that successor's delivery generation.
-  if (await readPreference()) settleAfterLoad()
+  if (!(await readPreference())) return
+  settleAfterLoad()
+  scheduleReadRetry()
+}
+
+// A failed read keeps tracking shut; try again a few times instead of waiting for a remount.
+const MAX_READ_RETRIES = 3
+let readRetries = 0
+let readRetryTimer: ReturnType<typeof setTimeout> | null = null
+const scheduleReadRetry = (): void => {
+  if (!preferenceUnavailable) {
+    readRetries = 0
+    return
+  }
+  if (readRetryTimer || readRetries >= MAX_READ_RETRIES) return
+  readRetryTimer = setTimeout(
+    () => {
+      readRetryTimer = null
+      readRetries++
+      void loadUserPreference()
+    },
+    2000 * 2 ** readRetries
+  )
 }
 
 const settleAfterLoad = (): void => {
@@ -627,6 +662,14 @@ export const hasConsentBeenGiven = (): boolean | null => {
  */
 export const markConsentSaved = (): void => {
   consentAnswers++
+  consentSavedListeners.forEach((listener) => listener())
+}
+
+const consentSavedListeners = new Set<() => void>()
+/** Runs `listener` whenever a consent answer is saved; returns an unsubscribe. */
+export const onConsentSaved = (listener: () => void): (() => void) => {
+  consentSavedListeners.add(listener)
+  return () => consentSavedListeners.delete(listener)
 }
 
 export const resetOptOutCache = async (): Promise<void> => {
