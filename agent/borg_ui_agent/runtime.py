@@ -18,6 +18,7 @@ from agent.borg_ui_agent.client import AgentClient
 from agent.borg_ui_agent.config import AgentConfig
 from agent.borg_ui_agent.filesystem import execute_filesystem_browse_job
 from agent.borg_ui_agent.repository_ops import (
+    RESTORE_PROBE_HASHES_CAPABILITY,
     execute_repository_operation_job,
     execute_storage_usage_job,
 )
@@ -54,6 +55,8 @@ DEFAULT_CAPABILITIES = [
     "repository.key_export",
     # reads a restore's target.existing_files (0.1.17)
     "repository.restore.existing_files",
+    # compares restored probe paths with the archive (#1753)
+    RESTORE_PROBE_HASHES_CAPABILITY,
     "repository.check",
     "repository.prune",
     # applies a prune's match_archives filter (issue #1549)

@@ -10,6 +10,7 @@ import os
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -35,6 +36,7 @@ from agent.borg_ui_agent.borg_flags import parse_borg_flags
 from agent.borg_ui_agent.children import track_child
 from agent.borg_ui_agent.cancel import (
     CANCEL_POLL_SECONDS,
+    KEEPALIVE_SECONDS,
     KILL_GROUP_AFTER_SECONDS,
     SELF_CANCELLING_JOB_KINDS,
     cancel_requested,
@@ -56,6 +58,14 @@ from agent.borg_ui_agent.pipes import (
     close_bounded_pipe,
 )
 from agent.borg_ui_agent.borg_arguments import validate_operand
+from agent.borg_ui_agent.restore_probe import (
+    ComparisonStopped,
+    compare_restored_probe_paths,
+    is_pattern,
+    link_sources_to_resolve,
+    parse_archive_items,
+    source_pattern,
+)
 
 
 REPOSITORY_JOB_KINDS = {
@@ -173,6 +183,19 @@ LISTING_IDLE_SECONDS = 300
 # absolute instead, as a change listing's (`STREAM_DIFF_MAX_SECONDS`): the
 # server's budget from the payload, else an hour.
 LISTING_FILTERED_MAX_SECONDS = 3600
+
+# Advertised to the server: a restore's `verify` of the kind `probe_hashes`
+# compares the restored probe paths with the archive (#1753). An older agent
+# answers "verified" to a kind it does not know.
+RESTORE_PROBE_HASHES_CAPABILITY = "repository.restore.probe_hashes"
+
+# A probe listing reads every chunk of the probe paths for their hashes, so it
+# takes as long as their extract. Bounded by what the server waits for a job
+# without progress (`_AGENT_OP_NO_PROGRESS_MAX_SECONDS`).
+PROBE_LISTING_MAX_SECONDS = 6 * 3600
+PROBE_KEEPALIVE_SECONDS = KEEPALIVE_SECONDS
+# Hard-link originals named in one listing: a command line has a size limit.
+PROBE_SOURCES_PER_LISTING = 200
 
 # One archive's delete in a `repository.delete_archives` job gets what a
 # `repository.delete_archive` job gets (`_execute_short_repository_operation`).
@@ -653,6 +676,25 @@ class RepositoryOperationPayload:
             return cmd
 
         raise ValueError(f"unsupported repository job kind: {self.job_kind}")
+
+    def archive_items_command(
+        self, paths: list[str], *, content_hashes: bool = True
+    ) -> list[str]:
+        """The archive's own listing of `paths`, with each item's size and
+        SHA-256 (mirrors BorgRouter.build_archive_items_command)."""
+        archive = _operation_archive(self.operation, self.job_kind)
+        flags = ["--json-lines"]
+        if content_hashes:
+            flags.extend(["--format", "{size}{sha256}"])
+        if self.borg_version == 2:
+            return [*self._base_borg2("list"), *flags, "--", archive, *paths]
+        return [
+            *self._base_borg1("list"),
+            *flags,
+            "--",
+            f"{self.repository_path}::{archive}",
+            *paths,
+        ]
 
     def delete_archive_command(self, archive: str) -> list[str]:
         """Delete one archive. The server passes the exact selector (an
@@ -2735,9 +2777,10 @@ def _execute_restore_operation(
     """Run `borg extract` into a destination on the node, streaming progress.
 
     Extraction is relative to the working directory, so we run it with cwd set
-    to the resolved target. Optionally verifies a restore-check canary on the
-    node afterwards and reports the verdict in the completion result; the server
-    maps that verdict onto the RestoreCheckJob status.
+    to the resolved target. Optionally verifies a restore check (its canary, or
+    its probe paths against the archive) on the node afterwards and reports the
+    verdict in the completion result; the server maps that verdict onto the
+    RestoreCheckJob status.
     """
     operation = payload.operation or {}
     try:
@@ -2883,7 +2926,45 @@ def _execute_restore_operation(
         }
         verify_spec = operation.get("verify")
         if verify_spec:
-            verification = _verify_restore(target_dir, verify_spec)
+
+            def log_line(message: str) -> None:
+                nonlocal sequence
+                client.send_log(
+                    job_id, sequence=sequence, stream="stderr", message=message
+                )
+                sequence += 1
+
+            def verify_probe_hashes(spec: dict[str, Any]) -> dict[str, Any]:
+                if not is_temp:
+                    # it changes the modes of what it reads
+                    return {
+                        "status": "failed",
+                        "message": "Probe paths are only compared in a "
+                        "temporary restore directory",
+                    }
+                return _verify_probe_hashes(
+                    job_id,
+                    payload,
+                    client,
+                    env,
+                    target_dir,
+                    spec,
+                    log_line=log_line,
+                    should_cancel=should_cancel,
+                )
+
+            try:
+                verification = _verify_restore(
+                    target_dir, verify_spec, verify_probe_hashes
+                )
+            except ComparisonStopped:
+                client.cancel_job(job_id)
+                return RepositoryOperationResult(
+                    job_id=job_id,
+                    status="canceled",
+                    return_code=return_code,
+                    message=f"{payload.job_kind} canceled",
+                )
             result_payload["verification"] = verification
             if verification.get("status") != "verified":
                 client.send_log(
@@ -2907,12 +2988,134 @@ def _execute_restore_operation(
             shutil.rmtree(target_dir, ignore_errors=True)
 
 
-def _verify_restore(target_dir: str, verify_spec: Any) -> dict[str, Any]:
-    if isinstance(verify_spec, dict) and verify_spec.get("kind") == "canary":
+def _verify_restore(
+    target_dir: str,
+    verify_spec: Any,
+    verify_probe_hashes: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    kind = verify_spec.get("kind") if isinstance(verify_spec, dict) else None
+    if kind == "canary":
         return _verify_canary(target_dir, verify_spec)
+    if kind == "probe_hashes":
+        return verify_probe_hashes(verify_spec)
     # Unknown/absent verification: the extract itself succeeded, so treat as
     # verified rather than failing a restore that actually produced files.
     return {"status": "verified"}
+
+
+class _ProbeListingFailed(Exception):
+    """The archive's listing cannot be compared with; the message says why."""
+
+
+def _verify_probe_hashes(
+    job_id: int,
+    payload: RepositoryOperationPayload,
+    client: AgentClient,
+    env: dict[str, str],
+    target_dir: str,
+    verify_spec: dict[str, Any],
+    *,
+    log_line: Callable[[str], None],
+    should_cancel: Optional[Callable[[], bool]],
+) -> dict[str, Any]:
+    """Compare the restored probe paths with the archive's own listing of them
+    (mirrors RestoreCheckService.execute_restore_check). Raises
+    ComparisonStopped when the job is cancelled meanwhile."""
+    done = threading.Event()
+    cancelled = threading.Event()
+
+    def _watch_cancel() -> None:
+        while not done.wait(CANCEL_POLL_SECONDS):
+            if cancel_requested(should_cancel):
+                cancelled.set()
+                return
+
+    def _keep_alive() -> None:
+        # Neither a listing nor the hashing reports anything on its own.
+        while not done.wait(PROBE_KEEPALIVE_SECONDS):
+            try:
+                client.send_progress(job_id, {})
+            except Exception:  # noqa: BLE001 - a keepalive is best effort
+                pass
+
+    def list_items(paths: list[str], *, content_hashes: bool = True) -> list[dict]:
+        cmd = payload.archive_items_command(paths, content_hashes=content_hashes)
+        try:
+            run = _run_captured(
+                cmd,
+                env,
+                cancelled.is_set,
+                timeout=PROBE_LISTING_MAX_SECONDS,
+                text=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            if isinstance(exc, OSError):
+                reason = str(exc)
+            else:
+                reason = "timed out"
+            raise _ProbeListingFailed(reason) from exc
+        if cancelled.is_set():
+            raise ComparisonStopped
+        stderr = run.process.stderr.decode("utf-8", "replace").rstrip()
+        if stderr:
+            log_line(stderr)
+        return_code = run.process.returncode
+        if return_code != 0 and not is_warning_return_code(return_code):
+            raise _ProbeListingFailed(f"exit code {return_code}")
+        if run.output_incomplete or run.foreign_bytes:
+            raise _ProbeListingFailed("its output is not complete or not Borg's alone")
+        return parse_archive_items(run.process.stdout.decode("utf-8", "replace"))
+
+    for target in (_watch_cancel, _keep_alive):
+        threading.Thread(target=target, daemon=True).start()
+    try:
+        paths = _restore_paths(verify_spec)
+        # Borg 1 gives the restore root the mode of an archived `.` directory.
+        if stat.S_IMODE(os.stat(target_dir).st_mode) != 0o700:
+            os.chmod(target_dir, 0o700)
+        items = list_items(paths)
+        masters: list[dict] = []
+        # Borg 1 hard links whose original is outside the probe paths: the
+        # original carries the size and digest.
+        sources = [source_pattern(source) for source in link_sources_to_resolve(items)]
+        for start in range(0, len(sources), PROBE_SOURCES_PER_LISTING):
+            masters += list_items(sources[start : start + PROBE_SOURCES_PER_LISTING])
+        # One listing cannot tell which pattern matched what: beside other
+        # probes, each pattern is listed on its own.
+        unmatched_patterns: Optional[list[str]] = None
+        if len(paths) > 1:
+            unmatched_patterns = [
+                path
+                for path in paths
+                if is_pattern(path) and not list_items([path], content_hashes=False)
+            ]
+        comparison = compare_restored_probe_paths(
+            items, paths, target_dir, masters, unmatched_patterns, cancelled
+        )
+    except _ProbeListingFailed as exc:
+        return {
+            "status": "failed",
+            "message": f"Could not list the probe paths in the archive ({exc})",
+        }
+    except (OSError, ValueError) as exc:
+        if cancelled.is_set():
+            raise ComparisonStopped from exc
+        return {
+            "status": "failed",
+            "message": f"Could not compare the probe paths with the archive: {exc}",
+        }
+    finally:
+        done.set()
+    if cancelled.is_set():
+        raise ComparisonStopped
+    if comparison.problems:
+        return {
+            "status": "failed",
+            "message": comparison.failure_message(),
+            "problems": comparison.problem_lines(),
+            "summary": comparison.summary(),
+        }
+    return {"status": "verified", "summary": comparison.summary()}
 
 
 def _verify_canary(target_dir: str, verify_spec: dict[str, Any]) -> dict[str, Any]:

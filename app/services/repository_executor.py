@@ -254,6 +254,10 @@ def _agent_source_paths(
 # key, so it is sent only to an agent that reads it.
 RESTORE_CANARY_CAPABILITY = "backup.restore_canary"
 
+# Advertised by an agent that compares restored probe paths with the archive
+# (#1753). An older one answers "verified" without looking, so it is not asked.
+RESTORE_PROBE_HASHES_CAPABILITY = "repository.restore.probe_hashes"
+
 # Advertised by an agent whose prune applies an operation's `match_archives`
 # (issue #1549). An older one ignores the key and prunes every archive, so a
 # scoped prune is refused for it rather than sent.

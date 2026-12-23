@@ -161,11 +161,37 @@ _MODE_LABELS = {
 }
 
 
-# Spec 2026-12-15 phase 4: the agent side of the comparison is #1753.
+# Spec 2026-12-15 phase 4: an agent from before #1753 does not compare.
 AGENT_PROBE_NOT_COMPARED = (
-    "Probe path contents are not compared with the archive on agents yet; "
-    "this check verifies the extract only"
+    "Probe path contents are not compared with the archive by this agent's "
+    "version; this check verifies the extract only"
 )
+
+
+def _agent_compares_probe_paths(db, repository: Repository) -> bool:
+    from app.services.repository_executor import RESTORE_PROBE_HASHES_CAPABILITY
+
+    agent = (
+        db.get(AgentMachine, repository.agent_machine_id)
+        if repository.agent_machine_id is not None
+        else None
+    )
+    capabilities = (agent.capabilities if agent is not None else None) or []
+    return RESTORE_PROBE_HASHES_CAPABILITY in capabilities
+
+
+def _agent_probe_summary(verification) -> dict[str, int] | None:
+    """The counts of an agent's comparison, or None when it reports none."""
+    summary = verification.get("summary") if isinstance(verification, dict) else None
+    if not isinstance(summary, dict):
+        return None
+    counts = {
+        key: summary.get(key)
+        for key in ("files", "bytes", "missing", "mismatched", "absent_paths")
+    }
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        return None
+    return counts
 
 
 def _record_where_it_runs(
@@ -758,9 +784,9 @@ class RestoreCheckService:
         """Run a restore check by delegating to the repository's managed agent.
 
         Lists archives on the node, extracts the latest one into a throwaway
-        directory the agent owns, and (for canary mode) verifies the canary
-        manifest on the node. The agent's verdict is mapped onto the
-        restore check operation's status.
+        directory the agent owns, and verifies the canary manifest or compares
+        the probe paths with the archive on the node. The agent's verdict is
+        mapped onto the restore check operation's status.
         """
         from app.services.agent_job_dispatcher import dispatch_agent_job_best_effort
         from app.services.repository_executor import (
@@ -797,8 +823,6 @@ class RestoreCheckService:
                 "Restore paths: "
                 + (", ".join(restore_paths) if restore_paths else "full archive")
             )
-            if mode == "Probe Paths":
-                raw_logs.append(AGENT_PROBE_NOT_COMPARED)
             raw_logs.append("Taken up again after a server restart")
             await self._finish_agent_restore_check(
                 db, job, job_id, repository, kept_agent_job_id, raw_logs
@@ -806,8 +830,6 @@ class RestoreCheckService:
             return
 
         raw_logs.append(f"Mode: {mode}")
-        if mode == "Probe Paths":
-            raw_logs.append(AGENT_PROBE_NOT_COMPARED)
         job.status = "running"
         job.started_at = datetime.utcnow()
         job.progress = 5
@@ -865,7 +887,7 @@ class RestoreCheckService:
         )
         db.commit()
 
-        # 2. Build the restore operation (paths + optional canary verify).
+        # 2. Build the restore operation (paths + what the agent verifies).
         if full_archive:
             restore_paths: list[str] = []
             extract_paths = restore_paths
@@ -887,7 +909,10 @@ class RestoreCheckService:
         else:
             restore_paths = probe_paths
             extract_paths = restore_paths
-            verify = None
+            if _agent_compares_probe_paths(db, repository):
+                verify = {"kind": "probe_hashes", "paths": restore_paths}
+            else:
+                verify = None
 
         raw_logs.append(f"Archive: {archive_name}")
         raw_logs.append(
@@ -975,6 +1000,7 @@ class RestoreCheckService:
             return
 
         self._append_agent_logs(db, raw_logs, agent_job_id)
+        queued = self._queued_agent_check(db, agent_job_id)
         self._apply_agent_restore_check_result(
             db,
             job,
@@ -983,12 +1009,10 @@ class RestoreCheckService:
             result,
             raw_logs,
             finished_at=self._agent_job_finished_at(db, agent_job_id),
+            probe_paths=queued[0] == "probe_paths",
         )
         await self._send_completion_notification(
-            db=db,
-            repository=repository,
-            job=job,
-            queued=self._queued_agent_check(db, agent_job_id),
+            db=db, repository=repository, job=job, queued=queued
         )
 
     @staticmethod
@@ -1289,12 +1313,19 @@ class RestoreCheckService:
         raw_logs: list[str],
         *,
         finished_at: datetime | None = None,
+        probe_paths: bool = False,
     ) -> None:
         finished_at = finished_at or datetime.utcnow()
         job.completed_at = finished_at
         job.progress = 100
         warning = bool(result.get("warning")) if isinstance(result, dict) else False
         verification = result.get("verification") if isinstance(result, dict) else None
+        probe_summary = _agent_probe_summary(verification) if probe_paths else None
+        if probe_summary is not None:
+            job.operation.result = {
+                **(job.operation.result or {}),
+                "probe_verification": probe_summary,
+            }
 
         if isinstance(verification, dict):
             vstatus = verification.get("status")
@@ -1304,6 +1335,13 @@ class RestoreCheckService:
                     raw_logs.append(
                         f"Verified canary files: {', '.join(verified_files)}"
                     )
+                if probe_summary is not None:
+                    raw_logs.append(
+                        f"Verified {probe_summary['files']} file(s), "
+                        f"{probe_summary['bytes']} bytes against the archive's SHA-256"
+                    )
+                elif probe_paths:
+                    raw_logs.append(AGENT_PROBE_NOT_COMPARED)
                 job.status = "completed_with_warnings" if warning else "completed"
                 job.progress_message = (
                     "Restore verification completed with warnings"
@@ -1327,8 +1365,18 @@ class RestoreCheckService:
                 )
                 job.progress_message = "Restore verification failed"
                 raw_logs.append(job.error_message)
+                if probe_paths:
+                    problems = verification.get("problems")
+                    raw_logs.extend(
+                        line
+                        for line in (problems if isinstance(problems, list) else [])
+                        if isinstance(line, str)
+                    )
         else:
-            # Full-archive / probe mode: success is the extract itself.
+            # Full-archive mode, and probe paths on an agent that does not
+            # compare them: success is the extract itself.
+            if probe_paths:
+                raw_logs.append(AGENT_PROBE_NOT_COMPARED)
             job.status = "completed_with_warnings" if warning else "completed"
             job.progress_message = (
                 "Restore verification completed with warnings"

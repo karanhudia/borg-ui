@@ -1879,7 +1879,7 @@ async def test_an_agent_probe_check_says_content_is_not_compared(
     verification = testing_session_local()
     refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
     log_text = Path(refreshed.log_file_path).read_text(encoding="utf-8")
-    assert "not compared with the archive on agents yet" in log_text
+    assert "not compared with the archive by this agent's version" in log_text
     verification.close()
 
 
@@ -2132,3 +2132,123 @@ async def test_the_restore_root_is_reopened_before_the_listing(
         == "completed"
     )
     verification.close()
+
+
+@pytest.fixture
+def agent_probe_check(testing_session_local, db_session, agent_restore_check):
+    """Runs a probe check whose agent reports `result`: the queued operation,
+    the check as it ended, and its log."""
+    from app.services.repository_executor import RESTORE_PROBE_HASHES_CAPABILITY
+
+    agent, repo, other = agent_restore_check
+    other.status = "completed"  # only one check per repository at a time
+
+    async def run(result, *, compares=True):
+        if compares:
+            agent.capabilities = [*agent.capabilities, RESTORE_PROBE_HASHES_CAPABILITY]
+        job = _probe_job(db_session, repo, ["etc", "/srv/data"])
+        queued = {}
+
+        async def agent_restores(agent_job):
+            queued.update(agent_job.payload["operation"])
+            agent_job.status = "completed"
+            agent_job.result = result
+
+        await _run_agent_restore_check(
+            testing_session_local, db_session, repo, job, agent_restores
+        )
+        db_session.expire_all()
+        ended = resolve_maintenance_job(db_session, job.id, "restore_check")
+        log_text = Path(ended.log_file_path).read_text(encoding="utf-8")
+        last_check = db_session.get(Repository, repo.id).last_restore_check
+        return queued, ended, log_text, last_check
+
+    return run
+
+
+def _counts(**counts):
+    return {
+        "files": 2,
+        "bytes": 30,
+        "missing": 0,
+        "mismatched": 0,
+        "absent_paths": 0,
+        **counts,
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [False, True])
+async def test_an_agent_probe_check_stores_the_comparison(agent_probe_check, warning):
+    queued, ended, log_text, last_check = await agent_probe_check(
+        {
+            "warning": warning,
+            "verification": {"status": "verified", "summary": _counts()},
+        }
+    )
+    assert queued["verify"] == {"kind": "probe_hashes", "paths": ["etc", "/srv/data"]}
+    assert queued["paths"] == ["etc", "/srv/data"]
+    assert ended.status == ("completed_with_warnings" if warning else "completed")
+    assert ended.operation.result["probe_verification"] == _counts()
+    assert "Verified 2 file(s), 30 bytes against the archive's SHA-256" in log_text
+    assert "not compared" not in log_text
+    assert last_check is not None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_problem_the_agent_found_fails_the_check(agent_probe_check):
+    message = "Probe path verification failed: 1 file(s) with content that differs"
+    _queued, ended, log_text, last_check = await agent_probe_check(
+        {
+            "warning": False,
+            "verification": {
+                "status": "failed",
+                "message": message,
+                "problems": ["Content differs from the archive: etc/hosts"],
+                "summary": _counts(mismatched=1),
+            },
+        }
+    )
+    assert ended.status == "failed"
+    assert ended.error_message == message
+    assert ended.operation.result["probe_verification"] == _counts(mismatched=1)
+    assert "Content differs from the archive: etc/hosts" in log_text
+    assert last_check is None
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_an_agent_without_the_capability_is_not_asked_to_compare(
+    agent_probe_check,
+):
+    queued, ended, log_text, _last = await agent_probe_check({}, compares=False)
+    assert "verify" not in queued
+    assert ended.status == "completed"
+    assert "verifies the extract only" in log_text
+    assert "probe_verification" not in (ended.operation.result or {})
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "verification",
+    [
+        {"status": "verified"},
+        {"status": "verified", "summary": {"files": 1}},
+        {"status": "verified", "summary": _counts(files="2")},
+        {"status": "verified", "summary": _counts(bytes=-1)},
+    ],
+)
+async def test_a_verdict_without_counts_is_not_logged_as_compared(
+    agent_probe_check, verification
+):
+    """An agent that does not know the verify kind answers "verified"."""
+    _queued, ended, log_text, _last = await agent_probe_check(
+        {"verification": verification}
+    )
+    assert ended.status == "completed"
+    assert "verifies the extract only" in log_text
+    assert "against the archive's SHA-256" not in log_text
+    assert "probe_verification" not in (ended.operation.result or {})
