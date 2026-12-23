@@ -111,13 +111,18 @@ def _on_this_machine(repository: Repository) -> bool:
 
 def _adoptable(repository: Repository) -> bool:
     """A repository that can become This machine's own: a full Borg
-    repository on this machine. A remote one would read as gone to re-point
-    (`_repository_gone`), which would then replace it."""
-    return (
-        repository.mode != "observe"
-        and _on_this_machine(repository)
-        and not _repository_gone(repository)
-    )
+    repository on this machine that can be excluded from the plan. A remote
+    one would read as gone to re-point (`_repository_gone`), which would then
+    replace it. One that cannot be read is left out, not an error."""
+    try:
+        return (
+            repository.mode != "observe"
+            and _on_this_machine(repository)
+            and tm.excludable_by_name(repository)
+            and not _repository_gone(repository)
+        )
+    except OSError:
+        return False
 
 
 def _adoptable_repositories(db: Session, plan: BackupPlan) -> list[dict]:
@@ -408,8 +413,18 @@ async def repoint(db: Session, user: User) -> dict:
             )
         sources, excludes, repo_path, _ = tm.plan_sources()
         repository = tm.system_repository(db)
-        # Also on a retry, once the new repository exists.
-        keep_sources = not _sources_missing(plan, repository)
+        if _sources_missing(plan, repository):
+            # Before the old repository is retired: a retry after a failed
+            # create no longer sees that the host has changed.
+            plan.source_directories = json.dumps(sources)
+            # Backups read source_locations first, so both move together.
+            plan.source_locations = json.dumps(
+                normalize_source_locations(
+                    source_type="local", source_directories=sources
+                )
+            )
+            plan.exclude_patterns = json.dumps(excludes)
+            db.commit()
         if repository is None:
             # The default folder may hold a repository a user made there.
             repo_path, _ = tm.free_snapshot_location(
@@ -443,19 +458,6 @@ async def repoint(db: Session, user: User) -> dict:
             )
         # Outside the create: a retry after a failed first try fills it in.
         await tm._ensure_restore_check(db, user, repository)
-        if keep_sources:
-            tm._ensure_repository_excluded(db, plan, repository)
-        else:
-            plan.source_directories = json.dumps(sources)
-            # Backups read source_locations first, so both move together.
-            plan.source_locations = json.dumps(
-                normalize_source_locations(
-                    source_type="local", source_directories=sources
-                )
-            )
-            plan.exclude_patterns = json.dumps(
-                tm._excludes_for(tm._host_root(), repository, excludes, repo_path)
-            )
-            db.commit()
+        tm._ensure_repository_excluded(db, plan, repository)
         tm._ensure_link(db, plan, repository)
         return {"plan_id": plan.id, "repository_id": repository.id}

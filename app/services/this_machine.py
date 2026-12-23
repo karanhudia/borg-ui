@@ -219,6 +219,18 @@ def data_volume_excludes(repo_path: Path) -> list[str]:
     return [f"**/{name}" for name in names]
 
 
+def excludable_by_name(repository: Repository) -> bool:
+    """Whether the name patterns above only take This machine's own folders
+    out of the backup. A repository a user named `photos` in the data volume
+    would take every photos folder of the host with it."""
+    return not repository_in_data_volume(repository) or bool(
+        re.fullmatch(
+            rf"{re.escape(DATA_VOLUME_SNAPSHOT_DIR)}(-\d+)?",
+            Path(repository.path).name,
+        )
+    )
+
+
 def _present(path: Path) -> bool:
     try:
         return path.exists()

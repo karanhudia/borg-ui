@@ -351,6 +351,97 @@ async def test_adopt_refuses_what_cannot_be_this_machines_own(
 
 
 @pytest.mark.unit
+async def test_adopt_leaves_out_a_user_named_repository_in_the_data_volume(
+    test_db, host, admin_user, tmp_path, monkeypatch
+):
+    """The host path of the data volume is unknown, so a repository there is
+    excluded by folder name. `photos` would take every photos folder of the
+    host out of the backup; setup's own names are safe."""
+    data = tmp_path / "data"
+    monkeypatch.setattr(tm.settings, "data_dir", str(data))
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    repos = {}
+    for order, name in enumerate(("photos", "this-machine", "this-machine-2"), 1):
+        (data / name).mkdir(parents=True)
+        (data / name / "config").write_text("[repository]\n")
+        repos[name] = Repository(
+            name=name, path=str(data / name), repository_type="local"
+        )
+        test_db.add(repos[name])
+        test_db.commit()
+        _link(test_db, plan, repos[name], order)
+
+    choices = tms.build_status(test_db, now=NOW)["adoptable_repositories"]
+    assert [choice["name"] for choice in choices] == ["this-machine", "this-machine-2"]
+    with pytest.raises(HTTPException) as refused:
+        await tms.adopt_repository(test_db, admin_user, repos["photos"].id)
+    assert refused.value.status_code == 422
+    test_db.expire_all()
+    plan = test_db.get(BackupPlan, plan.id)
+    assert "**/photos" not in json.loads(plan.exclude_patterns)
+
+
+@pytest.mark.unit
+def test_an_unreadable_repository_is_not_offered(test_db, host, tmp_path, monkeypatch):
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    rebuilt = _rebuilt(test_db, plan, tmp_path)
+    locked = Repository(
+        name="Locked", path=str(tmp_path / "locked"), repository_type="local"
+    )
+    test_db.add(locked)
+    test_db.commit()
+    _link(test_db, plan, locked, 9)
+    real_exists = Path.exists
+
+    def exists(path, **kwargs):
+        if path == tmp_path / "locked" / "config":
+            raise PermissionError(13, "Permission denied")
+        return real_exists(path, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    choices = tms.build_status(test_db, now=NOW)["adoptable_repositories"]
+    assert [choice["id"] for choice in choices] == [rebuilt.id]
+
+
+@pytest.mark.unit
+async def test_an_interrupted_host_move_is_finished_by_a_retry(
+    test_db, host, admin_user
+):
+    """The old repository is gone but one old folder exists here too. The
+    folders are worked out for this host even if the create fails first."""
+    plan, _ = _system(test_db, host)
+    plan.source_directories = json.dumps([str(host / "etc"), "/old-host/data"])
+    test_db.commit()
+    (host / "var/backups/borg-ui/config").unlink()
+
+    with (
+        patch.object(tm, "_create_repository", new=AsyncMock(side_effect=RuntimeError)),
+        pytest.raises(RuntimeError),
+    ):
+        await tms.repoint(test_db, admin_user)
+    assert tm.system_repository(test_db) is None
+    with (
+        patch(
+            "app.api.repositories.initialize_borg_repository",
+            new=AsyncMock(return_value={"success": True}),
+        ),
+        patch("app.api.repositories.mqtt_service.sync_state_with_db"),
+    ):
+        await tms.repoint(test_db, admin_user)
+
+    test_db.expire_all()
+    plan = test_db.get(BackupPlan, plan.id)
+    expected = [str(host / "etc"), str(host / "home")]
+    assert json.loads(plan.source_directories) == expected
+    assert [loc["paths"] for loc in json.loads(plan.source_locations)] == [expected]
+    excludes = json.loads(plan.exclude_patterns)
+    assert tm.system_repository(test_db).path in excludes
+    assert "**/.cache" in excludes
+
+
+@pytest.mark.unit
 def test_only_admins_see_and_choose_a_replacement(
     test_client, admin_headers, auth_headers, test_db, host, tmp_path
 ):
