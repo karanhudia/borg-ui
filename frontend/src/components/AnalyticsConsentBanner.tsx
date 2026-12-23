@@ -3,7 +3,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Paper, Typography, Button, Stack } from '@mui/material'
 import { BarChart3, ChevronRight } from 'lucide-react'
 import { settingsAPI } from '../services/api'
-import { resetOptOutCache, trackConsentResponse } from '../utils/analytics'
+import { markConsentSaved, resetOptOutCache, trackConsentResponse } from '../utils/analytics'
 
 interface AnalyticsConsentBannerProps {
   onConsentGiven: () => void
@@ -38,6 +38,7 @@ export default function AnalyticsConsentBanner({ onConsentGiven }: AnalyticsCons
       return
     }
     // Reset cache so tracking respects new preference
+    markConsentSaved()
     await resetOptOutCache()
     setSaving(null)
     onConsentGiven()

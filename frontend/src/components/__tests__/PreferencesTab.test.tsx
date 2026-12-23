@@ -75,7 +75,8 @@ describe('PreferencesTab', () => {
       expect(toast.success).toHaveBeenCalled()
     })
 
-    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 500)
+    // No page reload: it would throw away analytics events still held in this tab.
+    expect(setTimeoutSpy).not.toHaveBeenCalledWith(expect.any(Function), 500)
   })
 
   it('changes the UI language and persists the selection locally', async () => {

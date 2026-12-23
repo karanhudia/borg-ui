@@ -280,6 +280,27 @@ describe('analytics gating', () => {
     expect(a.getAnalyticsInstanceKey()).toBe(KEY)
   })
 
+  it('ignores a preference response begun after Allow but before the save landed', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackConsentResponse(true)
+    const req = await import('../../services/authRequest')
+    let finishStale: (v: unknown) => void = () => {}
+    const staleBody = { preferences: { ...prefs.value } }
+    vi.mocked(req.fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (finishStale = resolve)) as never
+    )
+    const stale = a.loadUserPreference()
+    await Promise.resolve()
+    a.markConsentSaved()
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    finishStale({ ok: true, json: async () => staleBody })
+    await stale
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toContain('Backup - Start')
+  })
+
   it('lets a refresh after Allow apply when an older read resumes mid-way', async () => {
     const a = await load({ analytics_enabled: false, analytics_consent_given: false })
     const api = await import('../../services/api')
@@ -423,6 +444,51 @@ describe('analytics gating', () => {
       body(init).some((e: { props: { i: number } }) => e.props.i === 0)
     ).length
     expect(tries).toBe(3)
+  })
+
+  it('holds new events while a failed read leaves the banner unanswered', async () => {
+    const a = await load({ analytics_consent_given: false })
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toContain('Backup - Start')
+  })
+
+  it('gives fresh events their own retry budget next to a requeued retry', async () => {
+    const a = await load()
+    const names = (init: unknown): string[] =>
+      JSON.parse((init as RequestInit).body as string).events.map((e: { name: string }) => e.name)
+    const pending: (() => void)[] = []
+    let failAll = false
+    globalThis.fetch = vi.fn((_url: unknown, init: unknown) => {
+      if (failAll || names(init).includes('Fail - X'))
+        return Promise.resolve(new Response(null, { status: 503 }))
+      return new Promise<Response>((resolve) =>
+        pending.push(() => resolve(new Response(null, { status: 204 })))
+      )
+    }) as unknown as typeof fetch
+    for (const name of ['H1', 'H2', 'H3']) {
+      a.trackEvent('Hold', name)
+      a.flushAnalytics()
+    }
+    a.trackEvent('Fail', 'X')
+    a.flushAnalytics()
+    await vi.advanceTimersByTimeAsync(10)
+    a.trackEvent('Hold', 'H4')
+    a.flushAnalytics()
+    // X's retry finds every slot busy and is requeued at attempt 2.
+    await vi.advanceTimersByTimeAsync(1500)
+    a.trackEvent('Fresh', 'Y')
+    failAll = true
+    pending.splice(0).forEach((finish) => finish())
+    await vi.advanceTimersByTimeAsync(30_000)
+    const tries = fetchMock().mock.calls.filter(([, init]) => names(init).includes('Fresh - Y'))
+    expect(tries).toHaveLength(3)
   })
 
   it('waits for a free delivery slot instead of dropping a batch', async () => {

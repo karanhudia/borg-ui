@@ -323,14 +323,17 @@ export const flushAnalytics = (keepalive = false): void => {
   }
   // Leave what does not fit in the free delivery slots queued; a finishing delivery flushes it.
   while (queue.length && activeDeliveries.size < MAX_IN_FLIGHT_BATCHES) {
+    // A requeued retry keeps its attempt count; fresh events must not inherit it.
+    const attempt = usedAttempts.get(queue[0]) ?? 1
     let count = 0
     // At least one event per batch; props are capped, so any single event fits.
     while (count < Math.min(MAX_BATCH, queue.length)) {
       const next = JSON.stringify({ events: queue.slice(0, count + 1) })
       if (count > 0 && bytes(next) > MAX_BYTES) break
       count++
+      if (count < queue.length && (usedAttempts.get(queue[count]) ?? 1) !== attempt) break
     }
-    sendBatch(queue.splice(0, count), keepalive)
+    sendBatch(queue.splice(0, count), keepalive, attempt)
   }
 }
 
@@ -342,7 +345,7 @@ const usedAttempts = new WeakMap<OutgoingEvent, number>()
 const sendBatch = (
   events: OutgoingEvent[],
   keepalive: boolean,
-  attempt = Math.max(1, ...events.map((event) => usedAttempts.get(event) ?? 1)),
+  attempt = 1,
   generation = deliveryGeneration
 ): void => {
   if (generation !== deliveryGeneration) return
@@ -424,8 +427,11 @@ const scheduleFlush = (): void => {
 // Usage events need an answer to the consent banner, not just the default `true`.
 // Kept out of `userOptedOut`, whose reset also drops queued error reports.
 // Analytics is on but the banner has not been answered yet.
+// A failed read is still unanswered, unless the last answer we saw was a decline.
 const awaitingConsent = (): boolean =>
-  preferenceLoaded && userOptedOut === false && consentGiven !== true
+  preferenceLoaded &&
+  consentGiven !== true &&
+  (userOptedOut === false || (preferenceUnavailable && !analyticsDeclined))
 
 const holdForConsent = (
   name: string,
@@ -615,6 +621,14 @@ export const hasConsentBeenGiven = (): boolean | null => {
 /**
  * Reload the preference after the user changes it
  */
+/**
+ * Call once a consent answer is saved, before reloading: reads begun before the
+ * save landed must not overwrite it.
+ */
+export const markConsentSaved = (): void => {
+  consentAnswers++
+}
+
 export const resetOptOutCache = async (): Promise<void> => {
   await loadUserPreference()
 }

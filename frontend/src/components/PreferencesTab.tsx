@@ -18,7 +18,12 @@ import SettingsCard from './SettingsCard'
 import { settingsAPI } from '../services/api'
 import { toast } from 'react-hot-toast'
 import { translateBackendKey } from '../utils/translateBackendKey'
-import { resetOptOutCache, trackOptOut, trackLanguageChange } from '../utils/analytics'
+import {
+  markConsentSaved,
+  resetOptOutCache,
+  trackOptOut,
+  trackLanguageChange,
+} from '../utils/analytics'
 import i18n from '../i18n'
 
 const LANGUAGES = [
@@ -64,13 +69,10 @@ export default function PreferencesTab() {
       toast.success(t('preferences.updatedSuccessfully'))
       queryClient.invalidateQueries({ queryKey: ['preferences'] })
 
-      // Reset analytics cache so the new preference takes effect immediately
+      // Apply the new preference in place. No page reload: that would throw away
+      // events this tab still holds for the answer.
+      markConsentSaved()
       await resetOptOutCache()
-
-      // Reload the page to reinitialize Umami with the new preferences
-      setTimeout(() => {
-        window.location.reload()
-      }, 500)
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onError: (error: any) => {
