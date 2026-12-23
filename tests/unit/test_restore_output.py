@@ -182,15 +182,55 @@ def test_paths_inside_a_denied_folder_take_no_room():
     assert output.denied_left_out == 0
 
 
-@pytest.mark.unit
-def test_a_deep_path_is_checked_in_time_linear_in_its_length():
+def _denied_line(path):
+    return f"{path}: open: [Errno 13] Permission denied"
+
+
+def _fastest_seconds(works, repeat=5):
+    """The fastest of a few runs of each work, the works taking turns: a
+    loaded machine slows some runs, not all, and a change of load reaches
+    every work alike."""
     import time
 
-    output = RestoreOutput()
-    output.add_stderr("a: open: [Errno 13] Permission denied")
-    deep = "/".join(["b"] * 30000)
-    started = time.perf_counter()
-    for _ in range(20):
-        output.add_stderr(f"{deep}: open: [Errno 13] Permission denied")
-    assert time.perf_counter() - started < 1.0
-    assert output.denied_paths() == ["a", deep]
+    fastest = [None] * len(works)
+    for _ in range(repeat):
+        for index, work in enumerate(works):
+            started = time.perf_counter()
+            work()
+            seconds = time.perf_counter() - started
+            if fastest[index] is None or seconds < fastest[index]:
+                fastest[index] = seconds
+    return fastest
+
+
+@pytest.mark.unit
+def test_a_deep_path_is_checked_in_time_linear_in_its_length():
+    # One path of 30000 components against 1000 paths of 30: the same number
+    # of components to take up and then to check again. A linear check takes
+    # about as long for both; one that builds every ancestor prefix takes
+    # hundreds of times longer for the deep one. The two take turns, so a
+    # slow machine slows both.
+    deep_lines = [_denied_line("/".join(["b"] * 30000))]
+    short_lines = [
+        _denied_line("/".join([f"c{n}"] + ["c"] * 29))
+        for n in range(DENIED_PATHS_LIMIT)
+    ]
+    outputs = []
+
+    def take_up_and_check(lines):
+        def work():
+            output = RestoreOutput()
+            for line in lines:
+                output.add_stderr(line)
+            for line in lines:
+                output.add_stderr(line)
+            outputs.append(output)
+
+        return work
+
+    deep_seconds, short_seconds = _fastest_seconds(
+        [take_up_and_check(deep_lines), take_up_and_check(short_lines)]
+    )
+    assert deep_seconds < 20 * short_seconds
+    assert outputs[-2].denied_paths() == ["/".join(["b"] * 30000)]
+    assert outputs[-1].denied_left_out == 0
