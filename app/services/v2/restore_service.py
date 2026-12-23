@@ -57,6 +57,9 @@ class RestoreV2Service:
             "-r",
             repository_path,
             "extract",
+            # Borg writes its progress_percent records, of which a restore
+            # counts the files it extracted, only with --progress.
+            "--progress",
             "--log-json",
             "--umask",
             "0022",

@@ -810,6 +810,74 @@ class TestRestoreServiceExecution:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
+    async def test_borg2_restore_warning_counts_files_and_completes_with_warnings(
+        self, testing_session_local, restore_job, restore_repository
+    ):
+        """Borg 2 writes progress_percent records only with --progress. Without
+        them no file is counted, and a warning exit reads as a restore that
+        extracted nothing."""
+        restore_repository.borg_version = 2
+        session = testing_session_local()
+        session.merge(restore_repository)
+        session.commit()
+        session.close()
+
+        service = RestoreService()
+        process = FakeRestoreProcess(
+            returncode=1,
+            stderr_chunks=[
+                json.dumps(
+                    {
+                        "type": "progress_percent",
+                        "current": 10,
+                        "total": 10,
+                        "info": ["docs/report.txt"],
+                        "finished": False,
+                    }
+                )
+                + "\n"
+            ],
+            stdout_lines=[],
+        )
+
+        notification_mock = SimpleNamespace(
+            send_restore_success=AsyncMock(return_value=None),
+            send_restore_failure=AsyncMock(return_value=None),
+        )
+
+        with (
+            patch("app.services.restore_service.SessionLocal", testing_session_local),
+            patch(
+                "app.services.restore_service.asyncio.create_subprocess_exec",
+                return_value=process,
+            ) as mock_exec,
+            patch(
+                "app.services.restore_service.notification_service",
+                notification_mock,
+            ),
+            patch("app.core.borg2.borg2.borg_cmd", "borg2"),
+        ):
+            await service._execute_local_to_local(
+                restore_job.id,
+                restore_job.repository,
+                restore_job.archive,
+                restore_job.destination,
+                None,
+            )
+
+        cmd = list(mock_exec.call_args.args)
+        assert cmd[0] == "borg2"
+        assert "--progress" in cmd[: cmd.index("--")]
+        verification = testing_session_local()
+        refreshed = resolve_restore_job(verification, restore_job.id)
+        assert refreshed.status == "completed_with_warnings"
+        assert refreshed.nfiles == 1
+        notification_mock.send_restore_success.assert_awaited_once()
+        notification_mock.send_restore_failure.assert_not_awaited()
+        verification.close()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
     async def test_local_restore_nonwarning_exit_marks_failed(
         self, testing_session_local, restore_job
     ):
