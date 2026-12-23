@@ -549,7 +549,7 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).not.toContain('Consent - Accept')
   })
 
-  it.each(['switch away and back', 'logout'])(
+  it.each(['switch away and back', 'logout', 'login page switch with a failed read'])(
     'drops an answer without a known user after a %s',
     async (how) => {
       const a = await load()
@@ -563,7 +563,17 @@ describe('analytics gating', () => {
       if (how === 'logout') {
         localStorage.removeItem('access_token')
         await b.loadUserPreference()
-        localStorage.setItem('access_token', 'token')
+        localStorage.setItem('access_token', 'next-login')
+      } else if (how !== 'switch away and back') {
+        // No Layout on the login page, so nothing announces the switch there and back,
+        // and the logged-out read fails too.
+        localStorage.removeItem('access_token')
+        const { authAPI } = await import('../../services/api')
+        vi.mocked(authAPI.getAuthConfig).mockRejectedValueOnce(new Error('offline'))
+        await b.loadUserPreference()
+        backend.id = 'remote'
+        backend.id = 'local'
+        localStorage.setItem('access_token', 'next-login')
       } else {
         backend.id = 'remote'
         b.onBackendTargetChange()

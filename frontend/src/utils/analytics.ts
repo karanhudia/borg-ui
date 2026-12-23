@@ -13,7 +13,7 @@ import axios from 'axios'
 import { apiErrorDiagnostics } from './apiErrorDiagnostics'
 import { authAPI } from '../services/api'
 import { fetchJsonForAuthMode } from '../services/authRequest'
-import { getActiveBackendTarget } from '../services/remoteBackends/storage'
+import { getActiveBackendTarget, getBackendAccessToken } from '../services/remoteBackends/storage'
 import { BASE_PATH } from './basePath'
 import { randomUuid } from './uuid'
 import { claimApiError, isCancelled, reportError } from './errorReporting'
@@ -96,6 +96,8 @@ let pendingForced: {
   at: { path: string; at: string }
   scope: string
   backend: string
+  // The login it was given under, compared in memory only and never sent.
+  token: string | null
 }[] = []
 // Usage events made while the consent banner is unanswered. They stay in this tab and
 // go out only on Allow; No thanks, an opt-out or closing the tab discards them.
@@ -482,7 +484,14 @@ const enqueue = (
   if (!force && awaitingConsent()) return holdForConsent(name, data, at)
   if (!instanceKey) {
     if (force && pendingForced.length < MAX_BATCH)
-      pendingForced.push({ name, data, at, scope: consentScope(), backend: activeBackend() })
+      pendingForced.push({
+        name,
+        data,
+        at,
+        scope: consentScope(),
+        backend: activeBackend(),
+        token: getBackendAccessToken(activeBackend()),
+      })
     return
   }
   if (!force && !canTrack()) return
@@ -627,11 +636,16 @@ const settleAfterLoad = (): void => {
   if (instanceKey) {
     const forced = pendingForced
     pendingForced = []
-    // An answer goes only to the backend it was given on; one whose user became
-    // unknown after an earlier read is dropped.
+    // An answer goes only to the backend and login it was given under: the next login
+    // may be another user. One whose user became unknown after an earlier read is dropped.
     const backend = activeBackend()
+    const token = getBackendAccessToken(backend)
     for (const event of forced)
-      if (event.backend === backend && (event.scope === ':' || event.scope === scope))
+      if (
+        event.backend === backend &&
+        event.token === token &&
+        (event.scope === ':' || event.scope === scope)
+      )
         enqueue(event.name, event.data, true, event.at)
   }
 }
@@ -656,8 +670,6 @@ const readPreference = async (): Promise<boolean> => {
       instanceKey = null
       userKey = null
       knownScope = UNKNOWN_SCOPE
-      // The next login may be another user: an unsent answer is not theirs.
-      pendingForced = []
       preferenceUnavailable = false
       preferenceLoaded = true
       return true
