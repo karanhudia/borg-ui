@@ -290,6 +290,7 @@ def test_a_failed_engine_check_is_retried_before_the_build(monkeypatch):
     import asyncio
 
     calls = []
+    sleeps = []
 
     def check(db):
         calls.append(1)
@@ -298,7 +299,9 @@ def test_a_failed_engine_check_is_retried_before_the_build(monkeypatch):
         return False
 
     async def no_sleep(_seconds):
-        return None
+        # The build retries for ever; without the pauses that would hang here.
+        sleeps.append(1)
+        assert len(sleeps) < 10, "the loop keeps failing"
 
     monkeypatch.setattr(path_search_index, "disable_if_unsupported", check)
     monkeypatch.setattr(path_search_index, "build_step", lambda db: True)

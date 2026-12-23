@@ -53,7 +53,8 @@ class TestEventsEndpoints:
         test_db.refresh(user)
 
         monkeypatch.setattr(
-            "app.core.security.verify_token", lambda token: user.username
+            "app.core.security.verify_access_token",
+            lambda token: {"sub": user.username},
         )
 
         async def fake_event_generator(user_id: str):

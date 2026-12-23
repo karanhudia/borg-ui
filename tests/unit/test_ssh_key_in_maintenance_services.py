@@ -74,9 +74,9 @@ def _mock_process(returncode=0):
     proc.returncode = returncode
     proc.pid = 12345
     proc.stdout = AsyncMock()
-    proc.stdout.__aiter__ = AsyncMock(return_value=iter([]))
+    proc.stdout.__aiter__.return_value = []
     proc.stderr = AsyncMock()
-    proc.stderr.__aiter__ = AsyncMock(return_value=iter([]))
+    proc.stderr.__aiter__.return_value = []
     proc.wait = AsyncMock(return_value=returncode)
     return proc
 
@@ -156,7 +156,7 @@ class TestPruneServiceSSHKey:
 
         with patch("app.services.prune_service.SessionLocal", return_value=mock_db):
             with patch(
-                "app.services.prune_service.asyncio.create_subprocess_exec",
+                "asyncio.create_subprocess_exec",
                 side_effect=fake_exec,
             ):
                 with patch("app.services.prune_service.settings") as mock_settings:
@@ -208,7 +208,7 @@ class TestPruneServiceSSHKey:
 
         with patch("app.services.prune_service.SessionLocal", return_value=mock_db):
             with patch(
-                "app.services.prune_service.asyncio.create_subprocess_exec",
+                "asyncio.create_subprocess_exec",
                 side_effect=fake_exec,
             ):
                 with patch("app.services.prune_service.settings") as mock_settings:
@@ -225,6 +225,7 @@ class TestPruneServiceSSHKey:
                         keep_yearly=1,
                     )
 
+        assert captured_env, "Borg was not started"
         assert "-i" not in _rsh_tokens(captured_env)
 
 

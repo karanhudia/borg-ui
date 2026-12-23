@@ -44,7 +44,7 @@ every page (⌘K or Ctrl+K). See [Search Your Backups](usage-guide#search-your-b
 | Storage | Repositories | Create, import, inspect, maintain, and restore from Borg repositories. A repository is the storage target. |
 | Backups | Backup Plans | Define what to back up, where it should go, when it should run, and what maintenance should run afterward. |
 | Backups | Backup | Run older repository-based backups or legacy backup jobs. New workflows should usually start from Backup Plans. |
-| Backups | Schedule | Review scheduled repository work, scheduled restore checks, and plan schedules from one operational view. |
+| Backups | Schedule | Review scheduled repository work, scheduled restore checks with their coverage across repositories, and plan schedules from one operational view. |
 | Backups | Archives | Browse archives, select files or folders, restore data, and run archive-level actions. |
 | Backups | Archive detail (`/archives/:repositoryId/:archiveId`) | Changes, Files, and Info tabs for one archive, reached from the Archives heatmap or list. |
 
@@ -80,7 +80,7 @@ administration.
 | --- | --- |
 | Licensing | Manage license status and plan-gated capabilities. |
 | System | Configure runtime settings, backup health thresholds, timeouts, and maintenance controls. The AI assistants (MCP) section turns MCP on or off and caps the level users may grant. Repository Monitoring holds the Automatic prune previews switch: turn it off and Borg UI stops comparing retention policies on its own, and the Prune Preview page runs one only when you press Compare now. |
-| Monitoring & Reports | Configure backup reports, monitoring behavior, and recent activity included in reports. |
+| Monitoring & Reports | Configure backup reports, monitoring behavior, and what reports include (recent activity, restore checks). Download the restore verification report as CSV. |
 | Background work | See how many repositories are in each background stage (connect, archive list, retention preview, file history, stats), click a stage to filter the table to its repositories, pause or resume a single stage or all of them, adjust index workers, and rebuild derived data. Retention preview reads Off while automatic prune previews are turned off. Visible to admins and operators. |
 | Repository settings, Performance step (Expert options) | How much a repository indexes in the background (everything, archives only, or off) and the paths file history skips. Reached by editing a repository. |
 | MQTT | Configure MQTT and Home Assistant integration: broker, credentials, QoS and TLS. State topics are always retained, so Home Assistant keeps its values after a restart. To publish, turn on Enable MQTT Publishing, enter the broker URL and select Save. Nothing is sent until the broker is reachable. |

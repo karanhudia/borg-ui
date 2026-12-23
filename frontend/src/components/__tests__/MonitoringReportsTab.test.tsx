@@ -16,6 +16,7 @@ vi.mock('../../services/api', () => ({
     updateSystemSettings: vi.fn(),
     runBackupMonitoring: vi.fn(),
     sendBackupReport: vi.fn(),
+    downloadRestoreCheckReport: vi.fn(),
   },
 }))
 
@@ -50,6 +51,7 @@ const systemSettings = {
   backup_reports_include_summary: true,
   backup_reports_include_stale_repositories: true,
   backup_reports_include_recent_activity: true,
+  backup_reports_include_restore_checks: true,
 }
 
 const response = (settings = systemSettings): AxiosResponse =>
@@ -131,6 +133,33 @@ describe('MonitoringReportsTab', () => {
     expect(
       screen.getByRole('button', { name: 'Send report now, Requires Pro plan' })
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Download restore verification (CSV)' })
+    ).toBeDisabled()
     expect(screen.getByRole('button', { name: /Save/i })).toBeDisabled()
+  }, 30000)
+
+  it('downloads the restore verification report as CSV', async () => {
+    vi.mocked(settingsAPI.downloadRestoreCheckReport).mockResolvedValue({
+      data: new Blob(['repository\n']),
+      headers: {
+        'content-disposition': 'attachment; filename="restore-verification-2026-05-20.csv"',
+      },
+    } as unknown as AxiosResponse<Blob>)
+    const createObjectURL = vi.fn(() => 'blob:report')
+    const revokeObjectURL = vi.fn()
+    Object.assign(URL, { createObjectURL, revokeObjectURL })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    renderWithProviders(<MonitoringReportsTab />)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Download restore verification (CSV)' })
+    )
+
+    await waitFor(() => expect(click).toHaveBeenCalled())
+    const link = click.mock.instances[0] as unknown as HTMLAnchorElement
+    expect(link.download).toBe('restore-verification-2026-05-20.csv')
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:report')
+    click.mockRestore()
   }, 30000)
 })

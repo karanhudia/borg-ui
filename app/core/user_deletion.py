@@ -1,6 +1,11 @@
 from sqlalchemy.orm import Session
 
-from app.database.models import AuthEvent, OidcLoginState, RepositoryWipeJob
+from app.database.models import (
+    AuthEvent,
+    LoginSession,
+    OidcLoginState,
+    RepositoryWipeJob,
+)
 
 
 def detach_user_delete_references(db: Session, user_id: int) -> None:
@@ -10,6 +15,10 @@ def detach_user_delete_references(db: Session, user_id: int) -> None:
     )
     db.query(OidcLoginState).filter(OidcLoginState.user_id == user_id).update(
         {OidcLoginState.user_id: None}, synchronize_session=False
+    )
+    # The user's login sessions end with the account.
+    db.query(LoginSession).filter(LoginSession.user_id == user_id).delete(
+        synchronize_session=False
     )
     # Wipe history keeps its rows; these columns have no ON DELETE, so the
     # foreign key refuses the delete (dashboard e4561d13bbb29ff1).

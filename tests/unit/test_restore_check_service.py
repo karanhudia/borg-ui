@@ -1,4 +1,5 @@
 import os
+import re
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -7,6 +8,10 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 from app.database.models import Repository
+from app.services.restore_check_canary import (
+    get_legacy_restore_canary_archive_paths,
+    get_restore_canary_archive_paths,
+)
 from app.services.restore_check_service import (
     RestoreCheckService,
     _select_latest_archive,
@@ -134,6 +139,9 @@ async def test_restore_check_success_without_borg_output_saves_summary_logs(
     assert "Archive: archive-1" in log_text
     assert "Mode: Full Archive" in log_text
     assert "Restore verification completed successfully" in log_text
+    # spec phase 5: the Borg UI host ran it
+    assert refreshed_job.operation.execution_mode == "server"
+    assert "agent_id" not in (refreshed_job.operation.params or {})
     verification.close()
 
 
@@ -1113,7 +1121,11 @@ async def test_an_agent_post_backup_check_targets_the_recorded_archive(
 
     def fake_queue(db, repository, *, job_kind, operation=None, **kwargs):
         queued.append(operation)
-        return type("AgentJobStub", (), {"id": 4242})()
+        return type(
+            "AgentJobStub",
+            (),
+            {"id": 4242, "agent_machine_id": repository.agent_machine_id},
+        )()
 
     with (
         patch("app.services.restore_check_service.SessionLocal", testing_session_local),
@@ -1196,7 +1208,9 @@ def agent_restore_check(db_session):
     return agent, repo, job
 
 
-async def _run_agent_restore_check(session_local, db_session, repo, job, agent_ends):
+async def _run_agent_restore_check(
+    session_local, db_session, repo, job, agent_ends, list_archives=None
+):
     """Run the check while `agent_ends` plays the agent (and the user) on the
     restore job the check queued. Returns the notification mock."""
     import asyncio
@@ -1205,7 +1219,7 @@ async def _run_agent_restore_check(session_local, db_session, repo, job, agent_e
     from app.database.models import AgentJob
 
     service = RestoreCheckService()
-    service._agent_list_archives = AsyncMock(
+    service._agent_list_archives = list_archives or AsyncMock(
         return_value=[{"name": "archive-1", "start": "2026-01-02T00:00:00Z"}]
     )
     service._await_agent_operation = partial(
@@ -1330,6 +1344,200 @@ async def test_an_agent_restore_check_that_failed_still_notifies(
     )
     notify.assert_awaited_once()
     assert notify.await_args.kwargs["status"] == "failed"
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_an_agent_restore_check_records_the_agent_it_ran_on(
+    testing_session_local, db_session, agent_restore_check
+):
+    """Spec phase 5: the row keeps the agent's id and its name as it was,
+    so a later rename or delete does not rewrite the evidence."""
+    agent, repo, job = agent_restore_check
+
+    async def agent_fails(agent_job):
+        agent_job.status = "failed"
+        agent_job.error_message = "borg extract exited with code 2"
+
+    await _run_agent_restore_check(
+        testing_session_local, db_session, repo, job, agent_fails
+    )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert refreshed.operation.execution_mode == "agent"
+    assert refreshed.operation.params["agent_id"] == agent.id
+    assert refreshed.operation.params["agent_name"] == "check-agent"
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_recorded_agent_is_the_one_the_restore_is_queued_on(
+    testing_session_local, db_session, agent_restore_check
+):
+    """The repository moved to another agent while the archives were listed:
+    the restore runs there, and the evidence must say so (CodeRabbit on
+    #1752)."""
+    from app.core.security import get_password_hash
+    from app.database.models import AgentJob, AgentMachine
+
+    first, repo, job = agent_restore_check
+    second = AgentMachine(
+        name="second-agent",
+        agent_id="agt_second",
+        token_hash=get_password_hash("secret"),
+        token_prefix="second",
+        status="online",
+        capabilities=first.capabilities,
+    )
+    db_session.add(second)
+    db_session.commit()
+
+    async def listing_while_the_repository_moves(_db, repository):
+        repository.agent_machine_id = second.id
+        _db.commit()
+        return [{"name": "archive-1", "start": "2026-01-02T00:00:00Z"}]
+
+    async def agent_fails(agent_job):
+        agent_job.status = "failed"
+        agent_job.error_message = "borg extract exited with code 2"
+
+    await _run_agent_restore_check(
+        testing_session_local,
+        db_session,
+        repo,
+        job,
+        agent_fails,
+        list_archives=listing_while_the_repository_moves,
+    )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert verification.query(AgentJob).one().agent_machine_id == second.id
+    assert refreshed.operation.params["agent_id"] == second.id
+    assert refreshed.operation.params["agent_name"] == "second-agent"
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recorded", [None, "another agent", "check-agent"])
+async def test_a_resumed_check_keeps_the_agent_it_records(
+    testing_session_local, db_session, agent_restore_check, recorded
+):
+    """A check taken up after a restart with nothing recorded reads the agent
+    from its kept job, and the record survives the agent wait (CodeRabbit
+    on #1752)."""
+    import asyncio
+    from functools import partial
+
+    from app.database.models import AgentJob
+
+    agent, repo, job = agent_restore_check
+    job.archive_name = "archive-1"
+    if recorded == "another agent":
+        # the first process stopped before the queued job's agent was saved
+        job.params = {
+            **(job.params or {}),
+            "agent_id": agent.id + 1,
+            "agent_name": "old",
+        }
+    elif recorded:
+        # same agent: the name saved then stands, whatever it is called now
+        job.params = {
+            **(job.params or {}),
+            "agent_id": agent.id,
+            "agent_name": "then",
+        }
+    db_session.commit()
+    kept = AgentJob(
+        agent_machine_id=agent.id,
+        job_type="repository",
+        status="completed",
+        payload={"operation": {"paths": ["etc"]}},
+        result={},
+    )
+    db_session.add(kept)
+    db_session.commit()
+
+    service = RestoreCheckService()
+    service._await_agent_operation = partial(
+        service._await_agent_operation, poll_interval_seconds=0.02
+    )
+    with (
+        patch("app.services.restore_check_service.SessionLocal", testing_session_local),
+        patch(
+            "app.services.restore_check_service.NotificationService"
+            ".send_restore_check_completion",
+            AsyncMock(),
+        ),
+    ):
+        await asyncio.wait_for(
+            service.execute_restore_check(job.id, repo.id, kept_agent_job_id=kept.id),
+            10,
+        )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert refreshed.operation.execution_mode == "agent"
+    assert refreshed.operation.params["agent_id"] == agent.id
+    assert refreshed.operation.params["agent_name"] == (
+        "then" if recorded == "check-agent" else "check-agent"
+    )
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warning", [False, True])
+async def test_an_agent_canary_check_asks_for_both_locations_with_one_pattern(
+    testing_session_local, db_session, agent_restore_check, warning
+):
+    """Borg warns about every path it does not find, and an archive holds the
+    canary at one location only (#1747). One pattern for both warns when
+    neither is there, so a warning on a verified canary is a real one."""
+    _agent, repo, job = agent_restore_check
+    locations = [
+        *get_restore_canary_archive_paths(repo),
+        *get_legacy_restore_canary_archive_paths(repo),
+    ]
+
+    operations = []
+
+    async def agent_reports(agent_job):
+        operations.append(agent_job.payload["operation"])
+        agent_job.status = "completed"
+        agent_job.result = {
+            "return_code": 1 if warning else 0,
+            "warning": warning,
+            "verification": {
+                "status": "verified",
+                "verified_files": [".borgui-canary/README.txt"],
+            },
+        }
+
+    notify = await _run_agent_restore_check(
+        testing_session_local, db_session, repo, job, agent_reports
+    )
+
+    [operation] = operations
+    [pattern] = operation["paths"]
+    assert pattern.startswith("re:")
+    for location in locations:
+        assert re.search(pattern.removeprefix("re:"), f"{location}/manifest.json")
+    assert operation["verify"]["manifest_candidates"] == [
+        f"{location}/manifest.json" for location in locations
+    ]
+    want_status = "completed_with_warnings" if warning else "completed"
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert refreshed.status == want_status
+    log_lines = Path(refreshed.log_file_path).read_text().splitlines()
+    assert f"Restore paths: {', '.join(locations)}" in log_lines
+    notify.assert_awaited_once()
+    assert notify.await_args.kwargs["status"] == want_status
     verification.close()
 
 
@@ -1501,3 +1709,426 @@ async def test_restore_check_logs_a_warning_when_cleanup_fails(
     )
     verification.close()
     Path(restore_dirs[0]).rmdir()
+
+
+# Spec 2026-12-15 phase 4: probe paths compared with the archive's hashes.
+
+
+class FakeHashingBorgRouter(FakeBorgRouter):
+    def build_archive_items_command(
+        self,
+        repository_path,
+        archive_name,
+        paths,
+        remote_path=None,
+        bypass_lock=False,
+        content_hashes=False,
+    ):
+        return ["borg", "list", f"{repository_path}::{archive_name}", *paths]
+
+
+def _probe_job(db_session, repo, paths):
+    import json
+
+    job = seed_job_operation(
+        db_session,
+        "restore_check",
+        repository_id=repo.id,
+        repository_path=repo.path,
+        status="pending",
+        probe_paths=json.dumps(paths),
+    )
+    db_session.commit()
+    return job
+
+
+def _listing(*items):
+    import hashlib
+    import json
+
+    return "\n".join(
+        json.dumps(
+            {
+                "type": "-",
+                "path": path,
+                "size": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+            }
+        )
+        for path, content in items
+    ).encode()
+
+
+async def _run_probe_check(session_local, repo, job, restored, listing, rc=0):
+    """`restored` is what the extract writes; `listing` what `borg list` says."""
+    commands = []
+
+    async def borg(*cmd, cwd=None, **_kwargs):
+        commands.append(cmd[1])
+        if cmd[1] == "extract":
+            for path, content in restored.items():
+                target = Path(cwd) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+            return FakeRestoreCheckProcess(returncode=rc)
+        out = listing(list(cmd[3:])) if callable(listing) else listing
+        return FakeRestoreCheckProcess(returncode=0, stdout=out)
+
+    with (
+        _restore_check_patches(session_local, borg),
+        patch("app.services.restore_check_service.BorgRouter", FakeHashingBorgRouter),
+    ):
+        await RestoreCheckService().execute_restore_check(job.id, repo.id)
+
+    verification = session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    log_text = Path(refreshed.log_file_path).read_text(encoding="utf-8")
+    result = (refreshed.status, refreshed.error_message, refreshed.operation.result)
+    verification.close()
+    return commands, result, log_text
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_probe_check_compares_the_restore_with_the_archive(
+    testing_session_local, db_session, restore_check_repository
+):
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    commands, (status, _error, result), log_text = await _run_probe_check(
+        testing_session_local,
+        restore_check_repository,
+        job,
+        {"etc/hosts": b"127.0.0.1\n"},
+        _listing(("etc/hosts", b"127.0.0.1\n")),
+    )
+    assert commands == ["extract", "list"]
+    assert status == "completed"
+    assert "Verified 1 file(s), 10 bytes against the archive's SHA-256" in log_text
+    assert result["probe_verification"]["files"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_probe_check_fails_when_restored_content_differs(
+    testing_session_local, db_session, restore_check_repository
+):
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    _commands, (status, error, result), log_text = await _run_probe_check(
+        testing_session_local,
+        restore_check_repository,
+        job,
+        {"etc/hosts": b"127.0.0.2\n"},
+        _listing(("etc/hosts", b"127.0.0.1\n")),
+    )
+    assert status == "failed"
+    assert error.startswith("Probe path verification failed")
+    assert "Content differs from the archive: etc/hosts" in log_text
+    assert result["probe_verification"]["mismatched"] == 1
+    db_session.expire_all()
+    assert (
+        db_session.get(Repository, restore_check_repository.id).last_restore_check
+        is None
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_probe_path_missing_from_the_archive_fails_instead_of_warning(
+    testing_session_local, db_session, restore_check_repository
+):
+    job = _probe_job(db_session, restore_check_repository, ["srv/data"])
+    # Borg 1 warns "never matched" and exits 1
+    _commands, (status, error, _result), log_text = await _run_probe_check(
+        testing_session_local, restore_check_repository, job, {}, b"", rc=1
+    )
+    assert status == "failed"
+    assert "1 probe path(s) not in the archive" in error
+    assert "Not in the archive: srv/data" in log_text
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_full_archive_check_lists_nothing(
+    testing_session_local, restore_check_repository, restore_check_job
+):
+    commands, (status, _error, _result), _log = await _run_probe_check(
+        testing_session_local, restore_check_repository, restore_check_job, {}, b""
+    )
+    assert commands == ["extract"]
+    assert status == "completed"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_an_agent_probe_check_says_content_is_not_compared(
+    testing_session_local, db_session, agent_restore_check
+):
+    _agent, repo, _job = agent_restore_check
+    job = _probe_job(db_session, repo, ["etc"])
+    _job.status = "completed"  # only one check per repository at a time
+    db_session.commit()
+
+    async def agent_restores(agent_job):
+        agent_job.status = "completed"
+        agent_job.result = {}
+
+    await _run_agent_restore_check(
+        testing_session_local, db_session, repo, job, agent_restores
+    )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    log_text = Path(refreshed.log_file_path).read_text(encoding="utf-8")
+    assert "not compared with the archive on agents yet" in log_text
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_borg1_hard_link_is_compared_through_its_listed_original(
+    testing_session_local, db_session, restore_check_repository
+):
+    """Borg 1 lists a hard link without its own digest: its original, outside
+    the probe path, is listed on its own (CodeRabbit on #1754)."""
+    import json
+
+    job = _probe_job(db_session, restore_check_repository, ["b"])
+    link = json.dumps(
+        {"type": "-", "path": "b/link", "size": 0, "sha256": "", "source": "a/m"}
+    ).encode()
+    listings = []
+
+    def listing(paths):
+        listings.append(paths)
+        return link if paths == ["b"] else _listing(("a/m", b"original\n"))
+
+    commands, (status, error, _result), log_text = await _run_probe_check(
+        testing_session_local,
+        restore_check_repository,
+        job,
+        {"b/link": b"tampered\n"},
+        listing,
+    )
+    # an original is named exactly: one called `-x` is not an option
+    assert listings == [["b"], ["pf:a/m"]]
+    assert commands == ["extract", "list", "list"]
+    assert status == "failed"
+    assert "Content differs from the archive: b/link" in log_text
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_probe_comparison_runs_off_the_event_loop(
+    testing_session_local, db_session, restore_check_repository
+):
+    import asyncio
+    import threading
+
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    loop_thread = threading.get_ident()
+    seen = []
+    from app.services import restore_check_probe
+
+    real = restore_check_probe.compare_restored_probe_paths
+
+    def spy(*args, **kwargs):
+        seen.append(threading.get_ident())
+        return real(*args, **kwargs)
+
+    with patch("app.services.restore_check_service.compare_restored_probe_paths", spy):
+        await _run_probe_check(
+            testing_session_local,
+            restore_check_repository,
+            job,
+            {"etc/hosts": b"x"},
+            _listing(("etc/hosts", b"x")),
+        )
+    assert seen and seen[0] != loop_thread
+    assert asyncio.get_running_loop()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_resumed_agent_probe_check_says_content_is_not_compared(
+    testing_session_local, db_session, agent_restore_check
+):
+    """CodeRabbit on #1754: the note is in the log of a check taken up after
+    a restart too."""
+    import asyncio
+
+    from app.database.models import AgentJob
+    from app.services.restore_check_service import AGENT_PROBE_NOT_COMPARED
+
+    agent, repo, job = agent_restore_check
+    db_session.commit()
+    kept = AgentJob(
+        agent_machine_id=agent.id,
+        job_type="repository",
+        status="completed",
+        payload={"operation": {"paths": ["etc"]}},
+        result={},
+    )
+    db_session.add(kept)
+    db_session.commit()
+
+    with (
+        patch("app.services.restore_check_service.SessionLocal", testing_session_local),
+        patch(
+            "app.services.restore_check_service.NotificationService"
+            ".send_restore_check_completion",
+            AsyncMock(),
+        ),
+    ):
+        await asyncio.wait_for(
+            RestoreCheckService().execute_restore_check(
+                job.id, repo.id, kept_agent_job_id=kept.id
+            ),
+            10,
+        )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert AGENT_PROBE_NOT_COMPARED in Path(refreshed.log_file_path).read_text()
+    verification.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_cancel_while_hashing_leaves_no_probe_verdict(
+    testing_session_local, db_session, restore_check_repository
+):
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    from app.services import restore_check_probe
+
+    real = restore_check_probe.compare_restored_probe_paths
+    original_init = RestoreCheckService.__init__
+    services = []
+
+    def track(self):
+        original_init(self)
+        services.append(self)
+
+    def cancelled_meanwhile(*args, **kwargs):
+        services[0].cancelled_jobs.add(job.id)
+        return real(*args, **kwargs)
+
+    with (
+        patch.object(RestoreCheckService, "__init__", track),
+        patch(
+            "app.services.restore_check_service.compare_restored_probe_paths",
+            cancelled_meanwhile,
+        ),
+    ):
+        _commands, (status, _error, result), log_text = await _run_probe_check(
+            testing_session_local,
+            restore_check_repository,
+            job,
+            {"etc/hosts": b"x"},
+            _listing(("etc/hosts", b"y")),
+        )
+    assert status == "cancelled"
+    assert "probe_verification" not in (result or {})
+    assert "Content differs" not in log_text
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_each_of_several_pattern_probes_is_listed_on_its_own(
+    testing_session_local, db_session, restore_check_repository
+):
+    job = _probe_job(db_session, restore_check_repository, ["etc", "sh:srv/*.db"])
+
+    def listing(paths):
+        return b"" if paths == ["sh:srv/*.db"] else _listing(("etc/hosts", b"x"))
+
+    _commands, (status, error, _result), log_text = await _run_probe_check(
+        testing_session_local,
+        restore_check_repository,
+        job,
+        {"etc/hosts": b"x"},
+        listing,
+    )
+    assert status == "failed"
+    assert "Not in the archive: sh:srv/*.db" in log_text
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_cancel_while_hashing_wins_over_a_read_error(
+    testing_session_local, db_session, restore_check_repository
+):
+    """CodeRabbit on #1754: the cancel removed what was being read."""
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    original_init = RestoreCheckService.__init__
+    services = []
+
+    def track(self):
+        original_init(self)
+        services.append(self)
+
+    def cancelled_then_gone(*_args, **_kwargs):
+        services[0].cancelled_jobs.add(job.id)
+        raise FileNotFoundError("etc/hosts")
+
+    notify = AsyncMock()
+    with (
+        patch.object(RestoreCheckService, "__init__", track),
+        patch(
+            "app.services.restore_check_service.compare_restored_probe_paths",
+            cancelled_then_gone,
+        ),
+        patch(
+            "app.services.restore_check_service.NotificationService"
+            ".send_restore_check_completion",
+            notify,
+        ),
+    ):
+        _commands, (status, _error, _result), _log = await _run_probe_check(
+            testing_session_local,
+            restore_check_repository,
+            job,
+            {"etc/hosts": b"x"},
+            _listing(("etc/hosts", b"x")),
+        )
+    assert status == "cancelled"
+    notify.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_restore_root_is_reopened_before_the_listing(
+    testing_session_local, db_session, restore_check_repository
+):
+    """Borg 1 applies an archived `.` directory's mode to the restore root,
+    which the listing runs in (CodeRabbit on #1754)."""
+    import stat
+
+    job = _probe_job(db_session, restore_check_repository, ["etc"])
+    modes = []
+
+    async def borg(*cmd, cwd=None, **_kwargs):
+        if cmd[1] == "extract":
+            (Path(cwd) / "etc").mkdir()
+            (Path(cwd) / "etc/hosts").write_bytes(b"x")
+            Path(cwd).chmod(0)
+            return FakeRestoreCheckProcess(returncode=0)
+        modes.append(stat.S_IMODE(Path(cwd).stat().st_mode))
+        return FakeRestoreCheckProcess(
+            returncode=0, stdout=_listing(("etc/hosts", b"x"))
+        )
+
+    with (
+        _restore_check_patches(testing_session_local, borg),
+        patch("app.services.restore_check_service.BorgRouter", FakeHashingBorgRouter),
+    ):
+        await RestoreCheckService().execute_restore_check(
+            job.id, restore_check_repository.id
+        )
+
+    assert modes and modes[0] & 0o700 == 0o700
+    verification = testing_session_local()
+    assert (
+        resolve_maintenance_job(verification, job.id, "restore_check").status
+        == "completed"
+    )
+    verification.close()

@@ -16,7 +16,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { BellRing, FileText, Save, SearchCheck, Send } from 'lucide-react'
+import { BellRing, Download, FileText, Save, SearchCheck, Send } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -64,6 +64,7 @@ const MonitoringReportsTab: React.FC = () => {
   const [includeSummary, setIncludeSummary] = useState(true)
   const [includeStaleRepositories, setIncludeStaleRepositories] = useState(true)
   const [includeRecentActivity, setIncludeRecentActivity] = useState(true)
+  const [includeRestoreChecks, setIncludeRestoreChecks] = useState(true)
 
   const { data, isLoading } = useQuery({
     queryKey: ['systemSettings'],
@@ -89,6 +90,7 @@ const MonitoringReportsTab: React.FC = () => {
     setIncludeSummary(readBool(settings.backup_reports_include_summary, true))
     setIncludeStaleRepositories(readBool(settings.backup_reports_include_stale_repositories, true))
     setIncludeRecentActivity(readBool(settings.backup_reports_include_recent_activity, true))
+    setIncludeRestoreChecks(readBool(settings.backup_reports_include_restore_checks, true))
   }, [settings])
 
   const payload = useMemo<SystemSettings>(
@@ -105,6 +107,7 @@ const MonitoringReportsTab: React.FC = () => {
       backup_reports_include_summary: includeSummary,
       backup_reports_include_stale_repositories: includeStaleRepositories,
       backup_reports_include_recent_activity: includeRecentActivity,
+      backup_reports_include_restore_checks: includeRestoreChecks,
     }),
     [
       monitoringEnabled,
@@ -119,6 +122,7 @@ const MonitoringReportsTab: React.FC = () => {
       includeSummary,
       includeStaleRepositories,
       includeRecentActivity,
+      includeRestoreChecks,
     ]
   )
 
@@ -185,6 +189,24 @@ const MonitoringReportsTab: React.FC = () => {
       toast.error(
         translateBackendKey(error.response?.data?.detail) || t('monitoringReports.failedToSend')
       )
+    },
+  })
+
+  const downloadReportMutation = useMutation({
+    mutationFn: settingsAPI.downloadRestoreCheckReport,
+    onSuccess: (response) => {
+      const disposition = String(response.headers?.['content-disposition'] ?? '')
+      const url = URL.createObjectURL(new Blob([response.data], { type: 'text/csv' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'restore-verification.csv'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    },
+    onError: () => {
+      toast.error(t('monitoringReports.restoreReportFailed'))
     },
   })
 
@@ -508,27 +530,67 @@ const MonitoringReportsTab: React.FC = () => {
                 }
                 label={t('monitoringReports.recentActivity')}
               />
+              <FormControlLabel
+                disabled={!canUseBackupReports}
+                control={
+                  <Switch
+                    checked={includeRestoreChecks}
+                    disabled={!canUseBackupReports}
+                    onChange={(event) => setIncludeRestoreChecks(event.target.checked)}
+                  />
+                }
+                label={t('monitoringReports.restoreChecks')}
+              />
             </Stack>
 
-            <PlanGate
-              feature="backup_reports"
-              disabled
-              surface="monitoring_reports"
-              operation="send_report"
-              label={t('monitoringReports.sendReportNow')}
-            >
-              <Button
-                variant="outlined"
-                startIcon={
-                  sendReportMutation.isPending ? <CircularProgress size={16} /> : <Send size={16} />
-                }
-                onClick={() => sendReportMutation.mutate()}
-                disabled={sendReportMutation.isPending || !canUseBackupReports}
-                sx={{ alignSelf: 'flex-start' }}
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+              <PlanGate
+                feature="backup_reports"
+                disabled
+                surface="monitoring_reports"
+                operation="send_report"
+                label={t('monitoringReports.sendReportNow')}
               >
-                {t('monitoringReports.sendReportNow')}
-              </Button>
-            </PlanGate>
+                <Button
+                  variant="outlined"
+                  startIcon={
+                    sendReportMutation.isPending ? (
+                      <CircularProgress size={16} />
+                    ) : (
+                      <Send size={16} />
+                    )
+                  }
+                  onClick={() => sendReportMutation.mutate()}
+                  disabled={sendReportMutation.isPending || !canUseBackupReports}
+                  sx={{ alignSelf: 'flex-start' }}
+                >
+                  {t('monitoringReports.sendReportNow')}
+                </Button>
+              </PlanGate>
+              <PlanGate
+                feature="backup_reports"
+                disabled
+                surface="monitoring_reports"
+                operation="download_restore_report"
+                label={t('monitoringReports.downloadRestoreReport')}
+              >
+                <Button
+                  variant="outlined"
+                  startIcon={
+                    downloadReportMutation.isPending ? (
+                      <CircularProgress size={16} />
+                    ) : (
+                      <Download size={16} />
+                    )
+                  }
+                  onClick={() => downloadReportMutation.mutate()}
+                  disabled={downloadReportMutation.isPending || !canUseBackupReports}
+                  sx={{ alignSelf: 'flex-start' }}
+                >
+                  {t('monitoringReports.downloadRestoreReport')}
+                </Button>
+              </PlanGate>
+            </Stack>
 
             {settings?.backup_reports_last_sent_at && (
               <Alert severity="info">

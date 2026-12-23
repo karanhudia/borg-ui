@@ -556,6 +556,56 @@ def reduce_consumed_agent_job_results(db: Session, cutoff) -> int:
         last_id = ids[-1]
 
 
+# A finished agent job is never sent again, so the secrets it carried (kept
+# encrypted, see agent_job_secrets) have no further use on the row. The grace
+# covers a requeue racing the final report.
+FINISHED_JOB_SECRETS_GRACE = timedelta(hours=1)
+
+
+def strip_finished_agent_job_secrets(db: Session, cutoff) -> int:
+    """Remove the secrets of agent jobs that finished before cutoff. Returns
+    the row count. Best effort like the result reduction above."""
+    from app.api.agents import FINAL_AGENT_JOB_STATUSES
+    from app.services.agent_job_secrets import SECRETS_KEY, strip_job_secrets
+
+    # A stripped payload has no `secrets` key and drops out of the filter.
+    filters = (
+        AgentJob.status.in_(sorted(FINAL_AGENT_JOB_STATUSES)),
+        func.coalesce(AgentJob.updated_at, AgentJob.completed_at, AgentJob.created_at)
+        < cutoff,
+        AgentJob.payload[SECRETS_KEY].as_string().isnot(None),
+    )
+    total = 0
+    last_id = 0
+    while True:
+        try:
+            rows = (
+                db.query(AgentJob.id, AgentJob.payload)
+                .filter(*filters, AgentJob.id > last_id)
+                .order_by(AgentJob.id)
+                .limit(CHUNK_SIZE)
+                .all()
+            )
+            if not rows:
+                return total
+            for job_id, payload in rows:
+                db.query(AgentJob).filter(AgentJob.id == job_id).update(
+                    {AgentJob.payload: strip_job_secrets(payload)},
+                    synchronize_session=False,
+                )
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            logger.warning(
+                "agent job secrets could not be removed",
+                removed=total,
+                error_type=type(exc).__name__,
+            )
+            return total
+        total += len(rows)
+        last_id = rows[-1][0]
+
+
 def purge_job_rows(db: Session, cutoff) -> int:
     """Delete finished job rows older than cutoff (all job tables).
 
@@ -1256,6 +1306,9 @@ def run_retention(db: Session, settings: Optional[SystemSettings] = None) -> Dic
         ),
         "agent_results_reduced": reduce_consumed_agent_job_results(
             db, now - CONSUMED_RESULT_GRACE
+        ),
+        "agent_job_secrets_removed": strip_finished_agent_job_secrets(
+            db, now - FINISHED_JOB_SECRETS_GRACE
         ),
         "job_rows_deleted": purge_job_rows(db, now - timedelta(days=row_days)),
         "orphaned_log_files_deleted": sweep_orphaned_log_files(

@@ -40,6 +40,9 @@ export interface Job {
   total_size?: string
   processed_size?: string
   maintenance_status?: string | null
+  // Sent for operation rows: whether Cancel is offered (queued, or running
+  // of a kind that stops mid-run). Rows without it keep the running rule.
+  cancellable?: boolean
   scheduled_job_id?: number | null
   execution_mode?: string | null
   route_strategy?: string | null

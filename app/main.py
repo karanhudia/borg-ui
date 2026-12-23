@@ -34,6 +34,7 @@ from app.api import (
     filesystem,
     browse,
     notifications,
+    personal_notifications,
     scripts,
     packages,
     activity,
@@ -56,6 +57,7 @@ from app.routers import config
 from app.config import get_runtime_app_version, settings
 from app.services.analytics_sender import flush
 from app.services.error_reporter import report_exception
+from app.core.forwarded import TrustedProxyHeadersMiddleware
 from app.core.proxy_auth import inspect_proxy_auth_config
 from app.core.security import create_first_user
 from app.core.storage_errors import storage_response
@@ -366,6 +368,7 @@ app.include_router(
 )  # New script management
 app.include_router(packages.router, prefix="/api/packages", tags=["Packages"])
 app.include_router(notifications.router)
+app.include_router(personal_notifications.router)
 app.include_router(activity.router)
 app.include_router(operations.router, prefix="/api/operations", tags=["Operations"])
 app.include_router(config.router, prefix="/api")
@@ -953,3 +956,6 @@ class RequestLogMiddleware:
 
 
 app.add_middleware(RequestLogMiddleware)
+# Outermost: every layer below sees the client and scheme the trusted proxies
+# reported, and the transport peer stays in request.state.
+app.add_middleware(TrustedProxyHeadersMiddleware)

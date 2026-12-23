@@ -19,6 +19,14 @@ def inspect_proxy_auth_config() -> dict[str, Any]:
             }
         )
 
+    if not settings.trusted_proxies_configured:
+        warnings.append(
+            {
+                "code": "trusted_proxies_unset",
+                "message": "TRUSTED_PROXIES is not set, so proxy identity headers are accepted from any peer. Set it to the address of your authenticating proxy.",
+            }
+        )
+
     proxy_auth_header = settings.proxy_auth_header.strip()
     proxy_auth_header_normalized = proxy_auth_header.lower()
     conflicting_headers = {"authorization", "x-borg-authorization"}

@@ -8,6 +8,7 @@ job again instead of failing the operation.
 
 import asyncio
 from datetime import datetime
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -753,6 +754,61 @@ async def test_a_restore_check_taken_up_later_finished_when_its_job_did(
     assert db.get(Operation, op_id).status == "completed"
     assert db.query(Repository).one().last_restore_check == finished
     db.close()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_resumed_canary_check_logs_the_locations_it_looks_in(
+    session_factory,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    """Not the pattern that covers them in the agent job (#1747)."""
+    monkeypatch.setattr(restore_check_service, "log_dir", tmp_path)
+    monkeypatch.setattr(
+        restore_check_module.NotificationService,
+        "send_restore_check_completion",
+        AsyncMock(),
+    )
+    agent_id, op_id = _seed(session_factory(), "restore_check", monkeypatch)
+    runner = _process(monkeypatch)
+    job_id = await _start(session_factory, runner)
+    await _killed(session_factory, runner, op_id)
+    db = session_factory()
+    db.get(AgentJob, job_id).payload = {
+        **db.get(AgentJob, job_id).payload,
+        "operation": {
+            **db.get(AgentJob, job_id).payload["operation"],
+            "paths": ["re:^(?:current|legacy)(?:/|$)"],
+            "verify": {
+                "kind": "canary",
+                "manifest_candidates": [
+                    "current/manifest.json",
+                    "legacy/manifest.json",
+                ],
+            },
+        },
+    }
+    db.commit()
+    db.close()
+
+    replacement = await _restart(session_factory, monkeypatch)
+    _record_job_completion(
+        job_id,
+        AgentJobCompleteRequest(
+            result={"return_code": 0, "verification": {"status": "verified"}}
+        ),
+        agent_id,
+    )
+    await asyncio.wait_for(replacement.running_tasks[op_id], timeout=10.0)
+
+    db = session_factory()
+    assert db.get(Operation, op_id).status == "completed"
+    db.close()
+    (log,) = tmp_path.glob("restore_check_job_*.log")
+    lines = log.read_text().splitlines()
+    assert "Mode: Canary" in lines
+    assert "Restore paths: current, legacy" in lines
 
 
 @pytest.mark.unit

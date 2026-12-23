@@ -559,26 +559,11 @@ async def test_rcreate_disables_the_store_cache():
 
 @pytest.mark.unit
 @pytest.mark.asyncio
-async def test_rdelete_disables_the_store_cache():
-    """repo-delete with the cache enabled would rmtree the shared cache
-    directory (Store.destroy destroys the cache backend too)."""
-    with patch.object(
-        borg2,
-        "_run",
-        new=AsyncMock(return_value={"success": True, "stdout": ""}),
-    ) as mock_run:
-        await borg2.rdelete(repository="/repo")
-
-    assert mock_run.await_args.kwargs["env"] == {"BORG_STORE_CACHE": ""}
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["rdelete", "break_lock", "check_repository"])
+@pytest.mark.parametrize("command", ["break_lock", "check_repository"])
 async def test_commands_that_need_the_key_run_with_the_passphrase(command):
     """From Borg 2.0.0b25 the lock is sealed with the repository key, so
-    break-lock and repo-delete --force ask for the passphrase like any other
-    command (and exit 50 without one); check needs it for the index."""
+    break-lock asks for the passphrase like any other command (and exits 50
+    without one); check needs it for the index."""
     with patch.object(
         borg2,
         "_run",
@@ -611,37 +596,6 @@ async def test_machine_parsed_output_renders_timestamps_in_utc(method, args):
     env = mock_run.await_args.kwargs["env"]
     assert env["TZ"] == "UTC"
     assert env["BORG_PASSPHRASE"] == "pw"
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-async def test_run_hands_the_spawned_process_to_on_process():
-    """#1028: `delete_archive_v2_service` cancels by terminating the process
-    `_run` spawned, so `_run` has to hand it over."""
-    seen = []
-
-    result = await borg2._run(
-        ["/bin/sh", "-c", "exit 0"], on_process=lambda process: seen.append(process)
-    )
-
-    assert result["success"] is True
-    assert len(seen) == 1 and seen[0].returncode == 0
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-@pytest.mark.parametrize("method", ["delete_archive", "compact"])
-async def test_delete_and_compact_forward_on_process(method):
-    hook = object()
-    args = ("/repo", "archive-1") if method == "delete_archive" else ("/repo",)
-    with patch.object(
-        borg2,
-        "_run",
-        new=AsyncMock(return_value={"success": True, "stdout": ""}),
-    ) as mock_run:
-        await getattr(borg2, method)(*args, on_process=hook)
-
-    assert mock_run.await_args.kwargs["on_process"] is hook
 
 
 _REST_URL = "rest://borg@repo.example/backups/one"

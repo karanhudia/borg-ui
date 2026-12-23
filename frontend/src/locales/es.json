@@ -1375,7 +1375,7 @@
       "byPlan": "Programaciones",
       "backupJobs": "Actividad",
       "repositoryChecks": "Comprobaciones de repositorio",
-      "restoreChecks": "Comprobaciones de restauración"
+      "restoreChecks": "Pruebas de restauración"
     },
     "byPlan": {
       "backup": "Copia",
@@ -2764,7 +2764,12 @@
         "ssoLinkedDescription": "Esta cuenta puede iniciar sesión a través del proveedor de identidad configurado.",
         "ssoUnlinkButton": "Desvincular SSO",
         "ssoUnlinkedToast": "Inicio de sesión único desvinculado",
-        "ssoUnlinkFailed": "Error al desvincular el inicio de sesión único"
+        "ssoUnlinkFailed": "Error al desvincular el inicio de sesión único",
+        "ssoLinkConfirmTitle": "¿Vincular esta identidad de inicio de sesión único?",
+        "ssoLinkConfirmDescription": "{{identity}} inició sesión en el proveedor de identidad. ¿Vincularla a tu cuenta de Borg UI {{username}}?",
+        "ssoLinkConfirmButton": "Vincular",
+        "ssoLinkedToast": "Inicio de sesión único vinculado",
+        "ssoLinkFailed": "Error al vincular el inicio de sesión único"
       },
       "access": {
         "title": "Access",
@@ -3851,7 +3856,7 @@
     "lastChecked": "Última comprobación:",
     "lastAlert": "Última alerta:",
     "reportsTitle": "Informes de copias",
-    "reportsDescription": "Envía resúmenes periódicos de frescura de copias, repositorios antiguos y actividad reciente.",
+    "reportsDescription": "Envía resúmenes periódicos de frescura de copias, repositorios antiguos, actividad reciente y pruebas de restauración.",
     "enableReports": "Habilitar informes de copias",
     "frequency": "Frecuencia",
     "cadence": "Cadencia del informe",
@@ -3869,7 +3874,10 @@
     "summary": "Resumen",
     "staleRepositories": "Repositorios antiguos",
     "recentActivity": "Actividad reciente de copias",
+    "restoreChecks": "Pruebas de restauración",
     "sendReportNow": "Enviar informe ahora",
+    "downloadRestoreReport": "Descargar verificación de restauración (CSV)",
+    "restoreReportFailed": "No se pudo descargar el informe de verificación de restauración",
     "reportSent": "Informe de copias enviado para {{count}} repositorios",
     "failedToSend": "Error al enviar el informe de copias",
     "lastReport": "Último informe:"
@@ -4022,7 +4030,18 @@
       "pauseAll": "Pausar todo",
       "resumeAll": "Reanudar todo",
       "currentStageColumn": "Etapa actual",
-      "lastUpdatedColumn": "Última actualización"
+      "lastUpdatedColumn": "Última actualización",
+      "cancelOperation": {
+        "action": "Cancelar",
+        "ariaLabel": "Cancelar {{kind}}",
+        "requested": "Cancelación solicitada",
+        "title": "¿Cancelar esta operación?",
+        "queuedMessage": "Aún no ha empezado y se quitará de la cola.",
+        "runningMessage": "Se detiene en su próxima comprobación, lo que puede tardar un momento. Lo que ya escribió se conserva.",
+        "confirm": "Cancelar operación",
+        "keep": "Seguir ejecutando",
+        "failed": "No se pudo cancelar la operación."
+      }
     },
     "status": {
       "queued": "En cola",
@@ -4223,7 +4242,20 @@
     "confirmDelete": {
       "messagePrefix": "¿Seguro que quieres eliminar",
       "messageSuffix": "? Ya no recibirás notificaciones de este servicio."
-    }
+    },
+    "personal": {
+      "title": "Mis notificaciones",
+      "subtitle": "Tus propios servicios, para los repositorios que puedes ver. Otros usuarios nunca los ven.",
+      "disabled": "Un administrador no ha activado los servicios de notificación personales. Aún puedes eliminar los que agregaste antes."
+    },
+    "personalSwitch": {
+      "label": "Permitir que los usuarios agreguen sus propios servicios de notificación",
+      "helper": "Cada usuario recibe alertas de los repositorios que puede ver, en servicios que solo él ve. Actívalo solo si confías en tus usuarios: el servidor se conecta a cada URL de servicio que introduzcan, incluidos hosts de tu red.",
+      "saved": "Ajuste de notificaciones personales guardado",
+      "failed": "No se pudo guardar el ajuste de notificaciones personales"
+    },
+    "retry": "Reintentar",
+    "loadFailed": "No se pudieron cargar los servicios de notificación."
   },
   "preferences": {
     "title": "Preferencias",
@@ -4668,6 +4700,45 @@
     "checkScheduleHelperText": "¿Cuándo debe ejecutarse esta verificación del repositorio?",
     "checkScheduleBuilderTitle": "Constructor de programación de verificación"
   },
+  "restoreCheckCoverage": {
+    "refreshFailed": "No se pudo actualizar la cobertura de las comprobaciones de restauración. Se muestran los últimos resultados cargados.",
+    "loadFailed": "No se pudo cargar la cobertura de las comprobaciones de restauración.",
+    "retry": "Reintentar",
+    "title": "Cobertura",
+    "description": "Todos los repositorios que puede ver, si sus restauraciones están verificadas y qué está programado a continuación.",
+    "status": {
+      "verified": "Verificado",
+      "failing": "Con fallos",
+      "stale": "Desactualizado",
+      "never_verified": "Nunca verificado"
+    },
+    "summary": "{{verified}} de {{total}} repositorios verificados en los últimos {{days}} días",
+    "summaryChip": {
+      "failing": "Con fallos: {{count}}",
+      "stale": "Desactualizados: {{count}}",
+      "never_verified": "Nunca verificados: {{count}}"
+    },
+    "columns": {
+      "lastVerdict": "Último resultado",
+      "window": "Últimos {{days}} días"
+    },
+    "counts": "{{passed}} correctas, {{failed}} fallidas",
+    "notScheduled": "Sin programar",
+    "paused": "En pausa",
+    "lastPassed": "Última correcta {{date}}",
+    "neverPassed": "Nunca correcta",
+    "retentionNote": "El historial de trabajos se conserva {{retention}} días, menos que la ventana de {{days}} días. Las comprobaciones anteriores no se cuentan y un fallo más antiguo no se ve; la última correcta se sigue mostrando.",
+    "emptyTitle": "No hay repositorios",
+    "emptyDescription": "Añada un repositorio para ver aquí la cobertura de sus comprobaciones de restauración.",
+    "ranOn": {
+      "label": "Ejecutado en",
+      "host": "Host de Borg UI",
+      "agent": "Agente: {{name}}",
+      "agentUnnamed": "Agente",
+      "unknown": "No registrado",
+      "unknownHint": "No se registró dónde se ejecutó esta comprobación. Las comprobaciones de versiones anteriores no lo tienen."
+    }
+  },
   "scheduledRestoreChecks": {
     "sectionTitle": "Comprobaciones de restauración",
     "sectionDescription": "Restaura periódicamente el archivo más reciente en un directorio desechable para verificar que los datos realmente se puedan recuperar.",
@@ -4748,7 +4819,7 @@
     "subtitle": "Supervisa la integridad del repositorio y la capacidad de restauración sin mezclarlo con la programación de copias de seguridad.",
     "tabs": {
       "repositoryChecks": "Comprobaciones del repositorio",
-      "restoreChecks": "Comprobaciones de restauración"
+      "restoreChecks": "Pruebas de restauración"
     },
     "noRepositories": "Crea primero un repositorio para configurar comprobaciones de integridad.",
     "stats": {
@@ -6026,6 +6097,8 @@
         "invalidAuthToken": "Token de autenticación inválido",
         "invalidOrExpiredToken": "Token inválido o caducado",
         "proxyHeaderRequired": "Se requiere el encabezado de autenticación del proxy inverso \"{{header}}\"",
+        "proxyHeaderConflict": "El proxy inverso envió valores contradictorios en \"{{header}}\"",
+        "proxyPeerNotTrusted": "Esta solicitud no procede de un proxy inverso de confianza",
         "localLoginDisabled": "El inicio de sesión integrado con contraseña y passkey está desactivado porque el inicio de sesión único es obligatorio",
         "invalidTotpCode": "Código de autenticación no válido",
         "tooManyAttempts": "Demasiados intentos de inicio de sesión. Vuelve a intentarlo en {{retryAfterSeconds}} segundos.",
@@ -6055,7 +6128,9 @@
         "oidcTemplateUserNotFound": "No se encontró el usuario plantilla configurado para el inicio de sesión único",
         "mcpTokenNotForApi": "Este token es para clientes MCP y no se puede usar con la API.",
         "notAvailableOverMcp": "Esta acción no está disponible para las conexiones MCP.",
-        "browserSessionRequired": "Abre Borg UI en el navegador para hacer esto. Los tokens y las conexiones de IA no pueden."
+        "browserSessionRequired": "Abre Borg UI en el navegador para hacer esto. Los tokens y las conexiones de IA no pueden.",
+        "oidcBrowserMismatch": "Esta solicitud de inicio de sesión único no se inició en este navegador o ha caducado. Iníciala de nuevo.",
+        "oidcLinkOtherAccount": "Esta vinculación de inicio de sesión único la inició otra cuenta de Borg UI."
       },
       "plan": {
         "featureNotAvailable": "Esta función no está disponible en tu plan actual."
@@ -6469,7 +6544,9 @@
         "operatorAccessRequired": "Se requiere acceso de operador o administrador"
       },
       "notifications": {
-        "settingNotFound": "Configuración de notificación no encontrada"
+        "settingNotFound": "Configuración de notificación no encontrada",
+        "personalDisabled": "Un administrador ha desactivado los servicios de notificación personales",
+        "repositoryNotAccessible": "Solo puede elegir repositorios a los que tiene acceso"
       },
       "packages": {
         "jobNotFound": "Trabajo no encontrado",
@@ -6558,7 +6635,8 @@
         "autoPreviewOff": "Las vistas previas de poda automáticas están desactivadas."
       },
       "operations": {
-        "unknownStage": "Etapa en segundo plano desconocida."
+        "unknownStage": "Etapa en segundo plano desconocida.",
+        "alreadyFinished": "Esta operación ya ha terminado."
       },
       "mcp": {
         "levelAboveCap": "Tu administrador permite conexiones MCP con acceso de hasta {{max}}.",
@@ -6602,7 +6680,9 @@
         "loggedOut": "Sesión cerrada correctamente",
         "userDeleted": "Usuario eliminado correctamente",
         "passwordChanged": "Contraseña cambiada correctamente",
-        "oidcUnlinked": "Inicio de sesión único desvinculado correctamente"
+        "oidcUnlinked": "Inicio de sesión único desvinculado correctamente",
+        "oidcLinked": "Inicio de sesión único vinculado correctamente",
+        "oidcLinkCancelled": "Vinculación de inicio de sesión único cancelada"
       },
       "repo": {
         "repositoryImported": "Repositorio importado correctamente",

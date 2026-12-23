@@ -10,6 +10,7 @@ import structlog
 from app.core.agent_auth import INACTIVE_AGENT_STATUSES, agent_is_active
 from app.database.models import AgentJob, AgentMachine
 from app.services.agent_connection_manager import agent_connection_manager
+from app.services.agent_job_secrets import unseal_job_payload
 
 logger = structlog.get_logger()
 
@@ -123,7 +124,7 @@ async def dispatch_agent_job_if_connected(
         await agent_connection_manager.send_command(
             agent_machine_id,
             command=agent_job_kind(job),
-            payload=job.payload or {},
+            payload=unseal_job_payload(job.payload or {}),
             job_id=job.id,
             timeout_seconds=timeout_seconds,
             wait_for_result=False,

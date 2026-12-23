@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { Box } from '@mui/material'
+import { Box, CssBaseline, ThemeProvider } from '@mui/material'
 import MonitoringReportsTab from './MonitoringReportsTab'
 import { settingsAPI } from '../services/api'
+import { darkTheme } from '../theme'
 import type { SystemSettings } from '../services/api'
 import { communitySystemInfo, proSystemInfo } from '../services/remoteBackends/planStoryFixtures'
 
@@ -23,6 +24,7 @@ const sampleSettings: SystemSettings = {
   backup_reports_include_summary: true,
   backup_reports_include_stale_repositories: true,
   backup_reports_include_recent_activity: true,
+  backup_reports_include_restore_checks: true,
   backup_reports_last_sent_at: '2026-05-13T09:00:00.000Z',
 }
 
@@ -93,5 +95,19 @@ export const CommunityLocked: Story = {
     <Box sx={{ maxWidth: 1040, mx: 'auto', p: 3 }}>
       <MonitoringReportsTab />
     </Box>
+  ),
+}
+
+export const ConfiguredDark: Story = {
+  parameters: {
+    systemInfo: proSystemInfo,
+  },
+  render: () => (
+    <ThemeProvider theme={darkTheme}>
+      <CssBaseline />
+      <Box sx={{ maxWidth: 1040, mx: 'auto', p: 3 }}>
+        <MonitoringReportsTab />
+      </Box>
+    </ThemeProvider>
   ),
 }

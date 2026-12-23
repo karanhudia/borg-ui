@@ -41,6 +41,7 @@ function StoryProviders({
     mock.onGet('/repositories/').reply(200, {
       repositories: hub.repositories.map((r) => ({ id: r.repository_id, name: r.repository_name })),
     })
+    mock.onGet('/settings/permissions/me').reply(200, [])
     mock.onAny().reply(200, {})
     setReady(true)
     return () => mock.restore()

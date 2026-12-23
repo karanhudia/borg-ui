@@ -82,6 +82,13 @@ from app.utils.source_locations import (
     normalize_source_locations,
     plan_script_host_id,
 )
+from app.utils.script_param_secrets import (
+    mask_parameter_values,
+    mask_source_location_parameters,
+    script_secret_names_lookup,
+    seal_parameter_values,
+    seal_source_location_parameters,
+)
 from app.utils.script_params import (
     filter_system_variables_from_params,
     mask_password_values,
@@ -663,14 +670,60 @@ def _normalize_upload_ratelimit_schedule_policies(
     return normalized
 
 
+def _plan_secret_names(plan: BackupPlan):
+    """Password-type parameter names per library script, for masking."""
+    db = object_session(plan)
+    if db is None:
+        return lambda _script_id: set()
+    return script_secret_names_lookup(db)
+
+
+def _seal_plan_script_parameters(
+    db: Session, payload: BackupPlanPayload, plan: Optional[BackupPlan] = None
+) -> None:
+    """Encrypt the password values of the plan's older script parameter
+    fields before they are stored; `***` keeps the plan's stored value."""
+    secret_names = script_secret_names_lookup(db)
+    previous_locations = None
+    if plan is not None:
+        try:
+            previous_locations = decode_source_locations(
+                plan.source_locations,
+                source_type=plan.source_type,
+                source_ssh_connection_id=plan.source_ssh_connection_id,
+                source_directories=_decode_json_list(plan.source_directories),
+            )
+        except ValueError:
+            # Stored sources that no longer decode keep no values to reuse.
+            previous_locations = None
+    payload.source_locations = seal_source_location_parameters(
+        payload.source_locations, secret_names, previous_locations
+    )
+    for hook in ("pre", "post"):
+        field = f"{hook}_backup_script_parameters"
+        setattr(
+            payload,
+            field,
+            seal_parameter_values(
+                getattr(payload, field),
+                secret_names(getattr(payload, f"{hook}_backup_script_id")),
+                getattr(plan, field) if plan is not None else None,
+            ),
+        )
+
+
 def _serialize_plan(plan: BackupPlan, *, detail: bool = False) -> dict[str, Any]:
     enabled_links = [link for link in plan.repositories if link.enabled]
     source_directories = _decode_json_list(plan.source_directories)
-    source_locations = decode_source_locations(
-        plan.source_locations,
-        source_type=plan.source_type,
-        source_ssh_connection_id=plan.source_ssh_connection_id,
-        source_directories=source_directories,
+    secret_names = _plan_secret_names(plan)
+    source_locations = mask_source_location_parameters(
+        decode_source_locations(
+            plan.source_locations,
+            source_type=plan.source_type,
+            source_ssh_connection_id=plan.source_ssh_connection_id,
+            source_directories=source_directories,
+        ),
+        secret_names,
     )
     payload: dict[str, Any] = {
         "id": plan.id,
@@ -716,8 +769,14 @@ def _serialize_plan(plan: BackupPlan, *, detail: bool = False) -> dict[str, Any]
             {
                 "pre_backup_script_id": plan.pre_backup_script_id,
                 "post_backup_script_id": plan.post_backup_script_id,
-                "pre_backup_script_parameters": plan.pre_backup_script_parameters,
-                "post_backup_script_parameters": plan.post_backup_script_parameters,
+                "pre_backup_script_parameters": mask_parameter_values(
+                    plan.pre_backup_script_parameters,
+                    secret_names(plan.pre_backup_script_id),
+                ),
+                "post_backup_script_parameters": mask_parameter_values(
+                    plan.post_backup_script_parameters,
+                    secret_names(plan.post_backup_script_id),
+                ),
                 "script_hooks": _serialize_plan_script_hooks(plan),
                 "run_repository_scripts": bool(plan.run_repository_scripts),
                 "run_prune_after": bool(plan.run_prune_after),
@@ -2077,6 +2136,7 @@ async def create_backup_plan_from_repository(
         ) from exc
 
     plan = BackupPlan(created_at=datetime.utcnow())
+    _seal_plan_script_parameters(db, plan_payload)
     _apply_payload(plan, plan_payload)
     db.add(plan)
     db.commit()
@@ -2146,6 +2206,7 @@ async def create_backup_plan(
     plan = BackupPlan(
         created_at=datetime.utcnow(), system_role=creating_system_role.get()
     )
+    _seal_plan_script_parameters(db, payload)
     _apply_payload(plan, payload)
     db.add(plan)
     db.flush()
@@ -2394,6 +2455,7 @@ def update_backup_plan(
             detail={"key": "backend.errors.backupPlans.nameExists"},
         )
 
+    _seal_plan_script_parameters(db, payload, plan)
     _apply_payload(plan, payload)
     _replace_repository_links(db, plan, payload)
     _replace_script_hooks(db, plan, payload)

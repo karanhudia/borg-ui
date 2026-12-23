@@ -48,6 +48,8 @@ interface PipelineBoardProps {
   // Worker limits, pause, and reconcile are admin-only on the API. Everyone
   // else reads the board without controls that would 403.
   canManage: boolean
+  // Operator on the repository, the role the operation cancel checks.
+  canCancel?: (repositoryId: number) => boolean
 }
 
 function WorkerStepper({
@@ -106,7 +108,7 @@ function WorkerStepper({
   )
 }
 
-export default function PipelineBoard({ canManage }: PipelineBoardProps) {
+export default function PipelineBoard({ canManage, canCancel = () => false }: PipelineBoardProps) {
   const { t } = useTranslation()
   const theme = useTheme()
   const queryClient = useQueryClient()
@@ -129,6 +131,30 @@ export default function PipelineBoard({ canManage }: PipelineBoardProps) {
     queryFn: () => operationsAPI.getQueue().then((r) => r.data),
     refetchInterval: 15000,
   })
+  // The runner announces nothing when it accepts a running cancel, so the
+  // cached queue says so itself: a dialog reopened before the next poll
+  // still reads "Cancellation requested". A cached queued row may have
+  // started meanwhile, so it is marked too rather than taken for gone.
+  const cancelOperation = async (operation: OperationItem) => {
+    const response = await operationsAPI.cancel(operation.id)
+    queryClient.setQueryData<QueueResponse>(QUEUE_KEY, (data) =>
+      data
+        ? {
+            ...data,
+            repositories: data.repositories.map((repo) => ({
+              ...repo,
+              operations: repo.operations.map((op) =>
+                op.id === operation.id && (op.status === 'running' || op.status === 'queued')
+                  ? { ...op, cancel_requested: true }
+                  : op
+              ),
+            })),
+          }
+        : data
+    )
+    queryClient.invalidateQueries({ queryKey: QUEUE_KEY })
+    return response
+  }
   const hub = useQuery({
     queryKey: HUB_KEY,
     queryFn: () => operationsAPI.getRepositories().then((r) => r.data),
@@ -478,6 +504,8 @@ export default function PipelineBoard({ canManage }: PipelineBoardProps) {
           repositoryId={trackRepository.id}
           repositoryName={trackRepository.name}
           repository={trackHubRepository}
+          canCancel={canCancel(trackRepository.id)}
+          onCancelOperation={cancelOperation}
           historyAvailable={historyAvailable}
           totalHistoryRows={hub.data.totals.history_rows}
           historyCapability={trackHubRepository?.history_capability}

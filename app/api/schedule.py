@@ -65,6 +65,11 @@ from app.services.operations.backup_facade import (
     resolve_backup_job,
     wait_out_backup_operation,
 )
+from app.utils.script_param_secrets import (
+    mask_parameter_values,
+    script_secret_names_lookup,
+    seal_parameter_values,
+)
 from app.utils.archive_names import build_archive_name
 from app.utils.schedule_time import (
     DEFAULT_SCHEDULE_TIMEZONE,
@@ -518,6 +523,7 @@ def get_scheduled_jobs(
     try:
         jobs = db.query(ScheduledJob).all()
         result_jobs = []
+        secret_names = script_secret_names_lookup(db)
 
         for job in jobs:
             try:
@@ -575,8 +581,14 @@ def get_scheduled_jobs(
                     "run_repository_scripts": job.run_repository_scripts,
                     "pre_backup_script_id": job.pre_backup_script_id,
                     "post_backup_script_id": job.post_backup_script_id,
-                    "pre_backup_script_parameters": job.pre_backup_script_parameters,
-                    "post_backup_script_parameters": job.post_backup_script_parameters,
+                    "pre_backup_script_parameters": mask_parameter_values(
+                        job.pre_backup_script_parameters,
+                        secret_names(job.pre_backup_script_id),
+                    ),
+                    "post_backup_script_parameters": mask_parameter_values(
+                        job.post_backup_script_parameters,
+                        secret_names(job.post_backup_script_id),
+                    ),
                     # Prune and compact settings
                     "run_prune_after": job.run_prune_after,
                     "run_compact_after": job.run_compact_after,
@@ -789,6 +801,7 @@ async def create_scheduled_job(
                 )
 
         # Create scheduled job
+        secret_names = script_secret_names_lookup(db)
         scheduled_job = ScheduledJob(
             name=job_data.name,
             cron_expression=(
@@ -808,8 +821,14 @@ async def create_scheduled_job(
             run_repository_scripts=job_data.run_repository_scripts,
             pre_backup_script_id=job_data.pre_backup_script_id,
             post_backup_script_id=job_data.post_backup_script_id,
-            pre_backup_script_parameters=job_data.pre_backup_script_parameters,
-            post_backup_script_parameters=job_data.post_backup_script_parameters,
+            pre_backup_script_parameters=seal_parameter_values(
+                job_data.pre_backup_script_parameters,
+                secret_names(job_data.pre_backup_script_id),
+            ),
+            post_backup_script_parameters=seal_parameter_values(
+                job_data.post_backup_script_parameters,
+                secret_names(job_data.post_backup_script_id),
+            ),
             # Prune and compact settings
             run_prune_after=job_data.run_prune_after,
             run_compact_after=job_data.run_compact_after,
@@ -1447,11 +1466,21 @@ async def update_scheduled_job(
         if "post_backup_script_id" in job_data.model_fields_set:
             job.post_backup_script_id = job_data.post_backup_script_id
 
+        # Password values are stored encrypted; `***` keeps the stored one.
+        secret_names = script_secret_names_lookup(db)
         if job_data.pre_backup_script_parameters is not None:
-            job.pre_backup_script_parameters = job_data.pre_backup_script_parameters
+            job.pre_backup_script_parameters = seal_parameter_values(
+                job_data.pre_backup_script_parameters,
+                secret_names(job.pre_backup_script_id),
+                job.pre_backup_script_parameters,
+            )
 
         if job_data.post_backup_script_parameters is not None:
-            job.post_backup_script_parameters = job_data.post_backup_script_parameters
+            job.post_backup_script_parameters = seal_parameter_values(
+                job_data.post_backup_script_parameters,
+                secret_names(job.post_backup_script_id),
+                job.post_backup_script_parameters,
+            )
 
         # Handle repository_ids update (multi-repo)
         if job_data.repository_ids is not None:
@@ -1946,7 +1975,7 @@ async def run_scheduled_job_now(
 
 
 @router.post("/validate-cron")
-async def validate_cron_expression(
+def validate_cron_expression(
     cron_data: CronExpression, current_user: User = Depends(get_current_user)
 ):
     """Validate and preview cron expression"""

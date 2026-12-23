@@ -73,6 +73,11 @@ export interface OperationItem {
   params: Record<string, unknown> | null
   result: Record<string, unknown> | null
   followups: OperationItem[]
+  // Whether Cancel is offered (#1077): queued, or running of a kind that
+  // stops mid-run. Optional for a page loaded before the server sent it.
+  cancellable?: boolean
+  // A cancel the server accepted and the executor has yet to act on.
+  cancel_requested?: boolean
 }
 
 export interface QueueLimits {

@@ -63,6 +63,7 @@ UPDATE_SETTINGS_FIELDS = frozenset(
         "backup_reports_include_summary",
         "backup_reports_include_stale_repositories",
         "backup_reports_include_recent_activity",
+        "backup_reports_include_restore_checks",
     }
 )
 

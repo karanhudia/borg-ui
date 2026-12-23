@@ -2,7 +2,9 @@ import asyncio
 import base64
 import functools
 from datetime import timedelta, datetime, timezone
+import hashlib
 import hmac
+import secrets
 import httpx
 import json
 from typing import Any, Optional
@@ -60,7 +62,6 @@ from app.core.oidc import (
 from app.core.security import (
     authenticate_user,
     BcryptPassword,
-    create_access_token,
     create_login_challenge_token,
     create_totp_setup_token,
     get_current_user,
@@ -69,12 +70,20 @@ from app.core.security import (
     decrypt_secret,
     encrypt_secret,
     get_password_hash,
+    require_browser_session,
     update_user_password,
     taken_user_key,
     user_creation_turn,
     verify_login_challenge_token,
     verify_password,
     verify_totp_setup_token,
+)
+from app.core.login_sessions import (
+    current_session_id,
+    end_login_session,
+    end_user_sessions,
+    refresh_login_session,
+    start_login_session,
 )
 from app.core.user_deletion import detach_user_delete_references
 from app.core.passkeys import (
@@ -104,6 +113,17 @@ logger = structlog.get_logger()
 router = APIRouter()
 OIDC_EXCHANGE_COOKIE_NAME = "oidc_exchange_grant"
 OIDC_EXCHANGE_GRANT_EXPIRE_MINUTES = 5
+OIDC_LINK_COOKIE_NAME = "oidc_link_grant"
+# One cookie per started flow, so flows in several tabs do not replace each
+# other's binding.
+OIDC_BINDING_COOKIE_PREFIX = "oidc_tx_"
+# Under https the cookies carry this prefix: the browser then takes them only
+# from this host, not from a sibling subdomain.
+OIDC_HOST_COOKIE_PREFIX = "__Host-"
+OIDC_LOGIN_STATE_EXPIRE_MINUTES = 10
+OIDC_GRANT_PURPOSE_LOGIN = "login"
+OIDC_GRANT_PURPOSE_LINK = "link"
+OIDC_BROWSER_MISMATCH = "backend.errors.auth.oidcBrowserMismatch"
 
 
 # Pydantic models for request/response
@@ -157,6 +177,18 @@ class OidcLinkStartRequest(BaseModel):
 
 class OidcLinkStartResponse(BaseModel):
     authorization_url: str
+
+
+class OidcLinkCompleteRequest(BaseModel):
+    link_id: str
+
+
+class OidcPendingLinkResponse(BaseModel):
+    link_id: str
+    username: str
+    email: Optional[str] = None
+    full_name: Optional[str] = None
+    expires_at: datetime
 
 
 class UserCreate(BaseModel):
@@ -547,6 +579,7 @@ def _create_oidc_login_state(
     return_to: str,
     flow: str = "login",
     user_id: Optional[int] = None,
+    browser_binding_hash: Optional[str] = None,
 ) -> OidcLoginState:
     state = OidcLoginState(
         state_id=state_id,
@@ -555,7 +588,9 @@ def _create_oidc_login_state(
         return_to=return_to,
         flow=flow,
         user_id=user_id,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        browser_binding_hash=browser_binding_hash,
+        expires_at=datetime.now(timezone.utc)
+        + timedelta(minutes=OIDC_LOGIN_STATE_EXPIRE_MINUTES),
     )
     db.add(state)
     db.commit()
@@ -568,9 +603,13 @@ def _create_oidc_exchange_grant(
     *,
     identity: dict[str, Any],
     id_token_hint: Optional[str],
+    purpose: str = OIDC_GRANT_PURPOSE_LOGIN,
+    user_id: Optional[int] = None,
 ) -> OidcExchangeGrant:
     grant = OidcExchangeGrant(
         grant_id=generate_oidc_state_id(),
+        purpose=purpose,
+        user_id=user_id,
         username=identity["username"],
         oidc_subject=identity.get("subject"),
         email=identity.get("email"),
@@ -590,24 +629,56 @@ def _create_oidc_exchange_grant(
     return grant
 
 
-def _consume_oidc_exchange_grant(
-    db: Session, *, grant_id: str
+def _find_oidc_exchange_grant(
+    db: Session, *, grant_id: str, purpose: str
 ) -> Optional[OidcExchangeGrant]:
+    """The unused, unexpired grant of this purpose, without claiming it."""
     grant = (
         db.query(OidcExchangeGrant)
-        .filter(OidcExchangeGrant.grant_id == grant_id)
+        .filter(
+            OidcExchangeGrant.grant_id == grant_id,
+            OidcExchangeGrant.purpose == purpose,
+        )
         .first()
     )
     if grant is None or grant.used_at is not None:
         return None
-
     expires_at = _coerce_utc_datetime(grant.expires_at)
     if expires_at is None or expires_at <= datetime.now(timezone.utc):
         return None
+    return grant
 
-    grant.used_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(grant)
+
+def _claim_oidc_exchange_grant(
+    db: Session, *, grant_id: str, purpose: str, commit: bool = True
+) -> Optional[OidcExchangeGrant]:
+    """Mark the grant used, once: of two requests holding the same grant only
+    one gets it. With commit=False the claim is part of the caller's
+    transaction and is undone by its rollback."""
+    now = datetime.now(timezone.utc)
+    claimed = (
+        db.query(OidcExchangeGrant)
+        .filter(
+            OidcExchangeGrant.grant_id == grant_id,
+            OidcExchangeGrant.purpose == purpose,
+            OidcExchangeGrant.used_at.is_(None),
+            OidcExchangeGrant.expires_at > now,
+        )
+        .update({OidcExchangeGrant.used_at: now}, synchronize_session=False)
+    )
+    if claimed != 1:
+        db.rollback()
+        return None
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    grant = (
+        db.query(OidcExchangeGrant)
+        .filter(OidcExchangeGrant.grant_id == grant_id)
+        .populate_existing()
+        .first()
+    )
     return grant
 
 
@@ -640,9 +711,11 @@ def _find_user_by_oidc_subject(db: Session, subject: str) -> Optional[User]:
     return db.query(User).filter(User.oidc_subject == subject).first()
 
 
-def _link_oidc_identity_to_user(
-    db: Session, *, user: User, identity: dict[str, Any], id_token_hint: Optional[str]
-) -> User:
+def _check_oidc_link_conflicts(
+    db: Session, *, user: User, identity: dict[str, Any]
+) -> str:
+    """Refuse an identity or email that belongs to another account; returns
+    the subject."""
     subject = _require_oidc_subject(identity)
     subject_user = _find_user_by_oidc_subject(db, subject)
     if subject_user is not None and subject_user.id != user.id:
@@ -663,6 +736,16 @@ def _link_oidc_identity_to_user(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={"key": "backend.errors.auth.oidcEmailAlreadyInUse"},
             )
+    return subject
+
+
+def _link_oidc_identity_to_user(
+    db: Session, *, user: User, identity: dict[str, Any], id_token_hint: Optional[str]
+) -> User:
+    subject = _check_oidc_link_conflicts(db, user=user, identity=identity)
+
+    incoming_email = identity.get("email")
+    if incoming_email and user.email != incoming_email:
         user.email = incoming_email
 
     incoming_full_name = identity.get("full_name")
@@ -677,6 +760,72 @@ def _link_oidc_identity_to_user(
     db.commit()
     db.refresh(user)
     return user
+
+
+def _oidc_cookie_is_secure(request: Request) -> bool:
+    return build_external_base_url(request).startswith("https://")
+
+
+def _hash_oidc_browser_binding(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def _oidc_host_cookie_name(request: Request, name: str) -> str:
+    if _oidc_cookie_is_secure(request):
+        return f"{OIDC_HOST_COOKIE_PREFIX}{name}"
+    return name
+
+
+def _oidc_binding_cookie_name(request: Request, state_id: str) -> str:
+    return _oidc_host_cookie_name(request, f"{OIDC_BINDING_COOKIE_PREFIX}{state_id}")
+
+
+def _oidc_link_cookie_name(request: Request) -> str:
+    return _oidc_host_cookie_name(request, OIDC_LINK_COOKIE_NAME)
+
+
+def _delete_oidc_cookie(request: Request, response: Response, name: str) -> None:
+    # A __Host- cookie is only replaced by one that is Secure as well.
+    response.delete_cookie(
+        name, path="/", secure=_oidc_cookie_is_secure(request), httponly=True
+    )
+
+
+def _oidc_link_fingerprint(grant: OidcExchangeGrant) -> str:
+    """Names a pending link without being its grant id: what the account saw
+    is what it confirms."""
+    return hashlib.sha256(f"link:{grant.grant_id}".encode("utf-8")).hexdigest()
+
+
+def _set_oidc_binding_cookie(
+    request: Request, response: Response, *, state_id: str, secret: str
+) -> None:
+    response.set_cookie(
+        key=_oidc_binding_cookie_name(request, state_id),
+        value=secret,
+        httponly=True,
+        samesite="lax",
+        secure=_oidc_cookie_is_secure(request),
+        max_age=OIDC_LOGIN_STATE_EXPIRE_MINUTES * 60,
+        path="/",
+    )
+
+
+def _oidc_callback_is_from_starting_browser(
+    request: Request, login_state: OidcLoginState
+) -> bool:
+    """A flow stored without a binding (started before this check existed)
+    is refused: start it again."""
+    expected = login_state.browser_binding_hash
+    presented = request.cookies.get(
+        _oidc_binding_cookie_name(request, login_state.state_id)
+    )
+    if not expected or not presented:
+        return False
+    return hmac.compare_digest(
+        _hash_oidc_browser_binding(presented).encode("ascii"),
+        expected.encode("ascii"),
+    )
 
 
 def _origin_from_url(value: str) -> Optional[str]:
@@ -714,9 +863,10 @@ def _is_same_origin_request(request: Request) -> bool:
     )
 
 
-def _consume_oidc_login_state(
+def _find_oidc_login_state(
     db: Session, *, state_id: str, nonce: str
 ) -> Optional[OidcLoginState]:
+    """The unused, unexpired login state, without consuming it."""
     state = db.query(OidcLoginState).filter(OidcLoginState.state_id == state_id).first()
     if state is None:
         return None
@@ -725,11 +875,24 @@ def _consume_oidc_login_state(
     expires_at = _coerce_utc_datetime(state.expires_at)
     if expires_at is None or expires_at <= datetime.now(timezone.utc):
         return None
-
-    state.used_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(state)
     return state
+
+
+def _consume_oidc_login_state(db: Session, login_state: OidcLoginState) -> bool:
+    """Mark the state used, once: of two callbacks with the same state only
+    one goes on."""
+    now = datetime.now(timezone.utc)
+    consumed = (
+        db.query(OidcLoginState)
+        .filter(
+            OidcLoginState.id == login_state.id,
+            OidcLoginState.used_at.is_(None),
+        )
+        .update({OidcLoginState.used_at: now}, synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(login_state)
+    return consumed == 1
 
 
 @router.get("/config", response_model=AuthConfig)
@@ -907,10 +1070,7 @@ def _password_login(
     user.last_login = datetime.now(timezone.utc)
     db.commit()
 
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data={"sub": user.username}, expires_delta=access_token_expires
-    )
+    access_token, expires_in = start_login_session(db, user)
 
     logger.info("User logged in successfully", username=user.username)
     _record_auth_event(
@@ -926,7 +1086,7 @@ def _password_login(
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "expires_in": settings.access_token_expire_minutes * 60,
+        "expires_in": expires_in,
         "must_change_password": user.must_change_password,
     }
 
@@ -1210,7 +1370,9 @@ async def _create_oidc_authorization_url(
     return_to: Optional[str],
     flow: str,
     user_id: Optional[int] = None,
-) -> str:
+) -> tuple[str, str, str]:
+    """Returns the provider URL, the state id and the secret that binds the
+    flow to this browser; the caller sets it as a cookie on its response."""
     settings_row = get_system_oidc_settings(db)
     if settings_row is None or not settings_row.oidc_client_secret_encrypted:
         raise HTTPException(
@@ -1236,6 +1398,7 @@ async def _create_oidc_authorization_url(
     nonce = generate_oidc_nonce()
     state_id = generate_oidc_state_id()
     code_verifier = generate_pkce_code_verifier()
+    binding_secret = secrets.token_urlsafe(32)
     _create_oidc_login_state(
         db,
         state_id=state_id,
@@ -1244,14 +1407,16 @@ async def _create_oidc_authorization_url(
         return_to=resolve_post_login_url(request, return_to),
         flow=flow,
         user_id=user_id,
+        browser_binding_hash=_hash_oidc_browser_binding(binding_secret),
     )
     state = create_oidc_state_token(state_id=state_id, nonce=nonce)
-    return build_authorization_url(
+    authorization_url = build_authorization_url(
         provider,
         state=state,
         nonce=nonce,
         code_challenge=generate_pkce_code_challenge(code_verifier),
     )
+    return authorization_url, state_id, binding_secret
 
 
 async def _begin_oidc_flow(
@@ -1263,7 +1428,11 @@ async def _begin_oidc_flow(
     user_id: Optional[int] = None,
 ) -> RedirectResponse:
     try:
-        authorization_url = await _create_oidc_authorization_url(
+        (
+            authorization_url,
+            state_id,
+            binding_secret,
+        ) = await _create_oidc_authorization_url(
             request,
             db,
             return_to=return_to,
@@ -1281,10 +1450,14 @@ async def _begin_oidc_flow(
             ),
             status_code=status.HTTP_302_FOUND,
         )
-    return RedirectResponse(
+    redirect_response = RedirectResponse(
         authorization_url,
         status_code=status.HTTP_302_FOUND,
     )
+    _set_oidc_binding_cookie(
+        request, redirect_response, state_id=state_id, secret=binding_secret
+    )
+    return redirect_response
 
 
 @router.get("/oidc/login")
@@ -1305,7 +1478,7 @@ async def begin_oidc_login(
 async def begin_oidc_account_link(
     request: Request,
     return_to: Optional[str] = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_browser_session),
     db: Session = Depends(get_db),
 ):
     if current_user.oidc_subject:
@@ -1326,7 +1499,8 @@ async def begin_oidc_account_link(
 async def begin_oidc_account_link_api(
     payload: OidcLinkStartRequest,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    response: Response,
+    current_user: User = Depends(require_browser_session),
     db: Session = Depends(get_db),
 ):
     if current_user.oidc_subject:
@@ -1334,12 +1508,15 @@ async def begin_oidc_account_link_api(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"key": "backend.errors.auth.oidcAlreadyLinked"},
         )
-    authorization_url = await _create_oidc_authorization_url(
+    authorization_url, state_id, binding_secret = await _create_oidc_authorization_url(
         request,
         db,
         return_to=payload.return_to,
         flow="link",
         user_id=current_user.id,
+    )
+    _set_oidc_binding_cookie(
+        request, response, state_id=state_id, secret=binding_secret
     )
     return {"authorization_url": authorization_url}
 
@@ -1363,17 +1540,43 @@ async def complete_oidc_login(
             status_code=status.HTTP_302_FOUND,
         )
 
+    verified_state = verify_oidc_state_token(state or "")
+    login_state = (
+        _find_oidc_login_state(
+            db,
+            state_id=verified_state["state_id"],
+            nonce=verified_state["nonce"],
+        )
+        if verified_state is not None
+        else None
+    )
+    # Only the browser that started the flow may end it, with a code or with
+    # the provider's refusal. Anyone else leaves the flow as it is.
+    from_starting_browser = (
+        login_state is not None
+        and _oidc_callback_is_from_starting_browser(request, login_state)
+    )
+
     if error:
-        return RedirectResponse(
+        cancelled_response = RedirectResponse(
             encode_oidc_error_redirect(
-                default_return_to,
+                resolve_post_login_url(request, login_state.return_to)
+                if from_starting_browser
+                else default_return_to,
                 error_key="backend.errors.auth.oidcAuthenticationCancelled",
             ),
             status_code=status.HTTP_302_FOUND,
         )
+        if from_starting_browser:
+            _consume_oidc_login_state(db, login_state)
+            _delete_oidc_cookie(
+                request,
+                cancelled_response,
+                _oidc_binding_cookie_name(request, login_state.state_id),
+            )
+        return cancelled_response
 
-    verified_state = verify_oidc_state_token(state or "")
-    if verified_state is None or not code:
+    if login_state is None or not code:
         return RedirectResponse(
             encode_oidc_error_redirect(
                 default_return_to,
@@ -1382,12 +1585,17 @@ async def complete_oidc_login(
             status_code=status.HTTP_302_FOUND,
         )
 
-    login_state = _consume_oidc_login_state(
-        db,
-        state_id=verified_state["state_id"],
-        nonce=verified_state["nonce"],
-    )
-    if login_state is None:
+    if not from_starting_browser:
+        # Logged, not stored: this answer needs no sign-in and no cookie.
+        logger.warning("OIDC callback refused: not the browser that started it")
+        return RedirectResponse(
+            encode_oidc_error_redirect(
+                default_return_to, error_key=OIDC_BROWSER_MISMATCH
+            ),
+            status_code=status.HTTP_302_FOUND,
+        )
+
+    if not _consume_oidc_login_state(db, login_state):
         return RedirectResponse(
             encode_oidc_error_redirect(
                 default_return_to,
@@ -1397,6 +1605,13 @@ async def complete_oidc_login(
         )
 
     return_to = resolve_post_login_url(request, login_state.return_to)
+    binding_cookie_name = _oidc_binding_cookie_name(request, login_state.state_id)
+
+    def redirect(url: str) -> RedirectResponse:
+        # The flow is spent: its binding cookie goes with every answer.
+        response = RedirectResponse(url, status_code=status.HTTP_302_FOUND)
+        _delete_oidc_cookie(request, response, binding_cookie_name)
+        return response
 
     try:
         provider = await discover_oidc_configuration(
@@ -1444,25 +1659,44 @@ async def complete_oidc_login(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"key": "backend.errors.auth.inactiveUser"},
                 )
-            linked_user = _link_oidc_identity_to_user(
+            if link_user.oidc_subject:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={"key": "backend.errors.auth.oidcAlreadyLinked"},
+                )
+            # Nothing is linked here: this request carries no proof of who is
+            # at the browser. The account's own session confirms the link in
+            # POST /oidc/link/complete; the conflict check is repeated there.
+            _check_oidc_link_conflicts(db, user=link_user, identity=identity)
+            link_grant = _create_oidc_exchange_grant(
                 db,
-                user=link_user,
                 identity=identity,
                 id_token_hint=id_token,
+                purpose=OIDC_GRANT_PURPOSE_LINK,
+                user_id=link_user.id,
             )
             _record_auth_event(
                 db,
-                event_type="oidc_account_linked",
+                event_type="oidc_account_link_pending",
                 auth_source="oidc",
                 success=True,
-                username=linked_user.username,
-                email=linked_user.email,
-                actor_user_id=linked_user.id,
+                username=link_user.username,
+                email=identity.get("email"),
+                actor_user_id=link_user.id,
             )
-            return RedirectResponse(
-                append_redirect_params(return_to, {"oidc_link": "complete"}),
-                status_code=status.HTTP_302_FOUND,
+            pending_response = redirect(
+                append_redirect_params(return_to, {"oidc_link": "pending"})
             )
+            pending_response.set_cookie(
+                key=_oidc_link_cookie_name(request),
+                value=link_grant.grant_id,
+                httponly=True,
+                samesite="lax",
+                secure=_oidc_cookie_is_secure(request),
+                max_age=OIDC_EXCHANGE_GRANT_EXPIRE_MINUTES * 60,
+                path="/",
+            )
+            return pending_response
         _record_auth_event(
             db,
             event_type="oidc_callback_success",
@@ -1476,16 +1710,13 @@ async def complete_oidc_login(
             identity=identity,
             id_token_hint=id_token,
         )
-        redirect_response = RedirectResponse(
-            encode_oidc_complete_redirect(return_to),
-            status_code=status.HTTP_302_FOUND,
-        )
+        redirect_response = redirect(encode_oidc_complete_redirect(return_to))
         redirect_response.set_cookie(
-            key=OIDC_EXCHANGE_COOKIE_NAME,
+            key=_oidc_host_cookie_name(request, OIDC_EXCHANGE_COOKIE_NAME),
             value=exchange_grant.grant_id,
             httponly=True,
             samesite="lax",
-            secure=build_external_base_url(request).startswith("https://"),
+            secure=_oidc_cookie_is_secure(request),
             max_age=OIDC_EXCHANGE_GRANT_EXPIRE_MINUTES * 60,
             path="/",
         )
@@ -1507,10 +1738,7 @@ async def complete_oidc_login(
             if isinstance(exc.detail, dict)
             else "backend.errors.auth.oidcAuthenticationFailed"
         )
-        return RedirectResponse(
-            encode_oidc_error_redirect(return_to, error_key=error_key),
-            status_code=status.HTTP_302_FOUND,
-        )
+        return redirect(encode_oidc_error_redirect(return_to, error_key=error_key))
     except Exception:
         # Without this the only trace of an unexpected failure is the generic
         # error key in the redirect, which makes the callback undebuggable.
@@ -1522,12 +1750,11 @@ async def complete_oidc_login(
             success=False,
             detail="backend.errors.auth.oidcAuthenticationFailed",
         )
-        return RedirectResponse(
+        return redirect(
             encode_oidc_error_redirect(
                 return_to,
                 error_key="backend.errors.auth.oidcAuthenticationFailed",
-            ),
-            status_code=status.HTTP_302_FOUND,
+            )
         )
 
 
@@ -1557,7 +1784,9 @@ async def exchange_oidc_login(
             detail={"key": "backend.errors.auth.invalidAuthentication"},
         )
 
-    grant_id = request.cookies.get(OIDC_EXCHANGE_COOKIE_NAME)
+    grant_id = request.cookies.get(
+        _oidc_host_cookie_name(request, OIDC_EXCHANGE_COOKIE_NAME)
+    )
     if not grant_id:
         _record_auth_event(
             db,
@@ -1572,7 +1801,9 @@ async def exchange_oidc_login(
         )
 
     _prune_expired_oidc_artifacts(db)
-    exchange_grant = _consume_oidc_exchange_grant(db, grant_id=grant_id)
+    exchange_grant = _claim_oidc_exchange_grant(
+        db, grant_id=grant_id, purpose=OIDC_GRANT_PURPOSE_LOGIN
+    )
     if exchange_grant is None:
         _record_auth_event(
             db,
@@ -1589,11 +1820,10 @@ async def exchange_oidc_login(
     identity = _build_oidc_exchange_identity(exchange_grant)
 
     user = _provision_oidc_user(db, settings_row, identity)
-    response.delete_cookie(OIDC_EXCHANGE_COOKIE_NAME, path="/")
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data={"sub": user.username}, expires_delta=access_token_expires
+    _delete_oidc_cookie(
+        request, response, _oidc_host_cookie_name(request, OIDC_EXCHANGE_COOKIE_NAME)
     )
+    access_token, expires_in = start_login_session(db, user)
     _record_auth_event(
         db,
         event_type="oidc_login_succeeded",
@@ -1606,14 +1836,164 @@ async def exchange_oidc_login(
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "expires_in": settings.access_token_expire_minutes * 60,
+        "expires_in": expires_in,
         "must_change_password": user.must_change_password,
     }
+
+
+def _pending_oidc_link_grant(
+    request: Request, db: Session, current_user: User
+) -> OidcExchangeGrant:
+    """The link grant this browser holds, if it is this account's.
+
+    A missing or expired grant is a 410, not a 401: the login session is
+    fine, and the frontend ends it on a 401."""
+    grant_id = request.cookies.get(_oidc_link_cookie_name(request))
+    grant = (
+        _find_oidc_exchange_grant(
+            db, grant_id=grant_id, purpose=OIDC_GRANT_PURPOSE_LINK
+        )
+        if grant_id
+        else None
+    )
+    if grant is None:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail={"key": "backend.errors.auth.invalidOrExpiredToken"},
+        )
+    if grant.user_id is None or grant.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"key": "backend.errors.auth.oidcLinkOtherAccount"},
+        )
+    return grant
+
+
+@router.get("/oidc/link/pending", response_model=OidcPendingLinkResponse)
+def get_pending_oidc_account_link(
+    request: Request,
+    current_user: User = Depends(require_browser_session),
+    db: Session = Depends(get_db),
+):
+    """The identity waiting to be linked, for the account to confirm."""
+    grant = _pending_oidc_link_grant(request, db, current_user)
+    return {
+        "link_id": _oidc_link_fingerprint(grant),
+        "username": grant.username,
+        "email": grant.email,
+        "full_name": grant.full_name,
+        "expires_at": _coerce_utc_datetime(grant.expires_at),
+    }
+
+
+@router.post("/oidc/link/complete")
+def complete_oidc_account_link(
+    payload: OidcLinkCompleteRequest,
+    request: Request,
+    response: Response,
+    current_user: User = Depends(require_browser_session),
+    db: Session = Depends(get_db),
+):
+    """Link the identity the provider returned to this browser. Asked for by
+    the signed-in account that started the link, from this origin."""
+
+    def refuse(status_code: int, key: str) -> HTTPException:
+        db.rollback()
+        _record_auth_event(
+            db,
+            event_type="oidc_account_link_failed",
+            auth_source="oidc",
+            success=False,
+            username=current_user.username,
+            detail=key,
+            actor_user_id=current_user.id,
+        )
+        return HTTPException(status_code=status_code, detail={"key": key})
+
+    if get_system_oidc_settings(db) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"key": "backend.errors.auth.oidcNotConfigured"},
+        )
+    if not _is_same_origin_request(request):
+        raise refuse(
+            status.HTTP_403_FORBIDDEN, "backend.errors.auth.invalidAuthentication"
+        )
+    _prune_expired_oidc_artifacts(db)
+    try:
+        grant = _pending_oidc_link_grant(request, db, current_user)
+    except HTTPException as exc:
+        raise refuse(exc.status_code, exc.detail["key"]) from exc
+    # The pending link the account was shown, not one that took its place
+    # in the cookie since (a second flow in another tab).
+    if not hmac.compare_digest(
+        _oidc_link_fingerprint(grant).encode("ascii"),
+        payload.link_id.encode("utf-8"),
+    ):
+        raise refuse(
+            status.HTTP_409_CONFLICT, "backend.errors.auth.invalidOrExpiredToken"
+        )
+    if current_user.oidc_subject:
+        raise refuse(
+            status.HTTP_400_BAD_REQUEST, "backend.errors.auth.oidcAlreadyLinked"
+        )
+
+    # The claim and the link are one transaction: a refused link leaves the
+    # grant unused, and a grant is never spent without its link.
+    claimed = _claim_oidc_exchange_grant(
+        db, grant_id=grant.grant_id, purpose=OIDC_GRANT_PURPOSE_LINK, commit=False
+    )
+    if claimed is None:
+        raise refuse(status.HTTP_410_GONE, "backend.errors.auth.invalidOrExpiredToken")
+    identity = _build_oidc_exchange_identity(claimed)
+    try:
+        linked_user = _link_oidc_identity_to_user(
+            db,
+            user=current_user,
+            identity=identity,
+            id_token_hint=identity.get("id_token_hint"),
+        )
+    except HTTPException as exc:
+        key = exc.detail["key"] if isinstance(exc.detail, dict) else str(exc.detail)
+        raise refuse(exc.status_code, key) from exc
+
+    _delete_oidc_cookie(request, response, _oidc_link_cookie_name(request))
+    _record_auth_event(
+        db,
+        event_type="oidc_account_linked",
+        auth_source="oidc",
+        success=True,
+        username=linked_user.username,
+        email=linked_user.email,
+        actor_user_id=linked_user.id,
+    )
+    return {"message": "backend.success.auth.oidcLinked"}
+
+
+@router.delete("/oidc/link/pending")
+def cancel_pending_oidc_account_link(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(require_browser_session),
+    db: Session = Depends(get_db),
+):
+    """Drop the pending link of this browser and account, if there is one."""
+    try:
+        grant = _pending_oidc_link_grant(request, db, current_user)
+    except HTTPException:
+        grant = None
+    if grant is not None:
+        _claim_oidc_exchange_grant(
+            db, grant_id=grant.grant_id, purpose=OIDC_GRANT_PURPOSE_LINK
+        )
+    _delete_oidc_cookie(request, response, _oidc_link_cookie_name(request))
+    return {"message": "backend.success.auth.oidcLinkCancelled"}
 
 
 @router.post("/oidc/unlink")
 @router.delete("/oidc/link")
 async def unlink_oidc_account(
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1638,6 +2018,8 @@ async def unlink_oidc_account(
     current_user.oidc_subject = None
     current_user.oidc_last_id_token_encrypted = None
     current_user.updated_at = datetime.now(timezone.utc)
+    # A sign-in method removed: sessions it may have started end with it.
+    end_user_sessions(db, current_user.id, current_session_id(request))
     db.commit()
     _record_auth_event(
         db,
@@ -1735,10 +2117,7 @@ async def complete_login_with_totp(
     user.last_login = datetime.now(timezone.utc)
     db.commit()
 
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data={"sub": user.username}, expires_delta=access_token_expires
-    )
+    access_token, expires_in = start_login_session(db, user)
 
     logger.info("User completed TOTP login successfully", username=user.username)
     _record_auth_event(
@@ -1753,7 +2132,7 @@ async def complete_login_with_totp(
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "expires_in": settings.access_token_expire_minutes * 60,
+        "expires_in": expires_in,
         "must_change_password": user.must_change_password,
     }
 
@@ -1802,7 +2181,8 @@ async def logout(
 
     if current_user.oidc_last_id_token_encrypted is not None:
         current_user.oidc_last_id_token_encrypted = None
-        db.commit()
+    end_login_session(db, current_user, current_session_id(request))
+    db.commit()
 
     _record_auth_event(
         db,
@@ -1863,17 +2243,32 @@ def get_current_user_info(
 
 
 @router.post("/refresh", response_model=Token)
-async def refresh_token(current_user: User = Depends(get_current_user)):
-    """Refresh access token"""
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data={"sub": current_user.username}, expires_delta=access_token_expires
-    )
+async def refresh_token(
+    request: Request,
+    current_user: User = Depends(require_browser_session),
+    db: Session = Depends(get_db),
+):
+    """Refresh a login session's access token.
+
+    A personal access token or an MCP call cannot trade itself for a session
+    token: the new token would outlive the token's revocation and pass the
+    browser-session checks the token itself is refused by.
+
+    The new token belongs to the same session and ends with it at the latest;
+    a token from before login sessions cannot be refreshed.
+    """
+    refreshed = refresh_login_session(db, current_user, current_session_id(request))
+    if refreshed is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"key": "backend.errors.auth.invalidOrExpiredToken"},
+        )
+    access_token, expires_in = refreshed
 
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "expires_in": settings.access_token_expire_minutes * 60,
+        "expires_in": expires_in,
     }
 
 
@@ -1912,6 +2307,7 @@ def begin_totp_setup(
 
 @router.post("/totp/enable", response_model=TotpEnableResponse)
 async def enable_totp(
+    request: Request,
     payload: TotpEnableRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1937,6 +2333,8 @@ async def enable_totp(
         current_user,
         [hash_recovery_code(code) for code in setup_data["recovery_codes"]],
     )
+    # Sessions signed in without the new factor end; this one stays.
+    end_user_sessions(db, current_user.id, current_session_id(request))
     db.commit()
 
     logger.info("TOTP enabled", username=current_user.username)
@@ -1946,6 +2344,7 @@ async def enable_totp(
 @router.post("/totp/disable")
 @ends_read_on_return
 def disable_totp(
+    request: Request,
     payload: TotpDisableRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -2001,6 +2400,7 @@ def disable_totp(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"key": "backend.errors.auth.invalidTotpCode"},
         )
+    end_user_sessions(db, current_user.id, current_session_id(request))
     db.commit()
 
     logger.info("TOTP disabled", username=current_user.username)
@@ -2144,6 +2544,7 @@ async def finish_passkey_registration(
 
 @router.delete("/passkeys/{passkey_id}")
 async def delete_passkey(
+    request: Request,
     passkey_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -2163,6 +2564,8 @@ async def delete_passkey(
         )
 
     db.delete(passkey)
+    # A session signed in with the removed passkey ends with it.
+    end_user_sessions(db, current_user.id, current_session_id(request))
     db.commit()
     logger.info(
         "Passkey deleted", username=current_user.username, passkey_id=passkey_id
@@ -2293,10 +2696,7 @@ async def finish_passkey_authentication(
     passkey.user.last_login = datetime.now(timezone.utc)
     db.commit()
 
-    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
-    access_token = create_access_token(
-        data={"sub": passkey.user.username}, expires_delta=access_token_expires
-    )
+    access_token, expires_in = start_login_session(db, passkey.user)
     logger.info("User logged in with passkey", username=passkey.user.username)
     _record_auth_event(
         db,
@@ -2310,7 +2710,7 @@ async def finish_passkey_authentication(
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "expires_in": settings.access_token_expire_minutes * 60,
+        "expires_in": expires_in,
         "must_change_password": passkey.user.must_change_password,
     }
 
@@ -2426,6 +2826,8 @@ async def update_user(
 
     if user_data.is_active is not None:
         user.is_active = user_data.is_active
+        if not user_data.is_active:
+            end_user_sessions(db, user.id)
 
     next_role = _resolve_legacy_role(user_data.role, user_data.is_admin)
     if user_data.role is not None or user_data.is_admin is not None:
@@ -2473,11 +2875,12 @@ async def delete_user(
 @router.post("/change-password")
 @ends_read_on_return
 def change_password(
+    request: Request,
     password_data: PasswordChange,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Change user password"""
+    """Change user password; the user's other login sessions end."""
     # Verify current password
     checked_hash = current_user.password_hash
     if not verify_password(password_data.current_password, checked_hash):
@@ -2493,6 +2896,7 @@ def change_password(
         current_user.id,
         checked_hash,
         get_password_hash(password_data.new_password),
+        keep_session_id=current_session_id(request),
         must_change_password=False,
     ):
         raise HTTPException(

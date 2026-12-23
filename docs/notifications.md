@@ -8,7 +8,24 @@ description: "Configure Apprise notifications and JSON webhooks"
 
 Borg UI uses [Apprise](https://github.com/caronc/apprise) for notifications.
 
-Configure services in Settings > Notifications. Notification settings are admin only.
+There are two kinds of notification services:
+
+- **Instance services**, in Settings > System > Notifications. Admin only. They
+  receive events for every repository they are set to monitor, plus the stale
+  backup alert and the backup report.
+- **Personal services**, in Settings > Personal > Notifications. Every user can
+  add their own once an admin turns on **Let users add their own notification
+  services** at the top of Settings > System > Notifications. A personal
+  service only gets events for repositories its owner can view, and nobody else
+  sees it, admins included. Its stale backup alert and backup report list
+  only those repositories (narrowed further by the service's own repository
+  filter), on the schedule the admin set in Settings > System > Monitoring &
+  Reports. An owner with no such repository gets neither.
+
+The switch is off by default. Turn it on only if you trust your users: the
+server connects to every service URL they enter, including hosts on your
+network. With it off, users can still see and remove the personal services
+they added earlier, and nothing is sent to them.
 
 ## Supported Targets
 

@@ -7,15 +7,31 @@ interface CancelJobDialogProps {
   onClose: () => void
   onConfirm: () => void | Promise<void>
   jobId?: string | number
+  // The generic job wording unless a caller can say more.
+  title?: string
+  message?: string
+  confirmLabel?: string
+  dismissLabel?: string
+  // A request in flight: the confirm is disabled so it is not sent twice.
+  busy?: boolean
 }
 
-export default function CancelJobDialog({ open, onClose, onConfirm }: CancelJobDialogProps) {
+export default function CancelJobDialog({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  message,
+  confirmLabel,
+  dismissLabel,
+  busy = false,
+}: CancelJobDialogProps) {
   const { t } = useTranslation()
   return (
     <ResponsiveDialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogContent sx={{ pt: 3 }}>
         <Typography variant="h6" gutterBottom>
-          {t('dialogs.cancelJob.title')}
+          {title ?? t('dialogs.cancelJob.title')}
         </Typography>
         <Typography
           variant="body2"
@@ -23,18 +39,23 @@ export default function CancelJobDialog({ open, onClose, onConfirm }: CancelJobD
             color: 'text.secondary',
           }}
         >
-          {t('dialogs.cancelJob.message')}
+          {message ?? t('dialogs.cancelJob.message')}
         </Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>{t('common.buttons.cancel')}</Button>
+        <Button onClick={onClose} disabled={busy}>
+          {dismissLabel ?? t('common.buttons.cancel')}
+        </Button>
         <Button
           onClick={onConfirm}
           color="error"
           variant="contained"
+          disabled={busy}
           sx={{ boxShadow: '0 2px 8px rgba(220,38,38,0.35)' }}
         >
-          {t('dialogs.cancelJob.confirm')}
+          {busy
+            ? t('dialogs.cancelJob.cancelling')
+            : (confirmLabel ?? t('dialogs.cancelJob.confirm'))}
         </Button>
       </DialogActions>
     </ResponsiveDialog>

@@ -3,7 +3,18 @@
 from typing import Optional
 
 from app.database.models import Operation
-from app.services.operations.vocab import SUCCESS_STATUSES, TERMINAL_STATUSES
+from app.services.operations.vocab import (
+    CANCELLABLE_WHILE_RUNNING,
+    SUCCESS_STATUSES,
+    TERMINAL_STATUSES,
+)
+
+
+def _cancel_requested_ids() -> set[int]:
+    # Imported here: the runner imports events, which imports this module.
+    from app.services.operations.runner import operation_runner
+
+    return operation_runner.cancel_requested
 
 
 def is_terminal(op: Operation) -> bool:
@@ -61,4 +72,12 @@ def serialize_operation(
         "params": op.params,
         "result": op.result,
         "followups": list(followups or []),
+        # Whether the UI offers Cancel: a queued row always, a running one
+        # only of a kind that stops mid-run. The route still has the last
+        # word (a task another process runs, an agent too old to stop).
+        "cancellable": op.status == "queued"
+        or (op.status == "running" and op.kind in CANCELLABLE_WHILE_RUNNING),
+        # An accepted cancel the executor has yet to act on, so a reopened
+        # dialog still reads "Cancellation requested".
+        "cancel_requested": op.id in _cancel_requested_ids(),
     }

@@ -36,6 +36,19 @@ environment:
   - INITIAL_ADMIN_PASSWORD=change-this-password
 ```
 
+## Sessions
+
+Each sign-in (password, TOTP, passkey or OIDC) starts a login session on the server, and its access tokens belong to it. A session ends:
+
+- on logout (that session only)
+- `SESSION_MAX_LIFETIME_MINUTES` after the sign-in (default 7 days), however often its token is refreshed
+- when the password is changed or reset, TOTP is turned on or off, a passkey is removed, or an OIDC identity is unlinked: the user's other sessions end, the one that made the change stays (an administrator's password reset ends all of them)
+- when the account is disabled or deleted
+
+Personal access tokens are not sessions; revoke them under API tokens. In trusted-header and no-auth mode there are no sessions.
+
+After upgrading from a version without server-side login sessions, existing access tokens keep their original expiry but cannot refresh. Sign in again to start a new session. Logout with an old token, or an account security change that revokes sessions, also invalidates that user's other old tokens.
+
 ## Two-Factor Authentication (TOTP)
 
 Borg UI supports authenticator-app TOTP for local accounts.
@@ -194,6 +207,10 @@ Existing local users can link SSO from:
 Settings > Account
 ```
 
+After the identity provider sends you back, Borg UI shows the identity it received and asks you to confirm. The link is made only when you confirm it, signed in to the same account and in the same browser that started it, within five minutes.
+
+Sign-in and linking must finish in the browser that started them. Opening the provider link in another browser or on another device ends with an error; start again from the browser you use for Borg UI.
+
 If an OIDC login matches an existing local username but that account is not linked, Borg UI asks for account linking instead of silently taking over the local account.
 
 Users can unlink SSO only when local auth is still enabled and the account has a local password.
@@ -226,8 +243,9 @@ Rules:
 - the proxy must strip incoming user-controlled auth headers
 - the proxy must set the configured headers itself
 - bind Borg UI to localhost or isolate it on a private Docker network
+- set `TRUSTED_PROXIES` to the proxy's address so identity headers from any other peer are refused
 
-If users can reach Borg UI directly, they can spoof the headers.
+If users can reach Borg UI directly, they can spoof the headers. With the default `PROXY_AUTH_HEADER`, Borg UI also reads `X-Remote-User`, `Remote-User` and `X-authentik-username`; a request that names different users in these headers is refused.
 
 ## No-Auth Mode
 

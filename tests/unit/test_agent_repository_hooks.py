@@ -403,6 +403,30 @@ async def test_a_skip_whose_cleanup_fails_is_a_failure(db, agent_repo, monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("continue_on_hook_failure", [False, True])
+async def test_a_skip_after_a_hard_failure_fails_the_backup(
+    db, agent_repo, monkeypatch, continue_on_hook_failure
+):
+    # #1645: the earlier failure is not hidden by the later skip, and the
+    # backup still does not run
+    agent_repo.continue_on_hook_failure = continue_on_hook_failure
+    _hook(db, agent_repo, "snapshot", "pre-backup", order=1, continue_on_error=False)
+    _hook(db, agent_repo, "leader-only", "pre-backup", order=2, skip_on_failure=True)
+    _hook(db, agent_repo, "start-db", "post-backup")
+    agent = Agent(db, monkeypatch, rc={"snapshot": 2, "leader-only": 2})
+
+    outcome, job = await _run(db, agent_repo)
+
+    assert agent.calls == ["snapshot", "leader-only", "start-db"]
+    assert agent.envs["start-db"]["BORG_UI_BACKUP_STATUS"] == "skipped"
+    assert outcome.status == "failed"
+    assert json.loads(job.error_message)["key"] == (
+        "backend.errors.service.preBackupHooksFailed"
+    )
+    assert agent.notified == ["failed"]
+
+
+@pytest.mark.asyncio
 async def test_a_failed_post_hook_fails_a_completed_backup(db, agent_repo, monkeypatch):
     _hook(db, agent_repo, "start-db", "post-backup", continue_on_error=False)
     agent = Agent(db, monkeypatch, rc={"start-db": 2})

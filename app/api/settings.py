@@ -1,5 +1,5 @@
 import asyncio
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Optional
@@ -29,6 +29,7 @@ from app.core.security import (
     user_creation_turn,
     verify_password,
 )
+from app.core.login_sessions import current_session_id, end_user_sessions
 from app.core.user_deletion import detach_user_delete_references
 from app.core.features import (
     FEATURES,
@@ -135,6 +136,7 @@ BACKUP_REPORT_FEATURE_FIELDS = {
     "backup_reports_include_summary",
     "backup_reports_include_stale_repositories",
     "backup_reports_include_recent_activity",
+    "backup_reports_include_restore_checks",
 }
 DEFAULT_BACKUP_REPORT_CRON_EXPRESSION = "0 8 * * 1"
 DASHBOARD_HEALTH_THRESHOLD_PAIRS = (
@@ -305,8 +307,10 @@ class SystemSettingsUpdate(BaseModel):
     backup_reports_include_summary: Optional[bool] = None
     backup_reports_include_stale_repositories: Optional[bool] = None
     backup_reports_include_recent_activity: Optional[bool] = None
+    backup_reports_include_restore_checks: Optional[bool] = None
 
     # MQTT settings
+    personal_notifications_enabled: Optional[bool] = None
     mqtt_enabled: Optional[bool] = None
     mqtt_broker_url: Optional[str] = None
     mqtt_broker_port: Optional[int] = None
@@ -507,11 +511,15 @@ async def get_system_settings(
                 "backup_reports_include_summary": settings.backup_reports_include_summary,
                 "backup_reports_include_stale_repositories": settings.backup_reports_include_stale_repositories,
                 "backup_reports_include_recent_activity": settings.backup_reports_include_recent_activity,
+                "backup_reports_include_restore_checks": settings.backup_reports_include_restore_checks,
                 "backup_reports_last_sent_at": serialize_datetime(
                     settings.backup_reports_last_sent_at
                 ),
                 "app_version": get_runtime_app_version(),
                 # MQTT settings
+                "personal_notifications_enabled": bool(
+                    settings.personal_notifications_enabled
+                ),
                 "mqtt_enabled": settings.mqtt_enabled,
                 "mqtt_broker_url": settings.mqtt_broker_url,
                 "mqtt_broker_port": settings.mqtt_broker_port,
@@ -933,6 +941,15 @@ async def update_system_settings(
         if settings_update.backup_reports_include_recent_activity is not None:
             settings.backup_reports_include_recent_activity = (
                 settings_update.backup_reports_include_recent_activity
+            )
+        if settings_update.backup_reports_include_restore_checks is not None:
+            settings.backup_reports_include_restore_checks = (
+                settings_update.backup_reports_include_restore_checks
+            )
+
+        if settings_update.personal_notifications_enabled is not None:
+            settings.personal_notifications_enabled = (
+                settings_update.personal_notifications_enabled
             )
 
         # MQTT settings
@@ -1372,6 +1389,30 @@ async def send_backup_report_now(
         )
 
 
+@router.get("/backup-reports/restore-checks.csv")
+def download_restore_check_report(
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """Restore verification report as CSV: every repository's restore-check
+    coverage, for auditors."""
+    from fastapi.responses import Response
+
+    from app.services.restore_check_coverage import restore_check_coverage_csv
+
+    require_any_role(
+        current_user, "admin", detail_key="backend.errors.settings.adminAccessRequired"
+    )
+    require_feature_access(db, "backup_reports")
+    now = datetime.now(timezone.utc)
+    body = restore_check_coverage_csv(db, db.query(Repository).all(), now)
+    filename = f"restore-verification-{now:%Y-%m-%d}.csv"
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/users")
 def get_users(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_admin_user)
@@ -1582,6 +1623,8 @@ async def update_user(
 
         if user_data.is_active is not None:
             user.is_active = user_data.is_active
+            if not user_data.is_active:
+                end_user_sessions(db, user.id)
 
         if user_data.role is not None:
             user.role = user_data.role
@@ -1720,6 +1763,7 @@ def reset_user_password(
             raise HTTPException(
                 status_code=404, detail={"key": "backend.errors.settings.userNotFound"}
             )
+        end_user_sessions(db, user_id)
         db.commit()
 
         logger.info("User password reset", user_id=user_id, reset_by=reset_by)
@@ -1741,11 +1785,12 @@ def reset_user_password(
 @router.post("/change-password")
 @ends_read_on_return
 def change_password(
+    request: Request,
     password_data: PasswordChange,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Change current user's password"""
+    """Change current user's password; the user's other login sessions end."""
     try:
         # Verify current password
         checked_hash = current_user.password_hash
@@ -1762,6 +1807,7 @@ def change_password(
             current_user.id,
             checked_hash,
             get_password_hash(password_data.new_password),
+            keep_session_id=current_session_id(request),
             must_change_password=False,
             updated_at=datetime.utcnow(),
         ):
@@ -1896,7 +1942,7 @@ def get_preferences(
 
 
 @router.put("/preferences")
-async def update_preferences(
+def update_preferences(
     preferences: UserPreferencesUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

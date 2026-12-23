@@ -35,6 +35,7 @@ import {
 } from '../utils/dateUtils'
 import { usePermissions } from '../hooks/usePermissions'
 import DataTable, { ActionButton, Column } from './DataTable'
+import RestoreCheckRanOn, { RestoreCheckRanOnValue } from './RestoreCheckRanOn'
 import ResponsiveDialog from './shared/ResponsiveDialog'
 import RepoSelect from './RepoSelect'
 import CronBuilderDialog from './shared/CronBuilderDialog'
@@ -45,6 +46,7 @@ import ArchivePathSelector, { type ArchivePathSelectionData } from './ArchivePat
 import LogViewerDialog from './LogViewerDialog'
 import RepositoryCell from './RepositoryCell'
 import ScheduledInstantTooltip from './ScheduledInstantTooltip'
+import RestoreCheckCoverage, { type RestoreCheckCoverageData } from './RestoreCheckCoverage'
 import type { Archive, Repository } from '../types'
 
 interface ScheduledRestoreCheck {
@@ -80,6 +82,8 @@ interface RestoreCheckJobRow {
   error_message: string | null
   probe_paths: string[]
   mode: 'canary' | 'probe_paths' | 'full_archive'
+  ran_on?: RestoreCheckRanOnValue
+  agent?: string | null
 }
 
 interface RestoreCheckLogJob extends RestoreCheckJobRow {
@@ -151,6 +155,20 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
   })
 
   const repositories = (repositoriesData?.data?.repositories || []) as Repository[]
+
+  const {
+    data: coverage,
+    isLoading: loadingCoverage,
+    isError: coverageFailed,
+    refetch: refetchCoverage,
+  } = useQuery({
+    queryKey: ['restore-check-coverage'],
+    queryFn: async () =>
+      (await repositoriesAPI.getRestoreCheckCoverage()).data as RestoreCheckCoverageData,
+    // Checks finish on their own (scheduled, or run now): one cheap query
+    // keeps verdicts current for passes and failures alike.
+    refetchInterval: 30000,
+  })
   const manageableRepositories = repositories.filter((repo) => canDo(repo.id, 'maintenance'))
   const selectedRepository = selectedRepositoryId
     ? manageableRepositories.find((repo) => repo.id === selectedRepositoryId)
@@ -273,6 +291,12 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
       ),
     },
     {
+      id: 'ran_on',
+      label: t('restoreCheckCoverage.ranOn.label'),
+      width: '160px',
+      render: (row) => <RestoreCheckRanOn ranOn={row.ran_on} agent={row.agent} />,
+    },
+    {
       id: 'archive',
       label: t('integrity.history.columns.archive'),
       width: '28%',
@@ -353,6 +377,7 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['scheduled-restore-checks'] })
       queryClient.invalidateQueries({ queryKey: ['scheduled-restore-check-history'] })
+      queryClient.invalidateQueries({ queryKey: ['restore-check-coverage'] })
       queryClient.invalidateQueries({ queryKey: ['repositories'] })
       toast.success(t('scheduledRestoreChecks.toasts.scheduleUpdated'))
       setShowDialog(false)
@@ -569,6 +594,15 @@ const ScheduledRestoreChecksSection = forwardRef<ScheduledRestoreChecksSectionRe
             {t('scheduledRestoreChecks.sectionDescription')}
           </Typography>
         </Box>
+      </Box>
+
+      <Box sx={{ mb: 3 }}>
+        <RestoreCheckCoverage
+          data={coverage}
+          loading={loadingCoverage}
+          error={coverageFailed}
+          onRetry={() => refetchCoverage()}
+        />
       </Box>
 
       {!loadingRepositories && manageableRepositories.length === 0 ? (

@@ -18,6 +18,12 @@ from cryptography.fernet import InvalidToken
 import base64
 
 from app.config import settings
+from app.core.forwarded import request_from_trusted_proxy, transport_peer
+from app.core.login_sessions import (
+    SESSION_STATE_KEY,
+    end_user_sessions,
+    token_session_is_valid,
+)
 from app.core.permissions import (
     GLOBAL_ROLE_RANK,
     REPOSITORY_ROLE_RANK,
@@ -178,18 +184,24 @@ def decode_token(token: str) -> Optional[dict]:
         return None
 
 
-def verify_token(token: str) -> Optional[str]:
-    """Verify and decode a JWT access token."""
+def verify_access_token(token: str) -> Optional[dict]:
+    """The claims of a valid JWT access token, or None. Whether its login
+    session still allows it is `token_session_is_valid`."""
     payload = decode_token(token)
     if payload is None:
         return None
     purpose = payload.get("purpose")
     if purpose not in (None, "access"):
         return None
-    username: str = payload.get("sub")
-    if username is None:
+    if not isinstance(payload.get("sub"), str):
         return None
-    return username
+    return payload
+
+
+def verify_token(token: str) -> Optional[str]:
+    """Verify and decode a JWT access token."""
+    payload = verify_access_token(token)
+    return payload["sub"] if payload else None
 
 
 def create_login_challenge_token(username: str) -> str:
@@ -275,8 +287,9 @@ async def refuse_mcp_internal(
 async def require_browser_session(
     request: Request, user: User = Depends(get_current_user)
 ) -> User:
-    """Refuse personal tokens and MCP calls: revealing a secret is something a
-    person does in the web UI (spec 2026-11-14-mcp-server, 5.9)."""
+    """Refuse personal tokens and MCP calls: revealing a secret or renewing a
+    login session is something a person does in the web UI (spec
+    2026-11-14-mcp-server, 5.9)."""
     if getattr(request.state, "mcp_connection_id", None) is not None or getattr(
         request.state, "api_token_auth", False
     ):
@@ -340,7 +353,7 @@ def _authenticate_user(request: Request, db: Session) -> User:
     token = auth_header.split(" ")[1]
     # Marks token callers so secret reveals can insist on a browser session.
     request.state.api_token_auth = token.startswith(API_TOKEN_PREFIX)
-    return _get_active_user_from_token(token, db, credentials_exception)
+    return _get_active_user_from_token(token, db, credentials_exception, request)
 
 
 def _authenticate_and_end(
@@ -390,9 +403,20 @@ def get_current_user_proxy(request: Request, db: Session) -> User:
     Get the current authenticated user from reverse proxy headers.
     Used when DISABLE_AUTHENTICATION is enabled.
 
-    Security: Ensure Borg UI is only accessible through your reverse proxy
-    by binding to localhost (127.0.0.1) or using firewall rules.
+    With TRUSTED_PROXIES set, the headers count only on a connection from one
+    of those proxies. Without it, Borg UI must still be reachable only through
+    the proxy (bind address, firewall); startup warns about that.
     """
+
+    if settings.trusted_proxies_configured and not request_from_trusted_proxy(request):
+        logger.warning(
+            "Proxy identity headers refused from an untrusted peer",
+            peer=transport_peer(request),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"key": "backend.errors.auth.proxyPeerNotTrusted"},
+        )
 
     username = _resolve_proxy_username(request)
 
@@ -499,24 +523,53 @@ def _resolve_proxy_user(request: Request, db: Session, username: str) -> User:
     return user
 
 
+def _proxy_header_conflict(header: str) -> HTTPException:
+    logger.warning("Conflicting proxy identity headers refused", header=header)
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={
+            "key": "backend.errors.auth.proxyHeaderConflict",
+            "params": {"header": header},
+        },
+    )
+
+
+def _single_proxy_header_value(request: Request, header_name: str) -> Optional[str]:
+    """The header's value; a header sent more than once with different values
+    is refused (a proxy that appends rather than replaces would otherwise let
+    the client's copy win)."""
+    values = [v.strip() for v in request.headers.getlist(header_name) if v.strip()]
+    if len({value.lower() for value in values}) > 1:
+        raise _proxy_header_conflict(header_name)
+    return values[0] if values else None
+
+
 def _resolve_proxy_username(request: Request) -> Optional[str]:
     configured_header = settings.proxy_auth_header.strip()
-    username = request.headers.get(configured_header)
-    if username:
-        return username
-
     # If a custom identity header is configured, trust only that header.
     if configured_header.lower() != DEFAULT_PROXY_AUTH_HEADER.lower():
-        return None
+        return _single_proxy_header_value(request, configured_header)
 
-    for header in FALLBACK_PROXY_AUTH_HEADERS:
-        if header.lower() == configured_header.lower():
-            continue
-        username = request.headers.get(header)
-        if username:
-            logger.debug("Found username in fallback proxy header", header=header)
-            return username
-    return None
+    # The default header also accepts the usual names other proxies use. Each
+    # proxy sets one of them, so a request naming two different users carries
+    # one the proxy did not set, and is refused rather than resolved by order.
+    found: dict[str, tuple[str, str]] = {}
+    for header in (configured_header,) + tuple(
+        h for h in FALLBACK_PROXY_AUTH_HEADERS if h.lower() != configured_header.lower()
+    ):
+        value = _single_proxy_header_value(request, header)
+        if value:
+            found.setdefault(value.lower(), (header, value))
+    if len(found) > 1:
+        raise _proxy_header_conflict(
+            ", ".join(header for header, _value in found.values())
+        )
+    if not found:
+        return None
+    header, username = next(iter(found.values()))
+    if header.lower() != configured_header.lower():
+        logger.debug("Found username in fallback proxy header", header=header)
+    return username
 
 
 def _get_optional_proxy_header(
@@ -524,11 +577,8 @@ def _get_optional_proxy_header(
 ) -> Optional[str]:
     if not header_name:
         return None
-    value = request.headers.get(header_name)
-    if value is None:
-        return None
-    value = value.strip().lower()
-    return value or None
+    value = _single_proxy_header_value(request, header_name)
+    return value.lower() if value else None
 
 
 def _get_optional_proxy_text_header(
@@ -536,11 +586,7 @@ def _get_optional_proxy_text_header(
 ) -> Optional[str]:
     if not header_name:
         return None
-    value = request.headers.get(header_name)
-    if value is None:
-        return None
-    value = value.strip()
-    return value or None
+    return _single_proxy_header_value(request, header_name)
 
 
 def _resolve_proxy_global_role(request: Request) -> Optional[str]:
@@ -637,9 +683,15 @@ def _resolve_api_token_user(token: str, db: Session) -> Optional[User]:
 
 
 def _get_active_user_from_token(
-    token: Optional[str], db: Session, invalid_exception: HTTPException
+    token: Optional[str],
+    db: Session,
+    invalid_exception: HTTPException,
+    request: Optional[Request] = None,
 ) -> User:
-    """Resolve an active user from a JWT access token or a personal access token."""
+    """Resolve an active user from a JWT access token or a personal access token.
+
+    A JWT is accepted only while its login session allows it; the session id
+    is kept on `request.state` for logout, refresh and session revocation."""
     if not token:
         raise invalid_exception
 
@@ -648,10 +700,15 @@ def _get_active_user_from_token(
     if token.startswith(API_TOKEN_PREFIX):
         user = _resolve_api_token_user(token, db)
     else:
-        username = verify_token(token)
-        if username is None:
+        payload = verify_access_token(token)
+        if payload is None:
             raise invalid_exception
-        user = db.query(User).filter(User.username == username).first()
+        user = db.query(User).filter(User.username == payload["sub"]).first()
+        if user is not None and not token_session_is_valid(db, payload, user):
+            raise invalid_exception
+        if request is not None:
+            # "" marks a token from before login sessions.
+            setattr(request.state, SESSION_STATE_KEY, payload.get("sid") or "")
 
     if user is None:
         raise invalid_exception
@@ -726,7 +783,7 @@ def _authenticate_download_user(request: Request, db: Session) -> User:
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail={"key": "backend.errors.auth.invalidOrExpiredToken"},
     )
-    return _get_active_user_from_token(token, db, invalid_exception)
+    return _get_active_user_from_token(token, db, invalid_exception, request)
 
 
 async def get_current_active_user(
@@ -795,19 +852,23 @@ def check_repo_access(db: Session, user: User, repo, required_role: str) -> None
     Admin users always pass. For operator/viewer, checks UserRepositoryPermission.
     required_role is 'viewer' or 'operator'.
     """
-    if user.role == "admin":
-        return
+    if not has_repo_access(db, user, repo, required_role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"key": "backend.errors.auth.notEnoughPermissions"},
+        )
 
+
+def has_repo_access(db: Session, user: User, repo, required_role: str) -> bool:
+    """`check_repo_access` as a yes or no, for callers with no request."""
+    if user.role == "admin":
+        return True
     perm = (
         db.query(UserRepositoryPermission)
         .filter_by(user_id=user.id, repository_id=repo.id)
         .first()
     )
-    if not repository_role_allows(user, perm.role if perm else None, required_role):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"key": "backend.errors.auth.notEnoughPermissions"},
-        )
+    return repository_role_allows(user, perm.role if perm else None, required_role)
 
 
 def repository_role_allows(
@@ -1006,13 +1067,18 @@ def update_user_password(
     user_id: int,
     checked_password_hash: str,
     new_password_hash: str,
+    *,
+    keep_session_id: Optional[str] = None,
     **columns,
 ) -> bool:
     """Replace a user's password hash, made by the caller, and set `columns`
     in the same write, but only while the stored hash is still
     `checked_password_hash`, the one the caller checked the current password
     against. A password set meanwhile, such as an administrator's reset, is
-    not overwritten. False when nothing was replaced."""
+    not overwritten. False when nothing was replaced.
+
+    A replaced password ends the user's login sessions, except
+    `keep_session_id` (the caller's own)."""
     replaced = (
         db.query(User)
         .filter(User.id == user_id, User.password_hash == checked_password_hash)
@@ -1021,6 +1087,8 @@ def update_user_password(
             synchronize_session=False,
         )
     )
+    if replaced == 1:
+        end_user_sessions(db, user_id, keep_session_id=keep_session_id)
     db.commit()
     return replaced == 1
 

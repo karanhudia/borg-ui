@@ -3,7 +3,7 @@ Unit tests for main.py application startup and routes
 """
 
 import pytest
-from unittest.mock import Mock, patch, AsyncMock
+from unittest.mock import Mock, PropertyMock, patch, AsyncMock
 
 
 @pytest.mark.unit
@@ -243,6 +243,17 @@ class TestStartupEvent:
         sync.assert_not_awaited()
 
 
+def _trusted_proxies_configured(value: bool):
+    from app.config import Settings
+
+    return patch.object(
+        Settings,
+        "trusted_proxies_configured",
+        new_callable=PropertyMock,
+        return_value=value,
+    )
+
+
 @pytest.mark.unit
 class TestProxyAuthStartupWarnings:
     def test_no_proxy_warning_when_proxy_auth_disabled(self):
@@ -260,6 +271,7 @@ class TestProxyAuthStartupWarnings:
         with (
             patch("app.main.settings.disable_authentication", True),
             patch("app.main.settings.host", "0.0.0.0"),
+            _trusted_proxies_configured(True),
             patch("app.main.settings.proxy_auth_header", "X-Forwarded-User"),
             patch("app.main.settings.proxy_auth_role_header", None),
             patch("app.main.settings.proxy_auth_all_repositories_role_header", None),
@@ -276,6 +288,7 @@ class TestProxyAuthStartupWarnings:
         with (
             patch("app.main.settings.disable_authentication", True),
             patch("app.main.settings.host", "127.0.0.1"),
+            _trusted_proxies_configured(True),
             patch("app.main.settings.proxy_auth_header", "Authorization"),
             patch("app.main.settings.proxy_auth_role_header", "Authorization"),
             patch(
@@ -289,6 +302,23 @@ class TestProxyAuthStartupWarnings:
             _log_proxy_auth_security_warnings()
 
         assert mock_warning.call_count == 4
+
+    def test_warns_when_trusted_proxies_is_not_set(self):
+        with (
+            patch("app.main.settings.disable_authentication", True),
+            patch("app.main.settings.host", "127.0.0.1"),
+            _trusted_proxies_configured(False),
+            patch("app.main.settings.proxy_auth_header", "X-Forwarded-User"),
+            patch("app.main.settings.proxy_auth_role_header", None),
+            patch("app.main.settings.proxy_auth_all_repositories_role_header", None),
+            patch("app.main.logger.warning") as mock_warning,
+        ):
+            from app.main import _log_proxy_auth_security_warnings
+
+            _log_proxy_auth_security_warnings()
+
+        mock_warning.assert_called_once()
+        assert mock_warning.call_args.kwargs["code"] == "trusted_proxies_unset"
 
 
 @pytest.mark.unit

@@ -45,8 +45,14 @@ Backend environment:
 ```yaml
 environment:
   - PUBLIC_BASE_URL=https://backups.example.com
-  - TRUSTED_PROXIES=127.0.0.1
+  - TRUSTED_PROXIES=172.18.0.1
 ```
+
+`TRUSTED_PROXIES` is the proxy's address as Borg UI sees it. With Borg UI in a
+container that is not `127.0.0.1`: for a proxy on the host it is usually the
+gateway of the container's Docker network (`172.18.0.1` here), for a proxy in
+another container that container's address or the network (`172.18.0.0/16`). Use
+`127.0.0.1` only when both run on the same host without a container.
 
 Nginx:
 
@@ -138,7 +144,9 @@ environment:
   - PUBLIC_BASE_URL=https://example.com/borg-ui
 ```
 
-If you rely on forwarded headers instead, make sure the proxy IP is listed in `TRUSTED_PROXIES`. The value is a comma-separated list of proxy IPs.
+If you rely on forwarded headers instead, make sure the proxy IP is listed in `TRUSTED_PROXIES`. The value is a comma-separated list of proxy addresses or networks (`172.18.0.0/16`).
+
+Borg UI reads `X-Forwarded-For` from the right: it skips the proxies listed in `TRUSTED_PROXIES` and takes the first address that is not one of them as the client. Addresses further left were sent by the client and are not used, so a client cannot pick the address that sign-in rate limits count.
 
 ## Cloud Storage OAuth Callbacks
 
@@ -241,6 +249,10 @@ Valid role values:
 - `admin`
 
 If users can reach Borg UI directly, they can spoof these headers. Isolate the container on a private Docker network or bind it only to localhost.
+
+Set `TRUSTED_PROXIES` to the address of the authenticating proxy, as seen from Borg UI (for a proxy in another container, its address or the Docker network, for example `172.18.0.0/16`). Borg UI then accepts identity headers only on connections from those addresses. Without it, startup logs a warning and the headers are accepted from any peer.
+
+A request is refused when it names two different users (for example `X-Forwarded-User` and `X-Remote-User` with different values), or carries the same identity or role header twice with different values. This happens when the proxy appends its header to one the client sent instead of replacing it.
 
 See [Authentication and SSO](authentication) for auth mode details.
 

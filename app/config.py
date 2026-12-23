@@ -1,8 +1,11 @@
 import os
 import secrets
+import uuid
 from typing import Any, List, Union, Optional, Mapping
 from pathlib import Path
 from urllib.parse import quote_plus
+from pydantic import field_validator
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
 from app.utils.redaction import install_log_redaction
 
@@ -123,6 +126,25 @@ def resolve_ssh_home_dir(env: Mapping[str, str], ssh_keys_dir: str) -> str:
     return env.get("SSH_HOME_DIR") or ssh_keys_dir
 
 
+def resolve_instance_id(env: Mapping[str, str]) -> Optional[str]:
+    """The licence instance id pinned by BORG_UI_INSTANCE_ID, or None.
+
+    A malformed value raises instead of being ignored: ignoring it would mint
+    a random id and take a fresh licence seat, the failure pinning prevents.
+    """
+    value = (env.get("BORG_UI_INSTANCE_ID") or "").strip()
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        raise ValueError(f"BORG_UI_INSTANCE_ID must be a UUID, got {value!r}") from None
+
+
+def _csv_list(value: str) -> List[str]:
+    return [item.strip() for item in (value or "").split(",") if item.strip()]
+
+
 def resolve_secret_key_file(data_dir: str) -> Path:
     """Path of the persisted auto-generated SECRET_KEY under data_dir."""
     return Path(data_dir) / ".secret_key"
@@ -143,6 +165,9 @@ class Settings(BaseSettings):
     secret_key: str = ""  # Will be auto-generated on first run
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 1440  # 24 hours
+    # A login session ends this long after the sign-in, however often its
+    # token is refreshed; the user signs in again.
+    session_max_lifetime_minutes: int = 10080  # 7 days
     auth_rate_limit_enabled: bool = True
     auth_rate_limit_window_seconds: int = 900
     auth_rate_limit_max_attempts: int = 5
@@ -179,6 +204,15 @@ class Settings(BaseSettings):
     )
     activation_timeout_seconds: int = 10
     activation_refresh_interval_hours: int = 24
+    # Pins the licence instance id (BORG_UI_INSTANCE_ID), so a fresh database
+    # keeps the same seat and entitlement. Read from the environment or .env.
+    borg_ui_instance_id: Optional[str] = None
+
+    @field_validator("borg_ui_instance_id", mode="before")
+    @classmethod
+    def _validate_instance_id(cls, value: Any) -> Optional[str]:
+        return resolve_instance_id({"BORG_UI_INSTANCE_ID": value or ""})
+
     enable_startup_license_sync: bool = False
 
     # Database settings - auto-derived from data_dir
@@ -192,43 +226,56 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_file: str = ""  # Will be auto-derived from data_dir
 
-    # CORS settings - comma-separated string that gets parsed to list
-    _cors_origins_str: str = "http://localhost:7879,http://localhost:8000"
-    _trusted_proxies_str: str = "127.0.0.1,::1"
-    _oidc_allowed_return_origins_str: str = ""
+    # Comma-separated lists, read from CORS_ORIGINS, TRUSTED_PROXIES and
+    # OIDC_ALLOWED_RETURN_ORIGINS; the properties below give the parsed lists.
+    cors_origins_csv: str = Field(
+        default="http://localhost:7879,http://localhost:8000",
+        validation_alias=AliasChoices("CORS_ORIGINS", "cors_origins_csv"),
+    )
+    trusted_proxies_csv: str = Field(
+        default="127.0.0.1,::1",
+        validation_alias=AliasChoices("TRUSTED_PROXIES", "trusted_proxies_csv"),
+    )
+    oidc_allowed_return_origins_csv: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "OIDC_ALLOWED_RETURN_ORIGINS", "oidc_allowed_return_origins_csv"
+        ),
+    )
     public_base_url: Optional[str] = None
 
     @property
     def cors_origins(self) -> List[str]:
         """Get CORS origins as list"""
-        return [
-            origin.strip()
-            for origin in self._cors_origins_str.split(",")
-            if origin.strip()
-        ]
+        return _csv_list(self.cors_origins_csv)
 
     @cors_origins.setter
     def cors_origins(self, value: Union[str, List[str]]):
         """Set CORS origins from string or list"""
         if isinstance(value, list):
-            self._cors_origins_str = ",".join(value)
+            self.cors_origins_csv = ",".join(value)
         else:
-            self._cors_origins_str = value
+            self.cors_origins_csv = value
 
     @property
     def trusted_proxies(self) -> List[str]:
-        return [
-            proxy.strip()
-            for proxy in self._trusted_proxies_str.split(",")
-            if proxy.strip()
-        ]
+        if not self.trusted_proxies_csv.strip():
+            return _csv_list(type(self).model_fields["trusted_proxies_csv"].default)
+        return _csv_list(self.trusted_proxies_csv)
+
+    @property
+    def trusted_proxies_configured(self) -> bool:
+        """Whether TRUSTED_PROXIES was set, rather than left at its default.
+        A blank value counts as not set; a wrong one does not."""
+        return "trusted_proxies_csv" in self.model_fields_set and bool(
+            self.trusted_proxies_csv.strip()
+        )
 
     @property
     def oidc_allowed_return_origins(self) -> List[str]:
         return [
-            origin.strip().rstrip("/")
-            for origin in self._oidc_allowed_return_origins_str.split(",")
-            if origin.strip()
+            origin.rstrip("/")
+            for origin in _csv_list(self.oidc_allowed_return_origins_csv)
         ]
 
     def get_local_mount_points(self) -> List[str]:
@@ -333,12 +380,6 @@ class Settings(BaseSettings):
         env_file = ".env"
         case_sensitive = False
         extra = "ignore"
-        # NOTE: pydantic v1 mapped CORS_ORIGINS / TRUSTED_PROXIES /
-        # OIDC_ALLOWED_RETURN_ORIGINS onto the private _*_str fields here via a
-        # `fields = {...}` block. v2 removed that config key (it only warned and
-        # was ignored), so those env vars already have no effect -- the defaults
-        # are always used. Removed to silence the warning; wiring them back up
-        # needs Field(validation_alias=...) on public fields, a separate change.
 
     def model_post_init(self, __context: Any) -> None:
         if not self.rclone_config_root:

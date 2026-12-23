@@ -32,7 +32,16 @@ from app.services import side_by_side_restore
 from app.utils.http_detail import detail_text, structured_detail
 from app.utils.local_paths import is_restore_destination_allowed
 from app.utils.borg_arguments import validate_operand
-from app.utils.restore_errors import restore_error_detail, zero_file_restore_detail
+from app.services.restore_output import (
+    DENIED_PATHS_LIMIT,
+    RestoreOutput,
+    StderrLines,
+)
+from app.utils.restore_errors import (
+    diagnostic_error_detail,
+    restore_error_detail,
+    zero_file_restore_detail,
+)
 
 logger = structlog.get_logger()
 
@@ -96,6 +105,18 @@ def _agent_result_return_code(agent_job) -> Optional[int]:
     result = agent_job.result if isinstance(agent_job.result, dict) else {}
     code = result.get("return_code")
     return code if isinstance(code, int) else None
+
+
+def _restore_log_text(output: RestoreOutput, notes: list[str]) -> str:
+    stdout = "\n".join(output.stdout.lines()) or "(no output)"
+    stderr = "\n".join(output.stderr.lines()) or "(no output)"
+    text = f"STDOUT:\n{stdout}\n\nSTDERR:\n{stderr}"
+    messages = output.messages_left_out()
+    if messages:
+        text += "\n\nLAST WARNINGS AND ERRORS:\n" + "\n".join(messages)
+    if notes:
+        text += "\n\nNOTES:\n" + "\n".join(notes)
+    return text
 
 
 class RestoreService:
@@ -871,10 +892,11 @@ class RestoreService:
 
                 # Track progress
                 current_file = ""
-                stdout_lines = []
-                stderr_lines = []
+                output = RestoreOutput()
                 last_update_time = datetime.now(timezone.utc)
-                seen_files = set()  # Track unique files
+                # Borg extracts one file after the other: a file counts once,
+                # when its first progress line comes.
+                last_counted_file = ""
                 nfiles = 0
 
                 # Speed tracking: Moving average over 30-second window (same as backup jobs)
@@ -885,186 +907,143 @@ class RestoreService:
                 # With --log-json, we get JSON progress messages
                 async def read_stderr():
                     nonlocal current_file, last_update_time, nfiles, speed_tracking
-                    buffer = b""
+                    nonlocal last_counted_file
+                    lines = StderrLines()
 
                     while True:
                         chunk = await process.stderr.read(8192)  # Read in chunks
-                        if not chunk:
-                            if not buffer:
-                                break
-                            chunk = b"\n"  # Process the final unterminated diagnostic.
+                        for line_text in lines.feed(chunk):
+                            json_msg = output.add_stderr(line_text)
 
-                        buffer += chunk
+                            # Parse JSON progress messages from stderr
+                            try:
+                                if json_msg is not None:
+                                    msg_type = json_msg.get("type")
 
-                        # Split on both \r and \n to handle progress updates
-                        while b"\r" in buffer or b"\n" in buffer:
-                            # Find the next separator
-                            r_pos = buffer.find(b"\r")
-                            n_pos = buffer.find(b"\n")
+                                    # Parse progress_percent messages for restore progress
+                                    if (
+                                        msg_type == "progress_percent"
+                                        and not json_msg.get("finished")
+                                    ):
+                                        # Extract byte counts and current file
+                                        restored_size = json_msg.get("current", 0)
+                                        original_size = json_msg.get("total", 0)
+                                        file_info = json_msg.get("info", [])
+                                        current_file = file_info[0] if file_info else ""
 
-                            # Use whichever comes first
-                            if r_pos == -1:
-                                pos = n_pos
-                                sep_len = 1
-                            elif n_pos == -1:
-                                pos = r_pos
-                                sep_len = 1
-                            else:
-                                pos = min(r_pos, n_pos)
-                                sep_len = 1
+                                        # Update job with size stats
+                                        live.restored_size = restored_size
+                                        live.original_size = original_size
 
-                            if pos == -1:
-                                break
-
-                            line_bytes = buffer[:pos]
-                            buffer = buffer[pos + sep_len :]
-
-                            if not line_bytes:
-                                continue
-
-                            line_text = line_bytes.decode(
-                                "utf-8", errors="replace"
-                            ).strip()
-                            if line_text:
-                                stderr_lines.append(line_text)
-
-                                # Parse JSON progress messages from stderr
-                                try:
-                                    # Check if line is JSON (starts with {)
-                                    if line_text and line_text[0] == "{":
-                                        json_msg = json.loads(line_text)
-                                        msg_type = json_msg.get("type")
-
-                                        # Parse progress_percent messages for restore progress
-                                        if (
-                                            msg_type == "progress_percent"
-                                            and not json_msg.get("finished")
-                                        ):
-                                            # Extract byte counts and current file
-                                            restored_size = json_msg.get("current", 0)
-                                            original_size = json_msg.get("total", 0)
-                                            file_info = json_msg.get("info", [])
-                                            current_file = (
-                                                file_info[0] if file_info else ""
+                                        # Calculate progress percentage
+                                        if original_size > 0:
+                                            live.progress_percent = min(
+                                                100.0,
+                                                (restored_size / original_size) * 100.0,
                                             )
 
-                                            # Update job with size stats
-                                            live.restored_size = restored_size
-                                            live.original_size = original_size
+                                        # Count unique files
+                                        if (
+                                            current_file
+                                            and current_file != last_counted_file
+                                        ):
+                                            last_counted_file = current_file
+                                            nfiles += 1
 
-                                            # Calculate progress percentage
-                                            if original_size > 0:
-                                                live.progress_percent = min(
-                                                    100.0,
-                                                    (restored_size / original_size)
-                                                    * 100.0,
+                                        live.current_file = current_file
+                                        live.nfiles = nfiles
+
+                                        # Calculate restore speed using moving average (30-second window)
+                                        if restored_size > 0:
+                                            current_time = (
+                                                asyncio.get_event_loop().time()
+                                            )
+
+                                            # Add current data point
+                                            speed_tracking.append(
+                                                (current_time, restored_size)
+                                            )
+
+                                            # Remove data points older than window
+                                            speed_tracking[:] = [
+                                                (t, s)
+                                                for t, s in speed_tracking
+                                                if current_time - t
+                                                <= SPEED_WINDOW_SECONDS
+                                            ]
+
+                                            # Calculate speed from moving average (need at least 2 data points)
+                                            if len(speed_tracking) >= 2:
+                                                time_diff = (
+                                                    speed_tracking[-1][0]
+                                                    - speed_tracking[0][0]
+                                                )
+                                                size_diff = (
+                                                    speed_tracking[-1][1]
+                                                    - speed_tracking[0][1]
                                                 )
 
-                                            # Count unique files
-                                            if (
-                                                current_file
-                                                and current_file not in seen_files
-                                            ):
-                                                seen_files.add(current_file)
-                                                nfiles = len(seen_files)
+                                                if time_diff > 0 and size_diff > 0:
+                                                    # Speed in MB/s
+                                                    live.restore_speed = (
+                                                        size_diff / (1024 * 1024)
+                                                    ) / time_diff
+                                                elif time_diff > 0:
+                                                    # No size change yet
+                                                    live.restore_speed = 0.0
 
-                                            live.current_file = current_file
-                                            live.nfiles = nfiles
-
-                                            # Calculate restore speed using moving average (30-second window)
-                                            if restored_size > 0:
-                                                current_time = (
-                                                    asyncio.get_event_loop().time()
+                                                # Calculate estimated time remaining (in seconds)
+                                                remaining_bytes = (
+                                                    original_size - restored_size
                                                 )
-
-                                                # Add current data point
-                                                speed_tracking.append(
-                                                    (current_time, restored_size)
-                                                )
-
-                                                # Remove data points older than window
-                                                speed_tracking[:] = [
-                                                    (t, s)
-                                                    for t, s in speed_tracking
-                                                    if current_time - t
-                                                    <= SPEED_WINDOW_SECONDS
-                                                ]
-
-                                                # Calculate speed from moving average (need at least 2 data points)
-                                                if len(speed_tracking) >= 2:
-                                                    time_diff = (
-                                                        speed_tracking[-1][0]
-                                                        - speed_tracking[0][0]
+                                                if (
+                                                    remaining_bytes > 0
+                                                    and live.restore_speed > 0
+                                                ):
+                                                    # Speed is in MB/s, convert remaining bytes to MB
+                                                    remaining_mb = remaining_bytes / (
+                                                        1024 * 1024
                                                     )
-                                                    size_diff = (
-                                                        speed_tracking[-1][1]
-                                                        - speed_tracking[0][1]
+                                                    live.estimated_time_remaining = int(
+                                                        remaining_mb
+                                                        / live.restore_speed
                                                     )
+                                                else:
+                                                    live.estimated_time_remaining = 0
 
-                                                    if time_diff > 0 and size_diff > 0:
-                                                        # Speed in MB/s
-                                                        live.restore_speed = (
-                                                            size_diff / (1024 * 1024)
-                                                        ) / time_diff
-                                                    elif time_diff > 0:
-                                                        # No size change yet
-                                                        live.restore_speed = 0.0
-
-                                                    # Calculate estimated time remaining (in seconds)
-                                                    remaining_bytes = (
-                                                        original_size - restored_size
-                                                    )
-                                                    if (
-                                                        remaining_bytes > 0
-                                                        and live.restore_speed > 0
-                                                    ):
-                                                        # Speed is in MB/s, convert remaining bytes to MB
-                                                        remaining_mb = (
-                                                            remaining_bytes
-                                                            / (1024 * 1024)
-                                                        )
-                                                        live.estimated_time_remaining = int(
-                                                            remaining_mb
-                                                            / live.restore_speed
-                                                        )
-                                                    else:
-                                                        live.estimated_time_remaining = 0
-
-                                            # Write every 2 seconds to reduce database
-                                            # load, in a turn of its own: the stream
-                                            # reads on meanwhile
-                                            now = datetime.now(timezone.utc)
-                                            if (
-                                                (now - last_update_time).total_seconds()
-                                                >= PROGRESS_WRITE_INTERVAL
-                                            ):
-                                                turns.start_write(job, live)
-                                                last_update_time = now
-                                                logger.info(
-                                                    "Restore progress update",
-                                                    job_id=job_id,
-                                                    percent=live.progress_percent,
-                                                    nfiles=nfiles,
-                                                    speed_mb_s=live.restore_speed,
-                                                    eta_seconds=live.estimated_time_remaining,
-                                                    file=current_file[:50]
-                                                    if current_file
-                                                    else "",
-                                                )
-                                except json.JSONDecodeError:
-                                    # Not JSON, ignore (might be non-JSON log messages)
-                                    pass
-                                except Exception as e:
-                                    logger.debug(
-                                        "Failed to parse progress line",
-                                        line=line_text[:100],
-                                        error=str(e),
-                                    )
+                                        # Write every 2 seconds to reduce database
+                                        # load, in a turn of its own: the stream
+                                        # reads on meanwhile
+                                        now = datetime.now(timezone.utc)
+                                        if (
+                                            now - last_update_time
+                                        ).total_seconds() >= PROGRESS_WRITE_INTERVAL:
+                                            turns.start_write(job, live)
+                                            last_update_time = now
+                                            logger.info(
+                                                "Restore progress update",
+                                                job_id=job_id,
+                                                percent=live.progress_percent,
+                                                nfiles=nfiles,
+                                                speed_mb_s=live.restore_speed,
+                                                eta_seconds=live.estimated_time_remaining,
+                                                file=current_file[:50]
+                                                if current_file
+                                                else "",
+                                            )
+                            except Exception as e:
+                                logger.debug(
+                                    "Failed to parse progress line",
+                                    line=line_text[:100],
+                                    error=str(e),
+                                )
+                        if not chunk:
+                            break
 
                 # Read stdout for any output
                 async def read_stdout():
                     async for line in process.stdout:
-                        stdout_lines.append(line.decode().strip())
+                        output.add_stdout(line.decode().strip())
 
                 # Wait for both streams and process completion. The progress
                 # write still under way ends first, also when a stream fails
@@ -1079,6 +1058,7 @@ class RestoreService:
                 # This machine: files root owns could not be written in place,
                 # so they go next to the originals for the user to copy back.
                 side_by_side: list = []
+                log_notes: list[str] = []
                 if is_borg_warning_exit_code(
                     process.returncode
                 ) and side_by_side_restore.eligible(
@@ -1089,7 +1069,7 @@ class RestoreService:
                         repository,
                         repository_path,
                         archive_name,
-                        stderr_lines,
+                        output.denied_paths(),
                         env,
                     )
                     if side_by_side:
@@ -1097,6 +1077,16 @@ class RestoreService:
                             **(job.operation.result or {}),
                             "side_by_side": side_by_side,
                         }
+                    if output.denied_left_out:
+                        job.operation.result = {
+                            **(job.operation.result or {}),
+                            "side_by_side_left_out": output.denied_left_out,
+                        }
+                        log_notes.append(
+                            f"{output.denied_left_out} more messages of paths "
+                            "Borg could not write were not restored side by "
+                            f"side: only the first {DENIED_PATHS_LIMIT} paths are."
+                        )
 
                 # Final update
                 if current_file:
@@ -1109,7 +1099,7 @@ class RestoreService:
                     job.progress = 100
                     job.progress_percent = 100.0
                     job.completed_at = datetime.now(timezone.utc)
-                    job.logs = f"STDOUT:\n{chr(10).join(stdout_lines) if stdout_lines else '(no output)'}\n\nSTDERR:\n{chr(10).join(stderr_lines) if stderr_lines else '(no output)'}"
+                    await job.save_logs(lambda: _restore_log_text(output, log_notes))
 
                     logger.info(
                         "Restore completed successfully",
@@ -1137,17 +1127,19 @@ class RestoreService:
                 elif is_borg_warning_exit_code(process.returncode):
                     # Exit code 1 or 100-127 can be warnings OR errors
                     # If no files were restored, treat as failure (likely permission/path error)
-                    stderr_output = "\n".join(stderr_lines)
-
                     if nfiles == 0 and not side_by_side:
                         # No files restored - this is a failure, not a warning
                         job.status = "failed"
 
                         job.error_message = json.dumps(
-                            zero_file_restore_detail(process.returncode, stderr_output)
+                            zero_file_restore_detail(
+                                process.returncode, output.diagnostic()
+                            )
                         )
                         job.completed_at = datetime.now(timezone.utc)
-                        job.logs = f"STDOUT:\n{chr(10).join(stdout_lines) if stdout_lines else '(no output)'}\n\nSTDERR:\n{stderr_output if stderr_output else '(no output)'}"
+                        await job.save_logs(
+                            lambda: _restore_log_text(output, log_notes)
+                        )
 
                         logger.error(
                             "Restore failed - no files extracted",
@@ -1180,14 +1172,15 @@ class RestoreService:
                         job.progress_percent = 100.0
                         job.completed_at = datetime.now(timezone.utc)
 
-                        stderr_output = "\n".join(stderr_lines)
                         job.error_message = json.dumps(
                             {
                                 "key": "backend.errors.service.restoreCompletedWithWarnings",
                                 "params": {"exitCode": process.returncode},
                             }
                         )
-                        job.logs = f"STDOUT:\n{chr(10).join(stdout_lines)}\n\nSTDERR:\n{stderr_output}"
+                        await job.save_logs(
+                            lambda: _restore_log_text(output, log_notes)
+                        )
 
                         logger.warning(
                             "Restore completed with warnings",
@@ -1216,22 +1209,22 @@ class RestoreService:
                             )
                 else:
                     job.status = "failed"
-                    stderr_output = "\n".join(stderr_lines)
+                    diagnostic = output.diagnostic()
                     job.error_message = json.dumps(
-                        restore_error_detail(
+                        diagnostic_error_detail(
                             "restoreFailedExitCode",
-                            stderr_output,
+                            diagnostic,
                             exit_code=process.returncode,
                         )
                     )
                     job.completed_at = datetime.now(timezone.utc)
-                    job.logs = f"STDOUT:\n{chr(10).join(stdout_lines)}\n\nSTDERR:\n{stderr_output}"
+                    await job.save_logs(lambda: _restore_log_text(output, log_notes))
 
                     logger.error(
                         "Restore failed",
                         job_id=job_id,
                         return_code=process.returncode,
-                        error=stderr_output,
+                        error=diagnostic,
                     )
 
                     # Send failure notification
@@ -1335,7 +1328,7 @@ class RestoreService:
         repository: Repository,
         repository_path: str,
         archive_name: str,
-        stderr_lines: list[str],
+        denied_paths: list[str],
         env: dict,
     ) -> list[dict]:
         from app.services.this_machine import _host_root
@@ -1393,7 +1386,7 @@ class RestoreService:
             )
 
         return await side_by_side_restore.restore_side_by_side(
-            side_by_side_restore.denied_paths(stderr_lines),
+            denied_paths,
             destination=Path("/"),
             host_root=host_root,
             fallback_root=fallback,
@@ -1733,151 +1726,116 @@ class RestoreService:
 
             # Track extraction progress
             current_file = ""
-            stderr_lines = []
+            # Its log keeps Borg's last lines of stderr only.
+            output = RestoreOutput(head=0, tail=100)
             last_update_time = datetime.now(timezone.utc)
-            seen_files = set()
+            last_counted_file = ""
             nfiles = 0
             speed_tracking = []
             SPEED_WINDOW_SECONDS = 30
 
             async def read_stderr():
                 nonlocal current_file, last_update_time, nfiles, speed_tracking
-                buffer = b""
+                nonlocal last_counted_file
+                lines = StderrLines()
 
                 while True:
                     chunk = await process.stderr.read(8192)
-                    if not chunk:
-                        if not buffer:
-                            break
-                        chunk = b"\n"  # Process the final unterminated diagnostic.
+                    for line_text in lines.feed(chunk):
+                        json_msg = output.add_stderr(line_text)
 
-                    buffer += chunk
+                        try:
+                            if json_msg is not None:
+                                msg_type = json_msg.get("type")
 
-                    while b"\r" in buffer or b"\n" in buffer:
-                        r_pos = buffer.find(b"\r")
-                        n_pos = buffer.find(b"\n")
+                                if msg_type == "progress_percent" and not json_msg.get(
+                                    "finished"
+                                ):
+                                    restored_size = json_msg.get("current", 0)
+                                    original_size = json_msg.get("total", 0)
+                                    file_info = json_msg.get("info", [])
+                                    current_file = file_info[0] if file_info else ""
 
-                        if r_pos == -1:
-                            pos = n_pos
-                            sep_len = 1
-                        elif n_pos == -1:
-                            pos = r_pos
-                            sep_len = 1
-                        else:
-                            pos = min(r_pos, n_pos)
-                            sep_len = 1
+                                    live.restored_size = restored_size
+                                    live.original_size = original_size
 
-                        if pos == -1:
-                            break
-
-                        line_bytes = buffer[:pos]
-                        buffer = buffer[pos + sep_len :]
-
-                        if not line_bytes:
-                            continue
-
-                        line_text = line_bytes.decode("utf-8", errors="replace").strip()
-                        if line_text:
-                            stderr_lines.append(line_text)
-
-                            try:
-                                if line_text and line_text[0] == "{":
-                                    json_msg = json.loads(line_text)
-                                    msg_type = json_msg.get("type")
+                                    if original_size > 0:
+                                        live.progress_percent = min(
+                                            100.0,
+                                            (restored_size / original_size) * 100.0,
+                                        )
 
                                     if (
-                                        msg_type == "progress_percent"
-                                        and not json_msg.get("finished")
+                                        current_file
+                                        and current_file != last_counted_file
                                     ):
-                                        restored_size = json_msg.get("current", 0)
-                                        original_size = json_msg.get("total", 0)
-                                        file_info = json_msg.get("info", [])
-                                        current_file = file_info[0] if file_info else ""
+                                        last_counted_file = current_file
+                                        nfiles += 1
 
-                                        live.restored_size = restored_size
-                                        live.original_size = original_size
+                                    live.current_file = f"Extracting: {current_file}"
+                                    live.nfiles = nfiles
 
-                                        if original_size > 0:
-                                            live.progress_percent = min(
-                                                100.0,
-                                                (restored_size / original_size) * 100.0,
-                                            )
-
-                                        if (
-                                            current_file
-                                            and current_file not in seen_files
-                                        ):
-                                            seen_files.add(current_file)
-                                            nfiles = len(seen_files)
-
-                                        live.current_file = (
-                                            f"Extracting: {current_file}"
+                                    # Calculate speed
+                                    if restored_size > 0:
+                                        current_time = asyncio.get_event_loop().time()
+                                        speed_tracking.append(
+                                            (current_time, restored_size)
                                         )
-                                        live.nfiles = nfiles
+                                        speed_tracking[:] = [
+                                            (t, s)
+                                            for t, s in speed_tracking
+                                            if current_time - t <= SPEED_WINDOW_SECONDS
+                                        ]
 
-                                        # Calculate speed
-                                        if restored_size > 0:
-                                            current_time = (
-                                                asyncio.get_event_loop().time()
+                                        if len(speed_tracking) >= 2:
+                                            time_diff = (
+                                                speed_tracking[-1][0]
+                                                - speed_tracking[0][0]
                                             )
-                                            speed_tracking.append(
-                                                (current_time, restored_size)
+                                            size_diff = (
+                                                speed_tracking[-1][1]
+                                                - speed_tracking[0][1]
                                             )
-                                            speed_tracking[:] = [
-                                                (t, s)
-                                                for t, s in speed_tracking
-                                                if current_time - t
-                                                <= SPEED_WINDOW_SECONDS
-                                            ]
 
-                                            if len(speed_tracking) >= 2:
-                                                time_diff = (
-                                                    speed_tracking[-1][0]
-                                                    - speed_tracking[0][0]
-                                                )
-                                                size_diff = (
-                                                    speed_tracking[-1][1]
-                                                    - speed_tracking[0][1]
-                                                )
+                                            if time_diff > 0 and size_diff > 0:
+                                                live.restore_speed = (
+                                                    size_diff / (1024 * 1024)
+                                                ) / time_diff
 
-                                                if time_diff > 0 and size_diff > 0:
-                                                    live.restore_speed = (
-                                                        size_diff / (1024 * 1024)
-                                                    ) / time_diff
-
-                                                remaining_bytes = (
-                                                    original_size - restored_size
-                                                )
-                                                if (
-                                                    remaining_bytes > 0
-                                                    and live.restore_speed > 0
-                                                ):
-                                                    remaining_mb = remaining_bytes / (
-                                                        1024 * 1024
-                                                    )
-                                                    live.estimated_time_remaining = int(
-                                                        remaining_mb
-                                                        / live.restore_speed
-                                                    )
-                                                else:
-                                                    live.estimated_time_remaining = 0
-
-                                        now = datetime.now(timezone.utc)
-                                        if (
-                                            now - last_update_time
-                                        ).total_seconds() >= PROGRESS_WRITE_INTERVAL:
-                                            turns.start_write(job, live)
-                                            last_update_time = now
-                                            logger.info(
-                                                "Restore progress",
-                                                job_id=job_id,
-                                                percent=live.progress_percent,
-                                                file=current_file[:50]
-                                                if current_file
-                                                else "",
+                                            remaining_bytes = (
+                                                original_size - restored_size
                                             )
-                            except (json.JSONDecodeError, Exception) as e:
-                                pass
+                                            if (
+                                                remaining_bytes > 0
+                                                and live.restore_speed > 0
+                                            ):
+                                                remaining_mb = remaining_bytes / (
+                                                    1024 * 1024
+                                                )
+                                                live.estimated_time_remaining = int(
+                                                    remaining_mb / live.restore_speed
+                                                )
+                                            else:
+                                                live.estimated_time_remaining = 0
+
+                                    now = datetime.now(timezone.utc)
+                                    if (
+                                        now - last_update_time
+                                    ).total_seconds() >= PROGRESS_WRITE_INTERVAL:
+                                        turns.start_write(job, live)
+                                        last_update_time = now
+                                        logger.info(
+                                            "Restore progress",
+                                            job_id=job_id,
+                                            percent=live.progress_percent,
+                                            file=current_file[:50]
+                                            if current_file
+                                            else "",
+                                        )
+                        except Exception:
+                            pass
+                    if not chunk:
+                        break
 
             async def read_stdout():
                 async for line in process.stdout:
@@ -1892,22 +1850,22 @@ class RestoreService:
                 live.apply_to(job)
             await process.wait()
 
-            job.logs = "\n".join(stderr_lines[-100:])
+            await job.save_logs(lambda: "\n".join(output.stderr.lines()))
             warning = is_borg_warning_exit_code(process.returncode)
             if process.returncode != 0 and (not warning or nfiles == 0):
                 # Match local restores: a warning without extracted files must
                 # not claim the restore succeeded merely because Borg finished.
-                stderr_output = "\n".join(stderr_lines)
+                diagnostic = output.diagnostic()
                 job.status = "failed"
-                job.error_message = json.dumps(
-                    zero_file_restore_detail(process.returncode, stderr_output)
-                    if warning
-                    else restore_error_detail(
+                if warning:
+                    detail = zero_file_restore_detail(process.returncode, diagnostic)
+                else:
+                    detail = diagnostic_error_detail(
                         "restoreFailedExitCode",
-                        stderr_output,
+                        diagnostic,
                         exit_code=process.returncode,
                     )
-                )
+                job.error_message = json.dumps(detail)
                 job.completed_at = datetime.now(timezone.utc)
                 db_session.commit()
                 try:

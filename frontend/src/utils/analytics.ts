@@ -171,6 +171,7 @@ export const ROUTE_WORDS: Record<string, ReadonlySet<string>> = {
     'preferences',
     'scripts',
     'system',
+    'system-notifications',
     'users',
   ]),
   schedule: new Set(['backups', 'by-plan', 'checks', 'restore-checks']),

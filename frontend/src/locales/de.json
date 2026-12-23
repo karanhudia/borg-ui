@@ -2764,7 +2764,12 @@
         "ssoLinkedDescription": "Dieses Konto kann sich über den konfigurierten Identitätsanbieter anmelden.",
         "ssoUnlinkButton": "SSO trennen",
         "ssoUnlinkedToast": "Single Sign-on getrennt",
-        "ssoUnlinkFailed": "Single Sign-on konnte nicht getrennt werden"
+        "ssoUnlinkFailed": "Single Sign-on konnte nicht getrennt werden",
+        "ssoLinkConfirmTitle": "Diese Single-Sign-on-Identität verknüpfen?",
+        "ssoLinkConfirmDescription": "{{identity}} hat sich beim Identitätsanbieter angemeldet. Mit deinem Borg-UI-Konto {{username}} verknüpfen?",
+        "ssoLinkConfirmButton": "Verknüpfen",
+        "ssoLinkedToast": "Single Sign-on verknüpft",
+        "ssoLinkFailed": "Single Sign-on konnte nicht verknüpft werden"
       },
       "access": {
         "title": "Access",
@@ -3851,7 +3856,7 @@
     "lastChecked": "Zuletzt gepruft:",
     "lastAlert": "Letzte Warnung:",
     "reportsTitle": "Backup-Berichte",
-    "reportsDescription": "Sende regelmassige Zusammenfassungen zur Backup-Aktualitat, alten Repositories und aktuellen Backup-Aktivitaten.",
+    "reportsDescription": "Sende regelmassige Zusammenfassungen zur Backup-Aktualitat, alten Repositories, aktuellen Backup-Aktivitaten und Wiederherstellungstests.",
     "enableReports": "Backup-Berichte aktivieren",
     "frequency": "Haufigkeit",
     "cadence": "Berichtsrhythmus",
@@ -3869,7 +3874,10 @@
     "summary": "Zusammenfassung",
     "staleRepositories": "Alte Repositories",
     "recentActivity": "Aktuelle Backup-Aktivitat",
+    "restoreChecks": "Wiederherstellungstests",
     "sendReportNow": "Bericht jetzt senden",
+    "downloadRestoreReport": "Wiederherstellungsnachweis herunterladen (CSV)",
+    "restoreReportFailed": "Der Wiederherstellungsnachweis konnte nicht heruntergeladen werden",
     "reportSent": "Backup-Bericht fur {{count}} Repositories gesendet",
     "failedToSend": "Backup-Bericht konnte nicht gesendet werden",
     "lastReport": "Letzter Bericht:"
@@ -4022,7 +4030,18 @@
       "pauseAll": "Alle pausieren",
       "resumeAll": "Alle fortsetzen",
       "currentStageColumn": "Aktuelle Phase",
-      "lastUpdatedColumn": "Zuletzt aktualisiert"
+      "lastUpdatedColumn": "Zuletzt aktualisiert",
+      "cancelOperation": {
+        "action": "Abbrechen",
+        "ariaLabel": "{{kind}} abbrechen",
+        "requested": "Abbruch angefordert",
+        "title": "Diesen Vorgang abbrechen?",
+        "queuedMessage": "Er hat noch nicht begonnen und wird aus der Warteschlange genommen.",
+        "runningMessage": "Er stoppt bei seiner nächsten Prüfung, das kann einen Moment dauern. Bereits geschriebene Daten bleiben erhalten.",
+        "confirm": "Vorgang abbrechen",
+        "keep": "Weiterlaufen lassen",
+        "failed": "Der Vorgang konnte nicht abgebrochen werden."
+      }
     },
     "status": {
       "queued": "In Warteschlange",
@@ -4223,7 +4242,20 @@
     "confirmDelete": {
       "messagePrefix": "Möchtest du wirklich löschen:",
       "messageSuffix": "? Du erhältst dann keine Benachrichtigungen mehr von diesem Dienst."
-    }
+    },
+    "personal": {
+      "title": "Meine Benachrichtigungen",
+      "subtitle": "Deine eigenen Dienste, für Repositories, die du sehen kannst. Andere Benutzer sehen sie nie.",
+      "disabled": "Ein Administrator hat persönliche Benachrichtigungsdienste nicht aktiviert. Früher hinzugefügte Dienste kannst du weiterhin entfernen."
+    },
+    "personalSwitch": {
+      "label": "Benutzern eigene Benachrichtigungsdienste erlauben",
+      "helper": "Jeder Benutzer erhält Warnungen zu den Repositories, die er sehen kann, an Dienste, die nur er sieht. Aktiviere das nur, wenn du deinen Benutzern vertraust: Der Server verbindet sich mit jeder eingegebenen Dienst-URL, auch mit Hosts in deinem Netzwerk.",
+      "saved": "Einstellung für persönliche Benachrichtigungen gespeichert",
+      "failed": "Einstellung für persönliche Benachrichtigungen konnte nicht gespeichert werden"
+    },
+    "retry": "Erneut versuchen",
+    "loadFailed": "Benachrichtigungsdienste konnten nicht geladen werden."
   },
   "preferences": {
     "title": "Einstellungen",
@@ -4667,6 +4699,45 @@
     },
     "checkScheduleHelperText": "Wann soll diese Repository-Überprüfung ausgeführt werden?",
     "checkScheduleBuilderTitle": "Überprüfungs-Zeitplan-Builder"
+  },
+  "restoreCheckCoverage": {
+    "refreshFailed": "Die Abdeckung der Wiederherstellungsprüfungen konnte nicht aktualisiert werden. Angezeigt werden die zuletzt geladenen Ergebnisse.",
+    "loadFailed": "Die Abdeckung der Wiederherstellungsprüfungen konnte nicht geladen werden.",
+    "retry": "Erneut versuchen",
+    "title": "Abdeckung",
+    "description": "Alle Repositorys, die Sie sehen können: ob ihre Wiederherstellung geprüft ist und was als Nächstes geplant ist.",
+    "status": {
+      "verified": "Geprüft",
+      "failing": "Fehlgeschlagen",
+      "stale": "Veraltet",
+      "never_verified": "Nie geprüft"
+    },
+    "summary": "{{verified}} von {{total}} Repositorys in den letzten {{days}} Tagen geprüft",
+    "summaryChip": {
+      "failing": "Fehlgeschlagen: {{count}}",
+      "stale": "Veraltet: {{count}}",
+      "never_verified": "Nie geprüft: {{count}}"
+    },
+    "columns": {
+      "lastVerdict": "Letztes Ergebnis",
+      "window": "Letzte {{days}} Tage"
+    },
+    "counts": "{{passed}} bestanden, {{failed}} fehlgeschlagen",
+    "notScheduled": "Nicht geplant",
+    "paused": "Pausiert",
+    "lastPassed": "Zuletzt bestanden {{date}}",
+    "neverPassed": "Nie bestanden",
+    "retentionNote": "Der Jobverlauf wird {{retention}} Tage aufbewahrt, kürzer als das Fenster von {{days}} Tagen. Ältere Prüfungen werden nicht gezählt, und ein älterer Fehlschlag ist nicht sichtbar; die letzte bestandene Prüfung wird weiterhin angezeigt.",
+    "emptyTitle": "Keine Repositorys",
+    "emptyDescription": "Fügen Sie ein Repository hinzu, um hier die Abdeckung der Wiederherstellungsprüfungen zu sehen.",
+    "ranOn": {
+      "label": "Ausgeführt auf",
+      "host": "Borg UI Host",
+      "agent": "Agent: {{name}}",
+      "agentUnnamed": "Agent",
+      "unknown": "Nicht erfasst",
+      "unknownHint": "Wo diese Prüfung lief, wurde nicht erfasst. Prüfungen aus älteren Versionen haben diese Angabe nicht."
+    }
   },
   "scheduledRestoreChecks": {
     "sectionTitle": "Restore-Prüfungen",
@@ -6026,6 +6097,8 @@
         "invalidAuthToken": "Ungültiges Authentifizierungstoken",
         "invalidOrExpiredToken": "Ungültiges oder abgelaufenes Token",
         "proxyHeaderRequired": "Der Reverse-Proxy-Authentifizierungsheader \"{{header}}\" ist erforderlich",
+        "proxyHeaderConflict": "Der Reverse Proxy hat widersprüchliche Werte in \"{{header}}\" gesendet",
+        "proxyPeerNotTrusted": "Diese Anfrage kam nicht von einem vertrauenswürdigen Reverse Proxy",
         "localLoginDisabled": "Die integrierte Passwort- und Passkey-Anmeldung ist deaktiviert, weil Single Sign-on erzwungen wird",
         "invalidTotpCode": "Ungültiger Authentifizierungscode",
         "tooManyAttempts": "Zu viele Anmeldeversuche. Bitte in {{retryAfterSeconds}} Sekunden erneut versuchen.",
@@ -6055,7 +6128,9 @@
         "oidcTemplateUserNotFound": "Der konfigurierte Single-Sign-on-Vorlagenbenutzer wurde nicht gefunden",
         "mcpTokenNotForApi": "Dieses Token ist für MCP-Clients und kann nicht mit der API verwendet werden.",
         "notAvailableOverMcp": "Diese Aktion ist für MCP-Verbindungen nicht verfügbar.",
-        "browserSessionRequired": "Öffne Borg UI im Browser, um das zu tun. Tokens und KI-Verbindungen können das nicht."
+        "browserSessionRequired": "Öffne Borg UI im Browser, um das zu tun. Tokens und KI-Verbindungen können das nicht.",
+        "oidcBrowserMismatch": "Diese Single-Sign-on-Anfrage wurde nicht in diesem Browser gestartet oder ist abgelaufen. Starte sie erneut.",
+        "oidcLinkOtherAccount": "Diese Single-Sign-on-Verknüpfung wurde von einem anderen Borg-UI-Konto gestartet."
       },
       "plan": {
         "featureNotAvailable": "Diese Funktion ist in deinem aktuellen Plan nicht verfügbar."
@@ -6469,7 +6544,9 @@
         "operatorAccessRequired": "Operator- oder Administratorzugriff erforderlich"
       },
       "notifications": {
-        "settingNotFound": "Benachrichtigungseinstellung nicht gefunden"
+        "settingNotFound": "Benachrichtigungseinstellung nicht gefunden",
+        "personalDisabled": "Persönliche Benachrichtigungsdienste wurden von einem Administrator deaktiviert",
+        "repositoryNotAccessible": "Sie können nur Repositories auswählen, auf die Sie Zugriff haben"
       },
       "packages": {
         "jobNotFound": "Auftrag nicht gefunden",
@@ -6558,7 +6635,8 @@
         "autoPreviewOff": "Die automatische Prune-Vorschau ist ausgeschaltet."
       },
       "operations": {
-        "unknownStage": "Unbekannte Hintergrundphase."
+        "unknownStage": "Unbekannte Hintergrundphase.",
+        "alreadyFinished": "Dieser Vorgang ist bereits beendet."
       },
       "mcp": {
         "levelAboveCap": "Ihr Administrator erlaubt MCP-Verbindungen bis zum Zugriff {{max}}.",
@@ -6602,7 +6680,9 @@
         "loggedOut": "Erfolgreich abgemeldet",
         "userDeleted": "Benutzer erfolgreich gelöscht",
         "passwordChanged": "Passwort erfolgreich geändert",
-        "oidcUnlinked": "Single Sign-on erfolgreich getrennt"
+        "oidcUnlinked": "Single Sign-on erfolgreich getrennt",
+        "oidcLinked": "Single Sign-on erfolgreich verknüpft",
+        "oidcLinkCancelled": "Single-Sign-on-Verknüpfung abgebrochen"
       },
       "repo": {
         "repositoryImported": "Repository erfolgreich importiert",

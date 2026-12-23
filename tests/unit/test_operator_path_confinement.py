@@ -832,7 +832,7 @@ async def test_agent_restore_check_keeps_internal_temp_target(
 
     def queue(db, repository, *, operation, **kwargs):
         queued.append(operation)
-        return SimpleNamespace(id=99)
+        return SimpleNamespace(id=99, agent_machine_id=repository.agent_machine_id)
 
     monkeypatch.setattr(
         repository_executor, "queue_agent_repository_operation_job", queue
@@ -846,6 +846,10 @@ async def test_agent_restore_check_keeps_internal_temp_target(
         archive_name=None,
         archive_id=None,
         error_message=None,
+        # as the run recorded it before dispatch (spec 2026-12-15 phase 5)
+        operation=SimpleNamespace(
+            params={"agent_id": agent_repository.agent_machine_id}
+        ),
     )
     await service._execute_agent_restore_check(test_db, job, 1, agent_repository)
     assert queued == [{"archive": "normal", "paths": [], "target": {"type": "temp"}}]

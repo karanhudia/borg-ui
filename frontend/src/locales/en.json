@@ -2764,7 +2764,12 @@
         "ssoLinkedDescription": "This account can sign in through the configured identity provider.",
         "ssoUnlinkButton": "Unlink SSO",
         "ssoUnlinkedToast": "Single sign-on unlinked",
-        "ssoUnlinkFailed": "Failed to unlink single sign-on"
+        "ssoUnlinkFailed": "Failed to unlink single sign-on",
+        "ssoLinkConfirmTitle": "Link this single sign-on identity?",
+        "ssoLinkConfirmDescription": "{{identity}} signed in at the identity provider. Link it to your Borg UI account {{username}}?",
+        "ssoLinkConfirmButton": "Link",
+        "ssoLinkedToast": "Single sign-on linked",
+        "ssoLinkFailed": "Failed to link single sign-on"
       },
       "access": {
         "title": "Access",
@@ -3851,7 +3856,7 @@
     "lastChecked": "Last checked:",
     "lastAlert": "Last alert:",
     "reportsTitle": "Backup Reports",
-    "reportsDescription": "Send periodic summaries of backup freshness, stale repositories, and recent backup activity.",
+    "reportsDescription": "Send periodic summaries of backup freshness, stale repositories, recent backup activity, and restore checks.",
     "enableReports": "Enable backup reports",
     "frequency": "Frequency",
     "cadence": "Report cadence",
@@ -3869,7 +3874,10 @@
     "summary": "Summary",
     "staleRepositories": "Stale repositories",
     "recentActivity": "Recent backup activity",
+    "restoreChecks": "Restore checks",
     "sendReportNow": "Send report now",
+    "downloadRestoreReport": "Download restore verification (CSV)",
+    "restoreReportFailed": "Could not download the restore verification report",
     "reportSent": "Backup report sent for {{count}} repositories",
     "failedToSend": "Failed to send backup report",
     "lastReport": "Last report:"
@@ -4022,7 +4030,18 @@
       "pauseAll": "Pause all",
       "resumeAll": "Resume all",
       "currentStageColumn": "Current stage",
-      "lastUpdatedColumn": "Last updated"
+      "lastUpdatedColumn": "Last updated",
+      "cancelOperation": {
+        "action": "Cancel",
+        "ariaLabel": "Cancel {{kind}}",
+        "requested": "Cancellation requested",
+        "title": "Cancel this operation?",
+        "queuedMessage": "It has not started yet and will be taken off the queue.",
+        "runningMessage": "It stops at its next check, which can take a moment. Work it already wrote stays.",
+        "confirm": "Cancel operation",
+        "keep": "Keep running",
+        "failed": "The operation could not be cancelled."
+      }
     },
     "status": {
       "queued": "Queued",
@@ -4223,7 +4242,20 @@
     "confirmDelete": {
       "messagePrefix": "Are you sure you want to delete",
       "messageSuffix": "? You will no longer receive notifications from this service."
-    }
+    },
+    "personal": {
+      "title": "My notifications",
+      "subtitle": "Your own services, for repositories you can view. Other users never see them.",
+      "disabled": "An administrator has not turned on personal notification services. You can still remove the ones you added earlier."
+    },
+    "personalSwitch": {
+      "label": "Let users add their own notification services",
+      "helper": "Each user gets alerts for the repositories they can view, sent to services only they see. Turn this on only if you trust your users: the server connects to every service URL they enter, including hosts on your network.",
+      "saved": "Personal notification setting saved",
+      "failed": "Could not save the personal notification setting"
+    },
+    "retry": "Retry",
+    "loadFailed": "Could not load notification services."
   },
   "preferences": {
     "title": "Preferences",
@@ -4667,6 +4699,45 @@
     },
     "checkScheduleHelperText": "When should this repository check run?",
     "checkScheduleBuilderTitle": "Check Schedule Builder"
+  },
+  "restoreCheckCoverage": {
+    "refreshFailed": "Could not refresh restore-check coverage. Showing the last loaded results.",
+    "loadFailed": "Could not load restore-check coverage.",
+    "retry": "Retry",
+    "title": "Coverage",
+    "description": "Every repository you can view, whether its restores are verified, and what is scheduled next.",
+    "status": {
+      "verified": "Verified",
+      "failing": "Failing",
+      "stale": "Stale",
+      "never_verified": "Never verified"
+    },
+    "summary": "{{verified}} of {{total}} repositories verified in the last {{days}} days",
+    "summaryChip": {
+      "failing": "Failing: {{count}}",
+      "stale": "Stale: {{count}}",
+      "never_verified": "Never verified: {{count}}"
+    },
+    "columns": {
+      "lastVerdict": "Last verdict",
+      "window": "Last {{days}} days"
+    },
+    "counts": "{{passed}} passed, {{failed}} failed",
+    "notScheduled": "Not scheduled",
+    "paused": "Paused",
+    "lastPassed": "Last passed {{date}}",
+    "neverPassed": "Never passed",
+    "retentionNote": "Job history is kept {{retention}} days, shorter than the {{days}}-day window. Older checks are not counted, and a failure older than that is not seen; the last pass is still shown.",
+    "emptyTitle": "No repositories",
+    "emptyDescription": "Add a repository to see its restore-check coverage here.",
+    "ranOn": {
+      "label": "Ran on",
+      "host": "Borg UI host",
+      "agent": "Agent: {{name}}",
+      "agentUnnamed": "Agent",
+      "unknown": "Not recorded",
+      "unknownHint": "Where this check ran was not recorded. Checks from older versions do not have it."
+    }
   },
   "scheduledRestoreChecks": {
     "sectionTitle": "Restore Checks",
@@ -6026,6 +6097,8 @@
         "invalidAuthToken": "Invalid authentication token",
         "invalidOrExpiredToken": "Invalid or expired token",
         "proxyHeaderRequired": "Reverse proxy authentication header \"{{header}}\" is required",
+        "proxyHeaderConflict": "The reverse proxy sent conflicting values in \"{{header}}\"",
+        "proxyPeerNotTrusted": "This request did not come from a trusted reverse proxy",
         "localLoginDisabled": "Built-in password and passkey login is disabled because single sign-on is enforced",
         "invalidTotpCode": "Invalid authentication code",
         "tooManyAttempts": "Too many sign-in attempts. Try again in {{retryAfterSeconds}} seconds.",
@@ -6055,7 +6128,9 @@
         "oidcTemplateUserNotFound": "The configured single sign-on template user was not found",
         "mcpTokenNotForApi": "This token is for MCP clients and cannot be used with the API.",
         "notAvailableOverMcp": "This action is not available to MCP connections.",
-        "browserSessionRequired": "Open Borg UI in your browser to do this. Tokens and AI connections cannot."
+        "browserSessionRequired": "Open Borg UI in your browser to do this. Tokens and AI connections cannot.",
+        "oidcBrowserMismatch": "This single sign-on request was not started in this browser, or it has expired. Start it again.",
+        "oidcLinkOtherAccount": "This single sign-on link was started by another Borg UI account."
       },
       "plan": {
         "featureNotAvailable": "This feature is not available on your current plan."
@@ -6469,7 +6544,9 @@
         "operatorAccessRequired": "Operator or admin access required"
       },
       "notifications": {
-        "settingNotFound": "Notification setting not found"
+        "settingNotFound": "Notification setting not found",
+        "personalDisabled": "Personal notification services are turned off by an administrator",
+        "repositoryNotAccessible": "You can only choose repositories you have access to"
       },
       "packages": {
         "jobNotFound": "Job not found",
@@ -6558,7 +6635,8 @@
         "autoPreviewOff": "Automatic prune previews are turned off."
       },
       "operations": {
-        "unknownStage": "Unknown background stage."
+        "unknownStage": "Unknown background stage.",
+        "alreadyFinished": "This operation already finished."
       },
       "mcp": {
         "levelAboveCap": "Your administrator allows MCP connections up to {{max}} access.",
@@ -6602,7 +6680,9 @@
         "loggedOut": "Successfully logged out",
         "userDeleted": "User deleted successfully",
         "passwordChanged": "Password changed successfully",
-        "oidcUnlinked": "Single sign-on unlinked successfully"
+        "oidcUnlinked": "Single sign-on unlinked successfully",
+        "oidcLinked": "Single sign-on linked successfully",
+        "oidcLinkCancelled": "Single sign-on link cancelled"
       },
       "repo": {
         "repositoryImported": "Repository imported successfully",

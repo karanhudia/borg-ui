@@ -444,7 +444,9 @@ See [Disaster Recovery](disaster-recovery) for restore-check modes and recovery 
 
 ## Notifications
 
-Configure notifications in Settings > Notifications.
+Admins configure shared notification services in Settings > System > Notifications.
+Once an admin allows it there, each user can add their own services in
+Settings > Personal > Notifications.
 
 Recommended minimum:
 

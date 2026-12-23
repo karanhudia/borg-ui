@@ -1743,3 +1743,20 @@ def test_build_archive_items_command_for_v2():
         "manual-1",
         "etc/nginx",
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("version", [1, 2])
+def test_build_archive_items_command_with_content_hashes(version):
+    """Spec 2026-12-15 phase 4: both versions add size and sha256 to each
+    JSON line when the format names them, ahead of the `--`."""
+    repo = SimpleNamespace(borg_version=version)
+    cmd = BorgRouter(repo).build_archive_items_command(
+        repository_path="/repos/r",
+        archive_name="manual-1",
+        paths=["etc/nginx"],
+        content_hashes=True,
+    )
+    assert cmd[cmd.index("--format") + 1] == "{size}{sha256}"
+    assert cmd.index("--format") < cmd.index("--")
+    assert cmd[-1] == "etc/nginx"

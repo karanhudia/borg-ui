@@ -25,10 +25,6 @@ export function useManagedAgent(id: number | ''): AgentMachineResponse | undefin
   return agents.find((agent) => agent.id === id)
 }
 
-export function agentLabel(agent: Pick<AgentMachineResponse, 'name' | 'hostname'>): string {
-  return agent.hostname || agent.name
-}
-
 /**
  * A folder for the repository under the agent's default path, outside every
  * source folder. Empty otherwise, so the user picks one.

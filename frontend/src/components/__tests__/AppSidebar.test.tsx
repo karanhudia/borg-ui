@@ -295,10 +295,13 @@ describe('AppSidebar', () => {
     expect(screen.queryAllByRole('link', { name: /^cache$/i })).toHaveLength(0)
   })
 
-  it('shows Notifications to a user who can manage notifications', async () => {
-    renderSidebar({ initialRoute: '/settings/account' })
+  it('shows instance Notifications under System to a user who can manage notifications', async () => {
+    renderSidebar({ initialRoute: '/settings/system-notifications' })
 
-    expect(await screen.findAllByRole('link', { name: /notifications/i })).not.toHaveLength(0)
+    const links = await screen.findAllByRole('link', { name: /notifications/i })
+    expect(links.map((link) => link.getAttribute('href'))).toContain(
+      '/settings/system-notifications'
+    )
   })
 
   it('shows AI assistants (MCP) to every user', async () => {
@@ -310,15 +313,15 @@ describe('AppSidebar', () => {
     expect(links[0]).toHaveAttribute('href', '/settings/mcp')
   })
 
-  it('hides Notifications from a user without the notifications permission', async () => {
-    mockHasGlobalPermission.mockImplementation(
-      (permission: string) => permission !== 'settings.notifications.manage'
+  it('shows only personal Notifications to a user without the notifications permission', async () => {
+    mockHasGlobalPermission.mockImplementation(() => false)
+
+    renderSidebar({ initialRoute: '/settings/notifications' })
+
+    const links = await screen.findAllByRole('link', { name: /notifications/i })
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(
+      links.map(() => '/settings/notifications')
     )
-
-    renderSidebar({ initialRoute: '/settings/account' })
-
-    expect(await screen.findAllByRole('link', { name: /appearance/i })).not.toHaveLength(0)
-    expect(screen.queryAllByRole('link', { name: /notifications/i })).toHaveLength(0)
   })
 
   it('hides Background work from a viewer', async () => {

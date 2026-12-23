@@ -119,6 +119,9 @@ class ActivityItem(BaseModel):
     progress_total: Optional[int] = None
     progress_message: Optional[str] = None
     execution_mode: Optional[str] = None
+    # Operation rows only: whether the UI offers Cancel. None on legacy rows,
+    # where the UI falls back to the status.
+    cancellable: Optional[bool] = None
     # A prune run with `dry_run` in its params: the comparison's dry runs
     # share the prune kind, and the timeline tells them apart by this.
     dry_run: bool = False

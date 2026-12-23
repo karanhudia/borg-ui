@@ -73,7 +73,7 @@ def borg(database, tmp_path, monkeypatch) -> Borg:
             module, "build_repository_borg_env", lambda *a, **k: ({}, None)
         )
         monkeypatch.setattr(
-            module.asyncio,
+            asyncio,
             "create_subprocess_exec",
             AsyncMock(side_effect=borg.start),
         )

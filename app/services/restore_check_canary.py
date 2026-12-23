@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import shlex
 from pathlib import Path
 from typing import Any
@@ -201,6 +202,20 @@ def get_restore_canary_archive_paths(repository: Repository) -> list[str]:
 def get_legacy_restore_canary_archive_paths(repository: Repository) -> list[str]:
     archive_root = _legacy_canary_archive_root(repository)
     return [f"{archive_root}/{CANARY_DIRNAME}"]
+
+
+def get_restore_canary_archive_pattern(repository: Repository) -> str:
+    """One Borg pattern for the current and the legacy canary location.
+
+    Borg ends with a warning for every path it does not find, and an archive
+    holds the canary at one of the two. As one pattern they warn only when
+    the archive holds neither.
+    """
+    locations = [
+        *get_restore_canary_archive_paths(repository),
+        *get_legacy_restore_canary_archive_paths(repository),
+    ]
+    return f"re:^(?:{'|'.join(re.escape(path) for path in locations)})(?:/|$)"
 
 
 def to_restore_canary_archive_source_path(

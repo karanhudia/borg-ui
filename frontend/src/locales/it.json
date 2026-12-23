@@ -2764,7 +2764,12 @@
         "ssoLinkedDescription": "Questo account può accedere tramite il provider d'identità configurato.",
         "ssoUnlinkButton": "Scollega SSO",
         "ssoUnlinkedToast": "Single sign-on scollegato",
-        "ssoUnlinkFailed": "Impossibile scollegare single sign-on"
+        "ssoUnlinkFailed": "Impossibile scollegare single sign-on",
+        "ssoLinkConfirmTitle": "Collegare questa identità single sign-on?",
+        "ssoLinkConfirmDescription": "{{identity}} ha effettuato l'accesso presso il provider di identità. Collegarla al tuo account Borg UI {{username}}?",
+        "ssoLinkConfirmButton": "Collega",
+        "ssoLinkedToast": "Single sign-on collegato",
+        "ssoLinkFailed": "Impossibile collegare single sign-on"
       },
       "access": {
         "title": "Accesso",
@@ -3851,7 +3856,7 @@
     "lastChecked": "Ultimo controllo:",
     "lastAlert": "Ultimo avviso:",
     "reportsTitle": "Report backup",
-    "reportsDescription": "Invia riepiloghi periodici su freschezza dei backup, repository obsoleti e attività recente.",
+    "reportsDescription": "Invia riepiloghi periodici su freschezza dei backup, repository obsoleti, attività recente e verifiche di ripristino.",
     "enableReports": "Abilita report backup",
     "frequency": "Frequenza",
     "cadence": "Cadenza report",
@@ -3869,7 +3874,10 @@
     "summary": "Riepilogo",
     "staleRepositories": "Repository obsoleti",
     "recentActivity": "Attività backup recente",
+    "restoreChecks": "Verifiche di ripristino",
     "sendReportNow": "Invia report ora",
+    "downloadRestoreReport": "Scarica verifica dei ripristini (CSV)",
+    "restoreReportFailed": "Impossibile scaricare il report di verifica dei ripristini",
     "reportSent": "Report backup inviato per {{count}} repository",
     "failedToSend": "Impossibile inviare il report backup",
     "lastReport": "Ultimo report:"
@@ -4022,7 +4030,18 @@
       "pauseAll": "Metti tutto in pausa",
       "resumeAll": "Riprendi tutto",
       "currentStageColumn": "Fase attuale",
-      "lastUpdatedColumn": "Ultimo aggiornamento"
+      "lastUpdatedColumn": "Ultimo aggiornamento",
+      "cancelOperation": {
+        "action": "Annulla",
+        "ariaLabel": "Annulla {{kind}}",
+        "requested": "Annullamento richiesto",
+        "title": "Annullare questa operazione?",
+        "queuedMessage": "Non è ancora iniziata e verrà tolta dalla coda.",
+        "runningMessage": "Si ferma al prossimo controllo, il che può richiedere un momento. Ciò che ha già scritto resta.",
+        "confirm": "Annulla operazione",
+        "keep": "Continua",
+        "failed": "Impossibile annullare l'operazione."
+      }
     },
     "status": {
       "queued": "In coda",
@@ -4223,7 +4242,20 @@
     "confirmDelete": {
       "messagePrefix": "Sei sicuro di voler eliminare",
       "messageSuffix": "? Non riceverai più notifiche da questo servizio."
-    }
+    },
+    "personal": {
+      "title": "Le mie notifiche",
+      "subtitle": "I tuoi servizi, per i repository che puoi vedere. Gli altri utenti non li vedono mai.",
+      "disabled": "Un amministratore non ha attivato i servizi di notifica personali. Puoi comunque rimuovere quelli aggiunti in precedenza."
+    },
+    "personalSwitch": {
+      "label": "Consenti agli utenti di aggiungere i propri servizi di notifica",
+      "helper": "Ogni utente riceve avvisi per i repository che può vedere, su servizi che solo lui vede. Attivalo solo se ti fidi dei tuoi utenti: il server si collega a ogni URL di servizio inserito, compresi gli host della tua rete.",
+      "saved": "Impostazione delle notifiche personali salvata",
+      "failed": "Impossibile salvare l'impostazione delle notifiche personali"
+    },
+    "retry": "Riprova",
+    "loadFailed": "Impossibile caricare i servizi di notifica."
   },
   "preferences": {
     "title": "Preferenze",
@@ -4667,6 +4699,45 @@
     },
     "checkScheduleHelperText": "Quando dovrebbe essere eseguito questo controllo del repository?",
     "checkScheduleBuilderTitle": "Costruttore Pianificazione Controllo"
+  },
+  "restoreCheckCoverage": {
+    "refreshFailed": "Impossibile aggiornare la copertura dei controlli di ripristino. Sono mostrati gli ultimi risultati caricati.",
+    "loadFailed": "Impossibile caricare la copertura dei controlli di ripristino.",
+    "retry": "Riprova",
+    "title": "Copertura",
+    "description": "Tutti i repository che puoi vedere, se i loro ripristini sono verificati e cosa è pianificato dopo.",
+    "status": {
+      "verified": "Verificato",
+      "failing": "In errore",
+      "stale": "Non aggiornato",
+      "never_verified": "Mai verificato"
+    },
+    "summary": "{{verified}} di {{total}} repository verificati negli ultimi {{days}} giorni",
+    "summaryChip": {
+      "failing": "In errore: {{count}}",
+      "stale": "Non aggiornati: {{count}}",
+      "never_verified": "Mai verificati: {{count}}"
+    },
+    "columns": {
+      "lastVerdict": "Ultimo esito",
+      "window": "Ultimi {{days}} giorni"
+    },
+    "counts": "{{passed}} riusciti, {{failed}} falliti",
+    "notScheduled": "Non pianificato",
+    "paused": "In pausa",
+    "lastPassed": "Ultimo riuscito {{date}}",
+    "neverPassed": "Mai riuscito",
+    "retentionNote": "La cronologia dei job è conservata {{retention}} giorni, meno della finestra di {{days}} giorni. I controlli più vecchi non sono contati e un errore più vecchio non è visibile; l'ultimo riuscito è comunque mostrato.",
+    "emptyTitle": "Nessun repository",
+    "emptyDescription": "Aggiungi un repository per vedere qui la copertura dei controlli di ripristino.",
+    "ranOn": {
+      "label": "Eseguito su",
+      "host": "Host di Borg UI",
+      "agent": "Agente: {{name}}",
+      "agentUnnamed": "Agente",
+      "unknown": "Non registrato",
+      "unknownHint": "Non è stato registrato dove è stato eseguito questo controllo. I controlli delle versioni precedenti non lo riportano."
+    }
   },
   "scheduledRestoreChecks": {
     "sectionTitle": "Controlli di ripristino",
@@ -6026,6 +6097,8 @@
         "invalidAuthToken": "Token di autenticazione non valido",
         "invalidOrExpiredToken": "Token non valido o scaduto",
         "proxyHeaderRequired": "L'header di autenticazione del reverse proxy \"{{header}}\" è obbligatorio",
+        "proxyHeaderConflict": "Il reverse proxy ha inviato valori contrastanti in \"{{header}}\"",
+        "proxyPeerNotTrusted": "Questa richiesta non proviene da un reverse proxy attendibile",
         "localLoginDisabled": "L'accesso integrato con password e passkey è disattivato perché il single sign-on è obbligatorio",
         "invalidTotpCode": "Codice di autenticazione non valido",
         "tooManyAttempts": "Troppi tentativi di accesso. Riprova tra {{retryAfterSeconds}} secondi.",
@@ -6055,7 +6128,9 @@
         "oidcTemplateUserNotFound": "L'utente modello configurato per il single sign-on non è stato trovato",
         "mcpTokenNotForApi": "Questo token è per i client MCP e non può essere usato con l'API.",
         "notAvailableOverMcp": "Questa azione non è disponibile per le connessioni MCP.",
-        "browserSessionRequired": "Apri Borg UI nel browser per farlo. Token e connessioni IA non possono."
+        "browserSessionRequired": "Apri Borg UI nel browser per farlo. Token e connessioni IA non possono.",
+        "oidcBrowserMismatch": "Questa richiesta single sign-on non è stata avviata in questo browser oppure è scaduta. Avviala di nuovo.",
+        "oidcLinkOtherAccount": "Questo collegamento single sign-on è stato avviato da un altro account Borg UI."
       },
       "plan": {
         "featureNotAvailable": "Questa funzionalità non è disponibile nel tuo piano attuale."
@@ -6469,7 +6544,9 @@
         "operatorAccessRequired": "È richiesto l'accesso come operatore o amministratore"
       },
       "notifications": {
-        "settingNotFound": "Impostazione notifica non trovata"
+        "settingNotFound": "Impostazione notifica non trovata",
+        "personalDisabled": "I servizi di notifica personali sono stati disattivati da un amministratore",
+        "repositoryNotAccessible": "Puoi scegliere solo i repository a cui hai accesso"
       },
       "packages": {
         "jobNotFound": "Job non trovato",
@@ -6558,7 +6635,8 @@
         "autoPreviewOff": "Le anteprime di prune automatiche sono disattivate."
       },
       "operations": {
-        "unknownStage": "Fase in background sconosciuta."
+        "unknownStage": "Fase in background sconosciuta.",
+        "alreadyFinished": "Questa operazione è già terminata."
       },
       "mcp": {
         "levelAboveCap": "Il tuo amministratore consente connessioni MCP fino all'accesso {{max}}.",
@@ -6602,7 +6680,9 @@
         "loggedOut": "Disconnessione riuscita",
         "userDeleted": "Utente eliminato con successo",
         "passwordChanged": "Password cambiata con successo",
-        "oidcUnlinked": "Single sign-on scollegato con successo"
+        "oidcUnlinked": "Single sign-on scollegato con successo",
+        "oidcLinked": "Single sign-on collegato con successo",
+        "oidcLinkCancelled": "Collegamento single sign-on annullato"
       },
       "repo": {
         "repositoryImported": "Repository importato con successo",

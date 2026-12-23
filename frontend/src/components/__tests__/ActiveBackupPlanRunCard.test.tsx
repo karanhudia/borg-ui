@@ -127,3 +127,25 @@ describe('ActiveBackupPlanRunCard progress row', () => {
     expect(screen.getByText('50.0%')).toBeInTheDocument()
   })
 })
+
+describe('ActiveBackupPlanRunCard message', () => {
+  it('translates each stored key line and keeps plain lines and line breaks', () => {
+    const run: BackupPlanRun = {
+      ...runWithProgress({ original_size: 0, nfiles: 0, current_file: '' }),
+      status: 'failed',
+      error_message: [
+        '{"key": "backend.errors.service.containerRestartedDuringBackup"}',
+        'hook said: service stop failed',
+      ].join('\n'),
+    }
+    render(<ActiveBackupPlanRunCard run={run} plan={plan} onCancel={noop} onViewLogs={noop} />)
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('Container restarted during backup operation')
+    expect(alert).toHaveTextContent('hook said: service stop failed')
+    expect(alert).not.toHaveTextContent('backend.errors')
+    expect(alert.textContent).toContain(
+      'Container restarted during backup operation\nhook said: service stop failed'
+    )
+  })
+})

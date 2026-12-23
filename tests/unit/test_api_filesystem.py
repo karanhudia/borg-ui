@@ -243,6 +243,30 @@ class TestFilesystemBrowseLocal:
         assert exc.value.status_code == 403
         assert exc.value.detail["key"] == "backend.errors.filesystem.permissionDenied"
 
+    def test_a_root_mount_point_covers_the_path_being_browsed(
+        self,
+        test_client: TestClient,
+        admin_headers,
+        monkeypatch,
+        tmp_path,
+    ):
+        # A native install mounts "/" (#1694); "/" + "/" is not a prefix of
+        # anything, so a naive check called every path outside the mount.
+        monkeypatch.setattr(
+            filesystem.settings.__class__,
+            "get_local_mount_points",
+            lambda self: ["/"],
+        )
+
+        response = test_client.get(
+            "/api/filesystem/browse",
+            params={"path": str(tmp_path), "connection_type": "local"},
+            headers=admin_headers,
+        )
+
+        assert response.status_code == 200
+        assert response.json()["is_inside_local_mount"] is True
+
 
 @pytest.mark.unit
 class TestFilesystemBrowseSSH:

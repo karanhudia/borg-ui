@@ -110,6 +110,27 @@ Restore check modes:
 | Selected probe paths | You want to verify important real files or folders |
 | Full archive drill | You want to test extracting the whole latest archive |
 
+A probe path check compares what it restored with the archive: every file under each probe path (folders included) must come back with the same size and SHA-256 that `borg list` reports for the archive, and a probe path that is not in the archive fails the check instead of passing with a warning. The log lists each file that is missing or differs. This runs for repositories Borg UI runs itself (local and SSH, Borg 1 and Borg 2). On repositories run by a managed agent, probe path checks still verify the extract only, and their log says so. A probe path check reads its paths from the repository twice (restore and listing), so keep probe paths to a sample of important files rather than whole volumes.
+
+### Coverage
+
+The Coverage table at the top of Schedule > Restore Checks lists every repository you can view, scheduled or not:
+
+| Status | Meaning |
+| --- | --- |
+| Verified | A restore check passed in the last 30 days |
+| Failing | The newest restore check failed |
+| Stale | A check passed before, but not in the last 30 days |
+| Never verified | No restore check has ever passed |
+
+Each row also shows the schedule and check mode, the last verdict, the next scheduled run, and how many checks passed and failed in the last 30 days. If job history is kept for fewer than 30 days, the counts only cover what is still kept; the last pass is always shown.
+
+Under the last verdict, the table says where that check ran: on the Borg UI host, or on a managed agent (by name). An agent repository's check always runs on its agent; when the agent is offline the check fails rather than running on the host. Repositories Borg UI runs itself over SSH run their checks on the Borg UI host; an agent repository with an SSH URL runs them on its agent. Checks from older versions show "Not recorded". The Restore Checks history has the same "Ran on" column, and the scheduled backup report counts where the checks in its window ran.
+
+### Restore Verification Report
+
+Admins can download the same coverage as a CSV file for auditors from Settings > Monitoring & Reports > Download restore verification (CSV). It needs the backup reports feature. One row per repository: status, schedule, check mode, last verdict and where it ran (`ran_on`: host, agent or unknown, plus the agent name), last pass, next run, and passed and failed checks in the last 30 days, with the window, the time the file was made, and the job-history retention. When history is kept for fewer than 30 days, the counts only cover what is still kept, and the file says so on every row.
+
 ### Managed Canary
 
 Canary mode is the safest default. Borg UI adds a small managed payload to backups and later restores it to verify file presence, size, and hash.
@@ -145,7 +166,7 @@ For each important repository:
 1. Schedule a managed canary restore check weekly.
 2. Add probe paths for the files that matter most.
 3. Run a full-archive drill occasionally, during a maintenance window.
-4. Review failed or warning restore-check jobs from the Restore Checks history.
+4. Review the Coverage table and the failed or warning restore-check jobs in the Restore Checks history.
 5. Treat stale restore checks as a recovery risk, not cosmetic noise.
 
 The dashboard does not penalize repositories that never configured restore checks. Once restore checks are configured or have run, failed and stale checks affect repository health. Stale checks warn after 14 days without a successful run and become critical after 30 days.

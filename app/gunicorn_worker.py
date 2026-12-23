@@ -17,4 +17,8 @@ class BorgUIWorker(UvicornWorker):
     CONFIG_KWARGS = {
         **UvicornWorker.CONFIG_KWARGS,
         "timeout_graceful_shutdown": GRACEFUL_SHUTDOWN_SECONDS,
+        # Forwarded headers are read by the app, against TRUSTED_PROXIES
+        # (app.core.forwarded); a second reader with its own trust list would
+        # hide the transport peer the proxy-auth check needs.
+        "proxy_headers": False,
     }

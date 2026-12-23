@@ -340,6 +340,7 @@ export interface SystemSettings {
   maintenance_counts_toward_backup_limit?: boolean
   stats_refresh_interval_minutes?: number
   auto_prune_preview?: boolean
+  personal_notifications_enabled?: boolean
   dashboard_backup_warning_days?: number
   dashboard_backup_critical_days?: number
   dashboard_check_warning_days?: number
@@ -375,6 +376,7 @@ export interface SystemSettings {
   backup_reports_include_summary?: boolean
   backup_reports_include_stale_repositories?: boolean
   backup_reports_include_recent_activity?: boolean
+  backup_reports_include_restore_checks?: boolean
   backup_reports_last_sent_at?: string | null
   [key: string]: unknown
 }
@@ -490,6 +492,14 @@ export interface AuthConfigResponse {
 
 export interface OidcLinkStartResponse {
   authorization_url: string
+}
+
+export interface OidcPendingLinkResponse {
+  link_id: string
+  username: string
+  email?: string | null
+  full_name?: string | null
+  expires_at: string
 }
 
 // Generic type for object data
@@ -696,6 +706,9 @@ export const authAPI = {
   },
   beginOidcLink: (returnTo?: string) =>
     api.post<OidcLinkStartResponse>('/auth/oidc/link', { return_to: returnTo }),
+  getPendingOidcLink: () => api.get<OidcPendingLinkResponse>('/auth/oidc/link/pending'),
+  completeOidcLink: (linkId: string) => api.post('/auth/oidc/link/complete', { link_id: linkId }),
+  cancelPendingOidcLink: () => api.delete('/auth/oidc/link/pending'),
   exchangeOidcToken: () => api.post<AuthLoginResponse>('/auth/oidc/exchange'),
   unlinkOidc: () => api.post('/auth/oidc/unlink'),
 
@@ -959,6 +972,8 @@ export const settingsAPI = {
   refreshAllStats: () => api.post('/settings/refresh-stats'),
   runBackupMonitoring: () => api.post('/settings/backup-monitoring/run'),
   sendBackupReport: () => api.post('/settings/backup-reports/send'),
+  downloadRestoreCheckReport: () =>
+    api.get<Blob>('/settings/backup-reports/restore-checks.csv', { responseType: 'blob' }),
 
   // User management
   getUsers: () => api.get('/settings/users'),
@@ -1234,6 +1249,7 @@ export const repositoriesAPI = {
   getCheckSchedule: (id: number) => api.get(`/repositories/${id}/check-schedule`),
   updateCheckSchedule: (id: number, data: ApiData) =>
     api.put(`/repositories/${id}/check-schedule`, data),
+  getRestoreCheckCoverage: () => api.get('/repositories/restore-check-coverage'),
   getRestoreCheckSchedule: (id: number) => api.get(`/repositories/${id}/restore-check-schedule`),
   updateRestoreCheckSchedule: (id: number, data: ApiData) =>
     api.put(`/repositories/${id}/restore-check-schedule`, data),
@@ -1669,6 +1685,16 @@ export const notificationsAPI = {
   update: (id: number, data: ApiData) => api.put(`/notifications/${id}`, data),
   delete: (id: number) => api.delete(`/notifications/${id}`),
   test: (serviceUrl: string) => api.post('/notifications/test', { service_url: serviceUrl }),
+}
+
+// The signed-in user's own services (spec 2026-12-15-user-notification-channels).
+export const personalNotificationsAPI = {
+  list: () => api.get('/personal-notifications'),
+  create: (data: ApiData) => api.post('/personal-notifications', data),
+  update: (id: number, data: ApiData) => api.put(`/personal-notifications/${id}`, data),
+  delete: (id: number) => api.delete(`/personal-notifications/${id}`),
+  test: (serviceUrl: string) =>
+    api.post('/personal-notifications/test', { service_url: serviceUrl }),
 }
 
 export const activityAPI = {

@@ -374,6 +374,7 @@ if [ "${ENABLE_RELOAD:-false}" = "true" ]; then
         --reload-dir /app/app \
         --host 0.0.0.0 \
         --port "${PORT}" \
+        --no-proxy-headers \
         --no-access-log
 fi
 #

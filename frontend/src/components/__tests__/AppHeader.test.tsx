@@ -192,7 +192,7 @@ describe('AppHeader', () => {
     expect(await screen.findByText('Notifications')).toBeInTheDocument()
   })
 
-  it('hides the Notifications link from a viewer', async () => {
+  it('shows a viewer the Notifications link to their own services', async () => {
     authUser.role = 'viewer'
     const user = userEvent.setup()
     renderHeader()
@@ -200,7 +200,7 @@ describe('AppHeader', () => {
     await user.click(screen.getByRole('button', { name: /user menu/i }))
 
     expect(await screen.findByText('Appearance')).toBeInTheDocument()
-    expect(screen.queryByText('Notifications')).not.toBeInTheDocument()
+    expect(screen.getByText('Notifications')).toBeInTheDocument()
   })
 
   it('shows the theme quick switch with the three modes when menu opens', async () => {

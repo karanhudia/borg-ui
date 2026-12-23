@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Accordion,
   AccordionDetails,
@@ -90,6 +90,7 @@ import {
   type DatabaseScanChoice,
   type ScanTargetState,
 } from './DatabaseScanDialog'
+import { agentDisplayName } from '../../../utils/agentDisplayName'
 
 type SourceChoiceView = 'paths' | 'database' | 'database-detail' | 'container' | 'app'
 type ScriptMode = 'create' | 'reuse' | 'skip'
@@ -732,8 +733,7 @@ function sourceLocationLabel(
   if (location.source_type === 'agent') {
     const agent = agentMachines.find((item) => item.id === location.agent_machine_id)
     return (
-      agent?.hostname ||
-      agent?.name ||
+      agentDisplayName(agent) ||
       t('backupPlans.sourceChooser.agentFallback', {
         id: location.agent_machine_id,
       })
@@ -774,13 +774,8 @@ function getAgentRepoConstraint(
   const agent = agentMachines.find((item) => item.id === repository.agent_machine_id)
   return {
     agentId: repository.agent_machine_id,
-    agentName: agent ? agentDisplayName(agent) : `Agent #${repository.agent_machine_id}`,
+    agentName: agentDisplayName(agent) || `Agent #${repository.agent_machine_id}`,
   }
-}
-
-function agentDisplayName(agent?: AgentMachineResponse | null) {
-  if (!agent) return ''
-  return agent.hostname || agent.name || `Agent #${agent.id}`
 }
 
 export function SourceSelectionDialog({
@@ -807,6 +802,7 @@ export function SourceSelectionDialog({
   const { trackFeatureBlocked } = useFeatureAnalytics()
   const lockedClick = useLockedClick()
   const [view, setView] = useState<SourceChoiceView>(initialView)
+  const sourcePathIdPrefix = useId()
   const [scanDialogOpen, setScanDialogOpen] = useState(initialScanDialogOpen)
   const [restoreScanDialogOnOpen, setRestoreScanDialogOnOpen] = useState(false)
   // Carries the scan target (and, when known, its display label) over from
@@ -2083,7 +2079,7 @@ export function SourceSelectionDialog({
             </Typography>
           ) : (
             <Stack spacing={1}>
-              {fileDraftSourceLocations.map((location) => {
+              {fileDraftSourceLocations.map((location, locationIndex) => {
                 const key = draftLocationKey(location)
                 const isSinglePath = location.paths.length === 1
                 const monospacePathSx = {
@@ -2094,8 +2090,11 @@ export function SourceSelectionDialog({
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
                   minWidth: 0,
-                  flex: 1,
+                  // #1149: size to the path (still shrinking to an ellipsis) so its remove button sits beside it.
+                  flex: '0 1 auto',
                 } as const
+                const pathId = (path: string) =>
+                  `${sourcePathIdPrefix}-${locationIndex}-${location.paths.indexOf(path)}`
 
                 return (
                   <Paper
@@ -2137,7 +2136,7 @@ export function SourceSelectionDialog({
                             <HardDrive size={14} />
                           )}
                         </Box>
-                        <Typography variant="subtitle2" noWrap sx={{ flexShrink: 0 }}>
+                        <Typography variant="subtitle2" noWrap sx={{ minWidth: 0 }}>
                           {sourceLocationLabel(location, sshConnections, agentMachines, t)}
                         </Typography>
                         {location.snapshot && (
@@ -2152,12 +2151,18 @@ export function SourceSelectionDialog({
                         <Typography variant="caption" sx={{ flexShrink: 0, opacity: 0.6 }}>
                           ·
                         </Typography>
-                        <Typography variant="body2" title={location.paths[0]} sx={monospacePathSx}>
+                        <Typography
+                          variant="body2"
+                          id={pathId(location.paths[0])}
+                          title={location.paths[0]}
+                          sx={monospacePathSx}
+                        >
                           {location.paths[0]}
                         </Typography>
                         <Tooltip title={t('backupPlans.sourceChooser.removePath')}>
                           <IconButton
                             aria-label={t('backupPlans.sourceChooser.removePath')}
+                            aria-describedby={pathId(location.paths[0])}
                             onClick={() => removeSourcePath(key, location.paths[0])}
                             size="small"
                             sx={{ p: 0.25, flexShrink: 0 }}
@@ -2170,7 +2175,7 @@ export function SourceSelectionDialog({
                             aria-label={t('backupPlans.sourceChooser.removeSourceGroup')}
                             onClick={() => removeSourceLocation(key)}
                             size="small"
-                            sx={{ flexShrink: 0 }}
+                            sx={{ flexShrink: 0, ml: 'auto !important' }}
                           >
                             <Trash2 size={14} />
                           </IconButton>
@@ -2254,14 +2259,24 @@ export function SourceSelectionDialog({
                               sx={{
                                 alignItems: 'center',
                                 minWidth: 0,
+                                mx: -0.5,
+                                px: 0.5,
+                                borderRadius: 1,
+                                '&:hover, &:focus-within': { bgcolor: 'action.hover' },
                               }}
                             >
-                              <Typography variant="body2" title={path} sx={monospacePathSx}>
+                              <Typography
+                                variant="body2"
+                                id={pathId(path)}
+                                title={path}
+                                sx={monospacePathSx}
+                              >
                                 {path}
                               </Typography>
                               <Tooltip title={t('backupPlans.sourceChooser.removePath')}>
                                 <IconButton
                                   aria-label={t('backupPlans.sourceChooser.removePath')}
+                                  aria-describedby={pathId(path)}
                                   onClick={() => removeSourcePath(key, path)}
                                   size="small"
                                   sx={{ p: 0.25, flexShrink: 0 }}

@@ -453,7 +453,7 @@ async def _ensure_restore_check(
         return
     from app.api.repositories import update_restore_check_schedule
 
-    await update_restore_check_schedule(
+    update_restore_check_schedule(
         repository.id,
         {"cron_expression": RESTORE_CHECK_CRON, "timezone": "UTC"},
         user,

@@ -46,7 +46,11 @@ export default function NavGroup({
   // Emerald 400 on the dark sidebar, emerald 700 on the white one: both
   // clear 3:1 for icons against the selected row's tint.
   const activeIconColor = useTheme().palette.mode === 'dark' ? '#34d399' : '#047857'
-  const isAnySubItemActive = subItems.some((sub) => sub.href && currentPath.startsWith(sub.href))
+  // A whole path segment must match: /settings/system is not active on
+  // /settings/system-notifications.
+  const matches = (href?: string) =>
+    !!href && (currentPath === href || currentPath.startsWith(href + '/'))
+  const isAnySubItemActive = subItems.some((sub) => matches(sub.href))
 
   return (
     <React.Fragment>
@@ -109,7 +113,7 @@ export default function NavGroup({
           }}
         >
           {subItems.map((subItem) => {
-            const isActive = subItem.href ? currentPath.startsWith(subItem.href) : false
+            const isActive = matches(subItem.href)
             const SubIcon = subItem.icon
             const isDisabled = subItem.disabled === true
 

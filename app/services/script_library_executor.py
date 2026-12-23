@@ -60,6 +60,7 @@ from app.services.operations.backup_facade import (
     resolve_backup_job,
 )
 from app.services.script_executor import execute_script
+from app.utils.script_param_secrets import reveal_parameter_value
 from app.services.template_service import get_system_variables, status_env_key
 from app.utils.script_params import SYSTEM_VARIABLE_PREFIX
 from app.config import settings
@@ -683,7 +684,9 @@ class ScriptLibraryExecutor:
         if script_parameters and isinstance(script_parameters, dict):
             for key, value in script_parameters.items():
                 if value is not None:
-                    script_env[key] = str(value)
+                    # Password values are stored encrypted (older rows may
+                    # still hold them as written).
+                    script_env[key] = str(reveal_parameter_value(value))
 
         try:
             exec_result = await execute_script(
