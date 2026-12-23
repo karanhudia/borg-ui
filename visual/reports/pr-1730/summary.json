@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-23T03:25:25.084Z",
+  "generatedAt": "2026-12-23T03:47:08.210Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1730 visual report",
     "commitSha": "ecfeb3ff8099",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/51237216603"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/51240618521"
   },
   "totals": {
     "baseline": 1622,
@@ -16,6 +16,42 @@
     "unchanged": 1615
   },
   "changed": [
+    {
+      "fileName": "backup-plans-sourceselectiondialog--database-detected-sqlite-detail--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourceselectiondialog--database-detected-sqlite-detail--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourceselectiondialog--database-detected-sqlite-detail--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourceselectiondialog--database-detected-sqlite-detail--mobile.png",
+      "diffPixels": 1190,
+      "totalPixels": 329160,
+      "diffRatio": 0.00361526309393608,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "backup-plans-sourceselectiondialog--database-template-detail--mobile.png",
+      "baselinePath": "images/baseline/backup-plans-sourceselectiondialog--database-template-detail--mobile.png",
+      "actualPath": "images/actual/backup-plans-sourceselectiondialog--database-template-detail--mobile.png",
+      "diffPath": "images/diff/backup-plans-sourceselectiondialog--database-template-detail--mobile.png",
+      "diffPixels": 1190,
+      "totalPixels": 329160,
+      "diffRatio": 0.00361526309393608,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
     {
       "fileName": "components-analyticsconsentbanner--default--mobile.png",
       "baselinePath": "images/baseline/components-analyticsconsentbanner--default--mobile.png",
@@ -53,31 +89,31 @@
       }
     },
     {
-      "fileName": "components-archives-filepeekdialog--compare.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--compare.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--compare.png",
-      "diffPixels": 60622,
-      "totalPixels": 1024000,
-      "diffRatio": 0.059201171875,
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPixels": 28930,
+      "totalPixels": 329160,
+      "diffRatio": 0.08789038765342083,
       "dimensionsChanged": false,
       "baseline": {
-        "width": 1280,
-        "height": 800
+        "width": 390,
+        "height": 844
       },
       "actual": {
-        "width": 1280,
-        "height": 800
+        "width": 390,
+        "height": 844
       }
     },
     {
-      "fileName": "components-archives-filepeekdialog--view--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--view--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--view--mobile.png",
-      "diffPixels": 542,
+      "fileName": "components-codediffview--compose-file--mobile.png",
+      "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
+      "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
+      "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
+      "diffPixels": 105738,
       "totalPixels": 329160,
-      "diffRatio": 0.0016466156276582816,
+      "diffRatio": 0.32123587313160773,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -104,42 +140,6 @@
       "actual": {
         "width": 1280,
         "height": 800
-      }
-    },
-    {
-      "fileName": "components-codediffview--identical.png",
-      "baselinePath": "images/baseline/components-codediffview--identical.png",
-      "actualPath": "images/actual/components-codediffview--identical.png",
-      "diffPath": "images/diff/components-codediffview--identical.png",
-      "diffPixels": 279966,
-      "totalPixels": 1024000,
-      "diffRatio": 0.273404296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "pages-cloudstorage--add-guided-remote--mobile.png",
-      "baselinePath": "images/baseline/pages-cloudstorage--add-guided-remote--mobile.png",
-      "actualPath": "images/actual/pages-cloudstorage--add-guided-remote--mobile.png",
-      "diffPath": "images/diff/pages-cloudstorage--add-guided-remote--mobile.png",
-      "diffPixels": 1837,
-      "totalPixels": 329160,
-      "diffRatio": 0.005580872524000486,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 390,
-        "height": 844
-      },
-      "actual": {
-        "width": 390,
-        "height": 844
       }
     }
   ],
@@ -750,9 +750,6 @@
       "fileName": "backup-plans-sourceselectiondialog--container-picker-queued-edit-mode.png"
     },
     {
-      "fileName": "backup-plans-sourceselectiondialog--database-detected-sqlite-detail--mobile.png"
-    },
-    {
       "fileName": "backup-plans-sourceselectiondialog--database-detected-sqlite-detail.png"
     },
     {
@@ -832,9 +829,6 @@
     },
     {
       "fileName": "backup-plans-sourceselectiondialog--database-scan-single-sqlite-detected.png"
-    },
-    {
-      "fileName": "backup-plans-sourceselectiondialog--database-template-detail--mobile.png"
     },
     {
       "fileName": "backup-plans-sourceselectiondialog--database-template-detail.png"
@@ -1410,7 +1404,7 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
+      "fileName": "components-archives-filepeekdialog--compare.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--failed--mobile.png"
@@ -1423,6 +1417,9 @@
     },
     {
       "fileName": "components-archives-filepeekdialog--not-text.png"
+    },
+    {
+      "fileName": "components-archives-filepeekdialog--view--mobile.png"
     },
     {
       "fileName": "components-archives-filepeekdialog--view.png"
@@ -1674,10 +1671,10 @@
       "fileName": "components-checkwarningdialog--conflicting-advanced-flags.png"
     },
     {
-      "fileName": "components-codediffview--compose-file--mobile.png"
+      "fileName": "components-codediffview--identical--mobile.png"
     },
     {
-      "fileName": "components-codediffview--identical--mobile.png"
+      "fileName": "components-codediffview--identical.png"
     },
     {
       "fileName": "components-commandpreview--borg-2-remote-path--mobile.png"
@@ -4012,6 +4009,9 @@
     },
     {
       "fileName": "pages-backup-plans-content--with-system-plan.png"
+    },
+    {
+      "fileName": "pages-cloudstorage--add-guided-remote--mobile.png"
     },
     {
       "fileName": "pages-cloudstorage--add-guided-remote-setup-missing--mobile.png"
