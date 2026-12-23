@@ -60,6 +60,8 @@ const retryTimers = new Set<ReturnType<typeof setTimeout>>()
 let deliveryGeneration = 0
 // Bumped on each banner answer: a preference read begun before it is stale.
 let consentAnswers = 0
+// The last read failed: the gate stays shut, but held events wait for a real answer.
+let preferenceUnavailable = false
 const MAX_ATTEMPTS = 3
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_EVENT_AGE_MS = 60_000
@@ -319,7 +321,8 @@ export const flushAnalytics = (keepalive = false): void => {
     clearTimeout(flushTimer)
     flushTimer = null
   }
-  while (queue.length) {
+  // Leave what does not fit in the free delivery slots queued; a finishing delivery flushes it.
+  while (queue.length && activeDeliveries.size < MAX_IN_FLIGHT_BATCHES) {
     let count = 0
     // At least one event per batch; props are capped, so any single event fits.
     while (count < Math.min(MAX_BATCH, queue.length)) {
@@ -395,6 +398,7 @@ const sendBatch = (
       clearTimeout(timeout)
       activeDeliveries.delete(controller)
       if (keep) keepaliveBytes -= size
+      if (queue.length && generation === deliveryGeneration) scheduleFlush()
     })
 }
 
@@ -535,7 +539,7 @@ const settleAfterLoad = (): void => {
   const scope = consentScope()
   const mine = waiting.filter((e) => e.scope === scope)
   if (canTrack()) for (const e of mine) enqueue(e.name, e.data, false, e.at, Date.now())
-  else if (awaitingConsent()) heldForConsent = mine
+  else if (awaitingConsent() || preferenceUnavailable) heldForConsent = mine
   if (instanceKey) {
     const forced = pendingForced
     pendingForced = []
@@ -558,6 +562,7 @@ const readPreference = async (): Promise<boolean> => {
       userOptedOut = true
       analyticsDeclined = false
       consentGiven = false
+      preferenceUnavailable = false
       preferenceLoaded = true
       return true
     }
@@ -579,8 +584,12 @@ const readPreference = async (): Promise<boolean> => {
     if (stale()) return false
     userOptedOut = true
     consentGiven = false
+    preferenceUnavailable = true
+    preferenceLoaded = true
+    return true
   }
 
+  preferenceUnavailable = false
   preferenceLoaded = true
   return true
 }

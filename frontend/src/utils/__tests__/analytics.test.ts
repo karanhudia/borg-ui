@@ -340,6 +340,38 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
   })
 
+  it('keeps held events through a failed reload after Allow', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(true)
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toContain('Backup - Start')
+  })
+
+  it('waits for a free delivery slot instead of dropping a batch', async () => {
+    const a = await load()
+    const pending: (() => void)[] = []
+    globalThis.fetch = vi.fn(
+      (_url: unknown, _init: unknown) =>
+        new Promise<Response>((resolve) =>
+          pending.push(() => resolve(new Response(null, { status: 204 })))
+        )
+    ) as unknown as typeof fetch
+    for (let i = 0; i < 250; i++) a.trackEvent('Backup', 'Start', { i })
+    expect(fetchMock()).toHaveBeenCalledTimes(4)
+    const first = sent().length
+    vi.mocked(globalThis.fetch).mockImplementation(async () => new Response(null, { status: 204 }))
+    pending.splice(0).forEach((finish) => finish())
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(first).toBe(200)
+    expect(new Set(sent().map((e) => e.props.i)).size).toBe(250)
+  })
+
   it('throws held events away on No thanks', async () => {
     const a = await load({ analytics_consent_given: false })
     a.trackPageView()
