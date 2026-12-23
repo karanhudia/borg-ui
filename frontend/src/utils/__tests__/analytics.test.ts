@@ -446,17 +446,68 @@ describe('analytics gating', () => {
     expect(tries).toBe(3)
   })
 
-  it('holds new events while a failed read leaves the banner unanswered', async () => {
+  it('keeps events held before a failed read, drops ones captured during it', async () => {
     const a = await load({ analytics_consent_given: false })
+    a.trackEvent('Backup', 'Before')
     const req = await import('../../services/authRequest')
     vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
     await a.resetOptOutCache()
-    a.trackEvent('Backup', 'Start')
+    // Their owner is unknown: the failed read may have been another backend's.
+    a.trackEvent('Backup', 'During')
     a.trackConsentResponse(true)
     prefs.value = { ...prefs.value, analytics_consent_given: true }
     await a.resetOptOutCache()
     vi.advanceTimersByTime(5000)
-    expect(sent().map((e) => e.name)).toContain('Backup - Start')
+    const names = sent().map((e) => e.name)
+    expect(names).toContain('Backup - Before')
+    expect(names).not.toContain('Backup - During')
+  })
+
+  it('ignores a preference read that finishes after the backend changed', async () => {
+    const a = await load({ analytics_consent_given: false })
+    const req = await import('../../services/authRequest')
+    let finishOld: (v: unknown) => void = () => {}
+    vi.mocked(req.fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (finishOld = resolve)) as never
+    )
+    const old = a.loadUserPreference()
+    await Promise.resolve()
+    a.onBackendTargetChange()
+    finishOld({
+      ok: true,
+      json: async () => ({ preferences: { ...prefs.value, analytics_consent_given: true } }),
+    })
+    await old
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
+    expect(a.getAnalyticsInstanceKey()).toBeNull()
+  })
+
+  it('strips the identity from an error report queued before a failed read', async () => {
+    const a = await load()
+    a.enqueueErrorReport({ message: 'boom' })
+    await vi.advanceTimersByTimeAsync(100)
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    await vi.advanceTimersByTimeAsync(6000)
+    const report = sent().find((e) => e.name === 'Error - Report')
+    expect(report).toBeDefined()
+    expect(report.instance_key).toBeUndefined()
+    expect(report.user_key).toBeUndefined()
+  })
+
+  it('never delivers a consent answer from a failed read under another backend', async () => {
+    const a = await load({ analytics_consent_given: false })
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_instance_key: 'c'.repeat(64) }
+    await a.resetOptOutCache()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(sent().map((e) => e.name)).not.toContain('Consent - Accept')
   })
 
   it('never sends events from before the first successful read: their install is unknown', async () => {

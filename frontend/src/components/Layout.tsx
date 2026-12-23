@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   hasConsentBeenGiven,
   loadUserPreference,
+  onBackendTargetChange,
   onConsentSaved,
   setAnalyticsPlan,
 } from '../utils/analytics'
@@ -99,6 +100,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     }
 
     previousBackendTargetId.current = activeBackendTarget.id
+    onBackendTargetChange()
     forgetPendingDeletes(queryClient)
     queryClient.clear()
   }, [activeBackendTarget.id, queryClient])

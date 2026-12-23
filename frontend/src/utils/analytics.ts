@@ -89,7 +89,12 @@ let listening = false
 let pendingPageviews: { path: string; at: string }[] = []
 // Consent and opt-out answers given before an install key is known (the preference
 // request failed); sent once a later load provides the key.
-let pendingForced: { name: string; data?: Props; at: { path: string; at: string } }[] = []
+let pendingForced: {
+  name: string
+  data?: Props
+  at: { path: string; at: string }
+  scope: string
+}[] = []
 // Usage events made while the consent banner is unanswered. They stay in this tab and
 // go out only on Allow; No thanks, an opt-out or closing the tab discards them.
 const MAX_CONSENT_HOLD = 100
@@ -106,7 +111,11 @@ const deliveryClock = new WeakMap<OutgoingEvent, number>()
 // The install and user of the last successful read. Held events are matched on it, so
 // a failed read can drop the sending identity without orphaning what is held.
 let knownScope = ':'
+// Set by a failed read or a backend switch: what is captured now has no known owner.
+const UNKNOWN_SCOPE = ':unknown'
 const consentScope = (): string => knownScope
+// Bumped on a backend switch so a read begun for the old backend cannot apply.
+let targetEpoch = 0
 
 // Error reports that arrived before the first preference load settled.
 let heldErrorReports: Props[] = []
@@ -440,11 +449,8 @@ const scheduleFlush = (): void => {
 // Usage events need an answer to the consent banner, not just the default `true`.
 // Kept out of `userOptedOut`, whose reset also drops queued error reports.
 // Analytics is on but the banner has not been answered yet.
-// A failed read is still unanswered, unless the last answer we saw was a decline.
 const awaitingConsent = (): boolean =>
-  preferenceLoaded &&
-  consentGiven !== true &&
-  (userOptedOut === false || (preferenceUnavailable && !analyticsDeclined))
+  preferenceLoaded && userOptedOut === false && consentGiven !== true
 
 const holdForConsent = (
   name: string,
@@ -467,7 +473,8 @@ const enqueue = (
 ): void => {
   if (!force && awaitingConsent()) return holdForConsent(name, data, at)
   if (!instanceKey) {
-    if (force && pendingForced.length < MAX_BATCH) pendingForced.push({ name, data, at })
+    if (force && pendingForced.length < MAX_BATCH)
+      pendingForced.push({ name, data, at, scope: consentScope() })
     return
   }
   if (!force && !canTrack()) return
@@ -586,6 +593,13 @@ const settleAfterLoad = (): void => {
     queue.length = 0
     cancelRetries()
   }
+  // Reports queued under keys that may not be this backend's go out without them.
+  if (preferenceUnavailable)
+    for (const event of queue)
+      if (event.name === 'Error - Report') {
+        delete event.instance_key
+        delete event.user_key
+      }
   if (analyticsDeclined) dropErrorReports()
   releaseErrorReports()
   // Views held before the first load go out now if tracking is allowed, otherwise never.
@@ -598,18 +612,27 @@ const settleAfterLoad = (): void => {
   const scope = consentScope()
   const mine = waiting.filter((e) => e.scope === scope)
   if (canTrack()) for (const e of mine) enqueue(e.name, e.data, false, e.at, Date.now())
-  else if (awaitingConsent() || preferenceUnavailable) heldForConsent = mine
+  // While unreadable, keep what has a known owner and drop what was captured without one.
+  else if (preferenceUnavailable)
+    heldForConsent = waiting.filter((e) => e.scope !== UNKNOWN_SCOPE && e.scope !== ':')
+  else if (awaitingConsent()) heldForConsent = mine
   if (instanceKey) {
     const forced = pendingForced
     pendingForced = []
-    for (const event of forced) enqueue(event.name, event.data, true, event.at)
+    // Answers from before the first read go to the first backend; ones from an
+    // unknown owner (a failed read or another backend) are dropped.
+    for (const event of forced)
+      if (event.scope === ':' || event.scope === scope)
+        enqueue(event.name, event.data, true, event.at)
   }
 }
 
 const readPreference = async (): Promise<boolean> => {
   const generation = deliveryGeneration
   const answers = consentAnswers
-  const stale = () => generation !== deliveryGeneration || answers !== consentAnswers
+  const epoch = targetEpoch
+  const stale = () =>
+    generation !== deliveryGeneration || answers !== consentAnswers || epoch !== targetEpoch
   try {
     const authConfig = (await authAPI.getAuthConfig()).data
     if (stale()) return false
@@ -623,7 +646,7 @@ const readPreference = async (): Promise<boolean> => {
       consentGiven = false
       instanceKey = null
       userKey = null
-      knownScope = ':'
+      knownScope = UNKNOWN_SCOPE
       preferenceUnavailable = false
       preferenceLoaded = true
       return true
@@ -652,6 +675,9 @@ const readPreference = async (): Promise<boolean> => {
     // The keys may belong to the previous backend or user: send nothing with them.
     instanceKey = null
     userKey = null
+    // Before any read the first backend still claims what waits; after one, the
+    // failed read may be another backend's.
+    if (knownScope !== ':') knownScope = UNKNOWN_SCOPE
     preferenceUnavailable = true
     preferenceLoaded = true
     return true
@@ -672,6 +698,18 @@ export const hasConsentBeenGiven = (): boolean | null => {
 /**
  * Reload the preference after the user changes it
  */
+/**
+ * Call when the active backend changes: a read begun for the old one must not apply,
+ * and nothing is sent with the old keys until the new backend's preference loads.
+ */
+export const onBackendTargetChange = (): void => {
+  targetEpoch++
+  stopReadRetry()
+  instanceKey = null
+  userKey = null
+  knownScope = UNKNOWN_SCOPE
+}
+
 /**
  * Call once a consent answer is saved, before reloading: reads begun before the
  * save landed must not overwrite it.
