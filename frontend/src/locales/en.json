@@ -4593,6 +4593,7 @@
     "decline": "No thanks",
     "learnMore": "Learn more",
     "saving": "Saving...",
+    "saveFailed": "Your choice could not be saved. Please try again.",
     "changeAnytime": "You can change this anytime in Settings → Preferences"
   },
   "lastRestoreSection": {

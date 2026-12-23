@@ -9,7 +9,10 @@ vi.mock('../../services/api', () => ({
 }))
 const prefs = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
 vi.mock('../../services/authRequest', () => ({
-  fetchJsonForAuthMode: vi.fn(async () => ({ json: async () => ({ preferences: prefs.value }) })),
+  fetchJsonForAuthMode: vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ preferences: prefs.value }),
+  })),
 }))
 
 const KEY = 'a'.repeat(64)
@@ -272,7 +275,7 @@ describe('analytics gating', () => {
     a.trackConsentResponse(true)
     prefs.value = { ...prefs.value, analytics_consent_given: true }
     await a.resetOptOutCache()
-    finishStale({ json: async () => staleBody })
+    finishStale({ ok: true, json: async () => staleBody })
     await stale
     expect(a.getAnalyticsInstanceKey()).toBe(KEY)
   })
@@ -351,6 +354,48 @@ describe('analytics gating', () => {
     await a.resetOptOutCache()
     vi.advanceTimersByTime(5000)
     expect(sent().map((e) => e.name)).toContain('Backup - Start')
+  })
+
+  it('keeps held events when the reload answers with an HTTP error', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(true)
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'down' }), { status: 503 })
+    )
+    await a.resetOptOutCache()
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toContain('Backup - Start')
+  })
+
+  it('keeps a retry queued when every delivery slot is busy', async () => {
+    const a = await load()
+    const pending: (() => void)[] = []
+    let calls = 0
+    globalThis.fetch = vi.fn(() => {
+      calls++
+      // The first batch fails fast; everything else hangs until released.
+      if (calls === 1) return Promise.resolve(new Response(null, { status: 503 }))
+      return new Promise<Response>((resolve) =>
+        pending.push(() => resolve(new Response(null, { status: 204 })))
+      )
+    }) as unknown as typeof fetch
+    for (let i = 0; i < 250; i++) a.trackEvent('Backup', 'Start', { i })
+    // The failed batch frees a slot, queued work takes it, then its retry finds none.
+    await vi.advanceTimersByTimeAsync(10)
+    a.flushAnalytics()
+    await vi.advanceTimersByTimeAsync(1500)
+    vi.mocked(globalThis.fetch).mockImplementation(async () => new Response(null, { status: 204 }))
+    pending.splice(0).forEach((finish) => finish())
+    await vi.advanceTimersByTimeAsync(8000)
+    // The first request failed, so only later ones count as delivered.
+    const delivered = fetchMock()
+      .mock.calls.slice(1)
+      .flatMap(([, init]) => JSON.parse((init as RequestInit).body as string).events)
+    expect(new Set(delivered.map((e: { props: { i: number } }) => e.props.i)).size).toBe(250)
   })
 
   it('waits for a free delivery slot instead of dropping a batch', async () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Paper, Typography, Button, Stack } from '@mui/material'
 import { BarChart3, ChevronRight } from 'lucide-react'
@@ -13,28 +13,34 @@ export default function AnalyticsConsentBanner({ onConsentGiven }: AnalyticsCons
   const { t } = useTranslation()
   // Nothing is pre-set: the answer only exists once one of the buttons is pressed.
   const [saving, setSaving] = useState<boolean | null>(null)
+  const [saveFailed, setSaveFailed] = useState(false)
+  // A retry after a failed save must not count the same answer twice.
+  const tracked = useRef<boolean | null>(null)
 
   const answer = async (analyticsEnabled: boolean) => {
     setSaving(analyticsEnabled)
-    try {
-      // Track consent response BEFORE saving (so we capture the event)
+    setSaveFailed(false)
+    // Track the answer BEFORE saving: a decline turns tracking off once saved.
+    if (tracked.current !== analyticsEnabled) {
       trackConsentResponse(analyticsEnabled)
-
+      tracked.current = analyticsEnabled
+    }
+    try {
       await settingsAPI.updatePreferences({
         analytics_enabled: analyticsEnabled,
         analytics_consent_given: true,
       })
-
-      // Reset cache so tracking respects new preference
-      await resetOptOutCache()
-
-      onConsentGiven()
     } catch (error) {
       console.error('Failed to save analytics preference:', error)
-      // Still close banner even if save fails
-      onConsentGiven()
+      // Stay open so the answer can be saved again without losing this tab's work.
+      setSaveFailed(true)
+      setSaving(null)
+      return
     }
+    // Reset cache so tracking respects new preference
+    await resetOptOutCache()
     setSaving(null)
+    onConsentGiven()
   }
 
   return (
@@ -79,6 +85,12 @@ export default function AnalyticsConsentBanner({ onConsentGiven }: AnalyticsCons
         >
           {t('analyticsConsent.message')}
         </Typography>
+
+        {saveFailed && (
+          <Typography variant="body2" role="alert" sx={{ color: 'error.main' }}>
+            {t('analyticsConsent.saveFailed')}
+          </Typography>
+        )}
 
         <Stack
           direction={{ xs: 'column-reverse', sm: 'row' }}

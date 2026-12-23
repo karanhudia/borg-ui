@@ -28,7 +28,7 @@ describe('AnalyticsConsentBanner', () => {
 
   beforeEach(() => {
     mockOnConsentGiven.mockClear()
-    vi.mocked(settingsAPI.updatePreferences).mockClear()
+    vi.mocked(settingsAPI.updatePreferences).mockReset()
     vi.mocked(resetOptOutCache).mockClear()
     vi.mocked(trackConsentResponse).mockClear()
   })
@@ -117,17 +117,28 @@ describe('AnalyticsConsentBanner', () => {
   })
 
   describe('Error handling', () => {
-    it('still calls onConsentGiven when API fails', async () => {
+    it('stays open with an error and lets the user retry when the save fails', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-      vi.mocked(settingsAPI.updatePreferences).mockRejectedValue(new Error('API Error'))
+      vi.mocked(settingsAPI.updatePreferences).mockRejectedValueOnce(new Error('API Error'))
       const user = userEvent.setup()
       render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+
+      await user.click(screen.getByRole('button', { name: 'Allow analytics' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Your choice could not be saved. Please try again.'
+      )
+      expect(mockOnConsentGiven).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Allow analytics' })).toBeEnabled()
 
       await user.click(screen.getByRole('button', { name: 'Allow analytics' }))
 
       await waitFor(() => {
         expect(mockOnConsentGiven).toHaveBeenCalledTimes(1)
       })
+      expect(screen.queryByRole('alert')).toBeNull()
+      // The retry saves the same answer without counting it a second time.
+      expect(trackConsentResponse).toHaveBeenCalledTimes(1)
 
       consoleSpy.mockRestore()
     })

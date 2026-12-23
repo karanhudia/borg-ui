@@ -342,7 +342,12 @@ const sendBatch = (
   attempt = 1,
   generation = deliveryGeneration
 ): void => {
-  if (generation !== deliveryGeneration || activeDeliveries.size >= MAX_IN_FLIGHT_BATCHES) return
+  if (generation !== deliveryGeneration) return
+  // Only a retry gets here with every slot busy: queue it again for the next free slot.
+  if (activeDeliveries.size >= MAX_IN_FLIGHT_BATCHES) {
+    queue.unshift(...events)
+    return
+  }
   events = events.filter(
     (event) =>
       Date.now() - (deliveryClock.get(event) ?? Date.parse(event.occurred_at)) <= MAX_EVENT_AGE_MS
@@ -572,6 +577,8 @@ const readPreference = async (): Promise<boolean> => {
       {},
       insecureNoAuthEnabled ? 'insecure-no-auth' : proxyAuthEnabled ? 'proxy' : 'jwt'
     )
+    // An HTTP error is an unavailable preference, not an empty one.
+    if (!response.ok) throw new Error(`Preferences request failed: ${response.status}`)
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit decline must not reopen the tracking gate.
     if (stale()) return false
