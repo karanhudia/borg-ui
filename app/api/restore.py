@@ -474,6 +474,9 @@ def get_restore_jobs(
                     "side_by_side": (job.operation.result or {}).get(
                         "side_by_side", []
                     ),
+                    "side_by_side_left_out": (job.operation.result or {}).get(
+                        "side_by_side_left_out", 0
+                    ),
                     "progress_details": {
                         "nfiles": job.nfiles or 0,
                         "current_file": job.current_file or "",
@@ -524,6 +527,9 @@ def get_restore_status(
             if _restore_job_logs_visible(job, log_save_policy, logs)
             else None,
             "side_by_side": (job.operation.result or {}).get("side_by_side", []),
+            "side_by_side_left_out": (job.operation.result or {}).get(
+                "side_by_side_left_out", 0
+            ),
             "progress_details": {
                 "nfiles": job.nfiles or 0,
                 "current_file": job.current_file or "",

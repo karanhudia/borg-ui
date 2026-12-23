@@ -60,20 +60,13 @@ def eligible(
     )
 
 
-def denied_paths(lines: list[str]) -> list[str]:
-    """Archive member paths Borg could not write, in order, once each."""
-    found: list[str] = []
-    for line in lines:
-        text = line.strip()
-        if text.startswith("{"):
-            try:
-                text = str(json.loads(text).get("message", ""))
-            except ValueError:
-                continue
-        match = DENIED.match(text)
-        if match and match.group("path") not in found:
-            found.append(match.group("path"))
-    return found
+def denied_path(message: str) -> Optional[str]:
+    """The archive member path in one of Borg's messages, if the message says
+    Borg could not write it."""
+    match = DENIED.match(message)
+    if match is None:
+        return None
+    return match.group("path")
 
 
 def collapse(members: list[str]) -> list[str]:

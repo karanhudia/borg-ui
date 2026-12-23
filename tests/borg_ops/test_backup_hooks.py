@@ -61,7 +61,10 @@ def hook_script(hook: str, course: str, marker, release) -> str:
     return f"#!/bin/sh\necho $$ > {marker}\n{body}\necho done > {marker}\nexit {code}\n"
 
 
-def attach_hook(api, repo, hook: str, content: str, **assignment) -> None:
+def attach_hook(
+    api, repo, hook: str, content: str, operation: str = "backup", **assignment
+) -> None:
+    """Assign a new library script to `repo` as its `<hook>-<operation>` hook."""
     script = api.post(
         "/api/scripts",
         {
@@ -76,7 +79,7 @@ def attach_hook(api, repo, hook: str, content: str, **assignment) -> None:
         f"/api/repositories/{repo.id}/scripts",
         {
             "script_id": script["id"],
-            "hook_type": f"{hook}-backup",
+            "hook_type": f"{hook}-{operation}",
             "continue_on_error": False,
             **assignment,
         },

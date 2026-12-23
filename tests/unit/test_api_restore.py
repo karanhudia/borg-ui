@@ -522,6 +522,47 @@ class TestRestoreStart:
             "estimated_time_remaining": 3,
         }
 
+    def test_status_and_list_report_side_by_side_paths_left_out(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        from app.services.operations.details import restore_details
+
+        repo = Repository(
+            name="Restore Repo",
+            path="/test/restore-repo",
+            encryption="none",
+            repository_type="local",
+        )
+        test_db.add(repo)
+        test_db.commit()
+        op = Operation(
+            repository_id=repo.id,
+            kind="restore",
+            category="restore",
+            status="completed_with_warnings",
+            trigger="manual",
+            priority=0,
+            run_id="run-side-by-side",
+            params={"archive_name": "test-archive"},
+            result={"side_by_side": [{"path": "etc"}], "side_by_side_left_out": 2},
+        )
+        test_db.add(op)
+        test_db.flush()
+        details = restore_details(test_db, op)
+        details.archive = "test-archive"
+        details.destination = "/"
+        test_db.commit()
+
+        status_body = test_client.get(
+            f"/api/restore/status/{op.id}", headers=admin_headers
+        ).json()
+        listed = test_client.get("/api/restore/jobs", headers=admin_headers).json()
+        listed_job = next(job for job in listed["jobs"] if job["id"] == op.id)
+
+        for body in (status_body, listed_job):
+            assert body["side_by_side"] == [{"path": "etc"}]
+            assert body["side_by_side_left_out"] == 2
+
     def test_list_unions_operations_and_legacy_rows(
         self, test_client: TestClient, admin_headers, test_db
     ):

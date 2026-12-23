@@ -13,9 +13,10 @@ operation's log file (spec 6.1), which the Activity log routes and log
 retention already read and expire.
 """
 
+import asyncio
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
@@ -201,19 +202,35 @@ class RestoreJobFacade:
     def logs(self, value) -> None:
         """The service captures the process output and assigns it once, at the
         end. The operation keeps it in its log file rather than on the row."""
-        from app.services.operations.runner import operation_log_path
-        from app.utils.redaction import redact_secrets
-
         if value is None:
             return
-        path = (
-            Path(self.operation.log_file_path)
-            if self.operation.log_file_path
-            else operation_log_path(self.operation.id)
-        )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(redact_secrets(value), encoding="utf-8")
+        path = self._log_path()
+        write_redacted_log(path, value)
         self.operation.log_file_path = str(path)
+
+    async def save_logs(self, build: Callable[[], str]) -> None:
+        """`logs = build()`, with the building, the redaction and the write in
+        a worker thread: their cost grows with the output."""
+        path = self._log_path()
+        self.operation.log_file_path = str(path)
+        # A cancel of the restore's task ends the wait, not the write.
+        await asyncio.shield(
+            asyncio.to_thread(lambda: write_redacted_log(path, build()))
+        )
+
+    def _log_path(self) -> Path:
+        from app.services.operations.runner import operation_log_path
+
+        if self.operation.log_file_path:
+            return Path(self.operation.log_file_path)
+        return operation_log_path(self.operation.id)
+
+
+def write_redacted_log(path: Path, text: str) -> None:
+    from app.utils.redaction import redact_secrets
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(redact_secrets(text), encoding="utf-8")
 
 
 def resolve_restore_job(db: Session, job_id: int) -> Optional["RestoreJobFacade"]:

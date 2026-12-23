@@ -25,7 +25,7 @@ def test_borg_progress_and_info_do_not_replace_failure_cause():
             json.dumps({"type": "progress_percent", "finished": True}),
         ]
     )
-    detail = zero_file_restore_detail(105, output)
+    detail = zero_file_restore_detail(105, restore_diagnostic(output))
     assert detail["params"]["error"] == "Permission denied password=***"
     assert "private-secret" not in json.dumps(detail)
 
@@ -51,7 +51,7 @@ def test_long_quoted_secret_is_redacted_before_bounding():
     ],
 )
 def test_zero_file_failure_uses_actionable_existing_translation(code, output, key):
-    detail = zero_file_restore_detail(code, output)
+    detail = zero_file_restore_detail(code, restore_diagnostic(output))
     assert detail["key"] == f"backend.errors.service.{key}" + (
         "Details" if "error" in detail["params"] else ""
     )

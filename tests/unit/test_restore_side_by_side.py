@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.services import side_by_side_restore as sbs
+from app.services.restore_output import RestoreOutput
 
 DAY = date(2026, 11, 20)
 
@@ -18,6 +19,13 @@ def _json_warning(message: str) -> str:
     )
 
 
+def _denied_paths(lines: list[str]) -> list[str]:
+    output = RestoreOutput()
+    for line in lines:
+        output.add_stderr(line)
+    return output.denied_paths()
+
+
 @pytest.mark.unit
 def test_denied_paths_from_plain_and_json_output():
     lines = [
@@ -26,7 +34,7 @@ def test_denied_paths_from_plain_and_json_output():
         '{"type": "progress_percent", "current": 1}',
         "local/etc/nginx: mkdir: [Errno 13] Permission denied: 'nginx'",
     ]
-    assert sbs.denied_paths(lines) == ["local/etc/nginx", "local/root/.ssh/id_ed25519"]
+    assert _denied_paths(lines) == ["local/etc/nginx", "local/root/.ssh/id_ed25519"]
 
 
 @pytest.mark.unit
@@ -207,7 +215,7 @@ def test_only_original_location_restores_of_this_machine_qualify(test_db, tmp_pa
 @pytest.mark.unit
 def test_denied_path_may_contain_a_colon():
     lines = ["local/etc/app:prod.conf: open: [Errno 13] Permission denied"]
-    assert sbs.denied_paths(lines) == ["local/etc/app:prod.conf"]
+    assert _denied_paths(lines) == ["local/etc/app:prod.conf"]
 
 
 @pytest.mark.unit

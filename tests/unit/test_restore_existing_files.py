@@ -171,7 +171,7 @@ async def test_the_executor_passes_the_choice_to_the_service(params, expected):
         path="/repo", repository_type="local", connection_id=None
     )
     operation = SimpleNamespace(
-        id=1, status="completed", error_message=None, params=None
+        id=1, status="completed", error_message=None, params=None, result=None
     )
     # a session that holds no rows: the executor's turns have none to keep
     db = MagicMock()

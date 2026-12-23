@@ -3,7 +3,8 @@
 A driver holds what really differs between Borg 1 and Borg 2 in the API:
 - the routes that create a repository and start each operation;
 - how an archive is addressed (Borg 1: by name; Borg 2: by id, since a
-  Borg 2 archive name is a series shared by many archives);
+  Borg 2 archive name is a series shared by many archives), also in a
+  restore (Borg 2: the `aid:` selector, as the archive pages send it);
 - the Borg command that lists the archives;
 - the files Borg keeps while it holds a lock;
 - whether a failed check sends a notification;
@@ -22,7 +23,7 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 import requests
 
@@ -73,7 +74,11 @@ class BorgDriver(ABC):
         """None if this server runs the major, else why not."""
 
     @abstractmethod
-    def create_repository(self, name: str, path: Path, sources: list[Path]) -> Repo: ...
+    def create_repository(
+        self, name: str, path: Path, sources: list[Path], encrypted: bool = False
+    ) -> Repo:
+        """`encrypted`: with a repokey encryption and a passphrase, instead of
+        the major's default (Borg 1: none; Borg 2: authenticated)."""
 
     @abstractmethod
     def start_backup(self, repo: Repo) -> int: ...
@@ -90,6 +95,26 @@ class BorgDriver(ABC):
 
     @abstractmethod
     def start_delete(self, repo: Repo, archive: Archive) -> int: ...
+
+    @abstractmethod
+    def restore_selector(self, archive: Archive) -> str:
+        """How a restore names `archive`."""
+
+    def start_restore(
+        self, repo: Repo, archive: Archive, destination: Path, paths: Sequence[str] = ()
+    ) -> int:
+        """Restore `paths` of `archive` (all of it if none) into `destination`,
+        each under its full path in the archive. One route for both majors."""
+        return self.api.post(
+            "/api/restore/start",
+            {
+                "repository": repo.path,
+                "repository_id": repo.id,
+                "archive": self.restore_selector(archive),
+                "paths": list(paths),
+                "destination": str(destination),
+            },
+        )["job_id"]
 
     @abstractmethod
     def list_archives(self, repo: Repo) -> list[Archive]: ...
@@ -114,13 +139,18 @@ class Borg1Driver(BorgDriver):
             return "the server finds no borg binary"
         return None
 
-    def create_repository(self, name, path, sources) -> Repo:
+    PASSPHRASE = "borg1-test-passphrase"
+
+    def create_repository(self, name, path, sources, encrypted=False) -> Repo:
+        encryption = {"encryption": "none"}
+        if encrypted:
+            encryption = {"encryption": "repokey", "passphrase": self.PASSPHRASE}
         body = self.api.post(
             "/api/repositories/",
             {
                 "name": name,
                 "path": str(path),
-                "encryption": "none",
+                **encryption,
                 "compression": "lz4",
                 "repository_type": "local",
                 "source_directories": [str(s) for s in sources],
@@ -150,6 +180,9 @@ class Borg1Driver(BorgDriver):
             f"/api/archives/{archive.ref}",
             params={"repository": repo.path},
         ).json()["job_id"]
+
+    def restore_selector(self, archive) -> str:
+        return archive.name
 
     def list_archives(self, repo) -> list[Archive]:
         body = self.api.get(f"/api/repositories/{repo.id}/archives/live")
@@ -188,14 +221,14 @@ class Borg2Driver(BorgDriver):
             return self.NO_LICENCE
         return None
 
-    def create_repository(self, name, path, sources) -> Repo:
+    def create_repository(self, name, path, sources, encrypted=False) -> Repo:
         body = self.api.post(
             "/api/v2/repositories/",
             {
                 "name": name,
                 "path": str(path),
                 "borg_version": 2,
-                "encryption": "authenticated",
+                "encryption": "repokey-aes-ocb" if encrypted else "authenticated",
                 "passphrase": self.PASSPHRASE,
                 "compression": "lz4",
                 "source_directories": [str(s) for s in sources],
@@ -281,6 +314,9 @@ class Borg2Driver(BorgDriver):
             f"/api/v2/archives/{archive.ref}",
             params={"repository": str(repo.id)},
         ).json()["job_id"]
+
+    def restore_selector(self, archive) -> str:
+        return f"aid:{archive.ref}"
 
     def list_archives(self, repo) -> list[Archive]:
         body = self.api.get(f"/api/v2/repositories/{repo.id}/archives/live")

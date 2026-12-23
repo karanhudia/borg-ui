@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, TypeVar
 
 from tests.borg_ops.client import Api, ApiError
@@ -28,6 +29,51 @@ class Operation:
     archives_before: int  # archives the repository needs first
     start: Callable[[BorgDriver, Repo], int]
     archives_after: Callable[[int], int]  # archive count after a success
+    # Courses of the operation table this operation does not run, each with
+    # the reason beside the operation.
+    left_out: frozenset[str] = field(default_factory=frozenset)
+
+
+def restore_destination(repo: Repo) -> Path:
+    """Where a case restores to: beside the repository, in the case's work
+    directory. The server creates it."""
+    return Path(repo.path).with_name("restore")
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+
+
+def restored_files(repo: Repo) -> dict[str, bytes]:
+    """What the restores of the case wrote, by path below the destination."""
+    destination = restore_destination(repo)
+    return _files(destination) if destination.exists() else {}
+
+
+def assert_restored(repo: Repo) -> None:
+    """The destination holds the case's source tree (`make_repo`, beside the
+    repository) under its full path, file by file with its content, and
+    nothing else."""
+    source = Path(repo.path).with_name("src")
+    prefix = source.as_posix().lstrip("/") + "/"
+    expected = {prefix + name: content for name, content in _files(source).items()}
+    assert expected, "the case has no source files to compare with"
+    restored = restored_files(repo)
+    missing = sorted(expected.keys() - restored.keys())
+    extra = sorted(restored.keys() - expected.keys())
+    changed = sorted(
+        name
+        for name in expected.keys() & restored.keys()
+        if expected[name] != restored[name]
+    )
+    assert not (missing or extra or changed), (
+        f"restore destination: missing {missing}, unexpected {extra}, "
+        f"other content {changed}"
+    )
 
 
 # `start` goes through the driver instance, so each major runs its own route.
@@ -75,6 +121,19 @@ OPERATIONS = {
                 repo, driver.list_archives(repo)[0]
             ),
             archives_after=lambda before: before - 1,
+        ),
+        Operation(
+            name="restore",
+            kind="restore",
+            borg_command="extract",
+            archives_before=1,
+            start=lambda driver, repo: driver.start_restore(
+                repo, driver.list_archives(repo)[0], restore_destination(repo)
+            ),
+            archives_after=lambda before: before,
+            # On Borg 2 a restore that warns is reported as failed today, so
+            # the warning course comes with that fix.
+            left_out=frozenset({"warning"}),
         ),
     )
 }
@@ -204,8 +263,8 @@ def assert_left_clean(
     stale = stale_lock_holders(driver, repo)
     assert not stale, f"lock entries of ended processes left: {stale}"
     # The repository's running jobs cover check, compact and prune; a backup
-    # is in the backup job list. A delete is in neither: its own status,
-    # which the case has read already, is all there is.
+    # is in the backup job list. A delete or a restore is in neither: its
+    # own status, which the case has read already, is all there is.
     running = api.running_jobs(repo.id)
     running_ids = [
         job["id"] for job in running.values() if isinstance(job, dict) and "id" in job

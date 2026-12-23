@@ -1,5 +1,5 @@
-"""Backup, check, compact, prune and delete on both Borg majors, each through
-six courses: success, Borg warning, Borg error, a cancel while Borg is
+"""Backup, check, compact, prune, delete and restore on both Borg majors, each
+through six courses: success, Borg warning, Borg error, a cancel while Borg is
 still starting, a cancel while Borg holds the repository, and a second
 cancel then.
 
@@ -15,6 +15,7 @@ from tests.borg_ops.scenarios import (
     assert_backups_marked,
     assert_left_clean,
     assert_processes_gone,
+    assert_restored,
     cancel,
     make_archives,
     overlapping_cancels,
@@ -32,10 +33,19 @@ COURSES = (
     "second_cancel",
 )
 
-CASE_AXES = {"operation": OPERATIONS, "course": COURSES}
+# `<operation>-<course>` for every course an operation runs.
+CASES = tuple(
+    f"{name}-{course}"
+    for name, op in OPERATIONS.items()
+    for course in COURSES
+    if course not in op.left_out
+)
+
+CASE_AXES = {"case": CASES}
 
 
-def test_operation(driver, api, make_repo, borg_control, operation, course):
+def test_operation(driver, api, make_repo, borg_control, case):
+    operation, course = case.split("-", 1)
     op = OPERATIONS[operation]
     repo = make_repo()
     newest = make_archives(driver, api, repo, op.archives_before)
@@ -68,6 +78,8 @@ def test_operation(driver, api, make_repo, borg_control, operation, course):
                 repo,
                 removed=[archive for archive in archives if archive not in left],
             )
+            if operation == "restore":
+                assert_restored(repo)
         # A job that ended by itself leaves no process and no stale lock.
         assert_processes_gone(control)
         stale = stale_lock_holders(driver, repo)
