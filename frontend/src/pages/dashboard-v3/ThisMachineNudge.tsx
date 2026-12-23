@@ -10,6 +10,8 @@ export interface ThisMachineNudgeProps {
   onAddDisk: () => void
   onAddServer: () => void
   onCopyToCloud: () => void
+  /** No repository of its own to copy to the cloud. */
+  copyToCloudDisabled?: boolean
   onDismiss: () => void
 }
 
@@ -20,6 +22,7 @@ export function ThisMachineNudge({
   onAddDisk,
   onAddServer,
   onCopyToCloud,
+  copyToCloudDisabled = false,
   onDismiss,
 }: ThisMachineNudgeProps) {
   const T = useT()
@@ -27,7 +30,12 @@ export function ThisMachineNudge({
   const actions = [
     { label: t('dashboard.thisMachine.addDisk'), icon: HardDrive, onClick: onAddDisk },
     { label: t('dashboard.thisMachine.addServer'), icon: Server, onClick: onAddServer },
-    { label: t('dashboard.thisMachine.copyToCloud'), icon: Cloud, onClick: onCopyToCloud },
+    {
+      label: t('dashboard.thisMachine.copyToCloud'),
+      icon: Cloud,
+      onClick: onCopyToCloud,
+      disabled: copyToCloudDisabled,
+    },
   ]
   return (
     <Box
@@ -55,7 +63,7 @@ export function ThisMachineNudge({
           direction="row"
           sx={{ flexWrap: 'wrap', gap: 1, mt: 1.25, pl: { sm: 3 }, alignItems: 'center' }}
         >
-          {actions.map(({ label, icon: Icon, onClick }) => (
+          {actions.map(({ label, icon: Icon, onClick, disabled }) => (
             <Button
               key={label}
               size="small"
@@ -63,6 +71,7 @@ export function ThisMachineNudge({
               color="inherit"
               startIcon={<Icon size={14} aria-hidden />}
               onClick={onClick}
+              disabled={disabled}
               sx={{
                 minHeight: 36,
                 textTransform: 'none',
