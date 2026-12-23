@@ -459,6 +459,31 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).toContain('Backup - Start')
   })
 
+  it('never sends events from before the first successful read: their install is unknown', async () => {
+    vi.resetModules()
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: false,
+      analytics_instance_key: KEY,
+      analytics_user_key: USER,
+    }
+    localStorage.setItem('access_token', 'token')
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    const a = await import('../analytics')
+    await a.loadUserPreference()
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    a.trackEvent('Backup', 'Finish')
+    vi.advanceTimersByTime(5000)
+    const names = sent().map((e) => e.name)
+    // Attributing them to the install that later loads could mix two backends' data.
+    expect(names).not.toContain('Backup - Start')
+    expect(names).toContain('Backup - Finish')
+  })
+
   it('gives fresh events their own retry budget next to a requeued retry', async () => {
     const a = await load()
     const names = (init: unknown): string[] =>
