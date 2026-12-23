@@ -186,17 +186,20 @@ def _denied_line(path):
     return f"{path}: open: [Errno 13] Permission denied"
 
 
-def _fastest_seconds(work, repeat=5):
-    """The fastest of a few runs: a loaded machine slows some runs, not all."""
+def _fastest_seconds(works, repeat=5):
+    """The fastest of a few runs of each work, the works taking turns: a
+    loaded machine slows some runs, not all, and a change of load reaches
+    every work alike."""
     import time
 
-    fastest = None
+    fastest = [None] * len(works)
     for _ in range(repeat):
-        started = time.perf_counter()
-        work()
-        seconds = time.perf_counter() - started
-        if fastest is None or seconds < fastest:
-            fastest = seconds
+        for index, work in enumerate(works):
+            started = time.perf_counter()
+            work()
+            seconds = time.perf_counter() - started
+            if fastest[index] is None or seconds < fastest[index]:
+                fastest[index] = seconds
     return fastest
 
 
@@ -205,8 +208,8 @@ def test_a_deep_path_is_checked_in_time_linear_in_its_length():
     # One path of 30000 components against 1000 paths of 30: the same number
     # of components to take up and then to check again. A linear check takes
     # about as long for both; one that builds every ancestor prefix takes
-    # hundreds of times longer for the deep one. Both are timed on the same
-    # machine at the same time, so a slow machine slows both.
+    # hundreds of times longer for the deep one. The two take turns, so a
+    # slow machine slows both.
     deep_lines = [_denied_line("/".join(["b"] * 30000))]
     short_lines = [
         _denied_line("/".join([f"c{n}"] + ["c"] * 29))
@@ -225,8 +228,9 @@ def test_a_deep_path_is_checked_in_time_linear_in_its_length():
 
         return work
 
-    deep_seconds = _fastest_seconds(take_up_and_check(deep_lines))
-    short_seconds = _fastest_seconds(take_up_and_check(short_lines))
+    deep_seconds, short_seconds = _fastest_seconds(
+        [take_up_and_check(deep_lines), take_up_and_check(short_lines)]
+    )
     assert deep_seconds < 20 * short_seconds
-    assert outputs[0].denied_paths() == ["/".join(["b"] * 30000)]
+    assert outputs[-2].denied_paths() == ["/".join(["b"] * 30000)]
     assert outputs[-1].denied_left_out == 0
