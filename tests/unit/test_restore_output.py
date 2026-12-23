@@ -202,26 +202,31 @@ def _fastest_seconds(work, repeat=5):
 
 @pytest.mark.unit
 def test_a_deep_path_is_checked_in_time_linear_in_its_length():
-    # One path of 30000 components against 3000 paths of 10: the same number
-    # of components to walk. A linear check takes about as long for both; a
-    # check that builds every ancestor prefix takes thousands of times longer
-    # for the deep one. Both are timed on the same machine at the same time,
-    # so a slow machine slows both.
-    deep = "/".join(["b"] * 30000)
-    short = "/".join(["c"] * 10)
-    deep_output = RestoreOutput()
-    deep_output.add_stderr(_denied_line(deep))
-    short_output = RestoreOutput()
-    short_output.add_stderr(_denied_line(short))
-    deep_line = _denied_line(deep)
-    short_line = _denied_line(short)
+    # One path of 30000 components against 1000 paths of 30: the same number
+    # of components to take up and then to check again. A linear check takes
+    # about as long for both; one that builds every ancestor prefix takes
+    # hundreds of times longer for the deep one. Both are timed on the same
+    # machine at the same time, so a slow machine slows both.
+    deep_lines = [_denied_line("/".join(["b"] * 30000))]
+    short_lines = [
+        _denied_line("/".join([f"c{n}"] + ["c"] * 29))
+        for n in range(DENIED_PATHS_LIMIT)
+    ]
+    outputs = []
 
-    def check_deep():
-        deep_output.add_stderr(deep_line)
+    def take_up_and_check(lines):
+        def work():
+            output = RestoreOutput()
+            for line in lines:
+                output.add_stderr(line)
+            for line in lines:
+                output.add_stderr(line)
+            outputs.append(output)
 
-    def check_short():
-        for _ in range(3000):
-            short_output.add_stderr(short_line)
+        return work
 
-    assert _fastest_seconds(check_deep) < 20 * _fastest_seconds(check_short)
-    assert deep_output.denied_paths() == [deep]
+    deep_seconds = _fastest_seconds(take_up_and_check(deep_lines))
+    short_seconds = _fastest_seconds(take_up_and_check(short_lines))
+    assert deep_seconds < 20 * short_seconds
+    assert outputs[0].denied_paths() == ["/".join(["b"] * 30000)]
+    assert outputs[-1].denied_left_out == 0
