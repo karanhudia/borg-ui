@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
-import { act } from '@testing-library/react'
 import { renderWithProviders, screen, userEvent, waitFor } from '../../test/test-utils'
 import Layout from '../Layout'
 
@@ -65,13 +64,14 @@ vi.mock('../../utils/webauthn', () => ({
   isWebAuthnSupported: () => isWebAuthnSupportedMock(),
 }))
 
-vi.mock('../AnalyticsConsentBanner', () => ({
-  default: ({ onConsentGiven }: { onConsentGiven: () => void }) => (
-    <div>
-      Consent Banner
-      <button onClick={onConsentGiven}>Dismiss Banner</button>
-    </div>
-  ),
+vi.mock('../AnalyticsConsentDialog', () => ({
+  default: ({ open, onClose }: { open: boolean; onClose: () => void }) =>
+    open ? (
+      <div>
+        Consent Dialog
+        <button onClick={onClose}>Answer Consent</button>
+      </div>
+    ) : null,
 }))
 
 vi.mock('../AnnouncementModal', () => ({
@@ -185,7 +185,7 @@ describe('Layout', () => {
     })
   })
 
-  it('shows the analytics consent banner when consent has not been given', async () => {
+  it('shows the analytics consent dialog when consent has not been given', async () => {
     hasConsentBeenGivenMock.mockReturnValue(false)
 
     renderLayout(
@@ -194,47 +194,11 @@ describe('Layout', () => {
       </Layout>
     )
 
-    expect(await screen.findByText('Consent Banner')).toBeInTheDocument()
+    expect(await screen.findByText('Consent Dialog')).toBeInTheDocument()
     expect(loadUserPreferenceMock).toHaveBeenCalledTimes(1)
   })
 
-  it('hides the consent banner once Settings saves an answer', async () => {
-    hasConsentBeenGivenMock.mockReturnValue(false)
-    const { markConsentSaved } = await import('../../utils/analytics')
-
-    renderLayout(
-      <Layout>
-        <div>Page Content</div>
-      </Layout>
-    )
-
-    expect(await screen.findByText('Consent Banner')).toBeInTheDocument()
-    act(() => markConsentSaved())
-    await waitFor(() => {
-      expect(screen.queryByText('Consent Banner')).not.toBeInTheDocument()
-    })
-  })
-
-  it('keeps the banner closed when the first consent check finishes after a saved answer', async () => {
-    hasConsentBeenGivenMock.mockReturnValue(false)
-    let finishFirstRead: () => void = () => {}
-    loadUserPreferenceMock.mockImplementationOnce(
-      () => new Promise<void>((resolve) => (finishFirstRead = resolve))
-    )
-    const { markConsentSaved } = await import('../../utils/analytics')
-
-    renderLayout(
-      <Layout>
-        <div>Page Content</div>
-      </Layout>
-    )
-
-    act(() => markConsentSaved())
-    await act(async () => finishFirstRead())
-    expect(screen.queryByText('Consent Banner')).not.toBeInTheDocument()
-  })
-
-  it('hides the consent banner after consent is handled', async () => {
+  it('hides the consent dialog after consent is handled', async () => {
     hasConsentBeenGivenMock.mockReturnValue(false)
     const user = userEvent.setup()
 
@@ -245,11 +209,11 @@ describe('Layout', () => {
     )
 
     await user.click(
-      await screen.findByRole('button', { name: 'Dismiss Banner' }, { timeout: 5000 })
+      await screen.findByRole('button', { name: 'Answer Consent' }, { timeout: 5000 })
     )
 
     await waitFor(() => {
-      expect(screen.queryByText('Consent Banner')).not.toBeInTheDocument()
+      expect(screen.queryByText('Consent Dialog')).not.toBeInTheDocument()
     })
   })
 
@@ -328,7 +292,7 @@ describe('Layout', () => {
     )
 
     expect(await screen.findByText('Passkey Prompt')).toBeInTheDocument()
-    expect(screen.queryByText('Consent Banner')).not.toBeInTheDocument()
+    expect(screen.queryByText('Consent Dialog')).not.toBeInTheDocument()
   })
 
   it('shows the passkey prompt after a recent password login when no passkeys exist', async () => {
@@ -400,9 +364,9 @@ describe('Layout', () => {
       </Layout>
     )
 
-    expect(await screen.findByText('Consent Banner')).toBeInTheDocument()
+    expect(await screen.findByText('Consent Dialog')).toBeInTheDocument()
     expect(screen.queryByText('Passkey Prompt')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Dismiss Banner' }))
+    await user.click(screen.getByRole('button', { name: 'Answer Consent' }))
     expect(await screen.findByText('Announcement Modal')).toBeInTheDocument()
     expect(screen.queryByText('Passkey Prompt')).not.toBeInTheDocument()
     expect(sessionStorage.getItem('recent_password_login')).toBe('1')
@@ -510,7 +474,7 @@ describe('Layout', () => {
     expect(screen.queryByText('Announcement Modal')).not.toBeInTheDocument()
   })
 
-  it('shows the analytics consent banner before announcements', async () => {
+  it('shows the analytics consent dialog before announcements', async () => {
     hasConsentBeenGivenMock.mockReturnValue(false)
     announcementSurfaceMock.mockReturnValue({
       announcement: {
@@ -530,7 +494,7 @@ describe('Layout', () => {
       </Layout>
     )
 
-    expect(await screen.findByText('Consent Banner')).toBeInTheDocument()
+    expect(await screen.findByText('Consent Dialog')).toBeInTheDocument()
     expect(screen.queryByText('Announcement Modal')).not.toBeInTheDocument()
   })
 

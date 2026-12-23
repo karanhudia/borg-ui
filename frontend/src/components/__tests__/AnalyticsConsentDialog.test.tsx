@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import AnalyticsConsentBanner from '../AnalyticsConsentBanner'
+import AnalyticsConsentDialog from '../AnalyticsConsentDialog'
 import { settingsAPI } from '../../services/api'
 import { resetOptOutCache, trackConsentResponse } from '../../utils/analytics'
 import { AxiosResponse } from 'axios'
@@ -23,41 +23,53 @@ vi.mock('../../utils/analytics', async () => {
   }
 })
 
-describe('AnalyticsConsentBanner', () => {
-  const mockOnConsentGiven = vi.fn()
+describe('AnalyticsConsentDialog', () => {
+  const mockOnClose = vi.fn()
 
   beforeEach(() => {
-    mockOnConsentGiven.mockClear()
+    mockOnClose.mockClear()
     vi.mocked(settingsAPI.updatePreferences).mockReset()
     vi.mocked(resetOptOutCache).mockClear()
     vi.mocked(trackConsentResponse).mockClear()
   })
 
   describe('Rendering', () => {
-    it('renders banner title', () => {
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+    it('renders the title', () => {
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
       expect(screen.getByText('Help Improve Borg UI')).toBeInTheDocument()
     })
 
-    it('renders description text', () => {
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
-      expect(screen.getByText(/We collect usage data and error reports/)).toBeInTheDocument()
+    it('says error reports are sent before an answer and stop on No thanks', () => {
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
+      expect(
+        screen.getByText(/They start before you answer and stop if you choose No thanks/)
+      ).toBeInTheDocument()
+      expect(screen.getByText(/Only sent if you choose Allow analytics/)).toBeInTheDocument()
+    })
+
+    it('needs an answer: Escape does not close it and there is no other way out', async () => {
+      const user = userEvent.setup()
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
+      await user.keyboard('{Escape}')
+      expect(screen.getByRole('dialog', { name: 'Help Improve Borg UI' })).toBeInTheDocument()
+      expect(screen.getAllByRole('button')).toHaveLength(2)
+      expect(mockOnClose).not.toHaveBeenCalled()
     })
 
     it('renders privacy assurance text', () => {
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
       expect(
         screen.getByText(/We never collect backup contents, passwords or IP addresses/)
       ).toBeInTheDocument()
     })
 
     it('does not link to the retired public analytics dashboard', () => {
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
       expect(screen.queryByRole('link')).not.toBeInTheDocument()
     })
 
     it('offers two choices and no pre-set switch', () => {
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
       expect(screen.getByRole('button', { name: 'Allow analytics' })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'No thanks' })).toBeInTheDocument()
       expect(screen.queryByRole('switch')).not.toBeInTheDocument()
@@ -65,15 +77,15 @@ describe('AnalyticsConsentBanner', () => {
     })
 
     it('renders settings note', () => {
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
       expect(screen.getByText(/You can change this anytime in Settings/)).toBeInTheDocument()
     })
 
     it('records nothing until a button is pressed', () => {
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
       expect(trackConsentResponse).not.toHaveBeenCalled()
       expect(settingsAPI.updatePreferences).not.toHaveBeenCalled()
-      expect(mockOnConsentGiven).not.toHaveBeenCalled()
+      expect(mockOnClose).not.toHaveBeenCalled()
     })
   })
 
@@ -88,11 +100,11 @@ describe('AnalyticsConsentBanner', () => {
 
     it('tracks the answer, saves it, reloads the preference and closes', async () => {
       const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
 
       await user.click(screen.getByRole('button', { name: label }))
 
-      await waitFor(() => expect(mockOnConsentGiven).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(mockOnClose).toHaveBeenCalledTimes(1))
       expect(trackConsentResponse).toHaveBeenCalledWith(accepted)
       expect(settingsAPI.updatePreferences).toHaveBeenCalledWith({
         analytics_enabled: accepted,
@@ -104,7 +116,7 @@ describe('AnalyticsConsentBanner', () => {
     it('shows saving on the pressed button and disables both', async () => {
       vi.mocked(settingsAPI.updatePreferences).mockImplementation(() => new Promise(() => {}))
       const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
 
       await user.click(screen.getByRole('button', { name: label }))
 
@@ -121,20 +133,20 @@ describe('AnalyticsConsentBanner', () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
       vi.mocked(settingsAPI.updatePreferences).mockRejectedValueOnce(new Error('API Error'))
       const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
 
       await user.click(screen.getByRole('button', { name: 'Allow analytics' }))
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Your choice could not be saved. Please try again.'
       )
-      expect(mockOnConsentGiven).not.toHaveBeenCalled()
+      expect(mockOnClose).not.toHaveBeenCalled()
       expect(screen.getByRole('button', { name: 'Allow analytics' })).toBeEnabled()
 
       await user.click(screen.getByRole('button', { name: 'Allow analytics' }))
 
       await waitFor(() => {
-        expect(mockOnConsentGiven).toHaveBeenCalledTimes(1)
+        expect(mockOnClose).toHaveBeenCalledTimes(1)
       })
       expect(screen.queryByRole('alert')).toBeNull()
       // The retry saves the same answer without counting it a second time.
@@ -143,11 +155,24 @@ describe('AnalyticsConsentBanner', () => {
       consoleSpy.mockRestore()
     })
 
+    it('can be put off when the save fails, so nobody is locked out', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.mocked(settingsAPI.updatePreferences).mockRejectedValue(new Error('API Error'))
+      const user = userEvent.setup()
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
+
+      await user.click(screen.getByRole('button', { name: 'No thanks' }))
+      await user.click(await screen.findByRole('button', { name: 'Ask me later' }))
+
+      expect(mockOnClose).toHaveBeenCalledTimes(1)
+      consoleSpy.mockRestore()
+    })
+
     it('logs error when API fails', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
       vi.mocked(settingsAPI.updatePreferences).mockRejectedValue(new Error('API Error'))
       const user = userEvent.setup()
-      render(<AnalyticsConsentBanner onConsentGiven={mockOnConsentGiven} />)
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
 
       await user.click(screen.getByRole('button', { name: 'Allow analytics' }))
 

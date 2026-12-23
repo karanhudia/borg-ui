@@ -2,8 +2,9 @@
  * Borg UI usage analytics.
  *
  * Events go to the Borg UI ingest service described in docs/trust.md. Nothing is
- * sent before the user's preferences load or after analytics is turned off, except
- * the single consent answer and opt-out events that count those choices. Events
+ * sent before the user allows analytics or after it is turned off, except the single
+ * consent answer and opt-out events that count those choices, and error reports,
+ * which are sent unless the user said no. Events
  * carry only paths, never hostnames, query strings or referrers. Error reports
  * (see errorReporting.ts) also go through this tracker and stop with it; they can
  * contain paths, hostnames and repository names, with secrets removed.
@@ -13,7 +14,7 @@ import axios from 'axios'
 import { apiErrorDiagnostics } from './apiErrorDiagnostics'
 import { authAPI } from '../services/api'
 import { fetchJsonForAuthMode } from '../services/authRequest'
-import { getActiveBackendTarget, getBackendAccessToken } from '../services/remoteBackends/storage'
+import { getActiveBackendTarget } from '../services/remoteBackends/storage'
 import { BASE_PATH } from './basePath'
 import { randomUuid } from './uuid'
 import { claimApiError, isCancelled, reportError } from './errorReporting'
@@ -59,16 +60,10 @@ let currentPlan: string | null = null
 const queue: OutgoingEvent[] = []
 const retryTimers = new Set<ReturnType<typeof setTimeout>>()
 let deliveryGeneration = 0
-// Bumped on each banner answer: a preference read begun before it is stale.
-let consentAnswers = 0
-// The last read failed: the gate stays shut, but held events wait for a real answer.
-let preferenceUnavailable = false
 const MAX_ATTEMPTS = 3
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_EVENT_AGE_MS = 60_000
 const MAX_IN_FLIGHT_BATCHES = 4
-// What may wait for a send slot; beyond it the oldest are dropped.
-const MAX_QUEUED = 500
 const activeDeliveries = new Set<AbortController>()
 
 const cancelRetries = (): void => {
@@ -88,44 +83,16 @@ let listening = false
 // Page views that arrived before tracking was allowed, with where and when they
 // happened; sent once preferences allow it.
 let pendingPageviews: { path: string; at: string }[] = []
-// Consent and opt-out answers given before an install key is known (the preference
-// request failed); sent once a later load provides the key.
-let pendingForced: {
-  name: string
-  data?: Props
-  at: { path: string; at: string }
-  scope: string
-  backend: string
-  // The login it was given under, compared in memory only and never sent.
-  token: string | null
-}[] = []
-// Usage events made while the consent banner is unanswered. They stay in this tab and
-// go out only on Allow; No thanks, an opt-out or closing the tab discards them.
-const MAX_CONSENT_HOLD = 100
-// Each held event keeps the install and user it was made under, so another backend's
-// answer can never release it.
-let heldForConsent: {
-  name: string
-  data?: Props
-  at: { path: string; at: string }
-  scope: string
-}[] = []
-// Released events count their delivery age from release, not from occurred_at.
-const deliveryClock = new WeakMap<OutgoingEvent, number>()
-// The install and user of the last successful read. Held events are matched on it, so
-// a failed read can drop the sending identity without orphaning what is held.
-let knownScope = ':'
-// Set by a failed read or a backend switch: what is captured now has no known owner.
-const UNKNOWN_SCOPE = ':unknown'
-const consentScope = (): string => knownScope
-// Read from storage, not tracked here, so a switch on any page (login included) counts.
+// Read from storage each time, so a switch on any page (login included) counts.
 const activeBackend = (): string => getActiveBackendTarget().id
-// A no given in this tab and not yet saved: any read for the same backend and user, even a
-// fresh one, keeps tracking shut. When the user was not known, the backend alone decides.
-let unsavedNo: { backend: string; scope: string } | null = null
-const unsavedNoApplies = (backend: string, scope: string): boolean =>
-  unsavedNo?.backend === backend &&
-  (unsavedNo.scope === scope || unsavedNo.scope === ':' || unsavedNo.scope === UNKNOWN_SCOPE)
+// The backend the loaded keys and consent belong to; neither is used for another one.
+let loadedBackend: string | null = null
+const ownsKeys = (): boolean => !!instanceKey && loadedBackend === activeBackend()
+// Bumped on each answer and each save: a preference read begun before it is stale.
+let consentAnswers = 0
+// A no given in this tab and not saved yet: a read that still sees the old preference
+// must not reopen tracking for the user who gave it.
+let unsavedNo: { backend: string; user: string | null } | null = null
 
 // Error reports that arrived before the first preference load settled.
 let heldErrorReports: Props[] = []
@@ -345,52 +312,28 @@ export const flushAnalytics = (keepalive = false): void => {
     clearTimeout(flushTimer)
     flushTimer = null
   }
-  // Leave what does not fit in the free delivery slots queued; a finishing delivery flushes it.
-  while (queue.length && activeDeliveries.size < MAX_IN_FLIGHT_BATCHES) {
-    // A requeued retry keeps its attempt count; fresh events must not inherit it.
-    const attempt = usedAttempts.get(queue[0]) ?? 1
+  while (queue.length) {
     let count = 0
     // At least one event per batch; props are capped, so any single event fits.
     while (count < Math.min(MAX_BATCH, queue.length)) {
       const next = JSON.stringify({ events: queue.slice(0, count + 1) })
       if (count > 0 && bytes(next) > MAX_BYTES) break
       count++
-      if (count < queue.length && (usedAttempts.get(queue[count]) ?? 1) !== attempt) break
     }
-    sendBatch(queue.splice(0, count), keepalive, attempt)
+    sendBatch(queue.splice(0, count), keepalive)
   }
 }
 
 // Retry transient failures in memory only, with stable event ids for ingest deduplication.
 // Withdrawing consent invalidates both scheduled retries and failures still in flight.
-// Attempts a requeued retry has used, so going back through the queue does not reset them.
-const usedAttempts = new WeakMap<OutgoingEvent, number>()
-
-const trimQueue = (): void => {
-  if (queue.length > MAX_QUEUED) queue.splice(0, queue.length - MAX_QUEUED)
-}
-
-/** Events waiting for a send slot (for tests). */
-export const queuedEventCount = (): number => queue.length
-
 const sendBatch = (
   events: OutgoingEvent[],
   keepalive: boolean,
   attempt = 1,
   generation = deliveryGeneration
 ): void => {
-  if (generation !== deliveryGeneration) return
-  // Only a retry gets here with every slot busy: queue it again for the next free slot.
-  if (activeDeliveries.size >= MAX_IN_FLIGHT_BATCHES) {
-    events.forEach((event) => usedAttempts.set(event, attempt))
-    queue.unshift(...events)
-    trimQueue()
-    return
-  }
-  events = events.filter(
-    (event) =>
-      Date.now() - (deliveryClock.get(event) ?? Date.parse(event.occurred_at)) <= MAX_EVENT_AGE_MS
-  )
+  if (generation !== deliveryGeneration || activeDeliveries.size >= MAX_IN_FLIGHT_BATCHES) return
+  events = events.filter((event) => Date.now() - Date.parse(event.occurred_at) <= MAX_EVENT_AGE_MS)
   if (!events.length) return
   const controller = new AbortController()
   activeDeliveries.add(controller)
@@ -442,7 +385,6 @@ const sendBatch = (
       clearTimeout(timeout)
       activeDeliveries.delete(controller)
       if (keep) keepaliveBytes -= size
-      if (queue.length && generation === deliveryGeneration) scheduleFlush()
     })
 }
 
@@ -456,45 +398,17 @@ const scheduleFlush = (): void => {
   if (!flushTimer) flushTimer = setTimeout(() => flushAnalytics(), FLUSH_MS)
 }
 
-// Usage events need an answer to the consent banner, not just the default `true`.
-// Kept out of `userOptedOut`, whose reset also drops queued error reports.
-// Analytics is on but the banner has not been answered yet.
-const awaitingConsent = (): boolean =>
-  preferenceLoaded && userOptedOut === false && consentGiven !== true
-
-const holdForConsent = (
-  name: string,
-  data?: Props,
-  at = { path: currentRoute(), at: new Date().toISOString() }
-): void => {
-  if (heldForConsent.length < MAX_CONSENT_HOLD)
-    heldForConsent.push({ name, data, at, scope: consentScope() })
-}
-
+// Usage events need an explicit Allow, not just the default `analytics_enabled: true`.
 const canTrack = (): boolean =>
-  preferenceLoaded && userOptedOut === false && consentGiven === true && !!instanceKey
+  preferenceLoaded && userOptedOut === false && consentGiven === true && ownsKeys()
 
 const enqueue = (
   name: string,
   data?: Props,
   force = false,
-  at = { path: currentRoute(), at: new Date().toISOString() },
-  releasedAt?: number
+  at = { path: currentRoute(), at: new Date().toISOString() }
 ): void => {
-  if (!force && awaitingConsent()) return holdForConsent(name, data, at)
-  if (!instanceKey) {
-    if (force && pendingForced.length < MAX_BATCH)
-      pendingForced.push({
-        name,
-        data,
-        at,
-        scope: consentScope(),
-        backend: activeBackend(),
-        token: getBackendAccessToken(activeBackend()),
-      })
-    return
-  }
-  if (!force && !canTrack()) return
+  if (!instanceKey || !(force ? ownsKeys() : canTrack())) return
   const props = scrubProps(data)
   queue.push({
     event_id: randomUuid(),
@@ -509,8 +423,6 @@ const enqueue = (
     ...(currentPlan ? { plan: currentPlan } : {}),
     ...(props ? { props } : {}),
   })
-  if (releasedAt !== undefined) deliveryClock.set(queue[queue.length - 1], releasedAt)
-  trimQueue()
   if (force) flushAnalytics(true)
   else if (queue.length >= MAX_BATCH) flushAnalytics()
   else scheduleFlush()
@@ -518,20 +430,20 @@ const enqueue = (
 
 const sendErrorReport = (props: Props): void => {
   if (analyticsDeclined || JSON.stringify(props).length > ERROR_PROPS_MAX) return
+  const known = ownsKeys()
   queue.push({
     event_id: randomUuid(),
     occurred_at: new Date().toISOString(),
     source: 'app',
     name: 'Error - Report',
     session_key: sessionKey,
-    ...(instanceKey ? { instance_key: instanceKey } : {}),
-    ...(userKey ? { user_key: userKey } : {}),
+    ...(known && instanceKey ? { instance_key: instanceKey } : {}),
+    ...(known && userKey ? { user_key: userKey } : {}),
     path: currentRoute(),
     ...(currentAppVersion ? { app_version: currentAppVersion } : {}),
     ...(currentPlan ? { plan: currentPlan } : {}),
     props,
   })
-  trimQueue()
   if (queue.length >= MAX_BATCH) flushAnalytics()
   else scheduleFlush()
 }
@@ -571,94 +483,31 @@ export const enqueueErrorReport = (props: Props): void => {
  * Called on app startup and after login, before any tracking.
  */
 export const loadUserPreference = async (): Promise<void> => {
-  // A superseded read leaves cleanup to its successor; running it here could
-  // cancel that successor's delivery generation.
-  if (!(await readPreference())) return
-  settleAfterLoad()
-  scheduleReadRetry()
-}
-
-// A failed read keeps tracking shut; try again a few times instead of waiting for a remount.
-const MAX_READ_RETRIES = 3
-let readRetries = 0
-let readRetryTimer: ReturnType<typeof setTimeout> | null = null
-// A no must not be undone by a retry that reads the old preference before the save lands.
-const stopReadRetry = (): void => {
-  if (readRetryTimer) clearTimeout(readRetryTimer)
-  readRetryTimer = null
-}
-const scheduleReadRetry = (): void => {
-  if (!preferenceUnavailable) {
-    readRetries = 0
-    stopReadRetry()
-    return
-  }
-  if (readRetryTimer || readRetries >= MAX_READ_RETRIES) return
-  readRetryTimer = setTimeout(
-    () => {
-      readRetryTimer = null
-      readRetries++
-      void loadUserPreference()
-    },
-    2000 * 2 ** readRetries
-  )
-}
-
-const settleAfterLoad = (): void => {
-  // An unreadable preference is not a no: queued error reports still go out.
-  if (userOptedOut && !preferenceUnavailable) {
+  const read = await readPreference()
+  // A stale read leaves the cleanup to the one that replaced it.
+  if (read === 'stale') return
+  // A failed read is not a no: what is already queued still goes out.
+  if (userOptedOut && read !== 'failed') {
     queue.length = 0
     cancelRetries()
   }
-  // Reports queued under keys that may not be this backend's go out without them.
-  if (preferenceUnavailable)
-    for (const event of queue)
-      if (event.name === 'Error - Report') {
-        delete event.instance_key
-        delete event.user_key
-      }
   if (analyticsDeclined) dropErrorReports()
   releaseErrorReports()
   // Views held before the first load go out now if tracking is allowed, otherwise never.
   const held = pendingPageviews
   pendingPageviews = []
-  if (canTrack() || awaitingConsent())
-    for (const view of held) enqueue('pageview', undefined, false, view)
-  const waiting = heldForConsent
-  heldForConsent = []
-  const scope = consentScope()
-  const mine = waiting.filter((e) => e.scope === scope)
-  if (canTrack()) for (const e of mine) enqueue(e.name, e.data, false, e.at, Date.now())
-  // While unreadable, keep what has a known owner and drop what was captured without one.
-  else if (preferenceUnavailable)
-    heldForConsent = waiting.filter((e) => e.scope !== UNKNOWN_SCOPE && e.scope !== ':')
-  else if (awaitingConsent()) heldForConsent = mine
-  if (instanceKey) {
-    const forced = pendingForced
-    pendingForced = []
-    // An answer goes only to the backend and login it was given under: the next login
-    // may be another user. One whose user became unknown after an earlier read is dropped.
-    const backend = activeBackend()
-    const token = getBackendAccessToken(backend)
-    for (const event of forced)
-      if (
-        event.backend === backend &&
-        event.token === token &&
-        (event.scope === ':' || event.scope === scope)
-      )
-        enqueue(event.name, event.data, true, event.at)
-  }
+  if (canTrack()) for (const view of held) enqueue('pageview', undefined, false, view)
 }
 
-const readPreference = async (): Promise<boolean> => {
+const readPreference = async (): Promise<'loaded' | 'failed' | 'stale'> => {
   const generation = deliveryGeneration
   const answers = consentAnswers
   const backend = activeBackend()
-  const stale = () =>
+  const stale = (): boolean =>
     generation !== deliveryGeneration || answers !== consentAnswers || backend !== activeBackend()
   try {
     const authConfig = (await authAPI.getAuthConfig()).data
-    if (stale()) return false
+    if (stale()) return 'stale'
     const proxyAuthEnabled = authConfig.proxy_auth_enabled
     const insecureNoAuthEnabled = authConfig.insecure_no_auth_enabled
     const token = localStorage.getItem('access_token')
@@ -666,13 +515,11 @@ const readPreference = async (): Promise<boolean> => {
     if (!token && !proxyAuthEnabled && !insecureNoAuthEnabled) {
       userOptedOut = true
       analyticsDeclined = false
-      consentGiven = false
+      consentGiven = null
       instanceKey = null
       userKey = null
-      knownScope = UNKNOWN_SCOPE
-      preferenceUnavailable = false
       preferenceLoaded = true
-      return true
+      return 'loaded'
     }
 
     const response = await fetchJsonForAuthMode(
@@ -680,78 +527,47 @@ const readPreference = async (): Promise<boolean> => {
       {},
       insecureNoAuthEnabled ? 'insecure-no-auth' : proxyAuthEnabled ? 'proxy' : 'jwt'
     )
-    // An HTTP error is an unavailable preference, not an empty one.
     if (!response.ok) throw new Error(`Preferences request failed: ${response.status}`)
     const prefs = (await response.json()).preferences ?? {}
-    // A response begun before an explicit decline must not reopen the tracking gate.
-    if (stale()) return false
+    // A response begun before an explicit answer must not overwrite it.
+    if (stale()) return 'stale'
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)
     userKey = validKey(prefs.analytics_user_key)
-    knownScope = `${instanceKey ?? ''}:${userKey ?? ''}`
-    const saidNo = unsavedNoApplies(backend, knownScope)
+    loadedBackend = backend
+    const saidNo =
+      unsavedNo?.backend === backend && (unsavedNo.user === null || unsavedNo.user === userKey)
     userOptedOut = saidNo || !prefs.analytics_enabled
     analyticsDeclined = saidNo || prefs.analytics_enabled === false
+    preferenceLoaded = true
+    return 'loaded'
   } catch {
-    if (stale()) return false
+    if (stale()) return 'stale'
     userOptedOut = true
-    consentGiven = false
-    // The keys may belong to the previous backend or user: send nothing with them.
+    // Unknown, not unanswered: someone who already answered must not be asked again.
+    consentGiven = null
+    // The keys may belong to the previous user.
     instanceKey = null
     userKey = null
-    // Before any read the first backend still claims what waits; after one, the
-    // failed read may be another backend's.
-    if (knownScope !== ':') knownScope = UNKNOWN_SCOPE
-    preferenceUnavailable = true
     preferenceLoaded = true
-    return true
+    return 'failed'
   }
-
-  preferenceUnavailable = false
-  preferenceLoaded = true
-  return true
 }
 
 /**
- * Check if user has given consent (for showing banner)
+ * Whether the user has answered the consent dialog; null while that is not known
  */
 export const hasConsentBeenGiven = (): boolean | null => {
   return consentGiven
 }
 
 /**
- * Call when the active backend changes: nothing is sent with the old keys until the
- * new backend's preference loads. (A read begun for the old one is dropped on its own.)
- */
-export const onBackendTargetChange = (): void => {
-  stopReadRetry()
-  instanceKey = null
-  userKey = null
-  knownScope = UNKNOWN_SCOPE
-  pendingForced = []
-}
-
-/**
- * Call once a consent answer is saved, before reloading: reads begun before the
- * save landed must not overwrite it.
- */
-export const markConsentSaved = (): void => {
-  unsavedNo = null
-  consentAnswers++
-  consentSavedListeners.forEach((listener) => listener())
-}
-
-const consentSavedListeners = new Set<() => void>()
-/** Runs `listener` whenever a consent answer is saved; returns an unsubscribe. */
-export const onConsentSaved = (listener: () => void): (() => void) => {
-  consentSavedListeners.add(listener)
-  return () => consentSavedListeners.delete(listener)
-}
-
-/**
- * Reload the preference after the user changes it
+ * Reload the preference once the user's change to it is saved. Reads begun before the
+ * save landed no longer apply.
  */
 export const resetOptOutCache = async (): Promise<void> => {
+  unsavedNo = null
+  consentAnswers++
   await loadUserPreference()
 }
 
@@ -767,7 +583,6 @@ export const trackPageView = (_path?: string): void => {
   // The first route renders before preferences first load; hold that view (where and when
   // it happened) instead of losing it. Once a preference is known, a view while analytics
   // is off is dropped, even during a reload that turns it on.
-  if (awaitingConsent()) return holdForConsent('pageview')
   if (!canTrack()) {
     if (!preferenceLoaded && pendingPageviews.length < MAX_BATCH) {
       pendingPageviews.push({ path: currentRoute(), at: new Date().toISOString() })
@@ -901,13 +716,10 @@ export const trackOptOut = (): void => {
   // queued and send only the opt-out itself.
   userOptedOut = true
   analyticsDeclined = true
-  unsavedNo = { backend: activeBackend(), scope: consentScope() }
-  consentAnswers++
-  stopReadRetry()
+  unsavedNo = { backend: activeBackend(), user: ownsKeys() ? userKey : null }
   cancelRetries()
   heldErrorReports = []
   pendingPageviews = []
-  heldForConsent = []
   queue.length = 0
   if (flushTimer) {
     clearTimeout(flushTimer)
@@ -929,14 +741,12 @@ export const trackLanguageChange = (languageCode: string): void => {
  */
 export const trackConsentResponse = (accepted: boolean): void => {
   consentAnswers++
-  unsavedNo = accepted ? null : { backend: activeBackend(), scope: consentScope() }
+  unsavedNo = accepted ? null : { backend: activeBackend(), user: ownsKeys() ? userKey : null }
   // A decline closes the gate now, so a failed preference reload cannot release held reports.
   if (!accepted) {
     userOptedOut = true
     analyticsDeclined = true
-    stopReadRetry()
     pendingPageviews = []
-    heldForConsent = []
     queue.length = 0
     cancelRetries()
     dropErrorReports()

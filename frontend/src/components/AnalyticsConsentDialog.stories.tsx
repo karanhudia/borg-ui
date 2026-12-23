@@ -2,10 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import MockAdapter from 'axios-mock-adapter'
 import { expect, fn, userEvent, within } from 'storybook/test'
-import AnalyticsConsentBanner from './AnalyticsConsentBanner'
+import AnalyticsConsentDialog from './AnalyticsConsentDialog'
 import api from '../services/api'
 
-// Rejects the preference save so the banner shows its retry state.
+// Rejects the preference save so the dialog shows its retry state.
 function FailingSave({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false)
   useEffect(() => {
@@ -18,15 +18,16 @@ function FailingSave({ children }: { children: ReactNode }) {
   return ready ? <>{children}</> : null
 }
 
-// The post-login analytics banner. Nothing is pre-set: the user answers with one
-// of two equal-size buttons, and no answer is recorded until one is pressed.
+// Asked once after login, before the app is used. Nothing is pre-set: the user answers
+// with one of two equal-size buttons, and no answer is recorded until one is pressed.
 const meta = {
-  title: 'Components/AnalyticsConsentBanner',
-  component: AnalyticsConsentBanner,
+  title: 'Components/AnalyticsConsentDialog',
+  component: AnalyticsConsentDialog,
   args: {
-    onConsentGiven: fn(),
+    open: true,
+    onClose: fn(),
   },
-} satisfies Meta<typeof AnalyticsConsentBanner>
+} satisfies Meta<typeof AnalyticsConsentDialog>
 
 export default meta
 
@@ -38,11 +39,11 @@ export const Default: Story = {
     await expect(canvas.getByRole('button', { name: 'Allow analytics' })).toBeEnabled()
     await expect(canvas.getByRole('button', { name: 'No thanks' })).toBeEnabled()
     await expect(canvas.queryByRole('switch')).toBeNull()
-    await expect(args.onConsentGiven).not.toHaveBeenCalled()
+    await expect(args.onClose).not.toHaveBeenCalled()
   },
 }
 
-// The save failed: the banner stays open with an error and both answers stay available.
+// The save failed: both answers can be retried, and the question can be put off.
 export const SaveFailed: Story = {
   decorators: [
     (Story) => (
@@ -57,7 +58,8 @@ export const SaveFailed: Story = {
     await expect(await canvas.findByRole('alert')).toHaveTextContent(
       'Your choice could not be saved. Please try again.'
     )
+    await expect(canvas.getByRole('button', { name: 'Ask me later' })).toBeEnabled()
     await expect(canvas.getByRole('button', { name: 'Allow analytics' })).toBeEnabled()
-    await expect(args.onConsentGiven).not.toHaveBeenCalled()
+    await expect(args.onClose).not.toHaveBeenCalled()
   },
 }

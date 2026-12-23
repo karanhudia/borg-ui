@@ -1,13 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import {
-  hasConsentBeenGiven,
-  loadUserPreference,
-  onBackendTargetChange,
-  onConsentSaved,
-  setAnalyticsPlan,
-} from '../utils/analytics'
-import AnalyticsConsentBanner from './AnalyticsConsentBanner'
+import { hasConsentBeenGiven, loadUserPreference, setAnalyticsPlan } from '../utils/analytics'
+import AnalyticsConsentDialog from './AnalyticsConsentDialog'
 import AnnouncementModal from './AnnouncementModal'
 import AppHeader from './AppHeader'
 import AppSidebar from './AppSidebar'
@@ -59,7 +53,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     setAnalyticsPlan(systemInfo?.plan ?? null)
   }, [systemInfo?.plan])
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [showConsentBanner, setShowConsentBanner] = useState(false)
+  const [showConsentDialog, setShowConsentDialog] = useState(false)
   const [consentChecked, setConsentChecked] = useState(false)
   const [showPasskeyPrompt, setShowPasskeyPrompt] = useState(false)
   // Set by QuickStartProvider while an empty install decides how to start.
@@ -68,31 +62,18 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient()
   const previousBackendTargetId = useRef(activeBackendTarget.id)
 
-  // Set once an answer is saved, so the first check cannot reopen the banner.
-  const consentSaved = useRef(false)
-
   useEffect(() => {
     const checkConsent = async () => {
       await loadUserPreference()
-      if (!consentSaved.current && hasConsentBeenGiven() === false) {
-        setShowConsentBanner(true)
+      if (hasConsentBeenGiven() === false) {
+        setShowConsentDialog(true)
       } else {
-        setShowConsentBanner(false)
+        setShowConsentDialog(false)
       }
       setConsentChecked(true)
     }
     checkConsent()
   }, [])
-
-  // An answer saved anywhere (the banner or Settings) closes the banner.
-  useEffect(
-    () =>
-      onConsentSaved(() => {
-        consentSaved.current = true
-        setShowConsentBanner(false)
-      }),
-    []
-  )
 
   useEffect(() => {
     if (previousBackendTargetId.current === activeBackendTarget.id) {
@@ -100,7 +81,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     }
 
     previousBackendTargetId.current = activeBackendTarget.id
-    onBackendTargetChange()
     forgetPendingDeletes(queryClient)
     queryClient.clear()
   }, [activeBackendTarget.id, queryClient])
@@ -156,7 +136,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     // Not over the first-start choice: a restore may replace this account.
     showPasskeyPrompt && !firstStartBusy
       ? 'passkey'
-      : showConsentBanner
+      : showConsentDialog
         ? 'analytics'
         : announcement
           ? 'announcement'
@@ -197,9 +177,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           onSnooze={snoozeAnnouncement}
           onCtaClick={trackAnnouncementCtaClick}
         />
-        {activeSurface === 'analytics' && (
-          <AnalyticsConsentBanner onConsentGiven={() => setShowConsentBanner(false)} />
-        )}
+        <AnalyticsConsentDialog
+          open={activeSurface === 'analytics'}
+          onClose={() => setShowConsentDialog(false)}
+        />
         <PasskeyEnrollmentPrompt
           open={activeSurface === 'passkey'}
           onSnooze={handlePasskeyPromptSnooze}

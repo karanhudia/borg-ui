@@ -75,29 +75,7 @@ describe('PreferencesTab', () => {
       expect(toast.success).toHaveBeenCalled()
     })
 
-    // No page reload: it would throw away analytics events still held in this tab.
-    expect(setTimeoutSpy).not.toHaveBeenCalledWith(expect.any(Function), 500)
-  })
-
-  it('shows the switch off until analytics is answered, so turning it on records Allow', async () => {
-    getPreferencesMock.mockResolvedValue({
-      data: { preferences: { analytics_enabled: true, analytics_consent_given: false } },
-    })
-    const user = userEvent.setup()
-    renderWithProviders(<PreferencesTab />)
-
-    const analyticsSwitch = await screen.findByRole('switch', { name: /enable analytics/i })
-    await waitFor(() => expect(analyticsSwitch).not.toBeChecked())
-
-    await user.click(analyticsSwitch)
-
-    await waitFor(() => {
-      expect(updatePreferencesMock).toHaveBeenCalledWith({
-        analytics_enabled: true,
-        analytics_consent_given: true,
-      })
-    })
-    expect(trackOptOutMock).not.toHaveBeenCalled()
+    expect(setTimeoutSpy).toHaveBeenCalledWith(expect.any(Function), 500)
   })
 
   it('changes the UI language and persists the selection locally', async () => {

@@ -18,12 +18,7 @@ import SettingsCard from './SettingsCard'
 import { settingsAPI } from '../services/api'
 import { toast } from 'react-hot-toast'
 import { translateBackendKey } from '../utils/translateBackendKey'
-import {
-  markConsentSaved,
-  resetOptOutCache,
-  trackOptOut,
-  trackLanguageChange,
-} from '../utils/analytics'
+import { resetOptOutCache, trackOptOut, trackLanguageChange } from '../utils/analytics'
 import i18n from '../i18n'
 
 const LANGUAGES = [
@@ -35,7 +30,6 @@ const LANGUAGES = [
 
 interface Preferences {
   analytics_enabled: boolean
-  analytics_consent_given?: boolean
   [key: string]: unknown
 }
 
@@ -59,9 +53,7 @@ export default function PreferencesTab() {
   // Update local state when data loads
   useEffect(() => {
     if (preferencesData?.preferences) {
-      // On only once answered: an unanswered account sees it off, and turning it on records Allow.
-      const prefs = preferencesData.preferences
-      setAnalyticsEnabled(prefs.analytics_enabled && prefs.analytics_consent_given !== false)
+      setAnalyticsEnabled(preferencesData.preferences.analytics_enabled)
     }
   }, [preferencesData])
 
@@ -72,10 +64,13 @@ export default function PreferencesTab() {
       toast.success(t('preferences.updatedSuccessfully'))
       queryClient.invalidateQueries({ queryKey: ['preferences'] })
 
-      // Apply the new preference in place. No page reload: that would throw away
-      // events this tab still holds for the answer.
-      markConsentSaved()
+      // Reset analytics cache so the new preference takes effect immediately
       await resetOptOutCache()
+
+      // Reload the page to reinitialize Umami with the new preferences
+      setTimeout(() => {
+        window.location.reload()
+      }, 500)
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onError: (error: any) => {
@@ -91,7 +86,7 @@ export default function PreferencesTab() {
       trackOptOut()
     }
     setAnalyticsEnabled(checked)
-    // Flipping the switch here is an answer too, so the banner is not shown again.
+    // Using the switch is an answer too, so the consent dialog does not ask again.
     updatePreferencesMutation.mutate({ analytics_enabled: checked, analytics_consent_given: true })
   }
 
