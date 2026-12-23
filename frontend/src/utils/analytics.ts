@@ -336,15 +336,19 @@ export const flushAnalytics = (keepalive = false): void => {
 
 // Retry transient failures in memory only, with stable event ids for ingest deduplication.
 // Withdrawing consent invalidates both scheduled retries and failures still in flight.
+// Attempts a requeued retry has used, so going back through the queue does not reset them.
+const usedAttempts = new WeakMap<OutgoingEvent, number>()
+
 const sendBatch = (
   events: OutgoingEvent[],
   keepalive: boolean,
-  attempt = 1,
+  attempt = Math.max(1, ...events.map((event) => usedAttempts.get(event) ?? 1)),
   generation = deliveryGeneration
 ): void => {
   if (generation !== deliveryGeneration) return
   // Only a retry gets here with every slot busy: queue it again for the next free slot.
   if (activeDeliveries.size >= MAX_IN_FLIGHT_BATCHES) {
+    events.forEach((event) => usedAttempts.set(event, attempt))
     queue.unshift(...events)
     return
   }

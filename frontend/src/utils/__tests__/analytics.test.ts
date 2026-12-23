@@ -398,6 +398,33 @@ describe('analytics gating', () => {
     expect(new Set(delivered.map((e: { props: { i: number } }) => e.props.i)).size).toBe(250)
   })
 
+  it('keeps the attempt count when a retry is requeued', async () => {
+    const a = await load()
+    const pending: (() => void)[] = []
+    const body = (init: unknown) => JSON.parse((init as RequestInit).body as string).events
+    let hang = true
+    globalThis.fetch = vi.fn((_url: unknown, init: unknown) => {
+      // The batch holding event 0 always fails; the others hang until released.
+      if (body(init).some((e: { props: { i: number } }) => e.props.i === 0))
+        return Promise.resolve(new Response(null, { status: 503 }))
+      if (!hang) return Promise.resolve(new Response(null, { status: 204 }))
+      return new Promise<Response>((resolve) =>
+        pending.push(() => resolve(new Response(null, { status: 204 })))
+      )
+    }) as unknown as typeof fetch
+    for (let i = 0; i < 250; i++) a.trackEvent('Backup', 'Start', { i })
+    await vi.advanceTimersByTimeAsync(10)
+    a.flushAnalytics()
+    await vi.advanceTimersByTimeAsync(1500)
+    hang = false
+    pending.splice(0).forEach((finish) => finish())
+    await vi.advanceTimersByTimeAsync(30_000)
+    const tries = fetchMock().mock.calls.filter(([, init]) =>
+      body(init).some((e: { props: { i: number } }) => e.props.i === 0)
+    ).length
+    expect(tries).toBe(3)
+  })
+
   it('waits for a free delivery slot instead of dropping a batch', async () => {
     const a = await load()
     const pending: (() => void)[] = []
