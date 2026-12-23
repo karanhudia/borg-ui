@@ -549,6 +549,35 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).not.toContain('Consent - Accept')
   })
 
+  it.each(['switch away and back', 'logout'])(
+    'drops an answer without a known user after a %s',
+    async (how) => {
+      const a = await load()
+      vi.resetModules()
+      const req = await import('../../services/authRequest')
+      vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+      const b = await import('../analytics')
+      expect(b).not.toBe(a)
+      await b.loadUserPreference()
+      b.trackConsentResponse(true)
+      if (how === 'logout') {
+        localStorage.removeItem('access_token')
+        await b.loadUserPreference()
+        localStorage.setItem('access_token', 'token')
+      } else {
+        backend.id = 'remote'
+        b.onBackendTargetChange()
+        backend.id = 'local'
+        b.onBackendTargetChange()
+      }
+      // Whoever loads next on this backend may be another user.
+      await b.loadUserPreference()
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(b.getAnalyticsInstanceKey()).toBe(KEY)
+      expect(sent().map((e) => e.name)).not.toContain('Consent - Accept')
+    }
+  )
+
   it('strips the identity from an error report queued before a failed read', async () => {
     const a = await load()
     a.enqueueErrorReport({ message: 'boom' })

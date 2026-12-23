@@ -656,6 +656,8 @@ const readPreference = async (): Promise<boolean> => {
       instanceKey = null
       userKey = null
       knownScope = UNKNOWN_SCOPE
+      // The next login may be another user: an unsent answer is not theirs.
+      pendingForced = []
       preferenceUnavailable = false
       preferenceLoaded = true
       return true
@@ -714,6 +716,7 @@ export const onBackendTargetChange = (): void => {
   instanceKey = null
   userKey = null
   knownScope = UNKNOWN_SCOPE
+  pendingForced = []
 }
 
 /**
