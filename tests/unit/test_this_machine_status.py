@@ -694,7 +694,7 @@ async def test_a_new_repository_keeps_the_plans_folders_and_excludes(
     # The default folder belongs to a repository outside the plan.
     test_db.add(
         Repository(
-            name="By hand",
+            name=tm.REPOSITORY_NAME,
             path=old_path,
             encryption="none",
             repository_type="local",
@@ -710,10 +710,21 @@ async def test_a_new_repository_keeps_the_plans_folders_and_excludes(
         ),
         patch("app.api.repositories.mqtt_service.sync_state_with_db"),
     ):
+        # A first try that stops after the create is finished by a second.
+        with (
+            patch.object(
+                tm, "_ensure_restore_check", new=AsyncMock(side_effect=RuntimeError)
+            ),
+            pytest.raises(RuntimeError),
+        ):
+            await tms.repoint(test_db, admin_user)
+        created = tm.system_repository(test_db)
+        Path(created.path).mkdir(parents=True, exist_ok=True)
+        (Path(created.path) / "config").write_text("[repository]\n")  # init's
         await tms.repoint(test_db, admin_user)
 
     test_db.expire_all()
-    created = tm.system_repository(test_db)
+    assert tm.system_repository(test_db).id == created.id
     assert created is not None and created.path != old_path
     plan = test_db.get(BackupPlan, plan.id)
     assert json.loads(plan.source_directories) == [str(host / "etc")]

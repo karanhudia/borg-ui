@@ -408,7 +408,8 @@ async def repoint(db: Session, user: User) -> dict:
             )
         sources, excludes, repo_path, _ = tm.plan_sources()
         repository = tm.system_repository(db)
-        keep_sources = repository is None and not _sources_missing(plan, None)
+        # Also on a retry, once the new repository exists.
+        keep_sources = not _sources_missing(plan, repository)
         if repository is None:
             # The default folder may hold a repository a user made there.
             repo_path, _ = tm.free_snapshot_location(
@@ -437,7 +438,9 @@ async def repoint(db: Session, user: User) -> dict:
             db.commit()
             repository = None
         if repository is None:
-            repository = await tm._create_repository(db, user, repo_path)
+            repository = await tm._create_repository(
+                db, user, repo_path, name=tm.free_repository_name(db)
+            )
         # Outside the create: a retry after a failed first try fills it in.
         await tm._ensure_restore_check(db, user, repository)
         if keep_sources:

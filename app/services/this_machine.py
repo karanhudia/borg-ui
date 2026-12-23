@@ -365,14 +365,27 @@ def plan_sources() -> tuple[list[str], list[str], Path, bool]:
     )
 
 
-async def _create_repository(db: Session, user: User, path: Path) -> Repository:
+def free_repository_name(db: Session) -> str:
+    """The default name, or the next numbered one if a user's own repository
+    has it."""
+    taken = {name for (name,) in db.query(Repository.name).all()}
+    name, number = REPOSITORY_NAME, 2
+    while name in taken:
+        name = f"{REPOSITORY_NAME} {number}"
+        number += 1
+    return name
+
+
+async def _create_repository(
+    db: Session, user: User, path: Path, name: str = REPOSITORY_NAME
+) -> Repository:
     from app.api.repositories import RepositoryCreate, create_repository
 
     token = creating_system_role.set(THIS_MACHINE_ROLE)
     try:
         response = await create_repository(
             RepositoryCreate(
-                name=REPOSITORY_NAME,
+                name=name,
                 path=str(path),
                 borg_version=1,
                 encryption="repokey-blake2",
