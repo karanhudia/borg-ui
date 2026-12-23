@@ -144,6 +144,11 @@ PermitTTY no
 SetEnv PATH=$WORK/shim:/usr/local/bin:/usr/bin:/bin
 AcceptEnv BORG_OPS_E2E_INSTRUCTION
 EOF
+  # Something else on the port would answer the readiness probe below.
+  if (exec 3<>"/dev/tcp/127.0.0.1/$SSH_PORT") 2>/dev/null; then
+    ssh_problem="port 127.0.0.1:$SSH_PORT is already in use (BORG_OPS_E2E_SSH_PORT)"
+    return
+  fi
   /usr/sbin/sshd -D -e -f "$dir/sshd_config" >"$WORK/sshd.log" 2>&1 &
   sshd_pid=$!
   for _ in $(seq 1 50); do
