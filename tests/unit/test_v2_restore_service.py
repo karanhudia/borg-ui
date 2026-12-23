@@ -26,6 +26,7 @@ def test_build_extract_command_uses_borg2_archive_identifier():
         "-r",
         "/repos/v2",
         "extract",
+        "--progress",
         "--log-json",
         "--umask",
         "0022",

@@ -742,6 +742,7 @@ def test_a_restore_into_an_occupied_directory_is_refused(
         )
         assert cmd[3:] == [
             "extract",
+            "--progress",
             "--log-json",
             "--umask",
             "0022",

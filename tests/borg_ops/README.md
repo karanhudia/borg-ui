@@ -74,7 +74,7 @@ does not open.
 
 | Axis | Values |
 |---|---|
-| Operation | backup, check, compact, prune, delete, restore (the whole archive into a new local directory; no `warning` course yet: on Borg 2 a restore that warns is reported as failed) |
+| Operation | backup, check, compact, prune, delete, restore (the whole archive into a new local directory) |
 | Course | `success`, `warning` (Borg exit code 1), `failure` (exit code 2), `early_cancel` (while Borg is starting), `cancel_mid_run` (while Borg holds the repository lock), `second_cancel` (two cancels in a row) |
 | Backup hooks | pre and post hook from the script library: `success`, `failure`, `cancel` while the script runs (a pre hook: the backup is cancelled; a post hook: the backup is done, the cancel is refused and the hook ends by itself) |
 | Skipping hooks | `pre-skip`: a pre hook marked as skip fails, the job reads `skipped`; `pre-failure_then_skip`: a hook that does not allow a failure failed before it, the job reads `failed`. Borg never starts, and a post hook hears `skipped` |

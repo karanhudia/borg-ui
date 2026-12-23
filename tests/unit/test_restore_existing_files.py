@@ -55,6 +55,7 @@ def test_a_restore_into_existing_files_is_built_with_continue(monkeypatch, tmp_p
 
     assert cmd[3:] == [
         "extract",
+        "--progress",
         "--log-json",
         "--umask",
         "0022",
