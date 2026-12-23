@@ -182,15 +182,46 @@ def test_paths_inside_a_denied_folder_take_no_room():
     assert output.denied_left_out == 0
 
 
-@pytest.mark.unit
-def test_a_deep_path_is_checked_in_time_linear_in_its_length():
+def _denied_line(path):
+    return f"{path}: open: [Errno 13] Permission denied"
+
+
+def _fastest_seconds(work, repeat=5):
+    """The fastest of a few runs: a loaded machine slows some runs, not all."""
     import time
 
-    output = RestoreOutput()
-    output.add_stderr("a: open: [Errno 13] Permission denied")
+    fastest = None
+    for _ in range(repeat):
+        started = time.perf_counter()
+        work()
+        seconds = time.perf_counter() - started
+        if fastest is None or seconds < fastest:
+            fastest = seconds
+    return fastest
+
+
+@pytest.mark.unit
+def test_a_deep_path_is_checked_in_time_linear_in_its_length():
+    # One path of 30000 components against 3000 paths of 10: the same number
+    # of components to walk. A linear check takes about as long for both; a
+    # check that builds every ancestor prefix takes thousands of times longer
+    # for the deep one. Both are timed on the same machine at the same time,
+    # so a slow machine slows both.
     deep = "/".join(["b"] * 30000)
-    started = time.perf_counter()
-    for _ in range(20):
-        output.add_stderr(f"{deep}: open: [Errno 13] Permission denied")
-    assert time.perf_counter() - started < 1.0
-    assert output.denied_paths() == ["a", deep]
+    short = "/".join(["c"] * 10)
+    deep_output = RestoreOutput()
+    deep_output.add_stderr(_denied_line(deep))
+    short_output = RestoreOutput()
+    short_output.add_stderr(_denied_line(short))
+    deep_line = _denied_line(deep)
+    short_line = _denied_line(short)
+
+    def check_deep():
+        deep_output.add_stderr(deep_line)
+
+    def check_short():
+        for _ in range(3000):
+            short_output.add_stderr(short_line)
+
+    assert _fastest_seconds(check_deep) < 20 * _fastest_seconds(check_short)
+    assert deep_output.denied_paths() == [deep]
