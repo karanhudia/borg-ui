@@ -747,7 +747,7 @@ class TestRestoreServiceExecution:
                 ["local/etc/nginx"],
             )
 
-        assert side_by_side.await_args.args[4] == [denied.strip()]
+        assert side_by_side.await_args.args[4] == ["local/etc/nginx"]
         verification = testing_session_local()
         refreshed = resolve_restore_job(verification, restore_job.id)
         assert refreshed.status == "completed_with_warnings"
@@ -1434,3 +1434,385 @@ async def test_ssh_destination_failure_and_partial_restore_verdicts(
     notifications.send_restore_success.assert_not_awaited()
     unmount.assert_awaited_once_with("ssh-mount")
     verification.close()
+
+
+# -- a restore with much output ---------------------------------------------
+
+
+def _progress_line(path: str, current: int = 1) -> str:
+    return json.dumps(
+        {
+            "type": "progress_percent",
+            "current": current,
+            "total": 10**9,
+            "info": [path],
+            "finished": False,
+        }
+    )
+
+
+def _warning_line(message: str) -> str:
+    return json.dumps(
+        {"type": "log_message", "levelname": "WARNING", "message": message}
+    )
+
+
+def _filler(count: int, start: int = 0) -> list[str]:
+    # Lines whose cost grows with their number, as a warning per file does.
+    return [f"filler line {n:06d} " + "x" * 200 for n in range(start, start + count)]
+
+
+async def _run_local_restore(
+    session_local, restore_job, process, *, destination=None, paths=None
+):
+    notifications = SimpleNamespace(
+        send_restore_success=AsyncMock(return_value=None),
+        send_restore_failure=AsyncMock(return_value=None),
+    )
+    with (
+        patch("app.services.restore_service.SessionLocal", session_local),
+        patch(
+            "app.services.restore_service.asyncio.create_subprocess_exec",
+            return_value=process,
+        ),
+        patch("app.services.restore_service.notification_service", notifications),
+    ):
+        await RestoreService()._execute_local_to_local(
+            restore_job.id,
+            restore_job.repository,
+            restore_job.archive,
+            destination or restore_job.destination,
+            paths,
+        )
+    verification = session_local()
+    try:
+        job = resolve_restore_job(verification, restore_job.id)
+        return SimpleNamespace(
+            status=job.status,
+            error_message=job.error_message,
+            logs=job.logs,
+            nfiles=job.nfiles,
+        )
+    finally:
+        verification.close()
+
+
+def _stderr_section(logs: str) -> list[str]:
+    section = logs.split("STDERR:\n", 1)[1].split("\n\nLAST WARNINGS AND ERRORS:", 1)[0]
+    return section.split("\n\nNOTES:", 1)[0].splitlines()
+
+
+def _chunks(lines: list[str]) -> list[bytes]:
+    # Several lines per read, as a pipe delivers them.
+    data = ("\n".join(lines) + "\n").encode()
+    return [data[i : i + 8192] for i in range(0, len(data), 8192)]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_restore_keeps_a_bounded_window_of_much_output(
+    testing_session_local, restore_job
+):
+    """Far more lines than the window: the log keeps the first and the last
+    lines with a marker between them, and a secret in either is redacted."""
+    from app.services.restore_output import LOG_HEAD_LINES, LOG_TAIL_LINES
+
+    lines = (
+        ["first password=head-secret"] + _filler(20000) + ["last password=tail-secret"]
+    )
+    process = FakeRestoreProcess(returncode=0, stderr_chunks=_chunks(lines))
+
+    job = await _run_local_restore(testing_session_local, restore_job, process)
+
+    assert job.status == "completed"
+    stderr = _stderr_section(job.logs)
+    assert len(stderr) == LOG_HEAD_LINES + 1 + LOG_TAIL_LINES
+    assert stderr[0] == "first password=***"
+    assert stderr[LOG_HEAD_LINES] == (
+        f"... {len(lines) - LOG_HEAD_LINES - LOG_TAIL_LINES} lines omitted ..."
+    )
+    assert stderr[-1] == "last password=***"
+    assert "head-secret" not in job.logs
+    assert "tail-secret" not in job.logs
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_restore_with_much_output_holds_a_bounded_amount_of_memory(
+    testing_session_local, restore_job
+):
+    import tracemalloc
+
+    lines = _filler(60000)  # about 13 MB
+    process = FakeRestoreProcess(returncode=0, stderr_chunks=_chunks(lines))
+    chunk_bytes = sum(len(chunk) for chunk in process.stderr._chunks)
+
+    tracemalloc.start()
+    try:
+        job = await _run_local_restore(testing_session_local, restore_job, process)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert job.status == "completed"
+    # The window holds 2000 lines of about 220 bytes; the output is 60000.
+    assert peak < chunk_bytes / 3
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_log_is_built_and_redacted_off_the_event_loop(
+    testing_session_local, restore_job
+):
+    """The redaction of the stored log runs in a worker thread, over a text
+    that does not grow with the output."""
+    import app.utils.redaction as redaction
+
+    calls = []
+    original = redaction.redact_secrets
+
+    def recording(text):
+        try:
+            asyncio.get_running_loop()
+            on_loop = True
+        except RuntimeError:
+            on_loop = False
+        calls.append((on_loop, len(text or "")))
+        return original(text)
+
+    lines = _filler(30000)
+    process = FakeRestoreProcess(returncode=0, stderr_chunks=_chunks(lines))
+    with patch.object(redaction, "redact_secrets", recording):
+        job = await _run_local_restore(testing_session_local, restore_job, process)
+
+    assert job.status == "completed"
+    assert calls, "the log was not redacted"
+    assert all(not on_loop for on_loop, _ in calls)
+    assert max(size for _, size in calls) < 1_000_000
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_event_loop_stays_free_while_a_restore_with_much_output_ends(
+    testing_session_local, restore_job
+):
+    """A ticker on the loop keeps ticking while the restore reads its output
+    and ends. The output is read in turns, a few chunks per turn, as a pipe
+    gives it."""
+
+    class PipeLikeStream(AsyncReadStream):
+        async def read(self, size):
+            await asyncio.sleep(0)
+            return await super().read(size)
+
+    lines = _filler(60000)
+    process = FakeRestoreProcess(returncode=0)
+    process.stderr = PipeLikeStream(_chunks(lines))
+
+    loop = asyncio.get_running_loop()
+    gaps = []
+    done = asyncio.Event()
+
+    async def tick():
+        last = loop.time()
+        while not done.is_set():
+            await asyncio.sleep(0.005)
+            now = loop.time()
+            gaps.append(now - last)
+            last = now
+
+    ticker = asyncio.create_task(tick())
+    try:
+        job = await _run_local_restore(testing_session_local, restore_job, process)
+    finally:
+        done.set()
+        await ticker
+
+    assert job.status == "completed"
+    assert max(gaps) < 0.25
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_the_diagnostic_and_the_verdict_come_from_the_whole_output(
+    testing_session_local, restore_job
+):
+    """The warning that explains the failure is far outside the log's
+    window; the error still names it, redacted."""
+    info = [
+        json.dumps({"type": "log_message", "levelname": "INFO", "message": line})
+        for line in _filler(6500)
+    ]
+    lines = (
+        info[:1500]
+        + [_warning_line("Input/output error password=private-secret")]
+        + [_progress_line(f"file-{n}") for n in range(3)]
+        + info[1500:]
+    )
+    process = FakeRestoreProcess(returncode=2, stderr_chunks=_chunks(lines))
+
+    job = await _run_local_restore(testing_session_local, restore_job, process)
+
+    assert job.status == "failed"
+    detail = json.loads(job.error_message)
+    assert detail["key"] == "backend.errors.service.restoreFailedExitCodeDetails"
+    assert detail["params"]["exitCode"] == 2
+    assert "Input/output error password=***" in detail["params"]["error"]
+    assert "private-secret" not in job.error_message
+    assert not any("Input/output error" in line for line in _stderr_section(job.logs))
+    assert job.nfiles == 3
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_file_counts_once_over_its_progress_lines(
+    testing_session_local, restore_job
+):
+    lines = [
+        _progress_line("docs/a.txt", 1),
+        _progress_line("docs/a.txt", 2),
+        _progress_line("docs/b.txt", 3),
+        _progress_line("docs/b.txt", 4),
+        _progress_line("docs/c.txt", 5),
+    ]
+    process = FakeRestoreProcess(returncode=0, stderr_chunks=_chunks(lines))
+
+    job = await _run_local_restore(testing_session_local, restore_job, process)
+
+    assert job.status == "completed"
+    assert job.nfiles == 3
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_line_over_the_limit_is_left_out_and_marked(
+    testing_session_local, restore_job
+):
+    from app.services.borg_job_process import LINE_LIMIT
+    from app.services.restore_output import OVERLONG_MARKER
+
+    huge = "y" * (LINE_LIMIT * 3)
+    data = f"before\n{huge}\nafter\n".encode()
+    chunks = [data[i : i + 8192] for i in range(0, len(data), 8192)]
+    process = FakeRestoreProcess(returncode=0, stderr_chunks=chunks)
+
+    job = await _run_local_restore(testing_session_local, restore_job, process)
+
+    assert job.status == "completed"
+    stderr = _stderr_section(job.logs)
+    assert stderr == ["before", OVERLONG_MARKER, "after"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_side_by_side_takes_denied_paths_outside_the_log_window(
+    testing_session_local, restore_job, restore_repository, db_session
+):
+    restore_repository.system_role = "this_machine"
+    db_session.commit()
+    denied = "local/etc/nginx: mkdir: [Errno 13] Permission denied: 'nginx'"
+    lines = _filler(1500) + [denied] + _filler(5000, start=1500)
+    process = FakeRestoreProcess(returncode=1, stderr_chunks=_chunks(lines))
+    side_by_side = AsyncMock(return_value=[])
+
+    with patch.object(RestoreService, "_restore_side_by_side", side_by_side):
+        job = await _run_local_restore(
+            testing_session_local,
+            restore_job,
+            process,
+            destination="/",
+            paths=["local/etc/nginx"],
+        )
+
+    assert side_by_side.await_args.args[4] == ["local/etc/nginx"]
+    assert denied not in _stderr_section(job.logs)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_warning_outside_the_window_stays_in_the_log(
+    testing_session_local, restore_job
+):
+    info = [
+        json.dumps({"type": "log_message", "levelname": "INFO", "message": line})
+        for line in _filler(6500)
+    ]
+    lines = (
+        info[:1500]
+        + [_warning_line("docs/b.txt: open: [Errno 5] Input/output error")]
+        + [_progress_line(f"file-{n}") for n in range(3)]
+        + info[1500:]
+    )
+    process = FakeRestoreProcess(returncode=1, stderr_chunks=_chunks(lines))
+
+    job = await _run_local_restore(testing_session_local, restore_job, process)
+
+    assert job.status == "completed_with_warnings"
+    last = job.logs.split("LAST WARNINGS AND ERRORS:\n", 1)[1]
+    assert last.splitlines() == ["docs/b.txt: open: [Errno 5] Input/output error"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_paths_beyond_the_side_by_side_limit_are_reported(
+    testing_session_local, restore_job, restore_repository, db_session
+):
+    from app.database.models import Operation
+    from app.services.restore_output import DENIED_PATHS_LIMIT
+
+    restore_repository.system_role = "this_machine"
+    db_session.commit()
+    lines = [
+        f"local/f{n}: open: [Errno 13] Permission denied"
+        for n in range(DENIED_PATHS_LIMIT + 2)
+    ]
+    process = FakeRestoreProcess(returncode=1, stderr_chunks=_chunks(lines))
+    side_by_side = AsyncMock(return_value=[{"original": "/f0"}])
+
+    with patch.object(RestoreService, "_restore_side_by_side", side_by_side):
+        job = await _run_local_restore(
+            testing_session_local,
+            restore_job,
+            process,
+            destination="/",
+            paths=["local"],
+        )
+
+    assert len(side_by_side.await_args.args[4]) == DENIED_PATHS_LIMIT
+    verification = testing_session_local()
+    op = verification.get(Operation, restore_job.id)
+    assert op.result["side_by_side_left_out"] == 2
+    verification.close()
+    assert "2 more messages of paths Borg could not write" in job.logs
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_a_cancel_while_the_log_is_written_keeps_the_log(
+    db_session, restore_operation, tmp_path
+):
+    import threading
+
+    from app.services.operations.restore_facade import RestoreJobFacade
+
+    job = RestoreJobFacade(db_session, restore_operation)
+    started, release = threading.Event(), threading.Event()
+
+    def build():
+        started.set()
+        release.wait(5)
+        return "the log"
+
+    task = asyncio.create_task(job.save_logs(build))
+    await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    path = tmp_path / "data" / "logs" / f"operation_{restore_operation.id}.log"
+    for _ in range(250):
+        if path.exists() and path.read_text() == "the log":
+            break
+        await asyncio.sleep(0.02)
+    assert restore_operation.log_file_path == str(path)
+    assert path.read_text() == "the log"
