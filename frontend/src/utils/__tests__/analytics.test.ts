@@ -496,6 +496,19 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).toContain('Backup - Start')
   })
 
+  it('does not let a scheduled read retry reopen tracking after an opt-out', async () => {
+    const a = await load()
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    a.trackOptOut()
+    // The opt-out save has not landed: the server still says enabled.
+    await vi.advanceTimersByTimeAsync(20_000)
+    a.trackEvent('Backup', 'Start')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
+  })
+
   it('sends error reports without the old identity while the preference is unavailable', async () => {
     const a = await load()
     const req = await import('../../services/authRequest')

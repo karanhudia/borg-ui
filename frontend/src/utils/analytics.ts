@@ -556,6 +556,11 @@ export const loadUserPreference = async (): Promise<void> => {
 const MAX_READ_RETRIES = 3
 let readRetries = 0
 let readRetryTimer: ReturnType<typeof setTimeout> | null = null
+// A no must not be undone by a retry that reads the old preference before the save lands.
+const stopReadRetry = (): void => {
+  if (readRetryTimer) clearTimeout(readRetryTimer)
+  readRetryTimer = null
+}
 const scheduleReadRetry = (): void => {
   if (!preferenceUnavailable) {
     readRetries = 0
@@ -822,6 +827,8 @@ export const trackOptOut = (): void => {
   // queued and send only the opt-out itself.
   userOptedOut = true
   analyticsDeclined = true
+  consentAnswers++
+  stopReadRetry()
   cancelRetries()
   heldErrorReports = []
   pendingPageviews = []
@@ -851,6 +858,7 @@ export const trackConsentResponse = (accepted: boolean): void => {
   if (!accepted) {
     userOptedOut = true
     analyticsDeclined = true
+    stopReadRetry()
     pendingPageviews = []
     heldForConsent = []
     queue.length = 0
