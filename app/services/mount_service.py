@@ -31,7 +31,7 @@ from app.utils.ssh_paths import login_relative_remote_path_candidate
 from app.core.borg_major import borg_major, is_borg2
 from app.utils.ssh_host_validation import ssh_destination
 from app.config import settings
-from app.services.process_cancel import communicate_or_kill
+from app.services.process_cancel import communicate_or_kill, end_child
 from app.core.borg_router import BorgRouter
 from app.utils.borg_env import (
     effective_repository_remote_path,
@@ -1310,26 +1310,37 @@ class MountService:
                 return mount_point, mount_id
 
             except BaseException as e:
-                if process is not None and process.returncode is None:
-                    try:
-                        process.kill()
-                        await process.wait()
-                    except ProcessLookupError:
-                        pass
                 logger.error(
                     "Failed to mount Borg archive",
                     mount_id=mount_id,
                     error=str(e),
                     repository_id=repository_id,
                 )
-                # Cleanup on failure
-                self._cleanup_temp_files(temp_root, temp_key_file)
-                if os.path.exists(mount_point) and not os.listdir(mount_point):
-                    os.rmdir(mount_point)
+                # Shielded: a second cancellation skips neither step.
+                await asyncio.shield(
+                    self._abandon_borg_mount(
+                        process, mount_point, temp_root, temp_key_file
+                    )
+                )
                 raise
 
         finally:
             db.close()
+
+    async def _abandon_borg_mount(
+        self,
+        process: Optional[asyncio.subprocess.Process],
+        mount_point: str,
+        temp_root: Optional[str],
+        temp_key_file: Optional[str],
+    ) -> None:
+        """End the Borg of a mount that did not come up, then remove its files."""
+        if process is not None and process.returncode is None:
+            # SIGTERM first: Borg may hold the repository lock.
+            await end_child(process)
+        self._cleanup_temp_files(temp_root, temp_key_file)
+        if os.path.exists(mount_point) and not os.listdir(mount_point):
+            os.rmdir(mount_point)
 
     async def _stop_persisted_borg_process(self, mount_info, mount_id):
         logger.info(
