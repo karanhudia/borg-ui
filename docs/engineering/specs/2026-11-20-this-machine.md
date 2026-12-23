@@ -243,7 +243,8 @@ so before they confirm.
   the plan's Borg repositories on this machine to become This machine's own
   (`POST /api/this-machine/repository`): it takes the system role and its
   guards, gets the weekly restore check and is excluded from the plan. With
-  none to choose, the card offers re-point, which creates a new one. Setup
+  none to choose, the card offers re-point, which then creates a new one and
+  keeps the plan's folders and excludes. Setup
   still never takes over a repository a user made by itself.
 
 ### UI rules that apply

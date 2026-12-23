@@ -397,7 +397,9 @@ async def _activate_restore_check(
 async def repoint(db: Session, user: User) -> dict:
     """Point This machine at the host Borg UI runs on now. Folders and
     excludes are worked out again; a local repository that is gone is
-    replaced, and its record is kept, renamed and unlinked."""
+    replaced, and its record is kept, renamed and unlinked. With only the
+    repository deleted (#1764), a new one is created and the plan keeps its
+    folders and excludes."""
     async with tm._setup_lock:
         plan = tm.system_plan(db)
         if plan is None:
@@ -406,6 +408,12 @@ async def repoint(db: Session, user: User) -> dict:
             )
         sources, excludes, repo_path, _ = tm.plan_sources()
         repository = tm.system_repository(db)
+        keep_sources = repository is None and not _sources_missing(plan, None)
+        if repository is None:
+            # The default folder may hold a repository a user made there.
+            repo_path, _ = tm.free_snapshot_location(
+                db, tm._host_root(), Path(settings.data_dir)
+            )
         if repository is not None and _repository_gone(repository):
             db.query(BackupPlanRepository).filter(
                 BackupPlanRepository.backup_plan_id == plan.id,
@@ -432,14 +440,19 @@ async def repoint(db: Session, user: User) -> dict:
             repository = await tm._create_repository(db, user, repo_path)
         # Outside the create: a retry after a failed first try fills it in.
         await tm._ensure_restore_check(db, user, repository)
-        plan.source_directories = json.dumps(sources)
-        # Backups read source_locations first, so both move together.
-        plan.source_locations = json.dumps(
-            normalize_source_locations(source_type="local", source_directories=sources)
-        )
-        plan.exclude_patterns = json.dumps(
-            tm._excludes_for(tm._host_root(), repository, excludes, repo_path)
-        )
-        db.commit()
+        if keep_sources:
+            tm._ensure_repository_excluded(db, plan, repository)
+        else:
+            plan.source_directories = json.dumps(sources)
+            # Backups read source_locations first, so both move together.
+            plan.source_locations = json.dumps(
+                normalize_source_locations(
+                    source_type="local", source_directories=sources
+                )
+            )
+            plan.exclude_patterns = json.dumps(
+                tm._excludes_for(tm._host_root(), repository, excludes, repo_path)
+            )
+            db.commit()
         tm._ensure_link(db, plan, repository)
         return {"plan_id": plan.id, "repository_id": repository.id}

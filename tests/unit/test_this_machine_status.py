@@ -662,3 +662,60 @@ def test_system_plan_with_a_second_disk_stays_free(test_db, host, tmp_path):
     plan.system_role = None
     test_db.commit()
     assert evaluate_backup_plan_access(test_db, plan).allowed is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("remote_linked", [False, True])
+async def test_a_new_repository_keeps_the_plans_folders_and_excludes(
+    test_db, host, admin_user, remote_linked
+):
+    """ "Create a new one" on the card (#1764): only This machine's repository
+    is missing, so what the user chose to back up stays."""
+    plan, system = _system(test_db, host)
+    old_path = system.path
+    plan.source_directories = json.dumps([str(host / "etc")])
+    plan.exclude_patterns = json.dumps(["*/my-own-exclude"])
+    _delete_system_repository(test_db, system)
+    if remote_linked:
+        remote = Repository(
+            name="Server",
+            path="ssh://backup@server.example/./repo",
+            encryption="none",
+            repository_type="ssh",
+            mode="full",
+        )
+        test_db.add(remote)
+        test_db.commit()
+        test_db.add(
+            BackupPlanRepository(
+                backup_plan_id=plan.id, repository_id=remote.id, execution_order=1
+            )
+        )
+    # The default folder belongs to a repository outside the plan.
+    test_db.add(
+        Repository(
+            name="By hand",
+            path=old_path,
+            encryption="none",
+            repository_type="local",
+            mode="full",
+        )
+    )
+    test_db.commit()
+
+    with (
+        patch(
+            "app.api.repositories.initialize_borg_repository",
+            new=AsyncMock(return_value={"success": True}),
+        ),
+        patch("app.api.repositories.mqtt_service.sync_state_with_db"),
+    ):
+        await tms.repoint(test_db, admin_user)
+
+    test_db.expire_all()
+    created = tm.system_repository(test_db)
+    assert created is not None and created.path != old_path
+    plan = test_db.get(BackupPlan, plan.id)
+    assert json.loads(plan.source_directories) == [str(host / "etc")]
+    excludes = json.loads(plan.exclude_patterns)
+    assert "*/my-own-exclude" in excludes and created.path in excludes
