@@ -547,6 +547,16 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).toContain('Backup - Start')
   })
 
+  it('keeps tracking shut for a read started while the opt-out save is pending', async () => {
+    const a = await load()
+    a.trackOptOut()
+    // A re-login starts a fresh read before the save lands: the server still says enabled.
+    await a.loadUserPreference()
+    a.trackEvent('Backup', 'Start')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
+  })
+
   it('does not let a scheduled read retry reopen tracking after an opt-out', async () => {
     const a = await load()
     const req = await import('../../services/authRequest')

@@ -116,6 +116,8 @@ const UNKNOWN_SCOPE = ':unknown'
 const consentScope = (): string => knownScope
 // Bumped on a backend switch so a read begun for the old backend cannot apply.
 let targetEpoch = 0
+// A no given in this tab and not yet saved: any read, even a fresh one, keeps tracking shut.
+let unsavedNo = false
 
 // Error reports that arrived before the first preference load settled.
 let heldErrorReports: Props[] = []
@@ -662,8 +664,8 @@ const readPreference = async (): Promise<boolean> => {
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit decline must not reopen the tracking gate.
     if (stale()) return false
-    userOptedOut = !prefs.analytics_enabled
-    analyticsDeclined = prefs.analytics_enabled === false
+    userOptedOut = unsavedNo || !prefs.analytics_enabled
+    analyticsDeclined = unsavedNo || prefs.analytics_enabled === false
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)
     userKey = validKey(prefs.analytics_user_key)
@@ -715,6 +717,7 @@ export const onBackendTargetChange = (): void => {
  * save landed must not overwrite it.
  */
 export const markConsentSaved = (): void => {
+  unsavedNo = false
   consentAnswers++
   consentSavedListeners.forEach((listener) => listener())
 }
@@ -876,6 +879,7 @@ export const trackOptOut = (): void => {
   // queued and send only the opt-out itself.
   userOptedOut = true
   analyticsDeclined = true
+  unsavedNo = true
   consentAnswers++
   stopReadRetry()
   cancelRetries()
@@ -903,6 +907,7 @@ export const trackLanguageChange = (languageCode: string): void => {
  */
 export const trackConsentResponse = (accepted: boolean): void => {
   consentAnswers++
+  unsavedNo = !accepted
   // A decline closes the gate now, so a failed preference reload cannot release held reports.
   if (!accepted) {
     userOptedOut = true
