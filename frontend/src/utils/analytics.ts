@@ -13,6 +13,7 @@ import axios from 'axios'
 import { apiErrorDiagnostics } from './apiErrorDiagnostics'
 import { authAPI } from '../services/api'
 import { fetchJsonForAuthMode } from '../services/authRequest'
+import { getActiveBackendTarget } from '../services/remoteBackends/storage'
 import { BASE_PATH } from './basePath'
 import { randomUuid } from './uuid'
 import { claimApiError, isCancelled, reportError } from './errorReporting'
@@ -94,6 +95,7 @@ let pendingForced: {
   data?: Props
   at: { path: string; at: string }
   scope: string
+  backend: string
 }[] = []
 // Usage events made while the consent banner is unanswered. They stay in this tab and
 // go out only on Allow; No thanks, an opt-out or closing the tab discards them.
@@ -114,10 +116,14 @@ let knownScope = ':'
 // Set by a failed read or a backend switch: what is captured now has no known owner.
 const UNKNOWN_SCOPE = ':unknown'
 const consentScope = (): string => knownScope
-// Bumped on a backend switch so a read begun for the old backend cannot apply.
-let targetEpoch = 0
-// A no given in this tab and not yet saved: any read, even a fresh one, keeps tracking shut.
-let unsavedNo = false
+// Read from storage, not tracked here, so a switch on any page (login included) counts.
+const activeBackend = (): string => getActiveBackendTarget().id
+// A no given in this tab and not yet saved: any read for the same backend and user, even a
+// fresh one, keeps tracking shut. When the user was not known, the backend alone decides.
+let unsavedNo: { backend: string; scope: string } | null = null
+const unsavedNoApplies = (backend: string, scope: string): boolean =>
+  unsavedNo?.backend === backend &&
+  (unsavedNo.scope === scope || unsavedNo.scope === ':' || unsavedNo.scope === UNKNOWN_SCOPE)
 
 // Error reports that arrived before the first preference load settled.
 let heldErrorReports: Props[] = []
@@ -476,7 +482,7 @@ const enqueue = (
   if (!force && awaitingConsent()) return holdForConsent(name, data, at)
   if (!instanceKey) {
     if (force && pendingForced.length < MAX_BATCH)
-      pendingForced.push({ name, data, at, scope: consentScope() })
+      pendingForced.push({ name, data, at, scope: consentScope(), backend: activeBackend() })
     return
   }
   if (!force && !canTrack()) return
@@ -621,10 +627,11 @@ const settleAfterLoad = (): void => {
   if (instanceKey) {
     const forced = pendingForced
     pendingForced = []
-    // Answers from before the first read go to the first backend; ones from an
-    // unknown owner (a failed read or another backend) are dropped.
+    // An answer goes only to the backend it was given on; one whose user became
+    // unknown after an earlier read is dropped.
+    const backend = activeBackend()
     for (const event of forced)
-      if (event.scope === ':' || event.scope === scope)
+      if (event.backend === backend && (event.scope === ':' || event.scope === scope))
         enqueue(event.name, event.data, true, event.at)
   }
 }
@@ -632,9 +639,9 @@ const settleAfterLoad = (): void => {
 const readPreference = async (): Promise<boolean> => {
   const generation = deliveryGeneration
   const answers = consentAnswers
-  const epoch = targetEpoch
+  const backend = activeBackend()
   const stale = () =>
-    generation !== deliveryGeneration || answers !== consentAnswers || epoch !== targetEpoch
+    generation !== deliveryGeneration || answers !== consentAnswers || backend !== activeBackend()
   try {
     const authConfig = (await authAPI.getAuthConfig()).data
     if (stale()) return false
@@ -664,12 +671,13 @@ const readPreference = async (): Promise<boolean> => {
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit decline must not reopen the tracking gate.
     if (stale()) return false
-    userOptedOut = unsavedNo || !prefs.analytics_enabled
-    analyticsDeclined = unsavedNo || prefs.analytics_enabled === false
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)
     userKey = validKey(prefs.analytics_user_key)
     knownScope = `${instanceKey ?? ''}:${userKey ?? ''}`
+    const saidNo = unsavedNoApplies(backend, knownScope)
+    userOptedOut = saidNo || !prefs.analytics_enabled
+    analyticsDeclined = saidNo || prefs.analytics_enabled === false
   } catch {
     if (stale()) return false
     userOptedOut = true
@@ -698,14 +706,10 @@ export const hasConsentBeenGiven = (): boolean | null => {
 }
 
 /**
- * Reload the preference after the user changes it
- */
-/**
- * Call when the active backend changes: a read begun for the old one must not apply,
- * and nothing is sent with the old keys until the new backend's preference loads.
+ * Call when the active backend changes: nothing is sent with the old keys until the
+ * new backend's preference loads. (A read begun for the old one is dropped on its own.)
  */
 export const onBackendTargetChange = (): void => {
-  targetEpoch++
   stopReadRetry()
   instanceKey = null
   userKey = null
@@ -717,7 +721,7 @@ export const onBackendTargetChange = (): void => {
  * save landed must not overwrite it.
  */
 export const markConsentSaved = (): void => {
-  unsavedNo = false
+  unsavedNo = null
   consentAnswers++
   consentSavedListeners.forEach((listener) => listener())
 }
@@ -729,6 +733,9 @@ export const onConsentSaved = (listener: () => void): (() => void) => {
   return () => consentSavedListeners.delete(listener)
 }
 
+/**
+ * Reload the preference after the user changes it
+ */
 export const resetOptOutCache = async (): Promise<void> => {
   await loadUserPreference()
 }
@@ -879,7 +886,7 @@ export const trackOptOut = (): void => {
   // queued and send only the opt-out itself.
   userOptedOut = true
   analyticsDeclined = true
-  unsavedNo = true
+  unsavedNo = { backend: activeBackend(), scope: consentScope() }
   consentAnswers++
   stopReadRetry()
   cancelRetries()
@@ -907,7 +914,7 @@ export const trackLanguageChange = (languageCode: string): void => {
  */
 export const trackConsentResponse = (accepted: boolean): void => {
   consentAnswers++
-  unsavedNo = !accepted
+  unsavedNo = accepted ? null : { backend: activeBackend(), scope: consentScope() }
   // A decline closes the gate now, so a failed preference reload cannot release held reports.
   if (!accepted) {
     userOptedOut = true

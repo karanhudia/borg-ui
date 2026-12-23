@@ -14,6 +14,11 @@ vi.mock('../../services/authRequest', () => ({
     json: async () => ({ preferences: prefs.value }),
   })),
 }))
+const backend = vi.hoisted(() => ({ id: 'local' }))
+vi.mock('../../services/remoteBackends/storage', async (original) => ({
+  ...(await original<typeof import('../../services/remoteBackends/storage')>()),
+  getActiveBackendTarget: () => ({ id: backend.id }),
+}))
 
 const KEY = 'a'.repeat(64)
 const USER = 'b'.repeat(64)
@@ -41,6 +46,7 @@ const sent = (): any[] =>
   )
 
 beforeEach(() => {
+  backend.id = 'local'
   vi.useFakeTimers()
   globalThis.fetch = vi.fn(
     async () => new Response(null, { status: 204 })
@@ -472,7 +478,8 @@ describe('analytics gating', () => {
     )
     const old = a.loadUserPreference()
     await Promise.resolve()
-    a.onBackendTargetChange()
+    // Only the stored target changes, as on the login page, where no Layout is mounted.
+    backend.id = 'remote'
     finishOld({
       ok: true,
       json: async () => ({ preferences: { ...prefs.value, analytics_consent_given: true } }),
@@ -481,7 +488,7 @@ describe('analytics gating', () => {
     a.trackEvent('Backup', 'Start')
     vi.advanceTimersByTime(5000)
     expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
-    expect(a.getAnalyticsInstanceKey()).toBeNull()
+    expect(a.hasConsentBeenGiven()).toBe(false)
   })
 
   it("does not let an old backend's late read cancel the new backend's retry", async () => {
@@ -493,6 +500,7 @@ describe('analytics gating', () => {
       .mockRejectedValueOnce(new Error('offline'))
     const old = a.loadUserPreference()
     await Promise.resolve()
+    backend.id = 'remote'
     a.onBackendTargetChange()
     // B's read fails and schedules its retry before A's read comes back.
     await a.loadUserPreference()
@@ -501,6 +509,44 @@ describe('analytics gating', () => {
     const reads = vi.mocked(req.fetchJsonForAuthMode).mock.calls.length
     await vi.advanceTimersByTimeAsync(2500)
     expect(vi.mocked(req.fetchJsonForAuthMode).mock.calls.length).toBe(reads + 1)
+  })
+
+  it("does not apply one backend's unsaved no to another backend or user", async () => {
+    const a = await load()
+    a.trackOptOut()
+    // The save failed; the same backend and user stay shut.
+    await a.loadUserPreference()
+    expect(a.getAnalyticsInstanceKey()).toBeNull()
+    // Another user on the same backend has their own saved Allow.
+    prefs.value = { ...prefs.value, analytics_user_key: 'd'.repeat(64) }
+    await a.loadUserPreference()
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+    // So does another backend.
+    backend.id = 'remote'
+    a.onBackendTargetChange()
+    prefs.value = { ...prefs.value, analytics_instance_key: 'c'.repeat(64) }
+    await a.loadUserPreference()
+    expect(a.getAnalyticsInstanceKey()).toBe('c'.repeat(64))
+  })
+
+  it('drops an answer given after a failed first read once the backend changes', async () => {
+    vi.resetModules()
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: KEY,
+      analytics_user_key: USER,
+    }
+    localStorage.setItem('access_token', 'token')
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    const a = await import('../analytics')
+    await a.loadUserPreference()
+    a.trackConsentResponse(true)
+    backend.id = 'remote'
+    await a.loadUserPreference()
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(sent().map((e) => e.name)).not.toContain('Consent - Accept')
   })
 
   it('strips the identity from an error report queued before a failed read', async () => {
