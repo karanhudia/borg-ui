@@ -1,6 +1,6 @@
 """Probe-path restore checks compared with the archive (spec 2026-12-15 phase 4).
 
-The archive's own listing (`borg list --json-lines --format {size}{sha256}`)
+The archive's own listing (`borg list --json-lines --format {size}{sha256}{isoctime}`)
 is the manifest: every item under a probe path must be in the restore
 directory, a file with the same size and SHA-256, and every probe path must
 match something in the archive.
@@ -78,23 +78,27 @@ def _make_readable(root: Path) -> dict[str, list[Path]]:
     return unlisted
 
 
-def _match(target: Path, items: list[dict]) -> dict | None:
-    """The one of `items` whose size and digest the file `target` has."""
+def _match(target: Path, items: list[dict], digests: dict[Path, str]) -> dict | None:
+    """The one of `items` whose size and digest the file `target` has. The
+    digest is kept in `digests`, for a path that is matched more than once."""
     if target.is_symlink() or not target.is_file():
         return None
     size = target.stat().st_size
     items = [item for item in items if int(item.get("size") or 0) == size]
-    digest = _sha256(target) if items else None
-    return next((item for item in items if item.get("sha256") == digest), None)
+    if items and target not in digests:
+        digests[target] = _sha256(target)
+    return next((i for i in items if i.get("sha256") == digests[target]), None)
 
 
-def _take(candidates: list[Path], expected: list[dict]) -> Path | None:
+def _take(
+    candidates: list[Path], expected: list[dict], digests: dict[Path, str]
+) -> Path | None:
     """Takes the restored path that is `expected` out of those its listed name
     can mean, so that no other content is compared with it too."""
     has_content = any(item.get("sha256") for item in expected)
     for index, candidate in enumerate(candidates):
         if has_content:
-            fits = _match(candidate, expected) is not None
+            fits = _match(candidate, expected, digests) is not None
         else:
             fits = candidate.is_symlink() or not candidate.is_file()
         if fits:
@@ -229,8 +233,14 @@ def compare_restored_probe_paths(
         if item.get("sha256"):
             content.setdefault(item["path"], []).append(item)
     # Overlapping sources list one file twice: an equal item shares its path.
+    # The change time tells it from another file listed alike.
     taken: dict[tuple, Path] = {}
+    digests: dict[Path, str] = {}
     counted: set[str] = set()
+    # Also where only the file with a real `?` was restored.
+    for item in items:
+        if "?" in item["path"]:
+            unlisted.setdefault(item["path"], [])
     # Borg 2 lists such a path exactly: it is that item's alone.
     exact = {root / item["path"] for item in items} if unlisted else set()
     for path, candidates in unlisted.items():
@@ -243,9 +253,10 @@ def compare_restored_probe_paths(
         target = root / path
         if path in unlisted:
             key = tuple(
-                item.get(k) for k in ("path", "type", "size", "sha256", "source")
+                item.get(k)
+                for k in ("path", "type", "size", "sha256", "source", "isoctime")
             )
-            found = _take(unlisted[path], expected)
+            found = _take(unlisted[path], expected, digests)
             if found is not None:
                 taken[key] = found
             elif key in taken:
@@ -265,7 +276,7 @@ def compare_restored_probe_paths(
             continue
         if not expected[0].get("sha256"):
             continue  # a directory, link or device: present is all it can be
-        match = _match(target, expected)
+        match = _match(target, expected, digests if path in unlisted else {})
         if str(target) not in counted:
             counted.add(str(target))
             result.files += 1

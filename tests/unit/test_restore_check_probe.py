@@ -286,6 +286,17 @@ def test_two_names_listed_alike_need_two_restored_files(tmp_path):
 
 
 @pytest.mark.unit
+def test_equal_files_listed_alike_are_told_apart_by_their_change_time(tmp_path):
+    (tmp_path / "name-?").write_bytes(b"same")
+    listing = [
+        _item("name-?", b"same") | {"isoctime": f"2026-12-23T10:00:00.00000{n}"}
+        for n in (1, 2)
+    ]
+    result = compare_restored_probe_paths(listing, ["."], tmp_path)
+    assert result.missing == ["name-?"]
+
+
+@pytest.mark.unit
 def test_a_file_listed_twice_is_one_restored_file(tmp_path, unshown):
     """Borg lists a file once for each source that holds it."""
     for name in ("page?a=1", unshown(0)):

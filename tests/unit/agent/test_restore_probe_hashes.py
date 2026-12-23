@@ -165,7 +165,7 @@ def test_an_intact_restore_is_verified_with_its_counts(run_check, borg_version):
         "list",
         "--json-lines",
         "--format",
-        "{size}{sha256}",
+        "{size}{sha256}{isoctime}",
         "--",
         "arch" if borg_version == 2 else "/agent/repo::arch",
         "etc",
@@ -274,6 +274,36 @@ def test_two_names_listed_alike_need_two_restored_files(tmp_path):
     listing = [_item("name-?", b"same"), _item("name-?", b"else")]
     result = compare_restored_probe_paths(listing, ["."], tmp_path)
     assert result.problems
+
+
+@pytest.mark.unit
+def test_equal_files_listed_alike_are_told_apart_by_their_change_time(tmp_path):
+    from agent.borg_ui_agent.restore_probe import compare_restored_probe_paths
+
+    (tmp_path / "name-?").write_bytes(b"same")
+    listing = [
+        _item("name-?", b"same") | {"isoctime": f"2026-12-23T10:00:00.00000{n}"}
+        for n in (1, 2)
+    ]
+    result = compare_restored_probe_paths(listing, ["."], tmp_path)
+    assert result.missing == ["name-?"]
+
+
+@pytest.mark.unit
+def test_a_symlink_listed_alike_does_not_hide_a_restored_file(tmp_path, unshown):
+    from agent.borg_ui_agent.restore_probe import compare_restored_probe_paths
+
+    root = tmp_path / "restore"
+    (root / unshown(0)).mkdir(parents=True)
+    (root / unshown(0) / "file").write_bytes(b"content")
+    (tmp_path / "file").write_bytes(b"content")
+    (root / "name-?").symlink_to(tmp_path)
+    listing = [_item("name-?/file", b"content")]
+    assert compare_restored_probe_paths(listing, ["."], root).problems == []
+
+    (root / unshown(0) / "file").unlink()
+    result = compare_restored_probe_paths(listing, ["."], root)
+    assert result.missing == ["name-?/file"]
 
 
 @pytest.mark.unit

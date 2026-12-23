@@ -434,7 +434,7 @@ The first implementation supports:
   confirmed archives in this one job instead of one job per archive
 - since #1753 (versioned at its release), a restore whose `verify` is
   `{"kind": "probe_hashes", "paths": [...]}` lists those paths in the archive
-  with `borg list --json-lines --format {size}{sha256}` after the extract and
+  with `borg list --json-lines --format {size}{sha256}{isoctime}` after the extract and
   compares every restored item with it; the completion report's
   `verification` carries the counts (`summary`) and the first problems
   (capability `repository.restore.probe_hashes`, needs a temporary target)

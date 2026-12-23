@@ -6,7 +6,7 @@ stopped while it hashes, keeps only the listing's fields it needs, finds
 names that a Borg 1 listing cannot show, and reads nothing outside the restore
 directory.
 
-The archive's own listing (`borg list --json-lines --format {size}{sha256}`)
+The archive's own listing (`borg list --json-lines --format {size}{sha256}{isoctime}`)
 is the manifest: every item under a probe path must be in the restore
 directory, a file with the same size and SHA-256, and every probe path must
 match something in the archive.
@@ -29,7 +29,7 @@ from pathlib import Path
 PROBLEM_LINES = 20
 _CHUNK_BYTES = 1024 * 1024
 # What the comparison reads of an item; the rest would only hold memory.
-_ITEM_KEYS = ("type", "path", "size", "sha256", "source")
+_ITEM_KEYS = ("type", "path", "size", "sha256", "source", "isoctime")
 # Borg's pattern styles: such a probe is matched by Borg, not compared here.
 _PATTERN_STYLE = re.compile(r"^(fm|sh|re|pp|pf):")
 
@@ -94,25 +94,32 @@ def _make_readable(root: Path, stop: threading.Event) -> dict[str, list[Path]]:
     return unlisted
 
 
-def _match(target: Path, items: list[dict], stop: threading.Event) -> dict | None:
-    """The one of `items` whose size and digest the file `target` has."""
+def _match(
+    target: Path, items: list[dict], stop: threading.Event, digests: dict[Path, str]
+) -> dict | None:
+    """The one of `items` whose size and digest the file `target` has. The
+    digest is kept in `digests`, for a path that is matched more than once."""
     if target.is_symlink() or not target.is_file():
         return None
     size = target.stat().st_size
     items = [item for item in items if int(item.get("size") or 0) == size]
-    digest = _sha256(target, stop) if items else None
-    return next((item for item in items if item.get("sha256") == digest), None)
+    if items and target not in digests:
+        digests[target] = _sha256(target, stop)
+    return next((i for i in items if i.get("sha256") == digests[target]), None)
 
 
 def _take(
-    candidates: list[Path], expected: list[dict], stop: threading.Event
+    candidates: list[Path],
+    expected: list[dict],
+    stop: threading.Event,
+    digests: dict[Path, str],
 ) -> Path | None:
     """Takes the restored path that is `expected` out of those its listed name
     can mean, so that no other content is compared with it too."""
     has_content = any(item.get("sha256") for item in expected)
     for index, candidate in enumerate(candidates):
         if has_content:
-            fits = _match(candidate, expected, stop) is not None
+            fits = _match(candidate, expected, stop, digests) is not None
         else:
             fits = candidate.is_symlink() or not candidate.is_file()
         if fits:
@@ -261,14 +268,27 @@ def compare_restored_probe_paths(
         if item.get("sha256"):
             content.setdefault(item["path"], []).append(item)
     inside: dict[Path, bool] = {}
+
+    def contained(path: Path) -> bool:
+        # not through a restored symlink or `..` to a file elsewhere
+        if path.parent not in inside:
+            inside[path.parent] = path.parent.resolve().is_relative_to(root)
+        return path == root or inside[path.parent]
+
     # Overlapping sources list one file twice: an equal item shares its path.
+    # The change time tells it from another file listed alike.
     taken: dict[tuple, Path] = {}
+    digests: dict[Path, str] = {}
     counted: set[str] = set()
+    # Also where only the file with a real `?` was restored.
+    for item in items:
+        if "?" in item["path"]:
+            unlisted.setdefault(item["path"], [])
     # Borg 2 lists such a path exactly: it is that item's alone.
     exact = {root / item["path"] for item in items} if unlisted else set()
     for path, candidates in unlisted.items():
         candidates[:] = [found for found in candidates if found not in exact]
-        if os.path.lexists(root / path):
+        if contained(root / path) and os.path.lexists(root / path):
             candidates.insert(0, root / path)
     for item in items:
         if stop.is_set():
@@ -276,18 +296,12 @@ def compare_restored_probe_paths(
         path = item["path"]
         expected = content.get(item["source"], []) if _is_link(item) else [item]
         target = root / path
-        parent = target.parent
-        if parent not in inside:
-            # not through a restored symlink or `..` to a file elsewhere
-            inside[parent] = parent.resolve().is_relative_to(root)
-        if target != root and not inside[parent]:
-            result.missing.append(path)
-            continue
         if path in unlisted:
             key = tuple(
-                item.get(k) for k in ("path", "type", "size", "sha256", "source")
+                item.get(k)
+                for k in ("path", "type", "size", "sha256", "source", "isoctime")
             )
-            found = _take(unlisted[path], expected, stop)
+            found = _take(unlisted[path], expected, stop, digests)
             if found is not None:
                 taken[key] = found
             elif key in taken:
@@ -298,7 +312,7 @@ def compare_restored_probe_paths(
                 result.missing.append(path)
                 continue
             target = found
-        elif not os.path.lexists(target):
+        elif not contained(target) or not os.path.lexists(target):
             result.missing.append(path)
             continue
         if not expected:
@@ -307,7 +321,7 @@ def compare_restored_probe_paths(
             continue
         if not expected[0].get("sha256"):
             continue  # a directory, link or device: present is all it can be
-        match = _match(target, expected, stop)
+        match = _match(target, expected, stop, digests if path in unlisted else {})
         if str(target) not in counted:
             counted.add(str(target))
             result.files += 1

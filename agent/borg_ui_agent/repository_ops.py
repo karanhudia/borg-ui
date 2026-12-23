@@ -685,7 +685,7 @@ class RepositoryOperationPayload:
         archive = _operation_archive(self.operation, self.job_kind)
         flags = ["--json-lines"]
         if content_hashes:
-            flags.extend(["--format", "{size}{sha256}"])
+            flags.extend(["--format", "{size}{sha256}{isoctime}"])
         if self.borg_version == 2:
             return [*self._base_borg2("list"), *flags, "--", archive, *paths]
         return [

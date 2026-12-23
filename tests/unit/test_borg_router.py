@@ -1757,6 +1757,6 @@ def test_build_archive_items_command_with_content_hashes(version):
         paths=["etc/nginx"],
         content_hashes=True,
     )
-    assert cmd[cmd.index("--format") + 1] == "{size}{sha256}"
+    assert cmd[cmd.index("--format") + 1] == "{size}{sha256}{isoctime}"
     assert cmd.index("--format") < cmd.index("--")
     assert cmd[-1] == "etc/nginx"

@@ -254,7 +254,7 @@ chunk hashes already cover source fidelity at backup time.
 
 After a probe-path check's extract succeeds (exit 0 or a warning), Borg UI
 lists the same probe paths in the same archive with
-`borg list --json-lines --format {size}{sha256}` (Borg 1 and Borg 2 give the
+`borg list --json-lines --format {size}{sha256}{isoctime}` (Borg 1 and Borg 2 give the
 same keys) and compares every listed item with the restored copy:
 
 - An item with a content hash (a regular file) must exist in the restore
@@ -323,8 +323,8 @@ operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
   which is read instead of `path`. Borg 1 only writes `?` for each byte it
   cannot show: the restored tree is searched for the names that read so, and
   each listed item takes one of them. Equal items share one, because Borg lists
-  a file once for each source that holds it; two files with the same content
-  whose names read alike therefore count as one.
+  a file once for each source that holds it; two files that read alike
+  and share content and change time therefore count as one.
 - **Hashing runs in a worker thread**, so a large probe does not stall the
   API on the event loop.
 - **Full-archive mode is not hashed**: it already reads every item, and a
@@ -335,7 +335,7 @@ operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
 The agent restores into a directory only it can read, so the comparison
 has to run there. Shape: the restore job's `verify` gains
 `{"kind": "probe_hashes", "paths": [...]}`; the agent runs the same
-`borg list --json-lines --format {size}{sha256}` after its extract, compares
+`borg list --json-lines --format {size}{sha256}{isoctime}` after its extract, compares
 with the code in `app/services/restore_check_probe.py` (copied into the
 agent package, which does not import the server), and reports the summary
 and problem lines in its result. `_apply_agent_restore_check_result` maps a
