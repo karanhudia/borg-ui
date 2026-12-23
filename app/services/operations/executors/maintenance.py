@@ -675,6 +675,10 @@ def _verdict(
     operation = ctx.db.get(Operation, ctx.operation_id)
     job = MaintenanceJobFacade(ctx.db, operation)
     status = operation.status
+    # A restore check's comparison counts, filed by the service on the row
+    # like `stats` below: they too have to travel through the outcome.
+    filed = operation.result if isinstance(operation.result, dict) else {}
+    probe_verification = filed.get("probe_verification")
     cancelled = False
     if status not in _TERMINAL or status == "failed":
         # Asked only where the answer decides the verdict.
@@ -707,6 +711,8 @@ def _verdict(
             # `result["stats"]` (spec 6.1); the runner writes the row's
             # result from this outcome, so it has to travel through it.
             result["stats"] = job.stats
+        if probe_verification is not None:
+            result["probe_verification"] = probe_verification
         # the agent's report ended the row and stamped the repository
         # with it: a cancel accepted while it ran does not unsay that
         settled = (
@@ -748,7 +754,13 @@ def _verdict(
             skip_reason=operation.skip_reason,
             error_message=job.error_message,
         )
-    return Outcome(status="failed", error_message=job.error_message)
+    result = None
+    if probe_verification is not None:
+        result = {
+            "logs": bool(job.log_file_path),
+            "probe_verification": probe_verification,
+        }
+    return Outcome(status="failed", result=result, error_message=job.error_message)
 
 
 @ends_its_reads

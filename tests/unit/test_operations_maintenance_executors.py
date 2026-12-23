@@ -1691,3 +1691,35 @@ async def test_a_failure_of_an_uncancelled_agent_run_still_raises(
 
     with pytest.raises(RuntimeError, match="repository locked"):
         await maintenance.run_check(ctx)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_agent", [False, True])
+@pytest.mark.parametrize("status", ["completed", "completed_with_warnings", "failed"])
+async def test_a_restore_check_returns_the_comparison_the_service_filed(
+    db, repository, monkeypatch, status, on_agent
+):
+    """The runner writes the row's result from the outcome: the counts of a
+    probe comparison have to come back through it, a failed check's too."""
+    from app.services.operations.executors import maintenance
+    from app.services.restore_check_service import restore_check_service
+
+    if on_agent:
+        repository.executor_type = "agent"
+        repository.execution_target = "agent"
+        db.commit()
+    op = _operation(db, repository, kind="restore_check")
+    counts = {"files": 2, "bytes": 30, "missing": 0, "mismatched": 1, "absent_paths": 0}
+
+    async def fake_check(job_id, _repository_id):
+        row = db.get(Operation, job_id)
+        row.result = {"probe_verification": counts}
+        row.status = status
+        db.commit()
+
+    monkeypatch.setattr(restore_check_service, "execute_restore_check", fake_check)
+
+    outcome = await maintenance.run_restore_check(FakeContext(db, op))
+
+    assert outcome.status == status
+    assert outcome.result == {"logs": False, "probe_verification": counts}
