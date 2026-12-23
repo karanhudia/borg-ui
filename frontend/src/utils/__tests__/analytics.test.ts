@@ -484,6 +484,25 @@ describe('analytics gating', () => {
     expect(a.getAnalyticsInstanceKey()).toBeNull()
   })
 
+  it("does not let an old backend's late read cancel the new backend's retry", async () => {
+    const a = await load()
+    const req = await import('../../services/authRequest')
+    let finishOld: (v: unknown) => void = () => {}
+    vi.mocked(req.fetchJsonForAuthMode)
+      .mockImplementationOnce(() => new Promise((resolve) => (finishOld = resolve)) as never)
+      .mockRejectedValueOnce(new Error('offline'))
+    const old = a.loadUserPreference()
+    await Promise.resolve()
+    a.onBackendTargetChange()
+    // B's read fails and schedules its retry before A's read comes back.
+    await a.loadUserPreference()
+    finishOld({ ok: true, json: async () => ({ preferences: prefs.value }) })
+    await old
+    const reads = vi.mocked(req.fetchJsonForAuthMode).mock.calls.length
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(vi.mocked(req.fetchJsonForAuthMode).mock.calls.length).toBe(reads + 1)
+  })
+
   it('strips the identity from an error report queued before a failed read', async () => {
     const a = await load()
     a.enqueueErrorReport({ message: 'boom' })
