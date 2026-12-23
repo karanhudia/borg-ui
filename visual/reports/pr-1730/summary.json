@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-16T04:30:08.338Z",
+  "generatedAt": "2026-12-23T03:13:01.321Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1730 visual report",
-    "commitSha": "3f78f4d16213",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/49718534274"
+    "commitSha": "ecfeb3ff8099",
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/51235012575"
   },
   "totals": {
-    "baseline": 1570,
-    "actual": 1570,
-    "compared": 1570,
+    "baseline": 1622,
+    "actual": 1622,
+    "compared": 1622,
     "changed": 3,
     "added": 0,
     "removed": 0,
-    "unchanged": 1567
+    "unchanged": 1619
   },
   "changed": [
     {
@@ -53,13 +53,13 @@
       }
     },
     {
-      "fileName": "components-archives-filepeekdialog--view--mobile.png",
-      "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
-      "actualPath": "images/actual/components-archives-filepeekdialog--view--mobile.png",
-      "diffPath": "images/diff/components-archives-filepeekdialog--view--mobile.png",
-      "diffPixels": 542,
+      "fileName": "components-codediffview--compose-file--mobile.png",
+      "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
+      "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
+      "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
+      "diffPixels": 28930,
       "totalPixels": 329160,
-      "diffRatio": 0.0016466156276582816,
+      "diffRatio": 0.08789038765342083,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -223,6 +223,48 @@
     },
     {
       "fileName": "archives-restoreprogresspanel--status-unavailable.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--already-finished--mobile.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--already-finished.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--cancellation-requested--mobile.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--cancellation-requested.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--confirm-queued--mobile.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--confirm-queued.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--confirm-running--mobile.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--confirm-running.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--dark--mobile.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--dark.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--operator--mobile.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--operator.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--viewer--mobile.png"
+    },
+    {
+      "fileName": "backgroundwork-currentrunlist--viewer.png"
     },
     {
       "fileName": "backgroundwork-hubsummary--default--mobile.png"
@@ -891,6 +933,12 @@
       "fileName": "components-appsidebar--mcp-route.png"
     },
     {
+      "fileName": "components-appsidebar--system-notifications-route--mobile.png"
+    },
+    {
+      "fileName": "components-appsidebar--system-notifications-route.png"
+    },
+    {
       "fileName": "components-appsidebar--viewer-settings--mobile.png"
     },
     {
@@ -1299,6 +1347,9 @@
       "fileName": "components-archives-filepeekdialog--not-text.png"
     },
     {
+      "fileName": "components-archives-filepeekdialog--view--mobile.png"
+    },
+    {
       "fileName": "components-archives-filepeekdialog--view.png"
     },
     {
@@ -1546,9 +1597,6 @@
     },
     {
       "fileName": "components-checkwarningdialog--conflicting-advanced-flags.png"
-    },
-    {
-      "fileName": "components-codediffview--compose-file--mobile.png"
     },
     {
       "fileName": "components-codediffview--compose-file.png"
@@ -1810,6 +1858,54 @@
     },
     {
       "fileName": "components-multirepositoryselector--skip-toggle.png"
+    },
+    {
+      "fileName": "components-notificationsloaderror--default--mobile.png"
+    },
+    {
+      "fileName": "components-notificationsloaderror--default.png"
+    },
+    {
+      "fileName": "components-notificationstab--instance--mobile.png"
+    },
+    {
+      "fileName": "components-notificationstab--instance.png"
+    },
+    {
+      "fileName": "components-notificationstab--personal--mobile.png"
+    },
+    {
+      "fileName": "components-notificationstab--personal-settings-load-failed--mobile.png"
+    },
+    {
+      "fileName": "components-notificationstab--personal-settings-load-failed.png"
+    },
+    {
+      "fileName": "components-notificationstab--personal-switched-off--mobile.png"
+    },
+    {
+      "fileName": "components-notificationstab--personal-switched-off.png"
+    },
+    {
+      "fileName": "components-notificationstab--personal.png"
+    },
+    {
+      "fileName": "components-oidclinkconfirmationdialog--confirm-identity--mobile.png"
+    },
+    {
+      "fileName": "components-oidclinkconfirmationdialog--confirm-identity.png"
+    },
+    {
+      "fileName": "components-oidclinkconfirmationdialog--long-identity--mobile.png"
+    },
+    {
+      "fileName": "components-oidclinkconfirmationdialog--long-identity.png"
+    },
+    {
+      "fileName": "components-oidclinkconfirmationdialog--submitting--mobile.png"
+    },
+    {
+      "fileName": "components-oidclinkconfirmationdialog--submitting.png"
     },
     {
       "fileName": "components-packagestab--install-started-toast--mobile.png"
@@ -2590,6 +2686,66 @@
     },
     {
       "fileName": "components-repositorywizard--save-failed.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--fleet--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--fleet-dark--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--fleet-dark.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--fleet.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--load-failed--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--load-failed-dark--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--load-failed-dark.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--load-failed.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--loading--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--loading.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--refresh-failed--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--refresh-failed-dark--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--refresh-failed-dark.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--refresh-failed.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--short-retention--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckcoverage--short-retention.png"
+    },
+    {
+      "fileName": "components-restorecheckranon--all-places--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckranon--all-places-dark--mobile.png"
+    },
+    {
+      "fileName": "components-restorecheckranon--all-places-dark.png"
+    },
+    {
+      "fileName": "components-restorecheckranon--all-places.png"
     },
     {
       "fileName": "components-restorejobcard--completed--mobile.png"
