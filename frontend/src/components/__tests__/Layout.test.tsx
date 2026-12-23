@@ -215,6 +215,25 @@ describe('Layout', () => {
     })
   })
 
+  it('keeps the banner closed when the first consent check finishes after a saved answer', async () => {
+    hasConsentBeenGivenMock.mockReturnValue(false)
+    let finishFirstRead: () => void = () => {}
+    loadUserPreferenceMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishFirstRead = resolve))
+    )
+    const { markConsentSaved } = await import('../../utils/analytics')
+
+    renderLayout(
+      <Layout>
+        <div>Page Content</div>
+      </Layout>
+    )
+
+    act(() => markConsentSaved())
+    await act(async () => finishFirstRead())
+    expect(screen.queryByText('Consent Banner')).not.toBeInTheDocument()
+  })
+
   it('hides the consent banner after consent is handled', async () => {
     hasConsentBeenGivenMock.mockReturnValue(false)
     const user = userEvent.setup()

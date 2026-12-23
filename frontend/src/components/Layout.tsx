@@ -67,10 +67,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient()
   const previousBackendTargetId = useRef(activeBackendTarget.id)
 
+  // Set once an answer is saved, so the first check cannot reopen the banner.
+  const consentSaved = useRef(false)
+
   useEffect(() => {
     const checkConsent = async () => {
       await loadUserPreference()
-      if (hasConsentBeenGiven() === false) {
+      if (!consentSaved.current && hasConsentBeenGiven() === false) {
         setShowConsentBanner(true)
       } else {
         setShowConsentBanner(false)
@@ -84,6 +87,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   useEffect(
     () =>
       onConsentSaved(() => {
+        consentSaved.current = true
         setShowConsentBanner(false)
       }),
     []

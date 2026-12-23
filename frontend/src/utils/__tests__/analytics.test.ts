@@ -522,6 +522,50 @@ describe('analytics gating', () => {
     expect(report.user_key).toBeUndefined()
   })
 
+  it('never sends a consent answer with the identity from before a failed read', async () => {
+    const a = await load({ analytics_consent_given: false })
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    a.trackConsentResponse(true)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(sent().filter((e) => e.instance_key === KEY)).toHaveLength(0)
+  })
+
+  it('drops the identity from error reports after a logout', async () => {
+    const a = await load()
+    localStorage.removeItem('access_token')
+    await a.resetOptOutCache()
+    a.enqueueErrorReport({ message: 'boom' })
+    await vi.advanceTimersByTimeAsync(11_000)
+    const report = sent().find((e) => e.name === 'Error - Report')
+    expect(report).toBeDefined()
+    expect(report.instance_key).toBeUndefined()
+  })
+
+  it('keeps a queued error report when a preference retry fails', async () => {
+    const a = await load()
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    a.enqueueErrorReport({ message: 'boom' })
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(sent().map((e) => e.name)).toContain('Error - Report')
+  })
+
+  it('stops the pending retry once a read succeeds', async () => {
+    const a = await load()
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockRejectedValueOnce(new Error('offline'))
+    await a.resetOptOutCache()
+    await a.resetOptOutCache()
+    const reads = vi.mocked(req.fetchJsonForAuthMode).mock.calls.length
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(vi.mocked(req.fetchJsonForAuthMode).mock.calls.length).toBe(reads)
+  })
+
   it('keeps the outgoing queue bounded while every slot is busy', async () => {
     const a = await load()
     globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as unknown as typeof fetch

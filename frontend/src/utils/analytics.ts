@@ -103,7 +103,10 @@ let heldForConsent: {
 }[] = []
 // Released events count their delivery age from release, not from occurred_at.
 const deliveryClock = new WeakMap<OutgoingEvent, number>()
-const consentScope = (): string => `${instanceKey ?? ''}:${userKey ?? ''}`
+// The install and user of the last successful read. Held events are matched on it, so
+// a failed read can drop the sending identity without orphaning what is held.
+let knownScope = ':'
+const consentScope = (): string => knownScope
 
 // Error reports that arrived before the first preference load settled.
 let heldErrorReports: Props[] = []
@@ -497,9 +500,8 @@ const sendErrorReport = (props: Props): void => {
     source: 'app',
     name: 'Error - Report',
     session_key: sessionKey,
-    // While the preference cannot be read the keys may belong to the previous backend.
-    ...(instanceKey && !preferenceUnavailable ? { instance_key: instanceKey } : {}),
-    ...(userKey && !preferenceUnavailable ? { user_key: userKey } : {}),
+    ...(instanceKey ? { instance_key: instanceKey } : {}),
+    ...(userKey ? { user_key: userKey } : {}),
     path: currentRoute(),
     ...(currentAppVersion ? { app_version: currentAppVersion } : {}),
     ...(currentPlan ? { plan: currentPlan } : {}),
@@ -564,6 +566,7 @@ const stopReadRetry = (): void => {
 const scheduleReadRetry = (): void => {
   if (!preferenceUnavailable) {
     readRetries = 0
+    stopReadRetry()
     return
   }
   if (readRetryTimer || readRetries >= MAX_READ_RETRIES) return
@@ -578,7 +581,8 @@ const scheduleReadRetry = (): void => {
 }
 
 const settleAfterLoad = (): void => {
-  if (userOptedOut) {
+  // An unreadable preference is not a no: queued error reports still go out.
+  if (userOptedOut && !preferenceUnavailable) {
     queue.length = 0
     cancelRetries()
   }
@@ -617,6 +621,9 @@ const readPreference = async (): Promise<boolean> => {
       userOptedOut = true
       analyticsDeclined = false
       consentGiven = false
+      instanceKey = null
+      userKey = null
+      knownScope = ':'
       preferenceUnavailable = false
       preferenceLoaded = true
       return true
@@ -637,10 +644,14 @@ const readPreference = async (): Promise<boolean> => {
     consentGiven = prefs.analytics_consent_given ?? false
     instanceKey = validKey(prefs.analytics_instance_key)
     userKey = validKey(prefs.analytics_user_key)
+    knownScope = `${instanceKey ?? ''}:${userKey ?? ''}`
   } catch {
     if (stale()) return false
     userOptedOut = true
     consentGiven = false
+    // The keys may belong to the previous backend or user: send nothing with them.
+    instanceKey = null
+    userKey = null
     preferenceUnavailable = true
     preferenceLoaded = true
     return true
