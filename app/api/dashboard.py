@@ -1285,7 +1285,7 @@ def get_dashboard_overview(
                     "id": repo.id,
                     "name": repo.name,
                     "path": repo.path,
-                    "type": repo.repository_type or "local",
+                    "type": dashboard_repository_type(repo),
                     "mode": repo.mode or "full",
                     "last_backup": serialize_datetime(repo.last_backup),
                     "last_check": serialize_datetime(repo.last_check),
@@ -1338,7 +1338,7 @@ def get_dashboard_overview(
                     "id": repo.id,
                     "name": repo.name,
                     "path": repo.path,
-                    "type": repo.repository_type or "local",
+                    "type": dashboard_repository_type(repo),
                     "mode": repo.mode or "observe",
                     "last_backup": serialize_datetime(repo.last_backup),
                     "last_check": serialize_datetime(repo.last_check),
@@ -1538,10 +1538,18 @@ def get_dashboard_overview(
             "summary": {
                 "total_repositories": len(repositories),
                 "local_repositories": len(
-                    [r for r in repositories if r.repository_type == "local"]
+                    [
+                        r
+                        for r in repositories
+                        if dashboard_repository_type(r) == "local"
+                    ]
                 ),
                 "ssh_repositories": len(
-                    [r for r in repositories if r.repository_type == "ssh"]
+                    [
+                        r
+                        for r in repositories
+                        if dashboard_repository_type(r) == "ssh"
+                    ]
                 ),
                 "active_schedules": len(active_schedules),
                 "total_schedules": len(schedules),
@@ -1627,6 +1635,20 @@ def get_dashboard_overview(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get dashboard overview: {str(e)}",
         )
+
+
+def dashboard_repository_type(repo) -> str:
+    """The storage type the dashboard shows for a repository.
+
+    The v1 create path saves an SSH repository with `connection_id` only and
+    leaves the stored `repository_type` at its "local" default, so a linked
+    SSH connection decides the type, the same rule the repository card's
+    storage backend applies."""
+    if repo.repository_type == "rclone":
+        return "rclone"
+    if repo.connection_id or repo.repository_type == "ssh":
+        return "ssh"
+    return repo.repository_type or "local"
 
 
 def repository_size_bytes(repo) -> int:

@@ -1466,6 +1466,47 @@ class TestDashboardOverviewAggregates:
     """The overview reads its window in a fixed number of statements and
     aggregates on the server (#1082)."""
 
+    def test_repository_health_type_follows_connection(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        connection = SSHConnection(
+            host="storagebox.example", username="backup", port=22
+        )
+        test_db.add(connection)
+        test_db.commit()
+
+        # the v1 create path stores connection_id only; repository_type keeps
+        # its "local" default, so the linked connection must decide the type
+        via_connection = Repository(
+            name="Repo Key",
+            path="/home/backup/repo-key",
+            repository_type="local",
+            connection_id=connection.id,
+            mode="full",
+        )
+        explicit_ssh = Repository(
+            name="Key File",
+            path="/home/backup/key-file",
+            repository_type="ssh",
+            connection_id=connection.id,
+            mode="full",
+        )
+        local = Repository(
+            name="Local Repo",
+            path="/srv/backups/local-repo",
+            repository_type="local",
+            mode="full",
+        )
+        test_db.add_all([via_connection, explicit_ssh, local])
+        test_db.commit()
+
+        data = _overview(test_client, admin_headers)
+
+        types = {item["name"]: item["type"] for item in data["repository_health"]}
+        assert types == {"Repo Key": "ssh", "Key File": "ssh", "Local Repo": "local"}
+        assert data["summary"]["ssh_repositories"] == 2
+        assert data["summary"]["local_repositories"] == 1
+
     def test_statement_count_does_not_grow_with_the_operations(
         self, test_client: TestClient, admin_headers, test_db
     ):
