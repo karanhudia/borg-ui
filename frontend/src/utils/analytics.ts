@@ -82,9 +82,15 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null
 let listening = false
 // Page views that arrived before tracking was allowed, with where and when they
 // happened; sent once preferences allow it.
-let pendingPageviews: { path: string; at: string; backend: string }[] = []
+let pendingPageviews: { path: string; at: string; session: string }[] = []
 // Read from storage each time, so a switch on any page (login included) counts.
 const activeBackend = (): string => getActiveBackendTarget().id
+// The backend and login in use now. What was held or requested under one is never
+// applied to another. Tokens change only at login and logout, which both reload.
+const session = (): string => {
+  const backend = activeBackend()
+  return JSON.stringify([backend, getBackendAccessToken(backend)])
+}
 // The backend the loaded keys and consent belong to; neither is used for another one.
 let loadedBackend: string | null = null
 const ownsKeys = (): boolean => !!instanceKey && loadedBackend === activeBackend()
@@ -95,7 +101,7 @@ let consentAnswers = 0
 let unsavedNo: { backend: string; user: string | null } | null = null
 
 // Error reports that arrived before the first preference load settled.
-let heldErrorReports: Props[] = []
+let heldErrorReports: { props: Props; session: string }[] = []
 let errorHoldTimer: ReturnType<typeof setTimeout> | null = null
 let errorHoldOver = false
 const ERROR_HOLD_MAX = 20
@@ -428,9 +434,9 @@ const enqueue = (
   else scheduleFlush()
 }
 
-const sendErrorReport = (props: Props): void => {
+const sendErrorReport = (props: Props, heldIn = session()): void => {
   if (analyticsDeclined || JSON.stringify(props).length > ERROR_PROPS_MAX) return
-  const known = ownsKeys()
+  const known = ownsKeys() && heldIn === session()
   queue.push({
     event_id: randomUuid(),
     occurred_at: new Date().toISOString(),
@@ -462,7 +468,7 @@ const releaseErrorReports = (): void => {
   errorHoldTimer = null
   const held = heldErrorReports
   heldErrorReports = []
-  for (const props of held) sendErrorReport(props)
+  for (const report of held) sendErrorReport(report.props, report.session)
 }
 
 /**
@@ -474,7 +480,7 @@ const releaseErrorReports = (): void => {
  */
 export const enqueueErrorReport = (props: Props): void => {
   if (errorHoldOver) return sendErrorReport(props)
-  if (heldErrorReports.length < ERROR_HOLD_MAX) heldErrorReports.push(props)
+  if (heldErrorReports.length < ERROR_HOLD_MAX) heldErrorReports.push({ props, session: session() })
   if (!errorHoldTimer) errorHoldTimer = setTimeout(releaseErrorReports, ERROR_HOLD_MS)
 }
 
@@ -498,15 +504,16 @@ export const loadUserPreference = async (): Promise<void> => {
   pendingPageviews = []
   if (canTrack())
     for (const view of held)
-      if (view.backend === loadedBackend) enqueue('pageview', undefined, false, view)
+      if (view.session === session()) enqueue('pageview', undefined, false, view)
 }
 
 const readPreference = async (): Promise<'loaded' | 'failed' | 'stale'> => {
   const generation = deliveryGeneration
   const answers = consentAnswers
   const backend = activeBackend()
+  const startedIn = session()
   const stale = (): boolean =>
-    generation !== deliveryGeneration || answers !== consentAnswers || backend !== activeBackend()
+    generation !== deliveryGeneration || answers !== consentAnswers || startedIn !== session()
   try {
     // The prompts after a login wait for this read, so a stalled one has to fail.
     const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -595,7 +602,7 @@ export const trackPageView = (_path?: string): void => {
       pendingPageviews.push({
         path: currentRoute(),
         at: new Date().toISOString(),
-        backend: activeBackend(),
+        session: session(),
       })
     }
     return

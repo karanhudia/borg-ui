@@ -399,6 +399,55 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).not.toContain('pageview')
   })
 
+  it('gives nothing held under one login to the next one', async () => {
+    await load()
+    vi.resetModules()
+    const fresh = await import('../analytics')
+    fresh.trackPageView()
+    fresh.enqueueErrorReport({ message: 'held' })
+    localStorage.setItem('access_token', 'next-token')
+    await fresh.loadUserPreference()
+    vi.advanceTimersByTime(5000)
+    expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
+    expect(sent().map((e) => e.name)).toEqual(['Error - Report'])
+    expect(sent()[0]).not.toHaveProperty('instance_key')
+    expect(sent()[0]).not.toHaveProperty('user_key')
+  })
+
+  it('sends an error report held for one backend without the keys of another', async () => {
+    await load()
+    vi.resetModules()
+    const fresh = await import('../analytics')
+    fresh.enqueueErrorReport({ message: 'held' })
+    backend.id = 'remote'
+    localStorage.setItem(getAccessTokenKey('remote'), 'token')
+    await fresh.loadUserPreference()
+    vi.advanceTimersByTime(5000)
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).not.toHaveProperty('instance_key')
+  })
+
+  it('ignores a preference response that belongs to the previous login', async () => {
+    const a = await load()
+    const { fetchJsonForAuthMode } = await import('../../services/authRequest')
+    let answerLate = (_: unknown): void => {}
+    vi.mocked(fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (answerLate = resolve as typeof answerLate))
+    )
+    const late = a.loadUserPreference()
+    await vi.waitFor(() => expect(fetchJsonForAuthMode).toHaveBeenCalled())
+    await vi.advanceTimersByTimeAsync(0)
+    localStorage.setItem('access_token', 'next-token')
+    prefs.value = { ...prefs.value, analytics_instance_key: 'c'.repeat(64) }
+    await a.loadUserPreference()
+    answerLate({
+      ok: true,
+      json: async () => ({ preferences: { ...prefs.value, analytics_instance_key: KEY } }),
+    })
+    await late
+    expect(a.getAnalyticsInstanceKey()).toBe('c'.repeat(64))
+  })
+
   it('puts one deadline on both requests of a preference read', async () => {
     const a = await load()
     const api = await import('../../services/api')
@@ -917,12 +966,12 @@ describe('enqueueErrorReport', () => {
 
   it('holds reports until the first load settles, at most 20, then sends them', async () => {
     vi.resetModules()
+    localStorage.setItem('access_token', 'token')
     prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
     const a = await import('../analytics')
     for (let i = 0; i < 25; i++) a.enqueueErrorReport({ ...report, i })
     vi.advanceTimersByTime(4000)
     expect(globalThis.fetch).not.toHaveBeenCalled()
-    localStorage.setItem('access_token', 'token')
     await a.loadUserPreference()
     vi.advanceTimersByTime(5000)
     expect(sent()).toHaveLength(20)
