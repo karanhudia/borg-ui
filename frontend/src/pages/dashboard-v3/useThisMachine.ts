@@ -37,6 +37,12 @@ export interface ThisMachineStatus {
   off_machine: boolean
   in_data_volume: boolean
   sources_missing: boolean
+  /** The repository is gone but the plan's folders are here: perhaps a disk
+   *  that isn't connected. Older servers leave it out. */
+  repository_missing?: boolean
+  /** No repository of its own, and the plan backs up to another machine or
+   *  the cloud. Older servers leave it out. */
+  remote_only?: boolean
   nudge_dismissed_until: string | null
   kit_current: boolean
   kit_prompt: boolean

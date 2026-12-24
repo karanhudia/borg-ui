@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import HTTPException
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -23,6 +24,8 @@ from app.database.models import (
     BackupPlanRunRepository,
     Operation,
     Repository,
+    ScheduledJob,
+    ScheduledJobRepository,
     SystemSettings,
     User,
 )
@@ -42,6 +45,7 @@ ACTIVE_RUN_STATUSES = ("pending", "running")
 # Runs that did nothing say nothing about how protected the machine is.
 IGNORED_RUN_STATUSES = ("skipped", "cancelled")
 FAILED_RUN_STATUSES = ("failed", "partial")
+SUCCEEDED_RUN_STATUSES = ("completed", "completed_with_warnings")
 # Borg 1: "<path>: <syscall>: [Errno 13] Permission denied: '<name>'"
 PERMISSION_DENIED = re.compile(r"^(/.+?): [\w.]+: \[Errno 13\] Permission denied")
 
@@ -136,12 +140,59 @@ def _adoptable_repositories(db: Session, plan: BackupPlan) -> list[dict]:
     ]
 
 
+def _last_remote_snapshot(
+    db: Session, plan: BackupPlan, remote: list[Repository]
+) -> Optional[datetime]:
+    """When this plan last backed up to one of its remote repositories. Taken
+    from its own runs: `last_backup` also counts other plans' backups."""
+    return (
+        db.query(func.max(BackupPlanRunRepository.completed_at))
+        .join(
+            BackupPlanRun,
+            BackupPlanRunRepository.backup_plan_run_id == BackupPlanRun.id,
+        )
+        .filter(
+            BackupPlanRun.backup_plan_id == plan.id,
+            BackupPlanRunRepository.repository_id.in_([r.id for r in remote]),
+            BackupPlanRunRepository.status.in_(SUCCEEDED_RUN_STATUSES),
+        )
+        .scalar()
+    )
+
+
+def _folders_missing(plan: BackupPlan) -> bool:
+    sources = json.loads(plan.source_directories or "[]")
+    return bool(sources) and not any(Path(p).exists() for p in sources)
+
+
 def _sources_missing(plan: BackupPlan, repository: Optional[Repository]) -> bool:
     """The plan points at folders of another host (restored onto a new one)."""
-    sources = json.loads(plan.source_directories or "[]")
-    if sources and not any(Path(p).exists() for p in sources):
-        return True
-    return repository is not None and _repository_gone(repository)
+    return _folders_missing(plan) or (
+        repository is not None and _repository_gone(repository)
+    )
+
+
+def _used_elsewhere(db: Session, plan: BackupPlan, repository: Repository) -> bool:
+    """Another plan or a schedule also backs up to this repository."""
+    return (
+        db.query(BackupPlanRepository.id)
+        .filter(
+            BackupPlanRepository.repository_id == repository.id,
+            BackupPlanRepository.backup_plan_id != plan.id,
+        )
+        .first()
+        or db.query(ScheduledJobRepository.id)
+        .filter(ScheduledJobRepository.repository_id == repository.id)
+        .first()
+        or db.query(ScheduledJob.id)
+        .filter(
+            or_(
+                ScheduledJob.repository_id == repository.id,
+                ScheduledJob.repository == repository.path,
+            )
+        )
+        .first()
+    ) is not None
 
 
 def _repository_gone(repository: Repository) -> bool:
@@ -287,6 +338,8 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
         "off_machine": False,
         "in_data_volume": in_data_volume,
         "sources_missing": False,
+        "repository_missing": False,
+        "remote_only": False,
         "nudge_dismissed_until": _settings_row(db).this_machine_nudge_dismissed_until,
         "kit_current": False,
         "kit_prompt": False,
@@ -333,6 +386,12 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
             is_off_machine(repo, host_dev) for repo in _plan_repositories(db, plan)
         ),
         sources_missing=_sources_missing(plan, repository),
+        # The folders are here, so it may only be a disk that is not connected.
+        repository_missing=(
+            repository is not None
+            and _repository_gone(repository)
+            and not _folders_missing(plan)
+        ),
     )
     # Imported here: the kit builds on this module.
     from app.services.recovery_kit import kit_current
@@ -341,6 +400,19 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
     status["kit_prompt"] = status["off_machine"] and not status["kit_current"]
     if repository is None:
         status["adoptable_repositories"] = _adoptable_repositories(db, plan)
+        remote = [
+            repo
+            for repo in _plan_repositories(db, plan)
+            if repo.mode != "observe" and not _on_this_machine(repo)
+        ]
+        if remote and not status["adoptable_repositories"]:
+            # Backing up to a NAS or server only is a choice, not a fault: the
+            # state follows the runs, once one has reached a remote copy.
+            last_snapshot = _last_remote_snapshot(db, plan, remote)
+            state = _state(finished, active, read_all, last_snapshot is not None)
+            if state == "protected" and last_snapshot is None:
+                state = "warning"
+            status.update(remote_only=True, last_snapshot_at=last_snapshot, state=state)
     return status
 
 
@@ -403,7 +475,9 @@ async def _activate_restore_check(
 async def repoint(db: Session, user: User) -> dict:
     """Point This machine at the host Borg UI runs on now. Folders and
     excludes are worked out again; a local repository that is gone is
-    replaced, and its record is kept, renamed and unlinked. With only the
+    replaced, and its record is kept and unlinked. It may be on a disk that is
+    only unplugged, so its name and path change only when it holds the default
+    folder and nothing else backs up to it. With only the
     repository deleted (#1764), a new one is created and the plan keeps its
     folders and excludes."""
     async with tm._setup_lock:
@@ -424,39 +498,43 @@ async def repoint(db: Session, user: User) -> dict:
                     source_type="local", source_directories=sources
                 )
             )
-            if repository is not None and not _repository_gone(repository):
-                # It stays, and may not be where this host's default is.
+            if repository is not None:
+                # It may not be where this host's default is, and one that is
+                # gone may come back with its disk.
                 excludes = tm.with_repository_excluded(excludes, repository)
             plan.exclude_patterns = json.dumps(excludes)
             db.commit()
-        if repository is None:
-            # The default folder may hold a repository a user made there.
-            repo_path, _ = tm.free_snapshot_location(
-                db, tm._host_root(), Path(settings.data_dir)
-            )
         if repository is not None and _repository_gone(repository):
             db.query(BackupPlanRepository).filter(
                 BackupPlanRepository.backup_plan_id == plan.id,
                 BackupPlanRepository.repository_id == repository.id,
             ).delete()
             repository.system_role = None
-            # Names and paths are unique and the default folder is the same
-            # on every host, so the kept record moves aside to free both. The
-            # id keeps a second move from clashing with the first.
-            taken = (
-                db.query(Repository.id)
-                .filter(Repository.name == PREVIOUS_HOST_REPOSITORY_NAME)
-                .first()
-            )
-            repository.name = (
-                f"{PREVIOUS_HOST_REPOSITORY_NAME} {repository.id}"
-                if taken
-                else PREVIOUS_HOST_REPOSITORY_NAME
-            )
-            repository.path = f"{repository.path} (previous host {repository.id})"
+            if repository.path == str(repo_path) and not _used_elsewhere(
+                db, plan, repository
+            ):
+                # Names and paths are unique and the default folder is the same
+                # on every host, so the kept record moves aside to free both. The
+                # id keeps a second move from clashing with the first.
+                taken = (
+                    db.query(Repository.id)
+                    .filter(Repository.name == PREVIOUS_HOST_REPOSITORY_NAME)
+                    .first()
+                )
+                repository.name = (
+                    f"{PREVIOUS_HOST_REPOSITORY_NAME} {repository.id}"
+                    if taken
+                    else PREVIOUS_HOST_REPOSITORY_NAME
+                )
+                repository.path = f"{repository.path} (previous host {repository.id})"
             db.commit()
             repository = None
         if repository is None:
+            # The default folder may be in use, or hold a repository a user
+            # made or one that was removed from Borg UI.
+            repo_path, _ = tm.free_snapshot_location(
+                db, tm._host_root(), Path(settings.data_dir)
+            )
             repository = await tm._create_repository(
                 db, user, repo_path, name=tm.free_repository_name(db)
             )

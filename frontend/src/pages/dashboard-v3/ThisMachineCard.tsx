@@ -10,6 +10,7 @@ import {
   KeyRound,
   Monitor,
   RefreshCw,
+  Server,
   ShieldCheck,
   ShieldOff,
   XCircle,
@@ -335,7 +336,7 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
         />
       ) : (
         <Stack spacing={1.75}>
-          {status.repository_id === null ? (
+          {status.repository_id === null && !status.remote_only ? (
             <NoRepositoryNotice
               repositories={status.adoptable_repositories ?? []}
               canManage={canManage}
@@ -372,20 +373,44 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
                       : t('dashboard.thisMachine.notYet')
                   }
                 />
-                <Fact
-                  label={t('dashboard.thisMachine.spaceUsed')}
-                  value={status.space_used_bytes ? formatBytes(status.space_used_bytes) : '0 B'}
-                />
-                <Fact label={t('dashboard.thisMachine.restoreCheck')} value={checkValue} />
+                {!status.remote_only && (
+                  <>
+                    <Fact
+                      label={t('dashboard.thisMachine.spaceUsed')}
+                      value={status.space_used_bytes ? formatBytes(status.space_used_bytes) : '0 B'}
+                    />
+                    <Fact label={t('dashboard.thisMachine.restoreCheck')} value={checkValue} />
+                  </>
+                )}
               </Box>
 
-              <ThisMachineTimeline snapshots={status.timeline} browseHref={props.browseHref} />
+              {status.remote_only ? (
+                <Notice icon={Server} color={T.blue}>
+                  {t('dashboard.thisMachine.remoteOnly')}{' '}
+                  {canManage && (
+                    <Button
+                      size="small"
+                      onClick={props.onRepoint}
+                      disabled={props.repointing}
+                      sx={INLINE_BUTTON}
+                    >
+                      {t('dashboard.thisMachine.addLocalCopy')}
+                    </Button>
+                  )}
+                </Notice>
+              ) : (
+                <ThisMachineTimeline snapshots={status.timeline} browseHref={props.browseHref} />
+              )}
             </>
           )}
 
           {status.sources_missing && (
             <Notice icon={FolderX} color={T.amber}>
-              {t('dashboard.thisMachine.moved')}{' '}
+              {t(
+                status.repository_missing
+                  ? 'dashboard.thisMachine.repositoryMissing'
+                  : 'dashboard.thisMachine.moved'
+              )}{' '}
               {canManage && (
                 <Button
                   size="small"

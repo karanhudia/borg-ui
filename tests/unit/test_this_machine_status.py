@@ -20,6 +20,8 @@ from app.database.models import (
     RcloneRemote,
     Repository,
     RepositoryStorage,
+    ScheduledJob,
+    ScheduledJobRepository,
     SystemSettings,
 )
 from app.services import this_machine as tm
@@ -873,3 +875,141 @@ async def test_a_new_repository_keeps_the_plans_folders_and_excludes(
     assert json.loads(plan.source_directories) == [str(host / "etc")]
     excludes = json.loads(plan.exclude_patterns)
     assert "*/my-own-exclude" in excludes and created.path in excludes
+
+
+async def _repoint(test_db, admin_user):
+    with (
+        patch(
+            "app.api.repositories.initialize_borg_repository",
+            new=AsyncMock(return_value={"success": True}),
+        ),
+        patch("app.api.repositories.mqtt_service.sync_state_with_db"),
+    ):
+        await tms.repoint(test_db, admin_user)
+    test_db.expire_all()
+
+
+@pytest.mark.unit
+async def test_repoint_leaves_an_unplugged_disk_as_it_is(
+    test_db, host, admin_user, tmp_path
+):
+    """An adopted repository on a USB disk another plan also uses: unplugging
+    it and re-pointing must not break that plan."""
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    disk = _rebuilt(test_db, plan, tmp_path)
+    other = BackupPlan(name="Photos", source_directories=json.dumps(["/photos"]))
+    test_db.add(other)
+    test_db.commit()
+    _link(test_db, other, disk, 1)
+    await tms.adopt_repository(test_db, admin_user, disk.id)
+    disk_id, name, path = disk.id, disk.name, disk.path
+
+    (Path(path) / "config").unlink()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["repository_missing"] is True
+
+    await _repoint(test_db, admin_user)
+    kept = test_db.get(Repository, disk_id)
+    assert (kept.name, kept.path, kept.system_role) == (name, path, None)
+    links = test_db.query(BackupPlanRepository).filter_by(repository_id=disk_id)
+    assert [link.backup_plan_id for link in links] == [other.id]
+    current = tm.system_repository(test_db)
+    # The deleted repository's files are still in the default folder (#1717).
+    assert current.id != disk_id and current.path == f"{host}/var/backups/borg-ui-2"
+    # The disk may come back under one of the plan's folders.
+    assert path in json.loads(test_db.get(BackupPlan, plan.id).exclude_patterns)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("used_by", ["plan", "schedule", "schedule_link", "path"])
+async def test_repoint_keeps_the_default_folder_of_a_shared_repository(
+    test_db, host, admin_user, used_by
+):
+    plan, shared = _system(test_db, host)
+    shared_id, path = shared.id, shared.path
+    if used_by == "plan":
+        other = BackupPlan(name="Photos", source_directories=json.dumps(["/photos"]))
+        test_db.add(other)
+        test_db.commit()
+        _link(test_db, other, shared, 1)
+    else:
+        job = ScheduledJob(
+            name="Nightly",
+            cron_expression="0 2 * * *",
+            repository_id=shared_id if used_by == "schedule" else None,
+            repository=path if used_by == "path" else None,
+        )
+        test_db.add(job)
+        test_db.commit()
+        if used_by == "schedule_link":
+            test_db.add(
+                ScheduledJobRepository(
+                    scheduled_job_id=job.id, repository_id=shared_id, execution_order=1
+                )
+            )
+            test_db.commit()
+    (Path(path) / "config").unlink()
+
+    await _repoint(test_db, admin_user)
+    kept = test_db.get(Repository, shared_id)
+    assert (kept.path, kept.system_role) == (path, None)
+    assert tm.system_repository(test_db).path == f"{path}-2"
+
+
+def _nas_only(test_db, host):
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    nas = Repository(
+        name="NAS",
+        path="/srv/borg",
+        repository_type="ssh",
+        mode="full",
+        # Another plan's backup must not count for this one.
+        last_backup=NOW,
+    )
+    test_db.add(nas)
+    test_db.commit()
+    _link(test_db, plan, nas, 1)
+    return plan, nas
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "run_status, copy_status, expected, has_snapshot",
+    [
+        ("completed", "completed", "protected", True),
+        ("completed_with_warnings", "completed_with_warnings", "warning", True),
+        ("failed", "failed", "failed", False),
+        # A run from before the NAS joined says nothing about the NAS.
+        ("completed", None, "warning", False),
+    ],
+)
+def test_a_plan_that_only_backs_up_to_a_nas_follows_its_runs(
+    test_db, host, run_status, copy_status, expected, has_snapshot
+):
+    plan, nas = _nas_only(test_db, host)
+    run = _run(test_db, plan, run_status)
+    if copy_status:
+        test_db.add(
+            BackupPlanRunRepository(
+                backup_plan_run_id=run.id,
+                repository_id=nas.id,
+                status=copy_status,
+                completed_at=run.completed_at,
+            )
+        )
+        test_db.commit()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["remote_only"] is True and status["repository_id"] is None
+    assert status["state"] == expected
+    assert status["last_snapshot_at"] == (run.completed_at if has_snapshot else None)
+
+
+@pytest.mark.unit
+def test_a_watched_remote_repository_is_no_backup(test_db, host):
+    _, nas = _nas_only(test_db, host)
+    nas.mode = "observe"
+    test_db.commit()
+    status = tms.build_status(test_db, now=NOW)
+    assert status["remote_only"] is False and status["state"] == "warning"

@@ -75,6 +75,8 @@ class ThisMachineStatus(BaseModel):
     off_machine: bool
     in_data_volume: bool
     sources_missing: bool
+    repository_missing: bool = False
+    remote_only: bool = False
     nudge_dismissed_until: Optional[datetime] = None
     kit_current: bool
     kit_prompt: bool

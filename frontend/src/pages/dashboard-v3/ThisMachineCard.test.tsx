@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen } from '@testing-library/react'
 import { renderWithProviders } from '../../test/test-utils'
 import { ThisMachineCard, type ThisMachineCardProps } from './ThisMachineCard'
-import { noRepositoryStatus, notSetUpStatus, protectedStatus } from './thisMachineFixtures'
+import {
+  noRepositoryStatus,
+  notSetUpStatus,
+  protectedStatus,
+  remoteOnlyStatus,
+} from './thisMachineFixtures'
 import type { ThisMachineStatus } from './useThisMachine'
 
 const NOW = new Date(Date.UTC(2026, 10, 28, 12, 0))
@@ -97,6 +102,22 @@ describe('ThisMachineCard', () => {
     renderCard(noRepositoryStatus, { canManage: false, onAdopt: vi.fn() })
     expect(screen.getByText(/own repository was deleted/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Use / })).not.toBeInTheDocument()
+  })
+
+  it('suggests connecting the disk when only the repository is missing', () => {
+    renderCard({ sources_missing: true, repository_missing: true })
+    expect(screen.getByText(/connect it again/)).toBeInTheDocument()
+    expect(screen.queryByText(/folders aren't on this host/)).not.toBeInTheDocument()
+  })
+
+  it('shows a plan that only backs up elsewhere as protected', () => {
+    const { onRepoint } = renderCard(remoteOnlyStatus)
+    expect(screen.getByText('Protected')).toBeInTheDocument()
+    expect(screen.getByText('Last snapshot')).toBeInTheDocument()
+    expect(screen.queryByText('Space used')).not.toBeInTheDocument()
+    expect(screen.queryByText(/own repository was deleted/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add a local copy' }))
+    expect(onRepoint).toHaveBeenCalled()
   })
 
   it('nudges only while every copy is on this disk and not dismissed', () => {
