@@ -358,9 +358,10 @@ def _create_html_email(title: str, content_blocks: list, footer: str = None) -> 
     Create a well-formatted HTML email template.
 
     Args:
-        title: Email title
-        content_blocks: List of content sections (each is a dict with 'label' and 'value' or 'html')
-        footer: Optional footer text
+        title: Email title, as HTML (it carries the status badge)
+        content_blocks: List of content sections (each is a dict with 'label' and 'value' or 'html').
+            Labels and values are plain text and escaped here; 'html' is inserted as it is.
+        footer: Optional footer text, as HTML
 
     Returns:
         HTML string
@@ -488,8 +489,8 @@ def _create_html_email(title: str, content_blocks: list, footer: str = None) -> 
         elif "label" in block and "value" in block:
             html_parts.append(f"""
             <div class="info-row">
-                <div class="info-label">{block["label"]}:</div>
-                <div class="info-value">{block["value"]}</div>
+                <div class="info-label">{escape(str(block["label"]))}:</div>
+                <div class="info-value">{escape(str(block["value"]))}</div>
             </div>
 """)
 
@@ -626,13 +627,14 @@ def _append_json_to_body(
 
 
 def _plain(db: Session, settings, title: str, body: str, build_personal):
-    """A plain-text body, the same for email and chat. Instance services get
-    the message for every repository; a personal service gets one built by
+    """A plain-text body, the same for email and chat; escaped for email, which
+    is sent as HTML. Instance services get the message for every repository; a
+    personal service gets one built by
     ``build_personal(repository_ids)`` from the repositories it covers, or
     none when that returns None."""
     for setting in settings:
         if setting.owner_user_id is None:
-            yield setting, title, body, body
+            yield setting, title, escape(body), body
             continue
         # No single event repository: the recheck before delivery asks only
         # for an active owner. Clear what an earlier event in this session
@@ -641,7 +643,7 @@ def _plain(db: Session, settings, title: str, body: str, build_personal):
         repository_ids = _visible_repository_ids(db, setting)
         personal = build_personal(repository_ids) if repository_ids else None
         if personal:
-            yield setting, personal[0], personal[1], personal[1]
+            yield setting, personal[0], escape(personal[1]), personal[1]
 
 
 # The database work below runs through `run_off_loop`: its threads are not
@@ -1198,7 +1200,7 @@ class NotificationService:
         error_html = f"""
         <div class="error-box">
             <strong>Error Details:</strong>
-            <pre>{error_message}</pre>
+            <pre>{escape(str(error_message))}</pre>
         </div>"""
         content_blocks.append({"html": error_html})
 
@@ -1429,7 +1431,7 @@ class NotificationService:
         warning_html = f"""
         <div class="warning-box" style="background-color: #fff3cd; border-left: 4px solid #ffc107; padding: 12px; margin: 10px 0; border-radius: 4px;">
             <strong style="color: #856404;">Warning Details:</strong>
-            <pre style="margin: 8px 0 0 0; color: #856404;">{warning_message}</pre>
+            <pre style="margin: 8px 0 0 0; color: #856404;">{escape(str(warning_message))}</pre>
         </div>"""
         content_blocks.append({"html": warning_html})
 
@@ -1689,25 +1691,23 @@ class NotificationService:
 
         # Build content blocks
         content_blocks = [
-            {"label": "Archive", "value": escape(archive_name)},
+            {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": escape(
-                    f"{repo.name if repo else repository_name} ({repo_type})"
-                ),
+                "value": f"{repo.name if repo else repository_name} ({repo_type})",
             },
         ]
 
         # Add path if repository found
         if repo:
             content_blocks.append(
-                {"label": "Location", "value": escape(_sanitize_ssh_url(repo.path))}
+                {"label": "Location", "value": _sanitize_ssh_url(repo.path)}
             )
 
         error_html = f"""
         <div class="error-box">
             <strong>Error Details:</strong>
-            <pre>{escape(error_message)}</pre>
+            <pre>{escape(str(error_message))}</pre>
         </div>"""
         content_blocks.append({"html": error_html})
 
@@ -1833,7 +1833,7 @@ class NotificationService:
         error_html = f"""
         <div class="error-box">
             <strong>Error Details:</strong>
-            <pre>{error_message}</pre>
+            <pre>{escape(str(error_message))}</pre>
         </div>"""
         content_blocks.append({"html": error_html})
 

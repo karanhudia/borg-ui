@@ -1,8 +1,15 @@
+from html import escape
+
 import pytest
 from types import SimpleNamespace
 from unittest.mock import patch
 from app.services.notification_service import notification_service
-from app.database.models import Repository, NotificationSettings
+from app.database.models import (
+    NotificationSettings,
+    Repository,
+    SystemSettings,
+    User,
+)
 
 
 @pytest.fixture
@@ -1451,8 +1458,6 @@ async def test_restore_failure_escapes_only_html_notification_values(
     include_json,
     monkeypatch,
 ):
-    from html import escape
-
     # Exercise the JSON attachment path even for an HTML transport; the
     # renderer must be safe independently of today's transport-selection policy.
     monkeypatch.setattr(
@@ -1500,3 +1505,227 @@ def test_json_webhook_keeps_literal_payload_when_diagnostics_contain_html(is_htm
         )
         == payload
     )
+
+
+def _marked(name):
+    return f'<b>{name}</b> & "{name}"'
+
+
+# sender, trigger column, arguments after the repository, values the body shows
+_NOTIFICATIONS_WITH_OUTSIDE_VALUES = [
+    (
+        "send_backup_start",
+        "notify_on_backup_start",
+        {
+            "archive_name": _marked("archive"),
+            "source_directories": [_marked("source")],
+        },
+        ["archive", "source"],
+    ),
+    (
+        "send_backup_success",
+        "notify_on_backup_success",
+        {"archive_name": _marked("archive")},
+        ["archive"],
+    ),
+    (
+        "send_backup_failure",
+        "notify_on_backup_failure",
+        {"error_message": _marked("error")},
+        ["error"],
+    ),
+    (
+        "send_backup_warning",
+        "notify_on_backup_warning",
+        {"archive_name": _marked("archive"), "warning_message": _marked("warning")},
+        ["archive", "warning"],
+    ),
+    (
+        "send_restore_success",
+        "notify_on_restore_success",
+        {"archive_name": _marked("archive"), "target_path": _marked("target")},
+        ["archive", "target"],
+    ),
+    (
+        "send_restore_failure",
+        "notify_on_restore_failure",
+        {"archive_name": _marked("archive"), "error_message": _marked("error")},
+        ["archive", "error"],
+    ),
+    (
+        "send_schedule_failure",
+        "notify_on_schedule_failure",
+        {"schedule_name": _marked("schedule"), "error_message": _marked("error")},
+        ["schedule", "error"],
+    ),
+    (
+        "send_restore_check_completion",
+        "notify_on_restore_check_failure",
+        {
+            "repository_path": _marked("path"),
+            "status": "failed",
+            "mode": "probe_paths",
+            "archive_name": _marked("archive"),
+            "probe_paths": [_marked("probe")],
+            "error_message": _marked("error"),
+        },
+        ["archive", "probe", "error"],
+    ),
+    (
+        "send_check_completion",
+        "notify_on_check_failure",
+        {
+            "repository_path": _marked("path"),
+            "status": "failed",
+            "error_message": _marked("error"),
+        },
+        ["error"],
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("service_url", "is_html"),
+    [
+        ("mailto://user:pass@smtp.example.com", True),
+        ("slack://token/channel", False),
+    ],
+)
+@pytest.mark.parametrize(
+    ("sender", "trigger", "arguments", "shown"),
+    _NOTIFICATIONS_WITH_OUTSIDE_VALUES,
+    ids=[case[0] for case in _NOTIFICATIONS_WITH_OUTSIDE_VALUES],
+)
+async def test_outside_values_are_escaped_once_in_html_only(
+    test_db,
+    mock_apprise,
+    mock_repository,
+    sender,
+    trigger,
+    arguments,
+    shown,
+    service_url,
+    is_html,
+):
+    mock_repository.name = _marked("repository")
+    mock_repository.path = _marked("path")
+    test_db.add(
+        NotificationSettings(
+            name="Alert",
+            service_url=service_url,
+            enabled=True,
+            monitor_all_repositories=True,
+            **{trigger: True},
+        )
+    )
+    test_db.commit()
+    mock_apprise.return_value.notify.return_value = True
+
+    await getattr(notification_service, sender)(
+        test_db, repository_name=mock_repository.name, **arguments
+    )
+
+    body = mock_apprise.return_value.notify.call_args.kwargs["body"]
+    for value in map(_marked, ["repository", "path", *shown]):
+        if is_html:
+            assert escape(value) in body
+            assert value not in body
+            assert escape(escape(value)) not in body
+        else:
+            assert value in body
+            assert escape(value) not in body
+    if is_html:
+        # The status badge in the title is markup of our own
+        assert '<span style="background-color:' in body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sender", "trigger", "arguments"),
+    [
+        ("send_backup_failure", "notify_on_backup_failure", {"error_message": None}),
+        (
+            "send_backup_warning",
+            "notify_on_backup_warning",
+            {"archive_name": "archive", "warning_message": None},
+        ),
+        (
+            "send_restore_failure",
+            "notify_on_restore_failure",
+            {"archive_name": "archive", "error_message": None},
+        ),
+    ],
+)
+async def test_html_mail_is_sent_without_a_message(
+    test_db, mock_apprise, mock_repository, sender, trigger, arguments
+):
+    """A job can end without an error message; its mail still goes out."""
+    test_db.add(
+        NotificationSettings(
+            name="Alert",
+            service_url="mailto://user:pass@smtp.example.com",
+            enabled=True,
+            monitor_all_repositories=True,
+            **{trigger: True},
+        )
+    )
+    test_db.commit()
+    mock_apprise.return_value.notify.return_value = True
+
+    await getattr(notification_service, sender)(
+        test_db, repository_name=mock_repository.name, **arguments
+    )
+
+    assert mock_apprise.return_value.notify.call_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("personal", [False, True])
+@pytest.mark.parametrize("sender", ["send_stale_backup_alert", "send_backup_report"])
+async def test_plain_bodies_are_escaped_for_mail_only(
+    test_db, mock_apprise, mock_repository, sender, personal
+):
+    """Alerts and reports are plain text, but mail services get them as HTML."""
+    owner = None
+    if personal:
+        owner = User(username="owner", password_hash="x", role="admin", is_active=True)
+        test_db.add_all([owner, SystemSettings(personal_notifications_enabled=True)])
+        test_db.flush()
+    for service_url in ("mailto://user:pass@smtp.example.com", "slack://token/channel"):
+        test_db.add(
+            NotificationSettings(
+                name=service_url,
+                service_url=service_url,
+                enabled=True,
+                monitor_all_repositories=True,
+                notify_on_stale_backup=True,
+                notify_on_backup_report=True,
+                owner_user_id=owner.id if owner else None,
+            )
+        )
+    test_db.commit()
+    mock_apprise.return_value.notify.return_value = True
+    name = _marked("repository")
+
+    if sender == "send_stale_backup_alert":
+        stale = SimpleNamespace(
+            id=mock_repository.id,
+            name=name,
+            mode="full",
+            path="/repos/stale",
+            reason="stale",
+            days_since_backup=5,
+        )
+        await notification_service.send_stale_backup_alert(test_db, [stale], 3)
+    else:
+        body = f"Stale:\n- {name}"
+        await notification_service.send_backup_report(
+            test_db, "Report", body, lambda repository_ids: ("Report", body)
+        )
+
+    mail, chat = [
+        call.kwargs["body"] for call in mock_apprise.return_value.notify.call_args_list
+    ]
+    assert name in chat
+    assert mail == escape(chat)
