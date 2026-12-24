@@ -137,7 +137,7 @@ LABEL org.opencontainers.image.url="https://github.com/karanhudia/borg-ui"
 LABEL org.opencontainers.image.documentation="https://github.com/karanhudia/borg-ui/blob/main/README.md"
 LABEL org.opencontainers.image.source="https://github.com/karanhudia/borg-ui"
 LABEL org.opencontainers.image.licenses="MIT"
-LABEL com.borg-ui.icon.color="#00dd00"
+LABEL com.borg-ui.icon.color="#059669"
 
 WORKDIR /app
 

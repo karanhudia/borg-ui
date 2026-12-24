@@ -226,31 +226,18 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
                   background: 'radial-gradient(circle, rgba(0,221,0,0.2) 0%, transparent 70%)',
                 }}
               />
-              <div
+              <img
+                src={`${BASE_PATH}${import.meta.env.BASE_URL}logo.svg`}
+                alt="BorgUI"
                 style={{
+                  position: 'relative',
+                  display: 'block',
                   width: 72,
                   height: 72,
                   borderRadius: 30,
-                  background: 'linear-gradient(135deg, #065f46 0%, #059669 100%)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 11,
                   boxShadow: '0 4px 14px rgba(5,150,105,0.4)',
-                  flexShrink: 0,
                 }}
-              >
-                <img
-                  src={`${BASE_PATH}/logo.png`}
-                  alt="BorgUI"
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'contain',
-                    filter: 'brightness(2.2) contrast(1.1)',
-                  }}
-                />
-              </div>
+              />
             </div>
 
             {/* App name */}
