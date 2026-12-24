@@ -7,6 +7,7 @@ without that server does not collect it.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -18,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from tests.borg_ops.client import Api
-from tests.borg_ops.control import BorgControl, end_process
+from tests.borg_ops.control import BorgControl, end_process, end_remote_process
 from tests.borg_ops.drivers import DRIVERS, BorgDriver, Repo
 from tests.borg_ops.notifications import Receiver
 
@@ -41,15 +42,41 @@ def pytest_addoption(parser):
 def pytest_generate_tests(metafunc):
     """Every case runs once per selected Borg major, and its name starts with
     it (`borg1-…`, `borg2-…`). A test module lists its further axes in
-    CASE_AXES, parametrised after the major in that order."""
-    if "major" in metafunc.fixturenames:
-        majors = metafunc.config.getoption("--borg-major") or sorted(DRIVERS)
-        metafunc.parametrize(
-            "major", sorted(set(majors)), ids=lambda m: f"borg{m}", scope="session"
-        )
-    for axis, values in getattr(metafunc.module, "CASE_AXES", {}).items():
-        if axis in metafunc.fixturenames:
-            metafunc.parametrize(axis, list(values))
+    CASE_AXES, parametrised after the major in that order.
+
+    Where the repository lies is one more axis: every case runs on a local
+    repository, and those a module's ON_SSH(major, **case) picks also on one
+    reached over SSH, named with `ssh` after the major
+    (`borg2-ssh-prune-success`). ON_SSH sees the case's own axes, so an
+    operation added to the table joins the SSH cases its courses select
+    without a change here."""
+    axes = {
+        axis: list(values)
+        for axis, values in getattr(metafunc.module, "CASE_AXES", {}).items()
+        if axis in metafunc.fixturenames
+    }
+    on_ssh = getattr(metafunc.module, "ON_SSH", None)
+    if "major" not in metafunc.fixturenames:
+        for axis, values in axes.items():
+            metafunc.parametrize(axis, values)
+        return
+    majors = sorted(set(metafunc.config.getoption("--borg-major") or DRIVERS))
+    if on_ssh is None or "location" not in metafunc.fixturenames:
+        metafunc.parametrize("major", majors, ids=lambda m: f"borg{m}", scope="session")
+        for axis, values in axes.items():
+            metafunc.parametrize(axis, values)
+        return
+    names = list(axes)
+    params, ids = [], []
+    for major in majors:
+        for case in itertools.product(*axes.values()):
+            params.append((major, "local", *case))
+            ids.append("-".join((f"borg{major}", *map(str, case))))
+        for case in itertools.product(*axes.values()):
+            if on_ssh(major=major, **dict(zip(names, case))):
+                params.append((major, "ssh", *case))
+                ids.append("-".join((f"borg{major}", "ssh", *map(str, case))))
+    metafunc.parametrize(["major", "location", *names], params, ids=ids)
 
 
 @pytest.fixture(scope="session")
@@ -144,8 +171,54 @@ def workdir(request) -> Path:
 
 
 @pytest.fixture
-def make_repo(driver: BorgDriver, workdir: Path):
-    """A fresh repository with a small source tree."""
+def location() -> str:
+    """Where the repository lies; a case on the SSH axis gets `ssh`."""
+    return "local"
+
+
+_ssh = {}
+
+
+def _ssh_connection(api: Api) -> int:
+    """The id of the server's SSH connection to the suite's sshd (inside.sh),
+    made once: the server's system key, authorised there, and a connection
+    test that pins the host key."""
+    if "connection" in _ssh:
+        return _ssh["connection"]
+    problem = os.environ.get("BORG_OPS_E2E_SSH_PROBLEM")
+    if problem or not os.environ.get("BORG_OPS_E2E_SSH_HOST"):
+        pytest.fail(
+            f"no SSH target: {problem or 'inside.sh set none up'}", pytrace=False
+        )
+    existing = api.get("/api/ssh-keys/system-key")
+    if existing.get("exists"):
+        key = existing["ssh_key"]
+    else:
+        key = api.post(
+            "/api/ssh-keys/generate",
+            {"name": "borg-ops-e2e", "key_type": "ed25519"},
+            expected=(200, 201),
+        )["ssh_key"]
+    authorized = Path(os.environ["BORG_OPS_E2E_SSH_AUTHORIZED_KEYS"])
+    with authorized.open("a", encoding="utf-8") as handle:
+        handle.write(key["public_key"].strip() + "\n")
+    connection = api.post(
+        f"/api/ssh-keys/{key['id']}/test-connection",
+        {
+            "host": os.environ["BORG_OPS_E2E_SSH_HOST"],
+            "username": os.environ["BORG_OPS_E2E_SSH_USER"],
+            "port": int(os.environ["BORG_OPS_E2E_SSH_PORT"]),
+        },
+    )["connection"]
+    assert connection["status"] == "connected", connection
+    _ssh["connection"] = connection["id"]
+    return connection["id"]
+
+
+@pytest.fixture
+def make_repo(driver: BorgDriver, api: Api, workdir: Path, location: str):
+    """A fresh repository with a small source tree, in the work dir or, on
+    the SSH axis, on the suite's sshd (same machine, other user)."""
 
     def make(files: int = 3, encrypted: bool = False) -> Repo:
         source = workdir / "src"
@@ -153,6 +226,16 @@ def make_repo(driver: BorgDriver, workdir: Path):
         for index in range(files):
             (source / f"file-{index}.txt").write_text(
                 f"borg operations e2e {index}\n", encoding="utf-8"
+            )
+        if location == "ssh":
+            connection_id = _ssh_connection(api)  # fails with the setup's reason
+            path = Path(os.environ["BORG_OPS_E2E_SSH_ROOT"]) / workdir.name
+            return driver.create_repository(
+                workdir.name,
+                path,
+                [source],
+                encrypted=encrypted,
+                connection_id=connection_id,
             )
         return driver.create_repository(
             workdir.name, workdir / "repo", [source], encrypted=encrypted
@@ -168,7 +251,13 @@ def borg_control():
     control_dir = Path(os.environ["BORG_OPS_E2E_CONTROL"])
 
     def control(repo: Repo, command: str, **spec) -> BorgControl:
-        instruction = BorgControl(control_dir, repo.path, command, **spec)
+        instruction = BorgControl(
+            control_dir,
+            repo.local_path,
+            command,
+            over_ssh=repo.path.startswith("ssh://"),
+            **spec,
+        )
         made.append(instruction)
         return instruction
 
@@ -179,6 +268,8 @@ def borg_control():
         # not outlive the run; the case has reported it already.
         for pid in instruction.pids():
             end_process(pid)
+        for pid in instruction.remote_pids():
+            end_remote_process(pid)
 
 
 @pytest.fixture

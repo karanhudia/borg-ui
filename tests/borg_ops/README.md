@@ -1,10 +1,11 @@
 # Borg operations end-to-end suite
 
 Runs backup, check, compact, prune, delete and restore through the HTTP API of
-a live Borg UI server with real Borg, on Borg 1 and Borg 2, and checks what the
-job, the repository and, for a restore, its destination look like afterwards.
-It covers the server-side process handling of these operations: how a job
-ends when Borg succeeds, warns or fails, and what a cancel leaves behind.
+a live Borg UI server with real Borg, on Borg 1 and Borg 2, on local
+repositories and on repositories reached over SSH, and checks what the job,
+the repository and, for a restore, its destination look like afterwards. It
+covers the server-side process handling of these operations: how a job ends
+when Borg succeeds, warns or fails, and what a cancel leaves behind.
 
 ## Run it
 
@@ -17,11 +18,12 @@ tests/borg_ops/run.sh -k "borg1-prune-warning or pre-cancel"
 
 Only Docker is needed. `run.sh` starts the runtime base image the `Dockerfile`
 pins, with the checkout mounted read-only and a Redis beside it, the way the CI
-smoke jobs run. Inside, `inside.sh` installs `requirements-dev.txt`, starts the
-server with `uvicorn` on SQLite, and runs pytest.
+smoke jobs run. Inside, `inside.sh` installs `requirements-dev.txt`, starts an
+sshd for the SSH cases (below), starts the server with `uvicorn` on SQLite, and
+runs pytest.
 
 Leading `1` / `2` select the Borg majors; everything after them goes to pytest.
-A full run of both majors takes about five minutes.
+A full run of both majors takes about eleven minutes.
 
 The server runs offline (`ACTIVATION_SERVICE_URL=""`, no start-up licence
 sync): it never contacts the licence server and never starts a trial.
@@ -49,21 +51,48 @@ Without the variables the Borg 2 cases are reported as skipped, with that
 reason. With variables that do not give Borg 2, they fail; so does any major
 whose Borg binary the server does not find.
 
+### The SSH target
+
+The repositories reached over SSH lie on an sshd that `inside.sh` starts in the
+same container, on `127.0.0.1:2222` (`BORG_OPS_E2E_SSH_PORT`):
+
+- The image has `ssh` but no `sshd`; `inside.sh` installs `openssh-server`
+  (a few seconds).
+- It logs in as a user `borgops` whose home is in the run's work dir, so Borg's
+  config, cache and security dirs on the remote side go with the run. The
+  repositories lie under that home: same machine, other path and owner.
+- Host key, `sshd_config` and `authorized_keys` are the run's own, in the work
+  dir. Keys only; the server's SSH key is made through its API, authorised
+  there, and the server pins the host key in its own data dir. Nothing of the
+  machine's SSH setup (`~/.ssh`, `/etc/ssh`) is read or changed.
+- The remote `borg serve` runs through the same shims as the server's Borg
+  (`SetEnv PATH` in the sshd's configuration), so a case can steer it too (see
+  "How it is built").
+- A user, a package and `/run/sshd` change the system, so this happens only
+  where `BORG_OPS_E2E_IN_CONTAINER=1` says the machine is the suite's own
+  container: `run.sh` and the CI job set it. Anywhere else, and when the sshd
+  does not come up, the SSH cases fail with the reason; they are never skipped.
+
+Two runs on one machine do not meet: each `run.sh` has its own container and
+network, so the server's port and the sshd's are its own.
+
 ### CI
 
 The job `E2E / Borg operations` in `.github/workflows/tests.yml` runs
-`inside.sh` in the runtime base image. Borg 1 always runs. Borg 2 runs when the
+`inside.sh` in the runtime base image, with `BORG_OPS_E2E_IN_CONTAINER=1` for
+the sshd. Borg 1 always runs. Borg 2 runs when the
 repository has the two secrets `BORG_UI_E2E_INSTANCE_ID` and
 `BORG_UI_E2E_ENTITLEMENT` (same content as the variables above); without them,
 and on pull requests from forks, which never see secrets, its cases are
 reported as skipped and the job stays green. The backend log is uploaded as an
-artifact.
+artifact, with the sshd's log.
 
 ## What a run reports
 
-Every case is named `<major>-<operation>-<course>` (or `<major>-<hook>-<course>`
-for the backup hooks, `<major>-<hook>-restore-<course>` for the restore
-hooks, `<major>-notify-check-<course>` for the notifications of a
+Every case is named `<major>-<operation>-<course>`, and
+`<major>-ssh-<operation>-<course>` on a repository reached over SSH (or
+`<major>-<hook>-<course>` for the backup hooks, `<major>-<hook>-restore-<course>`
+for the restore hooks, `<major>-notify-check-<course>` for the notifications of a
 check, `<major>-delete-cancel_finished` for the delete cancel,
 `<major>-prune-preview` for the preview of a prune), for example
 `borg2-prune-warning`. The run ends with a table of all cases per major and pytest's summary line, which counts passed,
@@ -74,6 +103,7 @@ does not open.
 
 | Axis | Values |
 |---|---|
+| Repository | local; over SSH: `success`, `failure`, `cancel_mid_run`, `second_cancel` of every operation but restore, and the backup's `cancel_finished` and `cancel_dense_output` (Borg 1: without its cancels, see Limits) |
 | Operation | backup, check, compact, prune, delete, restore (the whole archive into a new local directory) |
 | Course | `success`, `warning` (Borg exit code 1), `failure` (exit code 2), `early_cancel` (while Borg is starting), `cancel_mid_run` (while Borg holds the repository lock), `second_cancel` (two cancels in a row) |
 | Backup hooks | pre and post hook from the script library: `success`, `failure`, `cancel` while the script runs (a pre hook: the backup is cancelled; a post hook: the backup is done, the cancel is refused and the hook ends by itself) |
@@ -96,7 +126,8 @@ so none is marked).
 
 After every cancel that stops a job before Borg has changed the archives a case
 checks the same things: the job ends `cancelled`, no
-process of the job is left, no lock of an ended process is left, the repository
+process of the job is left (over SSH: no Borg and no `ssh` on the server, and
+the remote `borg serve` ends by itself once its call is done), no lock of an ended process is left, the repository
 does not report the job as running, the archives are as before and no
 backup job is marked as without its archive, and a check on the repository
 succeeds.
@@ -118,7 +149,7 @@ test_prune_preview.py  the preview of a prune lists every archive
 notifications.py      a webhook that receives the server's notifications
 control.py            tells a Borg command to hold or to end with an exit code
 borg_shim/            the part of that which runs inside Borg
-conftest.py           fixtures, licence import, result table
+conftest.py           fixtures (repository local or over SSH), licence import, result table
 ```
 
 **One suite, one driver per Borg major.** The cases are written once against
@@ -155,6 +186,18 @@ one command on one repository:
 Borg is held has the repository's turn, the backup waits for it, and the case
 ends the listing once the server has taken the cancel.
 
+A `hold` also ends when the case releases its instruction.
+
+**Over SSH** Borg 1 opens and locks the repository in the `borg serve` on the
+other side, so that is where a `hold` has to happen. The shim of the client
+names its instruction in the environment of its `ssh`
+(`-o SetEnv=BORG_OPS_E2E_INSTRUCTION=…`, the one variable the suite's sshd
+accepts), and the shim of that `borg serve` applies the hold and records its
+PID. The name on the `ssh` command line is also how a case finds the job's
+`ssh` on the server. `exit_code`, `hold_at_start` and `hold_at_end` act on the
+client, whose exit code the server sees. Borg 2 opens the repository in the
+client, so its hold happens there as for a local repository.
+
 In a `hold`, Borg handles the server's signal as it would during real work and
 releases its lock itself. The shim also records the PIDs of the Borg processes it matched,
 which is how a case knows that none is left.
@@ -168,5 +211,15 @@ the cases that need it fail saying so.
 - The suite reads the repositories, the server's database and its processes
   directly, so it runs on the same machine as the server (in the container).
   It is not collected by a bare `pytest`; `inside.sh` sets what it needs.
-- Local repositories only. Not covered: mount, remote SSH repositories, restore
-  to or from SSH, restore of selected paths, This machine, managed agents.
+- Not covered: mount, restore to or from SSH, restore of selected paths,
+  backups of a remote source, This machine, managed agents. Repositories over
+  SSH only with key logins, on the suite's own sshd.
+- On Borg 1 a repository over SSH stays locked after a cancelled check or
+  compact until the remote `borg serve` has finished its current call: it
+  notices that its client has gone only then. Borg 2 is not affected. The
+  cases release their hold and wait for that end.
+- Borg 1 over SSH runs without its cancel cases (`cancel_mid_run`,
+  `second_cancel`, `backup-cancel_dense_output`): the server ends a Borg 1
+  client that does not stop on SIGTERM with SIGKILL, and its `ssh` stays
+  behind; with remote output pending that `ssh` also keeps the `borg serve`
+  and its lock. They come with the fix.

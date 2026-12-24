@@ -51,6 +51,7 @@ docker run --rm --name "$id" --network "$id" \
   -v "$ROOT:/src:ro" \
   -v borgops-e2e-pip-cache:/root/.cache/pip \
   -e REDIS_HOST="$id-redis" \
+  -e BORG_OPS_E2E_IN_CONTAINER=1 \
   -e BORG_UI_E2E_INSTANCE_ID \
   -e BORG_UI_E2E_ENTITLEMENT \
   ${artifacts[@]+"${artifacts[@]}"} \

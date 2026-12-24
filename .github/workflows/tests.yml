@@ -1250,6 +1250,8 @@ jobs:
         run: tests/borg_ops/inside.sh
         env:
           REDIS_HOST: redis
+          # The job's own container: inside.sh may add the sshd it needs.
+          BORG_OPS_E2E_IN_CONTAINER: "1"
           BORG_UI_E2E_INSTANCE_ID: ${{ secrets.BORG_UI_E2E_INSTANCE_ID }}
           BORG_UI_E2E_ENTITLEMENT: ${{ secrets.BORG_UI_E2E_ENTITLEMENT }}
           BORG_OPS_E2E_ARTIFACTS: logs

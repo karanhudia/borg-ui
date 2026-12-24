@@ -14,7 +14,8 @@ file into $BORG_OPS_E2E_CONTROL (see `control.py`):
     {"repo": "/tmp/.../repo", "command": "prune", "exit_code": 1}
 
 - `hold`: once the repository is open, and so locked by this process, wait
-  that many seconds before the command does its work. This is the cancel
+  that many seconds, or until the test releases the instruction, before the
+  command does its work. This is the cancel
   window: a test cancels while Borg holds the lock, on any machine speed.
 - `dense_output`: write log lines without a pause during that wait, and a
   megabyte more once a signal has ended it, before Borg shuts down.
@@ -32,6 +33,11 @@ Every Borg process an instruction matched appends its PID to `<name>.pids`,
 and a held one writes `<name>.held` (or `<name>.started`, `<name>.finished`)
 when its wait starts, so a test knows when the window is open and which
 processes must be gone after a cancel.
+For a repository at an ssh:// URL the client hands the instruction on to the
+`borg serve` it starts through ssh: Borg 1 opens and locks the repository
+there, so that is where a `hold` takes effect. That serve runs as another user
+and writes its markers to `serve/` in the control dir: `<name>.serve.pids`, and
+`<name>.held` for a hold.
 Dry runs are never matched: the server runs `prune --dry-run` on its own for
 the retention preview.
 """
@@ -46,6 +52,10 @@ import time
 _DENSE_LINE = b"dense output ".ljust(1023, b".") + b"\n"
 
 
+def _haystack():
+    return sys.argv[1:] + [os.environ.get("BORG_REPO", "")]
+
+
 def _instruction():
     control_dir = os.environ.get("BORG_OPS_E2E_CONTROL", "")
     if not control_dir or not os.path.isdir(control_dir):
@@ -53,7 +63,7 @@ def _instruction():
     argv = sys.argv[1:]
     if "--dry-run" in argv or "-n" in argv:
         return None
-    haystack = argv + [os.environ.get("BORG_REPO", "")]
+    haystack = _haystack()
     for name in sorted(os.listdir(control_dir)):
         if not name.endswith(".json"):
             continue
@@ -76,9 +86,15 @@ def _record_pid(path):
         handle.write(f"{os.getpid()}\n")
 
 
-def _write_densely(seconds):
+def _held(stem, seconds):
+    """Wait up to `seconds`, or until the test releases the instruction."""
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and os.path.exists(stem + ".json"):
+        yield
+
+
+def _write_densely(stem, seconds):
+    for _ in _held(stem, seconds):
         os.write(2, _DENSE_LINE)
 
 
@@ -91,7 +107,7 @@ def _write_while_stopping():
         os.write(2, _DENSE_LINE)
 
 
-def _hold_after_open(stem, seconds, dense_output):
+def _hold_after_open(stem, seconds, dense_output, marker=None):
     """Wait inside Repository.__enter__, after the lock is taken.
 
     A signal that ends the wait (the server's SIGTERM) leaves through
@@ -116,15 +132,19 @@ def _hold_after_open(stem, seconds, dense_output):
             if held:
                 return result
             held.append(True)
-            _record_pid(stem + ".held")
+            _record_pid((marker or stem) + ".held")
             try:
                 if dense_output:
-                    _write_densely(seconds)
+                    _write_densely(stem, seconds)
                 else:
-                    time.sleep(seconds)
+                    for _ in _held(stem, seconds):
+                        time.sleep(0.05)
             except BaseException:
-                if dense_output:
-                    _write_while_stopping()
+                try:
+                    if dense_output:
+                        _write_while_stopping()
+                except OSError:
+                    pass  # a `borg serve` whose client has gone: nobody reads
                 self.__exit__(*sys.exc_info())
                 raise
             return result
@@ -152,12 +172,50 @@ def _at_exit(stem, code, hold):
     sys.exit = exit_with
 
 
+def _forward_over_ssh(stem):
+    """A repository at an ssh:// URL is opened, and locked, by the `borg serve`
+    the client starts through ssh, so the hold has to happen there. The
+    client names the instruction in the environment of its ssh, and the
+    suite's sshd accepts that one variable (inside.sh)."""
+    rsh = os.environ.get("BORG_RSH") or "ssh"
+    os.environ["BORG_RSH"] = f"{rsh} -o SetEnv=BORG_OPS_E2E_INSTRUCTION={stem}"
+
+
+def _serve_instruction():
+    """The instruction a client forwarded to this `borg serve`, if any."""
+    if "serve" not in sys.argv[1:]:
+        return None
+    stem = os.environ.get("BORG_OPS_E2E_INSTRUCTION", "")
+    control_dir = os.environ.get("BORG_OPS_E2E_CONTROL", "")
+    if not stem or not control_dir or os.path.dirname(stem) != control_dir:
+        return None
+    try:
+        with open(stem + ".json", encoding="utf-8") as handle:
+            return stem, json.load(handle)
+    except (OSError, ValueError):
+        return None  # released since the client started
+
+
 def _apply():
+    served = _serve_instruction()
+    if served is not None:
+        stem, spec = served
+        # Its markers go to a directory of its own: it runs as another user.
+        marker = os.path.join(os.path.dirname(stem), "serve", os.path.basename(stem))
+        _record_pid(marker + ".serve.pids")
+        if spec.get("hold"):
+            _hold_after_open(
+                stem, float(spec["hold"]), bool(spec.get("dense_output")), marker
+            )
+        return
     found = _instruction()
     if found is None:
         return
     stem, spec = found
     _record_pid(stem + ".pids")
+    repo = spec.get("repo", "")
+    if any(arg.startswith("ssh://") and repo in arg for arg in _haystack()):
+        _forward_over_ssh(stem)
     if spec.get("hold_at_start"):
         _record_pid(stem + ".started")
         time.sleep(float(spec["hold_at_start"]))

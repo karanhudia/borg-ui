@@ -3,7 +3,8 @@ majors: one that reaches a Borg that has finished, one through the operation's
 own cancel route, one while Borg writes dense output, and one that comes
 before the run has started its Borg.
 
-Cases are named `<major>-backup-<course>`, e.g. `borg1-backup-cancel_dense_output`.
+Cases are named `<major>-backup-<course>`, e.g. `borg1-backup-cancel_dense_output`,
+and `<major>-ssh-backup-<course>` on a repository reached over SSH.
 """
 
 from __future__ import annotations
@@ -32,6 +33,15 @@ CASE_AXES = {
 }
 
 BACKUP = OPERATIONS["backup"]
+
+
+def ON_SSH(major, finished=None, running=None, starting=None):
+    """Over SSH: a cancel that reaches a Borg which has written its archive,
+    and one while Borg writes without a pause (not yet for Borg 1, whose
+    cancel leaves its ssh behind: README, Limits)."""
+    if running == "backup-cancel_dense_output":
+        return major != 1
+    return finished == "backup-cancel_finished"
 
 
 def test_cancel_of_a_finished_borg(driver, api, make_repo, borg_control, finished):
@@ -74,7 +84,7 @@ def test_cancel_of_a_running_borg(driver, api, make_repo, borg_control, running)
         # For a backup the route answers once Borg has ended and the job has
         # its verdict, not when the cancel is noted.
         assert api.operation(job_id)["status"] == "cancelled"
-    assert_processes_gone(control)
+    assert_processes_gone(control, remote=False)
     assert_left_clean(driver, api, repo, control, BACKUP, job_id, 0)
 
 
