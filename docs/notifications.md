@@ -124,7 +124,7 @@ Payload fields vary by event. Common fields include:
 | `event_type` | Event name, for example `backup_failure` |
 | `timestamp` | Event time |
 | `repository_name` | Repository display name |
-| `repository_path` | Repository path |
+| `repository_path` | Repository path; a password in the address is removed |
 | `archive_name` | Archive name, when relevant |
 | `job_name` | Schedule/job name, when relevant |
 | `error_message` | Failure text, when relevant |

@@ -1729,3 +1729,188 @@ async def test_plain_bodies_are_escaped_for_mail_only(
     ]
     assert name in chat
     assert mail == escape(chat)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("personal", [False, True])
+@pytest.mark.parametrize(
+    "path, shown",
+    [
+        ("ssh://borg@host.example:23/repo", "ssh://host.example:23/repo"),
+        ("ssh://borg:p@ss@host.example:23/repo", "ssh://host.example:23/repo"),
+        ("/repos/user@stale", "/repos/user@stale"),
+        (" ssh://borg:pw@host.example/repo", " ssh://host.example/repo"),
+        ("ssh://borg:p w@host.example/a b@c", "ssh://host.example/a b@c"),
+        ("ssh://borg@host.example/a://b:c@d", "ssh://host.example/a://b:c@d"),
+        ("/repos/a://b:c@d", "/repos/a://b:c@d"),
+        ("https://borg:a/b?c#d@e@host.example/r", "https://host.example/r"),
+        ("https://host.example:8000/r", "https://host.example:8000/r"),
+        (" s3:id:se/c@/ret@https://s3.example/b/r", " s3:https://s3.example/b/r"),
+        ("s3:HTTPS://u:p/w@s3.example/b/r", "s3:HTTPS://s3.example/b/r"),
+        ("s3://id:secret@s3.example/b/r", "s3://s3.example/b/r"),
+        ("b2:profile@/bucket/repo", "b2:/bucket/repo"),
+        ("s3:/bucket/a:b", "s3:/bucket/a:b"),
+        # Accepted: a path with an `@` is shortened too much
+        ("https://host.example/b/a@b", "https://b"),
+    ],
+)
+async def test_stale_backup_alert_shows_the_address_without_its_user_part(
+    test_db, mock_apprise, mock_repository, path, shown, personal
+):
+    owner = None
+    if personal:
+        owner = User(username="owner", password_hash="x", role="admin", is_active=True)
+        test_db.add_all([owner, SystemSettings(personal_notifications_enabled=True)])
+        test_db.flush()
+    for service_url in ("mailto://user:pass@smtp.example.com", "slack://token/channel"):
+        test_db.add(
+            NotificationSettings(
+                name=service_url,
+                service_url=service_url,
+                enabled=True,
+                monitor_all_repositories=True,
+                notify_on_stale_backup=True,
+                owner_user_id=owner.id if owner else None,
+            )
+        )
+    test_db.commit()
+    mock_apprise.return_value.notify.return_value = True
+    stale = SimpleNamespace(
+        id=mock_repository.id,
+        name="Stale Repo",
+        mode="full",
+        path=path,
+        reason="stale",
+        days_since_backup=5,
+    )
+
+    await notification_service.send_stale_backup_alert(test_db, [stale], 3)
+
+    mail, chat = [
+        call.kwargs["body"] for call in mock_apprise.return_value.notify.call_args_list
+    ]
+    line = f"- Stale Repo (full): 5 day(s) since latest archive - {shown}"
+    assert chat.splitlines()[-1] == line
+    assert mail.splitlines()[-1] == line
+
+
+async def _bodies(test_db, mock_apprise, case, service_urls, repository, path):
+    """What the services get for an event of the repository with this path."""
+    sender, trigger, arguments, _ = case
+    for service_url in service_urls:
+        test_db.add(
+            NotificationSettings(
+                name=service_url,
+                service_url=service_url,
+                enabled=True,
+                monitor_all_repositories=True,
+                **{trigger: True},
+            )
+        )
+    test_db.commit()
+    mock_apprise.return_value.notify.return_value = True
+    if "repository_path" in arguments:
+        arguments = {**arguments, "repository_path": path}
+
+    await getattr(notification_service, sender)(
+        test_db, repository_name=repository, **arguments
+    )
+
+    return [
+        call.kwargs["body"] for call in mock_apprise.return_value.notify.call_args_list
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path, shown",
+    [
+        ("ssh://borg:p@ss@host.example:23/repo", "ssh://borg@host.example:23/repo"),
+        ("ssh://borg:a:b@host.example/repo", "ssh://borg@host.example/repo"),
+        ("ssh://borg@host.example:23/repo", "ssh://borg@host.example:23/repo"),
+        ("ssh://borg@[::1]:23/a:b@c", "ssh://borg@[::1]:23/a:b@c"),
+        ("borg@host.example:repo", "borg@host.example:repo"),
+        ("/repos/a:b@c", "/repos/a:b@c"),
+        (" ssh://borg:pw@host.example/repo", " ssh://borg@host.example/repo"),
+        ("ssh://borg:p w@host.example/a b@c", "ssh://borg@host.example/a b@c"),
+        ("ssh://borg:pw@host.example/a://b:c@d", "ssh://borg@host.example/a://b:c@d"),
+        ("/repos/a://b:c@d", "/repos/a://b:c@d"),
+        ("https://borg:a/b?c#d@e@host.example/r", "https://borg@host.example/r"),
+        ("https://borg@host.example:8000/r", "https://borg@host.example:8000/r"),
+        (" s3:id:se/c@/ret@https://s3.example/b/r", " s3:id@https://s3.example/b/r"),
+        ("s3:HTTPS://u:p/w@s3.example/b/r", "s3:HTTPS://u@s3.example/b/r"),
+        ("s3://id:secret@s3.example/b/r", "s3://id@s3.example/b/r"),
+        ("b2:profile@/bucket/repo", "b2:profile@/bucket/repo"),
+        ("s3:/bucket/a:b", "s3:/bucket/a:b"),
+        # Accepted: a path with an `@` is shortened too much
+        ("https://borg@host.example/b/a@b", "https://borg@b"),
+    ],
+)
+@pytest.mark.parametrize(
+    "case",
+    _NOTIFICATIONS_WITH_OUTSIDE_VALUES,
+    ids=[case[0] for case in _NOTIFICATIONS_WITH_OUTSIDE_VALUES],
+)
+async def test_json_address_has_no_password(
+    test_db, mock_apprise, mock_repository, case, path, shown
+):
+    mock_repository.path = path
+
+    [body] = await _bodies(
+        test_db, mock_apprise, case, ["jsons://hook.example/x"], "Test Repo", path
+    )
+
+    data = json_module.loads(body)
+    assert data["repository_name"] == "Test Repo"
+    assert data["repository_path"] == shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    # the two check senders get the name and the path from the repository
+    [c for c in _NOTIFICATIONS_WITH_OUTSIDE_VALUES if "repository_path" not in c[2]],
+    ids=lambda case: case[0],
+)
+async def test_address_of_an_unknown_repository_is_shortened(
+    test_db, mock_apprise, case
+):
+    """Without a repository row the events show the value they were given."""
+    path = "ssh://borg:p@ss@host.example:23/repo"
+
+    mail, chat, webhook = await _bodies(
+        test_db,
+        mock_apprise,
+        case,
+        [
+            "mailto://user:pass@smtp.example.com",
+            "slack://token/channel",
+            "jsons://hook.example/x",
+        ],
+        path,
+        path,
+    )
+
+    for body in (mail, chat):
+        assert "ssh://host.example:23/repo" in body
+        assert "p@ss" not in body
+    data = json_module.loads(webhook)
+    assert data["repository_name"] == "ssh://borg@host.example:23/repo"
+    assert data["repository_path"] == "ssh://borg@host.example:23/repo"
+
+
+@pytest.mark.asyncio
+async def test_schedule_failure_without_a_repository_is_sent(test_db, mock_apprise):
+    arguments = {"schedule_name": "nightly", "error_message": "error"}
+    case = ("send_schedule_failure", "notify_on_schedule_failure", arguments, [])
+
+    _, webhook = await _bodies(
+        test_db,
+        mock_apprise,
+        case,
+        ["slack://token/channel", "jsons://hook.example/x"],
+        None,
+        None,
+    )
+
+    assert json_module.loads(webhook)["repository_path"] is None
