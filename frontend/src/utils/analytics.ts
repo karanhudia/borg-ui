@@ -82,7 +82,7 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null
 let listening = false
 // Page views that arrived before tracking was allowed, with where and when they
 // happened; sent once preferences allow it.
-let pendingPageviews: { path: string; at: string }[] = []
+let pendingPageviews: { path: string; at: string; backend: string }[] = []
 // Read from storage each time, so a switch on any page (login included) counts.
 const activeBackend = (): string => getActiveBackendTarget().id
 // The backend the loaded keys and consent belong to; neither is used for another one.
@@ -496,7 +496,9 @@ export const loadUserPreference = async (): Promise<void> => {
   // Views held before the first load go out now if tracking is allowed, otherwise never.
   const held = pendingPageviews
   pendingPageviews = []
-  if (canTrack()) for (const view of held) enqueue('pageview', undefined, false, view)
+  if (canTrack())
+    for (const view of held)
+      if (view.backend === loadedBackend) enqueue('pageview', undefined, false, view)
 }
 
 const readPreference = async (): Promise<'loaded' | 'failed' | 'stale'> => {
@@ -590,7 +592,11 @@ export const trackPageView = (_path?: string): void => {
   // is off is dropped, even during a reload that turns it on.
   if (!canTrack()) {
     if (!preferenceLoaded && pendingPageviews.length < MAX_BATCH) {
-      pendingPageviews.push({ path: currentRoute(), at: new Date().toISOString() })
+      pendingPageviews.push({
+        path: currentRoute(),
+        at: new Date().toISOString(),
+        backend: activeBackend(),
+      })
     }
     return
   }

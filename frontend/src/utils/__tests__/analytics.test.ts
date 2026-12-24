@@ -386,6 +386,19 @@ describe('analytics gating', () => {
     expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
   })
 
+  it('never sends a view held for one backend under another', async () => {
+    await load()
+    vi.resetModules()
+    const fresh = await import('../analytics')
+    fresh.trackPageView()
+    backend.id = 'remote'
+    localStorage.setItem(getAccessTokenKey('remote'), 'token')
+    await fresh.loadUserPreference()
+    vi.advanceTimersByTime(5000)
+    expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
+    expect(sent().map((e) => e.name)).not.toContain('pageview')
+  })
+
   it('puts one deadline on both requests of a preference read', async () => {
     const a = await load()
     const api = await import('../../services/api')

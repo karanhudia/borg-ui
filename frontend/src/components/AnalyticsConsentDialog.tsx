@@ -6,8 +6,6 @@ import ResponsiveDialog from './shared/ResponsiveDialog'
 import { settingsAPI } from '../services/api'
 import { resetOptOutCache, trackConsentResponse } from '../utils/analytics'
 
-const SLOW_SAVE_MS = 10_000
-
 interface AnalyticsConsentDialogProps {
   open: boolean
   onClose: () => void
@@ -15,15 +13,13 @@ interface AnalyticsConsentDialogProps {
 
 /**
  * Asks once for an answer before the app is used. Both answers close it and the app
- * works the same either way, so it has no other way out unless saving fails or stalls.
+ * works the same either way, so it has no other way out unless saving fails.
  */
 export default function AnalyticsConsentDialog({ open, onClose }: AnalyticsConsentDialogProps) {
   const { t } = useTranslation()
   // Nothing is pre-set: the answer only exists once one of the buttons is pressed.
   const [saving, setSaving] = useState<boolean | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
-  // A stalled save may still land, so it only adds a way out: the answers stay locked.
-  const [saveSlow, setSaveSlow] = useState(false)
   // A retry after a failed save must not count the same answer twice.
   const tracked = useRef<boolean | null>(null)
 
@@ -35,22 +31,16 @@ export default function AnalyticsConsentDialog({ open, onClose }: AnalyticsConse
       trackConsentResponse(analyticsEnabled)
       tracked.current = analyticsEnabled
     }
-    const slowTimer = setTimeout(() => setSaveSlow(true), SLOW_SAVE_MS)
     try {
       await settingsAPI.updatePreferences({
         analytics_enabled: analyticsEnabled,
         analytics_consent_given: true,
-        // An Allow that lands late must not replace a No given since in Settings.
-        only_if_unanswered: analyticsEnabled,
       })
     } catch (error) {
       console.error('Failed to save analytics preference:', error)
       setSaveFailed(true)
       setSaving(null)
       return
-    } finally {
-      clearTimeout(slowTimer)
-      setSaveSlow(false)
     }
     // Not awaited: the answer is saved, so a slow reload must not keep the dialog up.
     // Usage events stay off until it confirms the answer.
@@ -76,8 +66,9 @@ export default function AnalyticsConsentDialog({ open, onClose }: AnalyticsConse
             spacing={1.5}
             sx={{ justifyContent: 'flex-end' }}
           >
-            {/* A failed or stalled save must never lock anyone out of the app. */}
-            {(saveFailed || saveSlow) && (
+            {/* A failed save must never lock anyone out of the app. Not offered while one is
+                still running: it could land after a newer answer given in Settings. */}
+            {saveFailed && (
               <Button onClick={onClose} sx={{ mr: { sm: 'auto' } }}>
                 {t('analyticsConsent.askLater')}
               </Button>

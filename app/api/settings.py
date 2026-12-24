@@ -246,8 +246,6 @@ class PasswordReset(BaseModel):
 class UserPreferencesUpdate(BaseModel):
     analytics_enabled: Optional[bool] = None
     analytics_consent_given: Optional[bool] = None
-    # An Allow from the consent dialog: a slow one must not replace a newer answer.
-    only_if_unanswered: bool = False
 
 
 class SystemSettingsUpdate(BaseModel):
@@ -1951,18 +1949,12 @@ def update_preferences(
 ):
     """Update current user's preferences"""
     try:
-        values = preferences.model_dump(
-            exclude_none=True, exclude={"only_if_unanswered"}
-        )
-        target = db.query(User).filter(User.id == current_user.id)
-        if preferences.only_if_unanswered:
-            # Part of the UPDATE itself, so an answer saved meanwhile always stays.
-            # Analytics already off is a no, whether or not an answer was recorded.
-            target = target.filter(
-                User.analytics_consent_given.isnot(True),
-                User.analytics_enabled.isnot(False),
-            )
-        target.update({**values, "updated_at": datetime.utcnow()})
+        if preferences.analytics_enabled is not None:
+            current_user.analytics_enabled = preferences.analytics_enabled
+        if preferences.analytics_consent_given is not None:
+            current_user.analytics_consent_given = preferences.analytics_consent_given
+
+        current_user.updated_at = datetime.utcnow()
         db.commit()
         if preferences.analytics_enabled is not None:
             analytics_sender.invalidate_consent_cache()
