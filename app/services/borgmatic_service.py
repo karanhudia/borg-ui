@@ -333,6 +333,8 @@ class BorgmaticImportService:
     def __init__(self, db: Session):
         self.db = db
         self._borg2_allowed: Optional[bool] = None
+        # Repositories the entries read so far stand for.
+        self._imported: List[Repository] = []
 
     def import_from_yaml(
         self,
@@ -647,10 +649,23 @@ class BorgmaticImportService:
             .filter((Repository.name == repo_name) | (Repository.path == repo_path))
             .first()
         )
+        if existing_repo in self._imported and existing_repo.path != repo_path:
+            # Another repository of the same import, for example the local and
+            # the remote copy of one backup: only its name is the same.
+            existing_repo = (
+                self.db.query(Repository).filter(Repository.path == repo_path).first()
+            )
+            repo_name = (
+                existing_repo.name
+                if existing_repo
+                else self._generate_unique_name(repo_name)
+            )
 
         if existing_repo:
             if merge_strategy == "skip_duplicates":
                 result["warnings"].append(f"Skipped duplicate repository: {repo_name}")
+                if existing_repo.path == repo_path:
+                    self._imported.append(existing_repo)
                 return result
             elif merge_strategy == "rename":
                 repo_name = self._generate_unique_name(repo_name)
@@ -762,6 +777,7 @@ class BorgmaticImportService:
             if result["repository_created"]:
                 self.db.add(repository)
                 self.db.flush()  # Get repository ID
+            self._imported.append(repository)
 
         # Import scheduled job if retention settings exist
         if retention and result["repository_created"]:

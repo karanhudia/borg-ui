@@ -442,6 +442,68 @@ location:
         )
         assert len(repos) == 1  # Renamed repository
 
+    @pytest.mark.parametrize("merge_strategy", ["skip_duplicates", "replace", "rename"])
+    def test_import_repositories_with_the_same_directory_name(
+        self, db_session, merge_strategy
+    ):
+        """The local and the remote copy of a backup are two repositories."""
+        yaml_content = """
+repositories:
+  - path: /mnt/nas/backup.borg
+  - path: ssh://borg@offsite.example.com/./backup.borg
+keep_daily: 7
+"""
+
+        result = BorgmaticImportService(db_session).import_from_yaml(
+            yaml_content, merge_strategy=merge_strategy
+        )
+
+        assert result["errors"] == []
+        assert result["repositories_created"] == 2
+        assert result["schedules_created"] == 2
+        repos = db_session.query(Repository).order_by(Repository.id).all()
+        assert [(repo.name, repo.path) for repo in repos] == [
+            ("backup", "/mnt/nas/backup.borg"),
+            ("backup-1", "ssh://borg@offsite.example.com/./backup.borg"),
+        ]
+
+    @pytest.mark.parametrize("merge_strategy", ["skip_duplicates", "replace"])
+    def test_import_repositories_with_the_same_directory_name_again(
+        self, db_session, merge_strategy
+    ):
+        """A second import finds both repositories again and keeps their names."""
+        yaml_content = """
+repositories:
+  - path: /mnt/nas/backup.borg
+  - path: /mnt/usb/backup.borg
+"""
+        BorgmaticImportService(db_session).import_from_yaml(yaml_content)
+
+        result = BorgmaticImportService(db_session).import_from_yaml(
+            yaml_content, merge_strategy=merge_strategy
+        )
+
+        assert result["errors"] == []
+        assert result["repositories_created"] == 0
+        repos = db_session.query(Repository).order_by(Repository.id).all()
+        assert [(repo.name, repo.path) for repo in repos] == [
+            ("backup", "/mnt/nas/backup.borg"),
+            ("backup-1", "/mnt/usb/backup.borg"),
+        ]
+
+    def test_import_adds_the_repository_an_earlier_import_missed(self, db_session):
+        """An existing first repository does not hide the second one."""
+        first = "repositories:\n  - path: /mnt/nas/backup.borg\n"
+        BorgmaticImportService(db_session).import_from_yaml(first)
+
+        result = BorgmaticImportService(db_session).import_from_yaml(
+            first + "  - path: /mnt/usb/backup.borg\n"
+        )
+
+        assert result["repositories_created"] == 1
+        paths = [repo.path for repo in db_session.query(Repository)]
+        assert sorted(paths) == ["/mnt/nas/backup.borg", "/mnt/usb/backup.borg"]
+
 
 # Fixtures
 @pytest.fixture
