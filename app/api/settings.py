@@ -1951,23 +1951,18 @@ def update_preferences(
 ):
     """Update current user's preferences"""
     try:
+        values = preferences.model_dump(
+            exclude_none=True, exclude={"only_if_unanswered"}
+        )
+        target = db.query(User).filter(User.id == current_user.id)
         if preferences.only_if_unanswered:
-            db.refresh(current_user, with_for_update=True)
+            # Part of the UPDATE itself, so an answer saved meanwhile always stays.
             # Analytics already off is a no, whether or not an answer was recorded.
-            if (
-                current_user.analytics_consent_given
-                or current_user.analytics_enabled is False
-            ):
-                return {
-                    "success": True,
-                    "message": "backend.success.settings.preferencesUpdated",
-                }
-        if preferences.analytics_enabled is not None:
-            current_user.analytics_enabled = preferences.analytics_enabled
-        if preferences.analytics_consent_given is not None:
-            current_user.analytics_consent_given = preferences.analytics_consent_given
-
-        current_user.updated_at = datetime.utcnow()
+            target = target.filter(
+                User.analytics_consent_given.isnot(True),
+                User.analytics_enabled.isnot(False),
+            )
+        target.update({**values, "updated_at": datetime.utcnow()})
         db.commit()
         if preferences.analytics_enabled is not None:
             analytics_sender.invalidate_consent_cache()
