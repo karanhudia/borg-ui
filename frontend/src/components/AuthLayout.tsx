@@ -227,7 +227,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
                 }}
               />
               <img
-                src={`${BASE_PATH}/logo.svg`}
+                src={`${BASE_PATH}${import.meta.env.BASE_URL}logo.svg`}
                 alt="BorgUI"
                 style={{
                   position: 'relative',

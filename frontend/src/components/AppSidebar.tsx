@@ -429,7 +429,7 @@ export default function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
           >
             <Box
               component="img"
-              src={`${BASE_PATH}/logo.svg`}
+              src={`${BASE_PATH}${import.meta.env.BASE_URL}logo.svg`}
               alt={t('layout.logoAlt')}
               sx={{
                 width: 38,
