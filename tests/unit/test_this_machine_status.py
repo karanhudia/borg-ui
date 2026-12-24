@@ -1013,3 +1013,32 @@ def test_a_watched_remote_repository_is_no_backup(test_db, host):
     test_db.commit()
     status = tms.build_status(test_db, now=NOW)
     assert status["remote_only"] is False and status["state"] == "warning"
+
+
+@pytest.mark.unit
+def test_the_repository_is_excluded_literally_and_where_it_really_is(
+    test_db, host, tmp_path
+):
+    real = tmp_path / "backup[1]"
+    real.mkdir()
+    link = tmp_path / "usb"
+    link.symlink_to(real)
+    # `[1]` in a bare exclude is a glob: it would drop `backup1` instead.
+    assert tm.with_repository_excluded(["*/mine"], Repository(path=str(link))) == [
+        "*/mine",
+        str(link),
+        f"pp:{real}",
+    ]
+
+
+@pytest.mark.unit
+def test_a_link_to_a_user_named_folder_in_the_data_volume_is_not_excludable(
+    test_db, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(tm.settings, "data_dir", str(tmp_path))
+    (tmp_path / "photos").mkdir()
+    (tmp_path / "this-machine").symlink_to(tmp_path / "photos")
+    (tmp_path / "this-machine-2").mkdir()
+    for name, expected in (("this-machine", False), ("this-machine-2", True)):
+        repository = Repository(path=str(tmp_path / name))
+        assert tm.excludable_by_name(repository) is expected

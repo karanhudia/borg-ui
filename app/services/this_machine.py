@@ -222,14 +222,15 @@ def data_volume_excludes(repo_path: Path) -> list[str]:
 def excludable_by_name(repository: Repository) -> bool:
     """Whether the name patterns above only take This machine's own folders
     out of the backup. A repository a user named `photos` in the data volume
-    would take every photos folder of the host with it."""
+    would take every photos folder of the host with it. A link must lead to a
+    folder of the same name: Borg meets the folder, not the link."""
     setup_names = {DATA_VOLUME_SNAPSHOT_DIR} | {
         f"{DATA_VOLUME_SNAPSHOT_DIR}-{number}"
         for number in range(2, MAX_SNAPSHOT_FOLDERS + 1)
     }
-    return (
-        not repository_in_data_volume(repository)
-        or Path(repository.path).name in setup_names
+    path = Path(repository.path)
+    return not repository_in_data_volume(repository) or (
+        path.name in setup_names and path.resolve().name == path.name
     )
 
 
@@ -506,11 +507,21 @@ def _excludes_for(
     )
 
 
+def _literal_exclude(path: str) -> str:
+    """Borg reads a bare exclude as a glob, so `backup[1]` would leave
+    `backup1` out of the backup instead of itself."""
+    return f"pp:{path}" if any(c in path for c in "*?[") else path
+
+
 def with_repository_excluded(patterns: list[str], repository: Repository) -> list[str]:
     """The patterns, plus those that keep the repository out of the backup."""
-    needed = [repository.path]
+    path = Path(repository.path)
+    needed = [
+        _literal_exclude(p)
+        for p in dict.fromkeys((repository.path, str(path.resolve())))
+    ]
     if repository_in_data_volume(repository):
-        needed += data_volume_excludes(Path(repository.path))
+        needed += data_volume_excludes(path)
     return [*patterns, *(p for p in needed if p not in patterns)]
 
 
