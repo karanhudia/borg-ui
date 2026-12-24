@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { renderWithProviders, screen, userEvent, waitFor } from '../../test/test-utils'
 import Layout from '../Layout'
 
@@ -558,6 +559,22 @@ describe('Layout', () => {
     expect(await screen.findByText('Consent Dialog')).toBeInTheDocument()
     expect(screen.queryByText('Passkey Prompt')).not.toBeInTheDocument()
     expect(screen.queryByText('Announcement Modal')).not.toBeInTheDocument()
+  })
+
+  it('opens nothing before the login page has redirected', async () => {
+    sessionStorage.setItem('recent_password_login', '1')
+    const user = userEvent.setup()
+    renderLayout(
+      <Layout>
+        <Link to="/dashboard">Redirect</Link>
+      </Layout>,
+      { initialRoute: '/login' }
+    )
+
+    await waitFor(() => expect(quickStartProviderMock).toHaveBeenLastCalledWith(true))
+    expect(screen.queryByText('Passkey Prompt')).not.toBeInTheDocument()
+    await user.click(screen.getByText('Redirect'))
+    expect(await screen.findByText('Passkey Prompt')).toBeInTheDocument()
   })
 
   it('holds the passkey prompt until the first-start choice is made', async () => {

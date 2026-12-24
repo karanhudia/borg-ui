@@ -243,6 +243,14 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).toEqual(['Consent - Decline', 'Settings - OptOut'])
   })
 
+  it('takes analytics turned off without an answer as a no, and does not ask again', async () => {
+    const a = await load({ analytics_enabled: false, analytics_consent_given: false })
+    expect(a.hasConsentBeenGiven()).toBe(true)
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
   it('sends no usage events while the consent banner is unanswered', async () => {
     const a = await load({ analytics_consent_given: false })
     a.trackPageView()

@@ -531,7 +531,8 @@ const readPreference = async (): Promise<'loaded' | 'failed' | 'stale'> => {
     const prefs = (await response.json()).preferences ?? {}
     // A response begun before an explicit answer must not overwrite it.
     if (stale()) return 'stale'
-    consentGiven = prefs.analytics_consent_given ?? false
+    // Analytics turned off in Settings is a no already, even if the dialog was never answered.
+    consentGiven = prefs.analytics_enabled === false || (prefs.analytics_consent_given ?? false)
     instanceKey = validKey(prefs.analytics_instance_key)
     userKey = validKey(prefs.analytics_user_key)
     loadedBackend = backend

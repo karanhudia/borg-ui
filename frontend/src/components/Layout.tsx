@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router-dom'
 import { hasConsentBeenGiven, loadUserPreference, setAnalyticsPlan } from '../utils/analytics'
 import AnalyticsConsentDialog from './AnalyticsConsentDialog'
 import AnnouncementModal from './AnnouncementModal'
@@ -60,6 +61,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [firstStartBusy, setFirstStartBusy] = useState(false)
   const activeBackendTarget = useActiveBackendTarget()
   const queryClient = useQueryClient()
+  const { pathname } = useLocation()
   const previousBackendTargetId = useRef(activeBackendTarget.id)
 
   useEffect(() => {
@@ -133,9 +135,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   }
 
   // One at a time, and an open one is never swapped for another: nothing shows
-  // until the consent answer is known, and that question comes first.
+  // until the consent answer is known, and that question comes first. After a login
+  // this mounts just before the redirect, when a first start is not looked for yet.
   let activeSurface: ActivePostLoginSurface = null
-  if (consentChecked) {
+  if (consentChecked && pathname !== '/login') {
     if (showConsentDialog) activeSurface = 'analytics'
     // Not over the first-start choice: a restore may replace this account.
     else if (showPasskeyPrompt) activeSurface = firstStartBusy ? null : 'passkey'
