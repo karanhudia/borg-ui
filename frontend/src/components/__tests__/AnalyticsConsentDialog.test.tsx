@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AnalyticsConsentDialog from '../AnalyticsConsentDialog'
 import { settingsAPI } from '../../services/api'
@@ -176,6 +176,26 @@ describe('AnalyticsConsentDialog', () => {
 
       expect(mockOnClose).toHaveBeenCalledTimes(1)
       consoleSpy.mockRestore()
+    })
+
+    it('offers a way out of a stalled save without unlocking the other answer', async () => {
+      vi.useFakeTimers()
+      try {
+        vi.mocked(settingsAPI.updatePreferences).mockReturnValue(new Promise(() => {}))
+        render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Allow analytics' }))
+        expect(screen.queryByRole('button', { name: 'Ask me later' })).toBeNull()
+        act(() => vi.advanceTimersByTime(10_000))
+
+        // The save may still land, so it is not reported as failed and a No cannot race it.
+        expect(screen.queryByRole('alert')).toBeNull()
+        expect(screen.getByRole('button', { name: 'No thanks' })).toBeDisabled()
+        fireEvent.click(screen.getByRole('button', { name: 'Ask me later' }))
+        expect(mockOnClose).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('logs error when API fails', async () => {

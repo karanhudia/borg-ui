@@ -14,7 +14,7 @@ import axios from 'axios'
 import { apiErrorDiagnostics } from './apiErrorDiagnostics'
 import { authAPI } from '../services/api'
 import { fetchJsonForAuthMode } from '../services/authRequest'
-import { getActiveBackendTarget } from '../services/remoteBackends/storage'
+import { getActiveBackendTarget, getBackendAccessToken } from '../services/remoteBackends/storage'
 import { BASE_PATH } from './basePath'
 import { randomUuid } from './uuid'
 import { claimApiError, isCancelled, reportError } from './errorReporting'
@@ -510,7 +510,7 @@ const readPreference = async (): Promise<'loaded' | 'failed' | 'stale'> => {
     if (stale()) return 'stale'
     const proxyAuthEnabled = authConfig.proxy_auth_enabled
     const insecureNoAuthEnabled = authConfig.insecure_no_auth_enabled
-    const token = localStorage.getItem('access_token')
+    const token = getBackendAccessToken(backend)
 
     if (!token && !proxyAuthEnabled && !insecureNoAuthEnabled) {
       userOptedOut = true
@@ -524,7 +524,8 @@ const readPreference = async (): Promise<'loaded' | 'failed' | 'stale'> => {
 
     const response = await fetchJsonForAuthMode(
       '/settings/preferences',
-      {},
+      // The prompts after a login wait for this read, so a stalled one has to fail.
+      { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
       insecureNoAuthEnabled ? 'insecure-no-auth' : proxyAuthEnabled ? 'proxy' : 'jwt'
     )
     if (!response.ok) throw new Error(`Preferences request failed: ${response.status}`)

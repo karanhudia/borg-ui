@@ -990,9 +990,7 @@ export const settingsAPI = {
 
   // User preferences
   getPreferences: () => api.get('/settings/preferences'),
-  // The consent dialog waits for this one, so a stalled save has to fail.
-  updatePreferences: (preferences: ApiData) =>
-    api.put('/settings/preferences', preferences, { timeout: 10_000 }),
+  updatePreferences: (preferences: ApiData) => api.put('/settings/preferences', preferences),
 
   // Log management
   getLogStorageStats: () => api.get('/settings/system/logs/storage'),

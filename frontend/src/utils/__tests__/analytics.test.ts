@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getAccessTokenKey } from '../../services/remoteBackends/storage'
 
 vi.mock('../../services/api', () => ({
   authAPI: {
@@ -385,6 +386,17 @@ describe('analytics gating', () => {
     expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
   })
 
+  it('asks a user signed in to a remote backend only', async () => {
+    const a = await load({ analytics_consent_given: false })
+    localStorage.clear()
+    backend.id = 'remote'
+    await a.loadUserPreference()
+    expect(a.hasConsentBeenGiven()).toBeNull()
+    localStorage.setItem(getAccessTokenKey('remote'), 'token')
+    await a.loadUserPreference()
+    expect(a.hasConsentBeenGiven()).toBe(false)
+  })
+
   it("does not apply one user's unsaved no to another user or backend", async () => {
     const a = await load()
     a.trackOptOut()
@@ -395,6 +407,7 @@ describe('analytics gating', () => {
     expect(a.getAnalyticsInstanceKey()).toBe(KEY)
     prefs.value = { ...prefs.value, analytics_user_key: USER }
     backend.id = 'remote'
+    localStorage.setItem(getAccessTokenKey('remote'), 'token')
     await a.loadUserPreference()
     expect(a.getAnalyticsInstanceKey()).toBe(KEY)
   })
