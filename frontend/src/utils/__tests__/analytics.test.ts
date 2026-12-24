@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getAccessTokenKey } from '../../services/remoteBackends/storage'
 
 vi.mock('../../services/api', () => ({
   authAPI: {
@@ -9,7 +10,15 @@ vi.mock('../../services/api', () => ({
 }))
 const prefs = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
 vi.mock('../../services/authRequest', () => ({
-  fetchJsonForAuthMode: vi.fn(async () => ({ json: async () => ({ preferences: prefs.value }) })),
+  fetchJsonForAuthMode: vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ preferences: prefs.value }),
+  })),
+}))
+const backend = vi.hoisted(() => ({ id: 'local' }))
+vi.mock('../../services/remoteBackends/storage', async (original) => ({
+  ...(await original<typeof import('../../services/remoteBackends/storage')>()),
+  getActiveBackendTarget: () => ({ id: backend.id }),
 }))
 
 const KEY = 'a'.repeat(64)
@@ -38,6 +47,7 @@ const sent = (): any[] =>
   )
 
 beforeEach(() => {
+  backend.id = 'local'
   vi.useFakeTimers()
   globalThis.fetch = vi.fn(
     async () => new Response(null, { status: 204 })
@@ -234,6 +244,279 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).toEqual(['Consent - Decline', 'Settings - OptOut'])
   })
 
+  it('takes analytics turned off without an answer as a no, and does not ask again', async () => {
+    const a = await load({ analytics_enabled: false, analytics_consent_given: false })
+    expect(a.hasConsentBeenGiven()).toBe(true)
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('sends no usage events while the consent banner is unanswered', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackPageView()
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+    expect(a.getAnalyticsInstanceKey()).toBeNull()
+  })
+
+  it('keeps a queued error report when the preference reloads before consent', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.enqueueErrorReport({ message: 'boom' })
+    await a.resetOptOutCache()
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toEqual(['Error - Report'])
+  })
+
+  it('ignores a preference response begun before Allow was pressed', async () => {
+    const a = await load({ analytics_consent_given: false })
+    const req = await import('../../services/authRequest')
+    let finishStale: (v: unknown) => void = () => {}
+    const staleBody = { preferences: { ...prefs.value } }
+    vi.mocked(req.fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (finishStale = resolve)) as never
+    )
+    const stale = a.loadUserPreference()
+    await Promise.resolve()
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    finishStale({ ok: true, json: async () => staleBody })
+    await stale
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
+  it('ignores a preference response begun after Allow but before the save landed', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackConsentResponse(true)
+    const req = await import('../../services/authRequest')
+    let finishStale: (v: unknown) => void = () => {}
+    const staleBody = { preferences: { ...prefs.value } }
+    vi.mocked(req.fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (finishStale = resolve)) as never
+    )
+    const stale = a.loadUserPreference()
+    await Promise.resolve()
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    finishStale({ ok: true, json: async () => staleBody })
+    await stale
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toContain('Backup - Start')
+  })
+
+  it('lets a refresh after Allow apply when an older read resumes mid-way', async () => {
+    const a = await load({ analytics_enabled: false, analytics_consent_given: false })
+    const api = await import('../../services/api')
+    let resumeStale: (v: unknown) => void = () => {}
+    vi.mocked(api.authAPI.getAuthConfig).mockImplementationOnce(
+      () => new Promise((resolve) => (resumeStale = resolve)) as never
+    )
+    const stale = a.loadUserPreference()
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_enabled: true, analytics_consent_given: true }
+    const refresh = a.resetOptOutCache()
+    resumeStale({ data: { proxy_auth_enabled: false, insecure_no_auth_enabled: false } })
+    await Promise.all([stale, refresh])
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
+  it('keeps tracking shut for a read started while the opt-out save is pending', async () => {
+    const a = await load()
+    a.trackOptOut()
+    // A re-login starts a fresh read before the save lands: the server still says enabled.
+    await a.loadUserPreference()
+    a.trackEvent('Backup', 'Start')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
+  })
+
+  it('ignores a preference read that finishes after the backend changed', async () => {
+    const a = await load({ analytics_consent_given: false })
+    const req = await import('../../services/authRequest')
+    let finishOld: (v: unknown) => void = () => {}
+    vi.mocked(req.fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (finishOld = resolve)) as never
+    )
+    const old = a.loadUserPreference()
+    await Promise.resolve()
+    // Only the stored target changes, as on the login page, where no Layout is mounted.
+    backend.id = 'remote'
+    finishOld({
+      ok: true,
+      json: async () => ({ preferences: { ...prefs.value, analytics_consent_given: true } }),
+    })
+    await old
+    a.trackEvent('Backup', 'Start')
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).not.toContain('Backup - Start')
+    expect(a.hasConsentBeenGiven()).toBe(false)
+  })
+
+  it('drops usage events from before Allow and sends only what follows it', async () => {
+    const a = await load({ analytics_consent_given: false })
+    a.trackPageView()
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(true)
+    prefs.value = { ...prefs.value, analytics_consent_given: true }
+    await a.resetOptOutCache()
+    a.trackEvent('Backup', 'Complete')
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toEqual(['Consent - Accept', 'Backup - Complete'])
+  })
+
+  it('drops a view held for the first read when an answer is saved before it settles', async () => {
+    await load()
+    vi.resetModules()
+    const fresh = await import('../analytics')
+    const api = await import('../../services/api')
+    let resume: (v: unknown) => void = () => {}
+    vi.mocked(api.authAPI.getAuthConfig).mockImplementationOnce(
+      () => new Promise((resolve) => (resume = resolve)) as never
+    )
+    const first = fresh.loadUserPreference()
+    fresh.trackPageView()
+    await fresh.resetOptOutCache()
+    resume({ data: { proxy_auth_enabled: false, insecure_no_auth_enabled: false } })
+    await first
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).not.toContain('pageview')
+    expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
+  it('never sends a view held for one backend under another', async () => {
+    await load()
+    vi.resetModules()
+    const fresh = await import('../analytics')
+    fresh.trackPageView()
+    backend.id = 'remote'
+    localStorage.setItem(getAccessTokenKey('remote'), 'token')
+    await fresh.loadUserPreference()
+    vi.advanceTimersByTime(5000)
+    expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
+    expect(sent().map((e) => e.name)).not.toContain('pageview')
+  })
+
+  it('gives nothing held under one login to the next one', async () => {
+    await load()
+    vi.resetModules()
+    const fresh = await import('../analytics')
+    fresh.trackPageView()
+    fresh.enqueueErrorReport({ message: 'held' })
+    localStorage.setItem('access_token', 'next-token')
+    await fresh.loadUserPreference()
+    vi.advanceTimersByTime(5000)
+    expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
+    expect(sent().map((e) => e.name)).toEqual(['Error - Report'])
+    expect(sent()[0]).not.toHaveProperty('instance_key')
+    expect(sent()[0]).not.toHaveProperty('user_key')
+  })
+
+  it('sends an error report held for one backend without the keys of another', async () => {
+    await load()
+    vi.resetModules()
+    const fresh = await import('../analytics')
+    fresh.enqueueErrorReport({ message: 'held' })
+    backend.id = 'remote'
+    localStorage.setItem(getAccessTokenKey('remote'), 'token')
+    await fresh.loadUserPreference()
+    vi.advanceTimersByTime(5000)
+    expect(sent()).toHaveLength(1)
+    expect(sent()[0]).not.toHaveProperty('instance_key')
+  })
+
+  it('ignores a preference response that belongs to the previous login', async () => {
+    const a = await load()
+    const { fetchJsonForAuthMode } = await import('../../services/authRequest')
+    let answerLate = (_: unknown): void => {}
+    vi.mocked(fetchJsonForAuthMode).mockImplementationOnce(
+      () => new Promise((resolve) => (answerLate = resolve as typeof answerLate))
+    )
+    const late = a.loadUserPreference()
+    await vi.waitFor(() => expect(fetchJsonForAuthMode).toHaveBeenCalled())
+    await vi.advanceTimersByTimeAsync(0)
+    localStorage.setItem('access_token', 'next-token')
+    prefs.value = { ...prefs.value, analytics_instance_key: 'c'.repeat(64) }
+    await a.loadUserPreference()
+    answerLate({
+      ok: true,
+      json: async () => ({ preferences: { ...prefs.value, analytics_instance_key: KEY } }),
+    })
+    await late
+    expect(a.getAnalyticsInstanceKey()).toBe('c'.repeat(64))
+  })
+
+  it('puts one deadline on both requests of a preference read', async () => {
+    const a = await load()
+    const api = await import('../../services/api')
+    const req = await import('../../services/authRequest')
+    const deadline = new AbortController().signal
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline)
+    await a.loadUserPreference()
+    expect(timeout).toHaveBeenCalledTimes(1)
+    timeout.mockRestore()
+    expect(vi.mocked(api.authAPI.getAuthConfig).mock.lastCall?.[0]?.signal).toBe(deadline)
+    expect(vi.mocked(req.fetchJsonForAuthMode).mock.lastCall?.[1]?.signal).toBe(deadline)
+  })
+
+  it('asks a user signed in to a remote backend only', async () => {
+    const a = await load({ analytics_consent_given: false })
+    localStorage.clear()
+    backend.id = 'remote'
+    await a.loadUserPreference()
+    expect(a.hasConsentBeenGiven()).toBeNull()
+    localStorage.setItem(getAccessTokenKey('remote'), 'token')
+    await a.loadUserPreference()
+    expect(a.hasConsentBeenGiven()).toBe(false)
+  })
+
+  it("does not apply one user's unsaved no to another user or backend", async () => {
+    const a = await load()
+    a.trackOptOut()
+    await a.loadUserPreference()
+    expect(a.getAnalyticsInstanceKey()).toBeNull()
+    prefs.value = { ...prefs.value, analytics_user_key: 'd'.repeat(64) }
+    await a.loadUserPreference()
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+    prefs.value = { ...prefs.value, analytics_user_key: USER }
+    backend.id = 'remote'
+    localStorage.setItem(getAccessTokenKey('remote'), 'token')
+    await a.loadUserPreference()
+    expect(a.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
+  it("never uses one backend's keys or consent on another", async () => {
+    const a = await load()
+    backend.id = 'remote'
+    a.trackEvent('Backup', 'Start')
+    a.trackConsentResponse(true)
+    a.enqueueErrorReport({ message: 'boom' })
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toEqual(['Error - Report'])
+    expect(sent()[0]).not.toHaveProperty('instance_key')
+    expect(sent()[0]).not.toHaveProperty('user_key')
+  })
+
+  it.each([
+    ['a network failure', () => Promise.reject(new Error('offline'))],
+    ['an HTTP error', async () => new Response('{"detail":"down"}', { status: 503 })],
+  ])('treats %s as unknown, not unanswered, and keeps error reports', async (_, respond) => {
+    const a = await load()
+    a.enqueueErrorReport({ message: 'queued' })
+    const req = await import('../../services/authRequest')
+    vi.mocked(req.fetchJsonForAuthMode).mockImplementationOnce(respond as never)
+    await a.loadUserPreference()
+    // null keeps the dialog away from someone who already answered.
+    expect(a.hasConsentBeenGiven()).toBeNull()
+    a.trackEvent('Backup', 'Start')
+    a.enqueueErrorReport({ message: 'after' })
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).toEqual(['Error - Report', 'Error - Report'])
+    expect(sent()[1]).not.toHaveProperty('instance_key')
+  })
+
   it('sends nothing before preferences load', async () => {
     vi.resetModules()
     const a = await import('../analytics')
@@ -244,7 +527,11 @@ describe('analytics gating', () => {
 
   it('sends the first page view once preferences load, not before', async () => {
     vi.resetModules()
-    prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: KEY,
+    }
     localStorage.setItem('access_token', 'token')
     const a = await import('../analytics')
     a.trackPageView()
@@ -255,7 +542,11 @@ describe('analytics gating', () => {
 
   it('keeps the path and time of each page view made while preferences load', async () => {
     vi.resetModules()
-    prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
+    prefs.value = {
+      analytics_enabled: true,
+      analytics_consent_given: true,
+      analytics_instance_key: KEY,
+    }
     localStorage.setItem('access_token', 'token')
     const a = await import('../analytics')
     window.history.pushState({}, '', '/dashboard')
@@ -294,7 +585,7 @@ describe('analytics gating', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
-  it('keeps the consent answer when preferences failed to load, and sends it once they do', async () => {
+  it('does not count an answer whose install is unknown, now or later', async () => {
     vi.resetModules()
     prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
     localStorage.setItem('access_token', 'token')
@@ -305,7 +596,7 @@ describe('analytics gating', () => {
     a.trackConsentResponse(true)
     expect(globalThis.fetch).not.toHaveBeenCalled()
     await a.resetOptOutCache()
-    expect(sent().map((e) => e.name)).toEqual(['Consent - Accept'])
+    expect(sent()).toEqual([])
   })
 
   it('drops the early page view when preferences say analytics is off', async () => {
@@ -675,12 +966,12 @@ describe('enqueueErrorReport', () => {
 
   it('holds reports until the first load settles, at most 20, then sends them', async () => {
     vi.resetModules()
+    localStorage.setItem('access_token', 'token')
     prefs.value = { analytics_enabled: true, analytics_instance_key: KEY }
     const a = await import('../analytics')
     for (let i = 0; i < 25; i++) a.enqueueErrorReport({ ...report, i })
     vi.advanceTimersByTime(4000)
     expect(globalThis.fetch).not.toHaveBeenCalled()
-    localStorage.setItem('access_token', 'token')
     await a.loadUserPreference()
     vi.advanceTimersByTime(5000)
     expect(sent()).toHaveLength(20)

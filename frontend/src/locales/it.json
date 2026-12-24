@@ -4266,7 +4266,7 @@
     "saving": "Salvataggio in corso...",
     "updatedSuccessfully": "Preferenze aggiornate con successo",
     "analyticsTitle": "Analisi di Utilizzo",
-    "analyticsDescription": "Aiutaci a migliorare Borg UI condividendo dati di utilizzo e segnalazioni di errore. Le segnalazioni possono includere percorsi, hostname e nomi di repository; password, passphrase, token e chiavi private vengono rimossi prima. Non raccogliamo mai il contenuto dei backup, password o indirizzi IP.",
+    "analyticsDescription": "Aiutaci a migliorare Borg UI condividendo dati di utilizzo e segnalazioni di errore. Le segnalazioni possono includere percorsi, hostname e nomi di repository; password, passphrase, token e chiavi private vengono rimossi prima. Non raccogliamo mai il contenuto dei backup, password o indirizzi IP. Le segnalazioni di errore vengono inviate finché non disattivi questa opzione.",
     "enableAnalytics": "Abilita analisi",
     "languageTitle": "Lingua",
     "languageDescription": "Scegli la lingua dell'interfaccia",
@@ -4588,13 +4588,17 @@
   },
   "analyticsConsent": {
     "title": "Aiuta a Migliorare Borg UI",
-    "message": "Raccogliamo dati di utilizzo e segnalazioni di errore per capire come viene usata Borg UI e correggere i problemi. Non raccogliamo mai il contenuto dei backup, password o indirizzi IP.",
-    "accept": "Accetta",
-    "decline": "Rifiuta",
+    "usageTitle": "Dati di utilizzo",
+    "usageBody": "Pagine visitate e funzioni utilizzate. Vengono inviati solo se scegli Consenti analisi.",
+    "errorsTitle": "Segnalazioni di errore",
+    "errorsBody": "Vengono inviate quando qualcosa non funziona, così possiamo correggerlo. Vengono inviate già prima della tua risposta e si interrompono se scegli No, grazie. Possono includere percorsi, hostname e nomi di repository; password, passphrase, token e chiavi private vengono rimossi prima.",
+    "never": "Non raccogliamo mai il contenuto dei backup, password o indirizzi IP.",
+    "askLater": "Chiedimelo più tardi",
+    "accept": "Consenti analisi",
+    "decline": "No, grazie",
     "learnMore": "Scopri di più",
-    "enableToggle": "Abilita analisi",
-    "continue": "Continua",
     "saving": "Salvataggio in corso...",
+    "saveFailed": "Non è stato possibile salvare la tua scelta. Riprova.",
     "changeAnytime": "Puoi modificare questa impostazione in qualsiasi momento in Impostazioni → Preferenze"
   },
   "lastRestoreSection": {
@@ -5964,7 +5968,7 @@
     }
   },
   "analyticsBanner": {
-    "changeAnytimeNote": "Puoi modificare questa impostazione in qualsiasi momento in Impostazioni → Preferenze"
+    "changeAnytimeNote": "Puoi modificare questa impostazione in qualsiasi momento in Impostazioni <arrow /> Preferenze"
   },
   "repositoryScripts": {
     "errors": {

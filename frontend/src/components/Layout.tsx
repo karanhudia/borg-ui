@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router-dom'
 import { hasConsentBeenGiven, loadUserPreference, setAnalyticsPlan } from '../utils/analytics'
-import AnalyticsConsentBanner from './AnalyticsConsentBanner'
+import AnalyticsConsentDialog from './AnalyticsConsentDialog'
 import AnnouncementModal from './AnnouncementModal'
 import AppHeader from './AppHeader'
 import AppSidebar from './AppSidebar'
@@ -53,22 +54,23 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     setAnalyticsPlan(systemInfo?.plan ?? null)
   }, [systemInfo?.plan])
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [showConsentBanner, setShowConsentBanner] = useState(false)
+  const [showConsentDialog, setShowConsentDialog] = useState(false)
   const [consentChecked, setConsentChecked] = useState(false)
   const [showPasskeyPrompt, setShowPasskeyPrompt] = useState(false)
   // Set by QuickStartProvider while an empty install decides how to start.
   const [firstStartBusy, setFirstStartBusy] = useState(false)
   const activeBackendTarget = useActiveBackendTarget()
   const queryClient = useQueryClient()
+  const { pathname } = useLocation()
   const previousBackendTargetId = useRef(activeBackendTarget.id)
 
   useEffect(() => {
     const checkConsent = async () => {
       await loadUserPreference()
       if (hasConsentBeenGiven() === false) {
-        setShowConsentBanner(true)
+        setShowConsentDialog(true)
       } else {
-        setShowConsentBanner(false)
+        setShowConsentDialog(false)
       }
       setConsentChecked(true)
     }
@@ -132,15 +134,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     setShowPasskeyPrompt(false)
   }
 
-  const activeSurface: ActivePostLoginSurface =
+  // One at a time, and an open one is never swapped for another: nothing shows
+  // until the consent answer is known, and that question comes first. After a login
+  // this mounts just before the redirect, when a first start is not looked for yet.
+  let activeSurface: ActivePostLoginSurface = null
+  if (consentChecked && pathname !== '/login') {
+    if (showConsentDialog) activeSurface = 'analytics'
     // Not over the first-start choice: a restore may replace this account.
-    showPasskeyPrompt && !firstStartBusy
-      ? 'passkey'
-      : showConsentBanner
-        ? 'analytics'
-        : announcement
-          ? 'announcement'
-          : null
+    else if (showPasskeyPrompt) activeSurface = firstStartBusy ? null : 'passkey'
+    else if (announcement) activeSurface = 'announcement'
+  }
 
   return (
     <QuickStartProvider
@@ -177,9 +180,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           onSnooze={snoozeAnnouncement}
           onCtaClick={trackAnnouncementCtaClick}
         />
-        {activeSurface === 'analytics' && (
-          <AnalyticsConsentBanner onConsentGiven={() => setShowConsentBanner(false)} />
-        )}
+        <AnalyticsConsentDialog
+          open={activeSurface === 'analytics'}
+          onClose={() => setShowConsentDialog(false)}
+        />
         <PasskeyEnrollmentPrompt
           open={activeSurface === 'passkey'}
           onSnooze={handlePasskeyPromptSnooze}

@@ -4266,7 +4266,7 @@
     "saving": "Guardando...",
     "updatedSuccessfully": "Preferencias actualizadas correctamente",
     "analyticsTitle": "Análisis de uso",
-    "analyticsDescription": "Ayúdanos a mejorar Borg UI compartiendo datos de uso e informes de errores. Los informes de errores pueden incluir rutas, nombres de host y nombres de repositorios; las contraseñas, frases de contraseña, tokens y claves privadas se eliminan antes. Nunca recopilamos el contenido de las copias de seguridad, contraseñas ni direcciones IP.",
+    "analyticsDescription": "Ayúdanos a mejorar Borg UI compartiendo datos de uso e informes de errores. Los informes de errores pueden incluir rutas, nombres de host y nombres de repositorios; las contraseñas, frases de contraseña, tokens y claves privadas se eliminan antes. Nunca recopilamos el contenido de las copias de seguridad, contraseñas ni direcciones IP. Los informes de errores se envían hasta que lo desactives.",
     "enableAnalytics": "Habilitar análisis",
     "languageTitle": "Idioma",
     "languageDescription": "Elige el idioma de la interfaz",
@@ -4588,13 +4588,17 @@
   },
   "analyticsConsent": {
     "title": "Ayuda a mejorar Borg UI",
-    "message": "Recopilamos datos de uso e informes de errores para entender cómo se usa Borg UI y corregir problemas. Nunca recopilamos el contenido de las copias de seguridad, contraseñas ni direcciones IP.",
-    "accept": "Aceptar",
-    "decline": "Rechazar",
+    "usageTitle": "Datos de uso",
+    "usageBody": "Páginas vistas y qué funciones usas. Solo se envían si eliges Permitir analíticas.",
+    "errorsTitle": "Informes de errores",
+    "errorsBody": "Se envían cuando algo falla, para que podamos corregirlo. Se envían ya antes de que respondas y dejan de enviarse si eliges No, gracias. Pueden incluir rutas, nombres de host y nombres de repositorios; las contraseñas, frases de contraseña, tokens y claves privadas se eliminan antes.",
+    "never": "Nunca recopilamos el contenido de las copias de seguridad, contraseñas ni direcciones IP.",
+    "askLater": "Preguntar más tarde",
+    "accept": "Permitir analíticas",
+    "decline": "No, gracias",
     "learnMore": "Más información",
-    "enableToggle": "Habilitar análisis",
-    "continue": "Continuar",
     "saving": "Guardando...",
+    "saveFailed": "No se pudo guardar tu elección. Inténtalo de nuevo.",
     "changeAnytime": "Puedes cambiar esto en cualquier momento en Configuración → Preferencias"
   },
   "lastRestoreSection": {
@@ -5964,7 +5968,7 @@
     }
   },
   "analyticsBanner": {
-    "changeAnytimeNote": "Puedes cambiar esto en cualquier momento en Configuración → Preferencias"
+    "changeAnytimeNote": "Puedes cambiar esto en cualquier momento en Configuración <arrow /> Preferencias"
   },
   "repositoryScripts": {
     "errors": {

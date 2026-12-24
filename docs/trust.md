@@ -127,11 +127,14 @@ service at all, block it at your firewall.
 
 The web UI counts page views and feature usage, and reports errors. It sends both to
 Borg UI's own analytics service at `t.borgui.com`, which stores them in Google BigQuery in the
-EU. It starts on, and a banner on first login asks whether to keep it. Declining
-stops it from that point, and you can change the answer whenever you like in
-Settings > Preferences. Page views from that first session, before you answer
-the banner, are counted, and so are the answer itself and a later opt-out, each
-as a single event.
+EU. After first login a dialog asks whether to allow it, with
+"Allow analytics" and "No thanks" as equal choices and nothing pre-selected.
+The app works the same either way. No page view or usage event is sent unless
+you choose Allow, and anything done before that is not recorded. Error reports
+are different: they are sent from the start, before you answer, and stop if you
+choose No thanks. The answer itself and a later opt-out are each counted as a
+single event.
+You can change the answer whenever you like in Settings > Preferences.
 
 Each usage event carries the page route (the path with ids and any base path you
 serve Borg UI under replaced, so `/archives/:id/:id`; never the hostname, full
@@ -159,7 +162,8 @@ confirmation of a destructive action; and which guided prompt was used. These
 events carry the install hash and your plan name, never the arguments the AI
 sent, never the names of repositories or anything else you created, and never
 a path, host or username. They follow the same analytics setting: if any user
-on the install turns analytics off, the server sends none.
+on the install turns analytics off, the server sends none. Unlike usage events
+in the web UI, they do not wait for the dialog to be answered.
 
 When an action fails or the UI crashes, an error report is sent so it can be
 fixed before anyone files an issue. It carries the error message, the stack trace
@@ -176,7 +180,9 @@ are counted without bug alerts, and network/timeout reports alert only on spikes
 A frontend server-failure report describes the failed request; a separate backend
 report, if present, contains the server traceback. Passphrases, passwords, tokens
 and private keys are removed before sending. Error reports are part of analytics,
-so turning analytics off stops them too. Errors that happen before you sign in,
+so turning analytics off stops them too. They do not wait for the dialog to be
+answered. Reports from the web UI follow the current user's own setting; the
+backend's reports stop once any user on the install turns analytics off. Errors that happen before you sign in,
 such as on the login page, are sent without the install hash, since no answer is
 known yet.
 

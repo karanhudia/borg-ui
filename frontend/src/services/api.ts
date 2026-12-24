@@ -697,7 +697,8 @@ export interface FilesystemSnapshotCapabilitiesResponse {
 }
 
 export const authAPI = {
-  getAuthConfig: () => api.get<AuthConfigResponse>('/auth/config'),
+  getAuthConfig: (config?: { signal?: AbortSignal }) =>
+    api.get<AuthConfigResponse>('/auth/config', config),
   getOidcLoginUrl: (returnTo?: string) => {
     return buildApiUrl('/auth/oidc/login', { return_to: returnTo })
   },

@@ -86,7 +86,8 @@ export default function PreferencesTab() {
       trackOptOut()
     }
     setAnalyticsEnabled(checked)
-    updatePreferencesMutation.mutate({ analytics_enabled: checked })
+    // Using the switch is an answer too, so the consent dialog does not ask again.
+    updatePreferencesMutation.mutate({ analytics_enabled: checked, analytics_consent_given: true })
   }
 
   const handleLanguageChange = (langCode: string) => {
