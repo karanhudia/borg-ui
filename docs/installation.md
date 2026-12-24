@@ -250,7 +250,7 @@ The template runs the container non-privileged, uses `PUID=99` / `PGID=100`, sto
 
 Redis is optional and off by default (`REDIS_HOST=disabled`, in-memory cache). For a persistent cache, install any Redis or Valkey container from Community Applications and set `REDIS_URL`.
 
-Archive mounting and SSHFS pull backups need FUSE. Only if you use those, add `--cap-add=SYS_ADMIN --device=/dev/fuse --security-opt apparmor=unconfined` to Extra Parameters and keep `BORG_FUSE_IMPL=pyfuse3`. See [Optional FUSE Access](#optional-fuse-access).
+Archive mounting, SSHFS pull backups, SSH restore destinations and cloud mirrors of SSH repositories need FUSE. Only if you use those, add `--cap-add=SYS_ADMIN --device=/dev/fuse --security-opt apparmor=unconfined` to Extra Parameters and keep `BORG_FUSE_IMPL=pyfuse3`. See [Optional FUSE Access](#optional-fuse-access).
 
 There is an older third-party template called "Borg-Web-UI" in Community Applications. It runs the container privileged and requires an external Redis; prefer the official one.
 
@@ -265,7 +265,7 @@ Borg UI has an official one-click template on [Easypanel](https://easypanel.io/)
 [easypanel-btn]: https://easypanel.io/img/deploy-on-easypanel-40.svg
 [easypanel-deploy]: https://easypanel.io/templates/borgui
 
-The template runs the container without a FUSE device, so archive mounting and SSHFS pull backups are not available there; backups, browsing, and restores work normally.
+The template runs the container without a FUSE device, so archive mounting, SSHFS pull backups, SSH restore destinations and cloud mirrors of SSH repositories are not available there; other backups and restores, and browsing archives, work normally.
 
 ## Pick the Right Host Path
 
@@ -411,8 +411,9 @@ This grants powerful host access to the Borg UI container. You can avoid mountin
 
 Archive mounting uses `borg mount` and requires FUSE access.
 
-Remote source backups in SSHFS pull mode and SSH restore destinations also use
-FUSE (through SSHFS); Remote Direct Backups do not.
+Remote source backups in SSHFS pull mode, SSH restore destinations and cloud
+mirrors of SSH repositories also use FUSE (through SSHFS); Remote Direct Backups
+do not.
 
 ```yaml
 cap_add:
@@ -648,16 +649,17 @@ and openSUSE Tumbleweed and Slowroll carry a new enough OpenSSL.
 
 Borg UI runs in an LXC container, including on Proxmox, with two caveats.
 
-**Mounting archives needs FUSE.** Browsing an archive's contents in the UI
-mounts it over FUSE, which an unprivileged container cannot do unless the host
-allows it. On Proxmox, add to `/etc/pve/lxc/<vmid>.conf`:
+**Mounting archives needs FUSE.** The Mount action, SSHFS remote source backups,
+SSH restore destinations and cloud mirrors of SSH repositories mount over FUSE,
+which an unprivileged container cannot do unless the host allows it. On Proxmox,
+add to `/etc/pve/lxc/<vmid>.conf`:
 
 ```
 features: nesting=1,fuse=1
 ```
 
-Then restart the container. Without this, backups, restores and pruning all work
-normally; only in-place archive browsing fails.
+Then restart the container. Without this, everything else works normally,
+including browsing an archive in the UI and restoring from it: neither mounts it.
 
 **Backing up the host itself is not possible from inside a container.** An LXC
 container sees its own filesystem. To back up the Proxmox host, either install
