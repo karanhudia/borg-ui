@@ -265,7 +265,7 @@ describe('Layout', () => {
     expect(pendingDeletes(queryClient).size).toBe(0)
   })
 
-  it('shows the passkey prompt before analytics even when password setup is still pending', async () => {
+  it('asks for consent before the passkey prompt even when password setup is still pending', async () => {
     hasConsentBeenGivenMock.mockReturnValue(false)
     sessionStorage.setItem('recent_password_login', '1')
     useAuthMock.mockReturnValue({
@@ -291,6 +291,9 @@ describe('Layout', () => {
       { initialRoute: '/dashboard' }
     )
 
+    expect(await screen.findByText('Consent Dialog')).toBeInTheDocument()
+    expect(screen.queryByText('Passkey Prompt')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Answer Consent' }))
     expect(await screen.findByText('Passkey Prompt')).toBeInTheDocument()
     expect(screen.queryByText('Consent Dialog')).not.toBeInTheDocument()
   })
@@ -523,6 +526,38 @@ describe('Layout', () => {
     renderLayout(<Layout>content</Layout>)
     await waitFor(() => expect(loadUserPreferenceMock).toHaveBeenCalled())
     expect(quickStartProviderMock).not.toHaveBeenCalledWith(true)
+  })
+
+  it('opens nothing until the consent answer is known', async () => {
+    let resolvePreference: () => void = () => {}
+    loadUserPreferenceMock.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolvePreference = resolve
+      })
+    )
+    hasConsentBeenGivenMock.mockReturnValue(false)
+    sessionStorage.setItem('recent_password_login', '1')
+    announcementSurfaceMock.mockReturnValue({
+      announcement: {
+        id: 'update-1',
+        type: 'update_available',
+        title: 'Update Available',
+        message: 'A new version is ready.',
+      },
+      acknowledgeAnnouncement: vi.fn(),
+      snoozeAnnouncement: vi.fn(),
+      trackAnnouncementCtaClick: vi.fn(),
+      settled: true,
+    })
+    renderLayout(<Layout>content</Layout>)
+
+    await waitFor(() => expect(loadUserPreferenceMock).toHaveBeenCalled())
+    expect(screen.queryByText('Passkey Prompt')).not.toBeInTheDocument()
+    expect(screen.queryByText('Announcement Modal')).not.toBeInTheDocument()
+    resolvePreference()
+    expect(await screen.findByText('Consent Dialog')).toBeInTheDocument()
+    expect(screen.queryByText('Passkey Prompt')).not.toBeInTheDocument()
+    expect(screen.queryByText('Announcement Modal')).not.toBeInTheDocument()
   })
 
   it('holds the passkey prompt until the first-start choice is made', async () => {

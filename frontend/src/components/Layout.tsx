@@ -132,15 +132,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     setShowPasskeyPrompt(false)
   }
 
-  const activeSurface: ActivePostLoginSurface =
+  // One at a time, and an open one is never swapped for another: nothing shows
+  // until the consent answer is known, and that question comes first.
+  let activeSurface: ActivePostLoginSurface = null
+  if (consentChecked) {
+    if (showConsentDialog) activeSurface = 'analytics'
     // Not over the first-start choice: a restore may replace this account.
-    showPasskeyPrompt && !firstStartBusy
-      ? 'passkey'
-      : showConsentDialog
-        ? 'analytics'
-        : announcement
-          ? 'announcement'
-          : null
+    else if (showPasskeyPrompt) activeSurface = firstStartBusy ? null : 'passkey'
+    else if (announcement) activeSurface = 'announcement'
+  }
 
   return (
     <QuickStartProvider
