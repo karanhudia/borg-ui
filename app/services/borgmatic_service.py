@@ -645,26 +645,29 @@ class BorgmaticImportService:
 
         # Check for existing repository
         existing_repo = (
-            self.db.query(Repository)
-            .filter((Repository.name == repo_name) | (Repository.path == repo_path))
-            .first()
+            self.db.query(Repository).filter(Repository.path == repo_path).first()
         )
-        if existing_repo in self._imported and existing_repo.path != repo_path:
+        same_name = (
+            self.db.query(Repository).filter(Repository.name == repo_name).first()
+        )
+        if existing_repo and same_name not in (None, existing_repo):
+            # The name belongs to another repository, so this one keeps its own.
+            repo_name = existing_repo.name
+        elif same_name in self._imported and not existing_repo:
             # Another repository of the same import, for example the local and
             # the remote copy of one backup: only its name is the same.
-            existing_repo = (
-                self.db.query(Repository).filter(Repository.path == repo_path).first()
-            )
-            repo_name = (
-                existing_repo.name
-                if existing_repo
-                else self._generate_unique_name(repo_name)
-            )
+            repo_name = self._generate_unique_name(repo_name)
+        elif not existing_repo:
+            existing_repo = same_name
 
         if existing_repo:
-            if merge_strategy == "skip_duplicates":
+            same_path = existing_repo.path == repo_path
+            # A path can be there only once, so a new name does not help.
+            if merge_strategy == "skip_duplicates" or (
+                merge_strategy == "rename" and same_path
+            ):
                 result["warnings"].append(f"Skipped duplicate repository: {repo_name}")
-                if existing_repo.path == repo_path:
+                if same_path:
                     self._imported.append(existing_repo)
                 return result
             elif merge_strategy == "rename":
@@ -777,7 +780,7 @@ class BorgmaticImportService:
             if result["repository_created"]:
                 self.db.add(repository)
                 self.db.flush()  # Get repository ID
-            self._imported.append(repository)
+        self._imported.append(repository)
 
         # Import scheduled job if retention settings exist
         if retention and result["repository_created"]:

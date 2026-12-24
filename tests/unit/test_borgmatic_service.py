@@ -491,6 +491,50 @@ repositories:
             ("backup-1", "/mnt/usb/backup.borg"),
         ]
 
+    @pytest.mark.parametrize(
+        ("merge_strategy", "updated"),
+        [("skip_duplicates", 0), ("rename", 0), ("replace", 1)],
+    )
+    def test_import_only_the_second_repository_again(
+        self, db_session, merge_strategy, updated
+    ):
+        """The path finds the repository, although another one has its short name."""
+        second = "  - path: /mnt/usb/backup.borg\n"
+        BorgmaticImportService(db_session).import_from_yaml(
+            "repositories:\n  - path: /mnt/nas/backup.borg\n" + second
+        )
+
+        result = BorgmaticImportService(db_session).import_from_yaml(
+            "repositories:\n" + second, merge_strategy=merge_strategy
+        )
+
+        assert result["errors"] == []
+        assert result["repositories_created"] == 0
+        assert result["repositories_updated"] == updated
+        repos = db_session.query(Repository).order_by(Repository.id).all()
+        assert [(repo.name, repo.path) for repo in repos] == [
+            ("backup", "/mnt/nas/backup.borg"),
+            ("backup-1", "/mnt/usb/backup.borg"),
+        ]
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_dry_run_counts_repositories_with_the_same_directory_name(
+        self, db_session, dry_run
+    ):
+        """The preview shows the same numbers as the import."""
+        first = "repositories:\n  - path: /mnt/nas/backup.borg\n"
+        BorgmaticImportService(db_session).import_from_yaml(first)
+
+        result = BorgmaticImportService(db_session).import_from_yaml(
+            first + "  - path: /mnt/usb/backup.borg\n",
+            merge_strategy="replace",
+            dry_run=dry_run,
+        )
+
+        assert result["errors"] == []
+        assert result["repositories_updated"] == 1
+        assert result["repositories_created"] == 1
+
     def test_import_adds_the_repository_an_earlier_import_missed(self, db_session):
         """An existing first repository does not hide the second one."""
         first = "repositories:\n  - path: /mnt/nas/backup.borg\n"
