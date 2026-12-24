@@ -426,9 +426,9 @@ environment:
   - BORG_FUSE_IMPL=pyfuse3
 ```
 
-Add this only if you need archive mounts, SSHFS remote source backups, or SSH
-restore destinations. These three settings are the narrow replacement for
-`privileged: true`: the repository's own `docker-compose.yml` runs the
+Add this only if you need archive mounts, SSHFS remote source backups, SSH
+restore destinations, or cloud mirrors of SSH repositories. These three settings
+are the narrow replacement for `privileged: true`: the repository's own `docker-compose.yml` runs the
 container privileged for the same reason, which grants this access and a great
 deal more. Use one or the other, not both. The host also needs FUSE itself: `/dev/fuse` must exist
 there (`ls -l /dev/fuse`; if it is missing, `modprobe fuse`). Without it, and

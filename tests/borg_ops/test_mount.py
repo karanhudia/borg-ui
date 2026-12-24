@@ -207,7 +207,7 @@ def test_unmount_while_a_file_is_open(
     driver, api, make_repo, borg_control, location, busy
 ):
     """The server ends Borg first and detaches a mount that is still in use,
-    with and without `force`."""
+    with and without `force`. The reader then gets an I/O error."""
     repo = make_repo()
     make_archives(driver, api, repo, 1)
     archive = driver.list_archives(repo)[0]
@@ -218,6 +218,8 @@ def test_unmount_while_a_file_is_open(
     try:
         unmount(api, mounted, force=busy == "mount-busy_forced_unmount")
         assert_nothing_mounted(driver, api, repo, control, 1)
+        with pytest.raises(OSError):
+            os.read(descriptor, 1 << 20)
     finally:
         try:
             os.close(descriptor)
