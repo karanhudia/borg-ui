@@ -373,9 +373,11 @@ class TestShutdownEvent:
         mock_mqtt = Mock()
         mock_module = SimpleNamespace(mqtt_service=mock_mqtt)
 
-        with patch.dict("sys.modules", {"app.services.mqtt_service": mock_module}):
-            from app.main import app
+        # Imported before the patch: patch.dict drops every module first imported
+        # inside it, and later tests would then patch a stale copy.
+        from app.main import app
 
+        with patch.dict("sys.modules", {"app.services.mqtt_service": mock_module}):
             # Define a test version of shutdown_event inline
             async def test_shutdown():
                 app_tasks = getattr(app.state, "background_tasks", [])
@@ -410,9 +412,11 @@ class TestShutdownEvent:
         mock_mqtt.disconnect.side_effect = Exception("MQTT error")
         mock_module = SimpleNamespace(mqtt_service=mock_mqtt)
 
-        with patch.dict("sys.modules", {"app.services.mqtt_service": mock_module}):
-            from app.main import app
+        # Imported before the patch: patch.dict drops every module first imported
+        # inside it, and later tests would then patch a stale copy.
+        from app.main import app
 
+        with patch.dict("sys.modules", {"app.services.mqtt_service": mock_module}):
             # Track if warning was called
             warning_called = False
 
