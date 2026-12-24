@@ -182,6 +182,9 @@ class BorgmaticExportService:
             if scheduled_job:
                 retention = self._build_retention_section(scheduled_job)
                 config.update(retention)  # Merge retention keys at top level
+                if retention and not scheduled_job.run_prune_after:
+                    # A borgmatic run prunes as soon as there is a keep_* option.
+                    config["skip_actions"] = ["prune"]
 
         # Checks (top-level in new format - from repository check settings)
         # Note: Cron-based check schedules are not exported as borgmatic uses simple frequency format
@@ -569,6 +572,8 @@ class BorgmaticImportService:
                     single_config["borg_ui_type"] = borg_ui_type
                 if borg_ui_borg_version is not None:
                     single_config["borg_ui_borg_version"] = borg_ui_borg_version
+                if "skip_actions" in data:
+                    single_config["skip_actions"] = data["skip_actions"]
 
                 result = self._import_single_repository(
                     single_config, merge_strategy, dry_run
@@ -768,7 +773,8 @@ class BorgmaticImportService:
             schedule_result = self._import_schedule(
                 repository,
                 retention,
-                {},  # No schedule metadata
+                # borgmatic prunes unless the configuration says to skip it
+                {"run_prune_after": "prune" not in (config.get("skip_actions") or [])},
                 merge_strategy,
                 dry_run,
             )
