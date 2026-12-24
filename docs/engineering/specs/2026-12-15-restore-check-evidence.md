@@ -1,6 +1,6 @@
 # Restore checks as compliance evidence
 
-Issue: #1174. Date: 2026-12-15. Status: phases 1 to 5 done; agent support for phase 4 is #1753.
+Issue: #1174. Date: 2026-12-15. Status: phases 1 to 5 done, agent support for phase 4 included (#1753).
 
 ## Problem
 
@@ -30,7 +30,7 @@ means opening each repository and taking screenshots.
 | 1 | Restore-check section in the scheduled backup report, with its own toggle | Done (#1741) |
 | 2 | Fleet restore-check page: every repository, schedule, last verdict, next run, 30-day coverage | Done (#1742) |
 | 3 | Exportable restore verification report (CSV first, PDF after), next to `backup_reports` | Done (#1749) |
-| 4 | Verified probe paths: compare restored probe files with the archive's hashes | Done (Borg UI host); agent repositories: #1753 |
+| 4 | Verified probe paths: compare restored probe files with the archive's hashes | Done (Borg UI host; agent repositories: #1753) |
 | 5 | Where the restore ran: surface agent vs Borg UI host in UI and report | Done (#1752) |
 
 Order follows the issue: (2) report section, (3) fleet page, (1) export.
@@ -254,7 +254,7 @@ chunk hashes already cover source fidelity at backup time.
 
 After a probe-path check's extract succeeds (exit 0 or a warning), Borg UI
 lists the same probe paths in the same archive with
-`borg list --json-lines --format {size}{sha256}` (Borg 1 and Borg 2 give the
+`borg list --json-lines --format {size}{sha256}{isoctime}` (Borg 1 and Borg 2 give the
 same keys) and compares every listed item with the restored copy:
 
 - An item with a content hash (a regular file) must exist in the restore
@@ -293,12 +293,12 @@ operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
 - **A probe path not in the archive fails the check**, instead of today's
   warning exit (Borg's "never matched" warning): a check that verified
   nothing is not evidence. The log names the path.
-- **Borg UI host only in this slice.** Local and SSH repositories, Borg 1 and
+- **Borg UI host only in the first slice.** Local and SSH repositories, Borg 1 and
   Borg 2, through `BorgRouter.build_archive_items_command(content_hashes=True)`
   (Borg 2 keeps its own builder). Agent repositories keep today's
   extract-only check and their log says so: the restored files are on the
   agent, so the comparison needs an agent verify kind (`probe_hashes`, like
-  `canary`) and a managed agent release. That is the follow-up.
+  `canary`) and a managed agent release. That is the follow-up below.
 - **Every listed item is compared** (CodeRabbit on #1754). The listing is
   Borg's own selection for the same paths the extract used, so a
   pattern-style probe (`sh:`, `re:`, `pp:` ...) needs no matching here. A
@@ -320,24 +320,36 @@ operation's `result.probe_verification` keeps `files`, `bytes`, `missing`,
   (named `pf:<path>`, so a name starting with `-` is no option). A link
   whose original is not found fails.
 - **Names that are not UTF-8**: Borg 2 gives the exact bytes in `path_b64`,
-  which is read instead of `path`.
+  which is read instead of `path`. Borg 1 only writes `?` for each byte it
+  cannot show: the restored tree is searched for the names that read so, and
+  each listed item takes one of them. Equal items share one, because Borg lists
+  a file once for each source that holds it; two files that read alike
+  and share content and change time therefore count as one.
 - **Hashing runs in a worker thread**, so a large probe does not stall the
   API on the event loop.
 - **Full-archive mode is not hashed**: it already reads every item, and a
   second full read would double the check for no new evidence.
 
-### Follow-up: agent repositories (#1753)
+### Agent repositories (#1753, done)
 
 The agent restores into a directory only it can read, so the comparison
 has to run there. Shape: the restore job's `verify` gains
 `{"kind": "probe_hashes", "paths": [...]}`; the agent runs the same
-`borg list --json-lines --format {size}{sha256}` after its extract, compares
+`borg list --json-lines --format {size}{sha256}{isoctime}` after its extract, compares
 with the code in `app/services/restore_check_probe.py` (copied into the
 agent package, which does not import the server), and reports the summary
 and problem lines in its result. `_apply_agent_restore_check_result` maps a
 reported problem to `failed`. The server sends the kind only to agents that
-advertise it in their capabilities, so older agents keep the extract-only
-check. Needs a managed agent release.
+advertise it in their capabilities (`repository.restore.probe_hashes`), so
+older agents keep the extract-only check. Needs a managed agent release.
+
+- **A verdict without counts is an extract-only check.** An older agent
+  answers "verified" to a kind it does not know, so a result without the
+  summary is logged as not compared and stores no `probe_verification`.
+- **The agent reads nothing outside its restore directory:** an item reached
+  through a restored symlink or `..` counts as missing.
+- **Listing and hashing report a keepalive and stop on a cancel**, as the
+  extract does.
 
 ### Tests
 

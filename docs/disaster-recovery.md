@@ -110,7 +110,7 @@ Restore check modes:
 | Selected probe paths | You want to verify important real files or folders |
 | Full archive drill | You want to test extracting the whole latest archive |
 
-A probe path check compares what it restored with the archive: every file under each probe path (folders included) must come back with the same size and SHA-256 that `borg list` reports for the archive, and a probe path that is not in the archive fails the check instead of passing with a warning. The log lists each file that is missing or differs. This runs for repositories Borg UI runs itself (local and SSH, Borg 1 and Borg 2). On repositories run by a managed agent, probe path checks still verify the extract only, and their log says so. A probe path check reads its paths from the repository twice (restore and listing), so keep probe paths to a sample of important files rather than whole volumes.
+A probe path check compares what it restored with the archive: every file under each probe path (folders included) must come back with the same size and SHA-256 that `borg list` reports for the archive, and a probe path that is not in the archive fails the check instead of passing with a warning. The log lists each file that is missing or differs. This runs for repositories Borg UI runs itself (local and SSH, Borg 1 and Borg 2) and, on the agent's host, for repositories run by a managed agent. An agent from before this comparison verifies the extract only, and the check's log says so: update the agent. A probe path check reads its paths from the repository twice (restore and listing), so keep probe paths to a sample of important files rather than whole volumes.
 
 ### Coverage
 

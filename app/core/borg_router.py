@@ -28,7 +28,7 @@ logger = structlog.get_logger()
 
 
 # `borg list --json-lines` adds the keys its format names: Borg 1 and 2 alike.
-ARCHIVE_ITEM_HASH_FORMAT = "{size}{sha256}"
+ARCHIVE_ITEM_HASH_FORMAT = "{size}{sha256}{isoctime}"
 
 
 def _queue_failure_message(error: BaseException) -> str:
