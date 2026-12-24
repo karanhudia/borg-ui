@@ -1952,8 +1952,12 @@ def update_preferences(
     """Update current user's preferences"""
     try:
         if preferences.only_if_unanswered:
-            db.refresh(current_user)
-            if current_user.analytics_consent_given:
+            db.refresh(current_user, with_for_update=True)
+            # Analytics already off is a no, whether or not an answer was recorded.
+            if (
+                current_user.analytics_consent_given
+                or current_user.analytics_enabled is False
+            ):
                 return {
                     "success": True,
                     "message": "backend.success.settings.preferencesUpdated",

@@ -691,6 +691,10 @@ class TestSettingsUserContracts:
         put(analytics_enabled=False, analytics_consent_given=True)
         put(**allow)
         assert enabled() is False
+        # An older Settings page turns it off without recording an answer.
+        put(analytics_enabled=False, analytics_consent_given=False)
+        put(**allow)
+        assert enabled() is False
         # Turning it back on in Settings is a new answer.
         put(analytics_enabled=True, analytics_consent_given=True)
         assert enabled() is True
