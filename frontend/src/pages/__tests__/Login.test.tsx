@@ -179,6 +179,32 @@ describe('Login page', () => {
     })
   })
 
+  it.each([
+    ['an authenticator code', '123456'],
+    ['a recovery code', 'ABCD-1234'],
+  ])('verifies %s when Enter is pressed instead of logging in again', async (_label, code) => {
+    const user = userEvent.setup()
+    loginMock.mockResolvedValue({
+      totpRequired: true,
+      mustChangePassword: false,
+      loginChallengeToken: 'challenge-token',
+    })
+    verifyTotpLoginMock.mockResolvedValue({ mustChangePassword: false })
+
+    renderLogin()
+
+    await user.type(screen.getByLabelText(/username/i), 'admin')
+    await user.type(screen.getByLabelText(/^password$/i), 'secret{Enter}')
+    await user.type(await screen.findByLabelText(/authentication code/i), `${code}{Enter}`)
+
+    await waitFor(() => {
+      expect(verifyTotpLoginMock).toHaveBeenCalledWith('challenge-token', code)
+      expect(navigateMock).toHaveBeenCalledWith('/dashboard')
+    })
+    expect(verifyTotpLoginMock).toHaveBeenCalledTimes(1)
+    expect(loginMock).toHaveBeenCalledTimes(1)
+  })
+
   it('supports passkey login from the login page', async () => {
     const user = userEvent.setup()
     loginWithPasskeyMock.mockResolvedValue({ mustChangePassword: false })
