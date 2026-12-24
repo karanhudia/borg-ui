@@ -40,6 +40,8 @@ export default function AnalyticsConsentDialog({ open, onClose }: AnalyticsConse
       await settingsAPI.updatePreferences({
         analytics_enabled: analyticsEnabled,
         analytics_consent_given: true,
+        // An Allow that lands late must not replace a No given since in Settings.
+        only_if_unanswered: analyticsEnabled,
       })
     } catch (error) {
       console.error('Failed to save analytics preference:', error)

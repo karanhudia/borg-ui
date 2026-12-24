@@ -666,6 +666,35 @@ class TestSettingsUserContracts:
 
         assert instance_id not in body
 
+    def test_late_allow_from_the_dialog_does_not_replace_a_saved_no(
+        self, test_client: TestClient, admin_headers
+    ):
+        def put(**body):
+            response = test_client.put(
+                "/api/settings/preferences", headers=admin_headers, json=body
+            )
+            assert response.status_code == 200
+
+        def enabled():
+            return test_client.get(
+                "/api/settings/preferences", headers=admin_headers
+            ).json()["preferences"]["analytics_enabled"]
+
+        allow = {
+            "analytics_enabled": True,
+            "analytics_consent_given": True,
+            "only_if_unanswered": True,
+        }
+        put(analytics_enabled=True, analytics_consent_given=False)
+        put(**allow)
+        assert enabled() is True
+        put(analytics_enabled=False, analytics_consent_given=True)
+        put(**allow)
+        assert enabled() is False
+        # Turning it back on in Settings is a new answer.
+        put(analytics_enabled=True, analytics_consent_given=True)
+        assert enabled() is True
+
     def test_update_preferences_persists_analytics_flags(
         self, test_client: TestClient, admin_headers, admin_user, test_db
     ):

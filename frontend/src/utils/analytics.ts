@@ -506,7 +506,9 @@ const readPreference = async (): Promise<'loaded' | 'failed' | 'stale'> => {
   const stale = (): boolean =>
     generation !== deliveryGeneration || answers !== consentAnswers || backend !== activeBackend()
   try {
-    const authConfig = (await authAPI.getAuthConfig()).data
+    // The prompts after a login wait for this read, so a stalled one has to fail.
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    const authConfig = (await authAPI.getAuthConfig({ signal })).data
     if (stale()) return 'stale'
     const proxyAuthEnabled = authConfig.proxy_auth_enabled
     const insecureNoAuthEnabled = authConfig.insecure_no_auth_enabled
@@ -524,8 +526,7 @@ const readPreference = async (): Promise<'loaded' | 'failed' | 'stale'> => {
 
     const response = await fetchJsonForAuthMode(
       '/settings/preferences',
-      // The prompts after a login wait for this read, so a stalled one has to fail.
-      { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+      { signal },
       insecureNoAuthEnabled ? 'insecure-no-auth' : proxyAuthEnabled ? 'proxy' : 'jwt'
     )
     if (!response.ok) throw new Error(`Preferences request failed: ${response.status}`)

@@ -386,6 +386,19 @@ describe('analytics gating', () => {
     expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
   })
 
+  it('puts one deadline on both requests of a preference read', async () => {
+    const a = await load()
+    const api = await import('../../services/api')
+    const req = await import('../../services/authRequest')
+    const deadline = new AbortController().signal
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline)
+    await a.loadUserPreference()
+    expect(timeout).toHaveBeenCalledTimes(1)
+    timeout.mockRestore()
+    expect(vi.mocked(api.authAPI.getAuthConfig).mock.lastCall?.[0]?.signal).toBe(deadline)
+    expect(vi.mocked(req.fetchJsonForAuthMode).mock.lastCall?.[1]?.signal).toBe(deadline)
+  })
+
   it('asks a user signed in to a remote backend only', async () => {
     const a = await load({ analytics_consent_given: false })
     localStorage.clear()

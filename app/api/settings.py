@@ -246,6 +246,8 @@ class PasswordReset(BaseModel):
 class UserPreferencesUpdate(BaseModel):
     analytics_enabled: Optional[bool] = None
     analytics_consent_given: Optional[bool] = None
+    # An Allow from the consent dialog: a slow one must not replace a newer answer.
+    only_if_unanswered: bool = False
 
 
 class SystemSettingsUpdate(BaseModel):
@@ -1949,6 +1951,13 @@ def update_preferences(
 ):
     """Update current user's preferences"""
     try:
+        if preferences.only_if_unanswered:
+            db.refresh(current_user)
+            if current_user.analytics_consent_given:
+                return {
+                    "success": True,
+                    "message": "backend.success.settings.preferencesUpdated",
+                }
         if preferences.analytics_enabled is not None:
             current_user.analytics_enabled = preferences.analytics_enabled
         if preferences.analytics_consent_given is not None:

@@ -109,6 +109,7 @@ describe('AnalyticsConsentDialog', () => {
       expect(settingsAPI.updatePreferences).toHaveBeenCalledWith({
         analytics_enabled: accepted,
         analytics_consent_given: true,
+        only_if_unanswered: accepted,
       })
       expect(resetOptOutCache).toHaveBeenCalled()
     })
