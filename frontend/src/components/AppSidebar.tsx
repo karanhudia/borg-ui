@@ -428,31 +428,17 @@ export default function AppSidebar({ mobileOpen, onClose }: AppSidebarProps) {
             }}
           >
             <Box
+              component="img"
+              src={`${BASE_PATH}/logo.svg`}
+              alt={t('layout.logoAlt')}
               sx={{
                 width: 38,
                 height: 38,
                 borderRadius: 2,
-                background: 'linear-gradient(135deg, #065f46 0%, #059669 100%)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '6px',
                 boxShadow: '0 4px 14px rgba(5,150,105,0.4)',
                 flexShrink: 0,
               }}
-            >
-              <Box
-                component="img"
-                src={`${BASE_PATH}/logo.png`}
-                alt={t('layout.logoAlt')}
-                sx={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'contain',
-                  filter: 'brightness(2.2) contrast(1.1)',
-                }}
-              />
-            </Box>
+            />
             <Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
                 <Typography
