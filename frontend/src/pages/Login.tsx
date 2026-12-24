@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { toast } from 'react-hot-toast'
@@ -264,6 +264,16 @@ export default function Login() {
     }
   }
 
+  // Both steps share one form, so Enter must submit the step that is shown.
+  const onSubmitForm = (event: FormEvent<HTMLFormElement>) => {
+    if (pendingChallengeToken) {
+      event.preventDefault()
+      void onSubmitTotp()
+      return
+    }
+    void handleSubmit(onSubmit)(event)
+  }
+
   const onSubmitPasskey = async () => {
     setIsLoading(true)
     trackAuth(EventAction.START, { method: 'passkey', surface: 'login' })
@@ -319,7 +329,7 @@ export default function Login() {
       </div>
 
       {/* Form */}
-      <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <form onSubmit={onSubmitForm} noValidate>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           {!pendingChallengeToken ? (
             <>
@@ -502,8 +512,7 @@ export default function Login() {
 
           {(!oidcDisableLocalAuth || pendingChallengeToken) && (
             <button
-              type={pendingChallengeToken ? 'button' : 'submit'}
-              onClick={pendingChallengeToken ? () => void onSubmitTotp() : undefined}
+              type="submit"
               disabled={isLoading}
               style={{
                 marginTop: 4,
