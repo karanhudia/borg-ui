@@ -82,7 +82,7 @@ Conflict options:
 | Replace | Update matching repositories |
 | Rename | Create imported repositories with new names when needed, and skip a path that is already there |
 
-The path decides first which repository matches, then the name. Two repositories of one file with the same directory name are both imported, the second one with a number after its name.
+The path decides first which repository matches, then the name. Two repositories of one file with the same directory name are both imported, the second one with a number after its name. If a repository that was in Borg UI before the import has the same name and another path, the conflict option applies to it, unless the file lists that repository first.
 
 After import, verify repository paths, secrets, retention, any created schedules, and SSH settings before relying on the imported config.
 
