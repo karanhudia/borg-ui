@@ -1024,11 +1024,15 @@ def test_the_repository_is_excluded_literally_and_where_it_really_is(
     link = tmp_path / "usb"
     link.symlink_to(real)
     # `[1]` in a bare exclude is a glob: it would drop `backup1` instead.
-    assert tm.with_repository_excluded(["*/mine"], Repository(path=str(link))) == [
-        "*/mine",
-        str(link),
-        f"pp:{real}",
-    ]
+    # The glob of the same path, stored before, goes.
+    assert tm.with_repository_excluded(
+        ["*/mine", str(real)], Repository(path=str(link))
+    ) == ["*/mine", str(link), f"pp:{real}"]
+    # Setup, with and without the host's folders, says it the same way.
+    planned = tm.exclude_patterns(host, real, tmp_path)
+    assert f"pp:{real}" in planned and str(real) not in planned
+    repository = Repository(path=str(real))
+    assert tm._excludes_for(None, repository, [str(link)], link) == [f"pp:{real}"]
 
 
 @pytest.mark.unit

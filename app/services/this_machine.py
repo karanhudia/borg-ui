@@ -178,12 +178,18 @@ def source_directories(host_root: Path) -> list[str]:
     ]
 
 
+def _literal_exclude(path: str) -> str:
+    """Borg reads a bare exclude as a glob, so `backup[1]` would leave
+    `backup1` out of the backup instead of itself."""
+    return f"pp:{path}" if any(c in path for c in "*?[") else path
+
+
 def exclude_patterns(
     host_root: Path, repo_path: Path, data_dir: Path, in_data_volume: bool = False
 ) -> list[str]:
     patterns = [*CACHE_EXCLUDES, *LIVE_DATABASE_EXCLUDES]
     patterns += [str(host_root / path) for path in HOST_EXCLUDES]
-    patterns.append(str(repo_path))
+    patterns.append(_literal_exclude(str(repo_path)))
     if in_data_volume:
         # ponytail: a data volume under /var/lib/docker/volumes shows the
         # fallback repository at a host path we cannot predict, so exclude it
@@ -252,7 +258,9 @@ def compact_due(
 
 
 def _excluded(path: str, patterns: list[str]) -> bool:
-    return any(path == p or fnmatch.fnmatch(path, p) for p in patterns)
+    return any(
+        path == p.removeprefix("pp:") or fnmatch.fnmatch(path, p) for p in patterns
+    )
 
 
 def estimate_size(
@@ -368,7 +376,7 @@ def plan_sources() -> tuple[list[str], list[str], Path, bool]:
         self_backup.mkdir(parents=True, exist_ok=True)
         return (
             [str(self_backup)],
-            [*LIVE_DATABASE_EXCLUDES, str(repo_path)],
+            [*LIVE_DATABASE_EXCLUDES, _literal_exclude(str(repo_path))],
             repo_path,
             True,
         )
@@ -498,7 +506,10 @@ def _excludes_for(
 ) -> list[str]:
     repo_path = Path(repository.path)
     if host_root is None:
-        return [p for p in planned if p != str(planned_repo_path)] + [str(repo_path)]
+        planned_exclude = _literal_exclude(str(planned_repo_path))
+        return [p for p in planned if p != planned_exclude] + [
+            _literal_exclude(str(repo_path))
+        ]
     return exclude_patterns(
         host_root,
         repo_path,
@@ -507,19 +518,14 @@ def _excludes_for(
     )
 
 
-def _literal_exclude(path: str) -> str:
-    """Borg reads a bare exclude as a glob, so `backup[1]` would leave
-    `backup1` out of the backup instead of itself."""
-    return f"pp:{path}" if any(c in path for c in "*?[") else path
-
-
 def with_repository_excluded(patterns: list[str], repository: Repository) -> list[str]:
     """The patterns, plus those that keep the repository out of the backup."""
     path = Path(repository.path)
-    needed = [
-        _literal_exclude(p)
-        for p in dict.fromkeys((repository.path, str(path.resolve())))
-    ]
+    locations = dict.fromkeys((repository.path, str(path.resolve())))
+    needed = [_literal_exclude(p) for p in locations]
+    # A glob of the same path, stored before, would still hit other folders.
+    globs = {p for p in locations if _literal_exclude(p) != p}
+    patterns = [p for p in patterns if p not in globs]
     if repository_in_data_volume(repository):
         needed += data_volume_excludes(path)
     return [*patterns, *(p for p in needed if p not in patterns)]
