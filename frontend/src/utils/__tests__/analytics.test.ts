@@ -366,6 +366,25 @@ describe('analytics gating', () => {
     expect(sent().map((e) => e.name)).toEqual(['Consent - Accept', 'Backup - Complete'])
   })
 
+  it('drops a view held for the first read when an answer is saved before it settles', async () => {
+    await load()
+    vi.resetModules()
+    const fresh = await import('../analytics')
+    const api = await import('../../services/api')
+    let resume: (v: unknown) => void = () => {}
+    vi.mocked(api.authAPI.getAuthConfig).mockImplementationOnce(
+      () => new Promise((resolve) => (resume = resolve)) as never
+    )
+    const first = fresh.loadUserPreference()
+    fresh.trackPageView()
+    await fresh.resetOptOutCache()
+    resume({ data: { proxy_auth_enabled: false, insecure_no_auth_enabled: false } })
+    await first
+    vi.advanceTimersByTime(5000)
+    expect(sent().map((e) => e.name)).not.toContain('pageview')
+    expect(fresh.getAnalyticsInstanceKey()).toBe(KEY)
+  })
+
   it("does not apply one user's unsaved no to another user or backend", async () => {
     const a = await load()
     a.trackOptOut()

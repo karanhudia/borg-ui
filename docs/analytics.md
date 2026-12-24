@@ -18,4 +18,4 @@ Events go to Borg UI's own analytics service at `t.borgui.com`, not to a third-p
 
 Open Settings > Preferences and turn analytics off.
 
-If analytics is disabled or preferences cannot be loaded, tracking is skipped.
+If analytics is disabled, tracking is skipped. If preferences cannot be loaded, no new usage events are recorded, but usage events already queued and error reports are still sent.

@@ -569,6 +569,8 @@ export const hasConsentBeenGiven = (): boolean | null => {
 export const resetOptOutCache = async (): Promise<void> => {
   unsavedNo = null
   consentAnswers++
+  // Views held for a first read this answer overtook were made before it.
+  pendingPageviews = []
   await loadUserPreference()
 }
 

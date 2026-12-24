@@ -113,6 +113,16 @@ describe('AnalyticsConsentDialog', () => {
       expect(resetOptOutCache).toHaveBeenCalled()
     })
 
+    it('closes once the answer is saved, even if the preference reload hangs', async () => {
+      vi.mocked(resetOptOutCache).mockReturnValue(new Promise(() => {}))
+      const user = userEvent.setup()
+      render(<AnalyticsConsentDialog open onClose={mockOnClose} />)
+
+      await user.click(screen.getByRole('button', { name: label }))
+
+      await waitFor(() => expect(mockOnClose).toHaveBeenCalledTimes(1))
+    })
+
     it('shows saving on the pressed button and disables both', async () => {
       vi.mocked(settingsAPI.updatePreferences).mockImplementation(() => new Promise(() => {}))
       const user = userEvent.setup()

@@ -42,7 +42,9 @@ export default function AnalyticsConsentDialog({ open, onClose }: AnalyticsConse
       setSaving(null)
       return
     }
-    await resetOptOutCache()
+    // Not awaited: the answer is saved, so a slow reload must not keep the dialog up.
+    // Usage events stay off until it confirms the answer.
+    void resetOptOutCache()
     setSaving(null)
     onClose()
   }
