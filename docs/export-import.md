@@ -23,7 +23,7 @@ Exports can include:
 - exclude patterns
 - compression
 - repository passphrases, when stored
-- retention settings from a matching backup schedule, when selected
+- retention settings from a matching backup schedule, when selected (with `skip_actions: [prune]` when the schedule does not prune)
 
 A single repository exports as a YAML file. Multiple repositories export as a ZIP file with one YAML file per repository.
 
@@ -83,6 +83,8 @@ Conflict options:
 | Rename | Create imported repositories with new names when needed |
 
 After import, verify repository paths, secrets, retention, any created schedules, and SSH settings before relying on the imported config.
+
+A schedule created from retention settings prunes after each backup, as borgmatic does, unless the config has `skip_actions: [prune]`.
 
 Borgmatic YAML does not preserve exact Borg UI schedule timing. If retention settings create a schedule during import, review its cron expression, timezone, archive template, prune, and compact settings.
 

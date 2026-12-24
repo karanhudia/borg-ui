@@ -92,6 +92,19 @@ class TestBorgmaticExportService:
         assert "keep_daily" in config
         assert config["keep_daily"] == sample_scheduled_job.prune_keep_daily
         assert config["keep_within"] == "1d"
+        assert "skip_actions" not in config
+
+    def test_export_skips_prune_when_the_schedule_does_not_prune(
+        self, db_session, sample_repository, sample_scheduled_job
+    ):
+        """borgmatic prunes with any keep_* option, so the export says not to."""
+        sample_scheduled_job.run_prune_after = False
+        db_session.commit()
+
+        config = BorgmaticExportService(db_session).export_repository(sample_repository)
+
+        assert config["keep_daily"] == 7
+        assert config["skip_actions"] == ["prune"]
 
     def test_export_ssh_repository(self, db_session):
         """Test exporting SSH repository."""
@@ -279,6 +292,54 @@ retention:
         )
         schedule = db_session.query(ScheduledJob).filter_by(repository=repo.path).one()
         assert schedule.prune_keep_within is None
+
+    @pytest.mark.parametrize(
+        ("skip_actions", "run_prune_after"),
+        [
+            ("", True),
+            ("skip_actions:", True),
+            ("skip_actions: [compact]", True),
+            ("skip_actions: [compact, prune]", False),
+        ],
+    )
+    def test_import_reads_skipped_prune(
+        self, db_session, skip_actions, run_prune_after
+    ):
+        """A configuration that skips prune creates a schedule that does not prune."""
+        yaml_content = f"""
+repositories:
+  - path: /backup/skip-prune.borg
+keep_daily: 3
+{skip_actions}
+"""
+
+        result = BorgmaticImportService(db_session).import_from_yaml(yaml_content)
+
+        assert result["schedules_created"] == 1
+        schedule = db_session.query(ScheduledJob).one()
+        assert schedule.prune_keep_daily == 3
+        assert schedule.run_prune_after is run_prune_after
+
+    @pytest.mark.parametrize("run_prune_after", [True, False])
+    def test_round_trip_keeps_the_prune_setting(
+        self, db_session, sample_repository, sample_scheduled_job, run_prune_after
+    ):
+        """An exported schedule prunes after the import only if it did before."""
+        sample_scheduled_job.run_prune_after = run_prune_after
+        db_session.commit()
+        config = BorgmaticExportService(db_session).export_repository(sample_repository)
+        config["borg_ui_name"] = "imported"
+        config["repositories"] = ["/backup/imported.borg"]
+
+        result = BorgmaticImportService(db_session).import_from_yaml(yaml.dump(config))
+
+        assert result["schedules_created"] == 1
+        schedule = (
+            db_session.query(ScheduledJob)
+            .filter(ScheduledJob.name == "imported-backup")
+            .one()
+        )
+        assert schedule.run_prune_after is run_prune_after
 
     def test_import_with_hooks(self, db_session):
         """Test importing configuration with hooks."""
