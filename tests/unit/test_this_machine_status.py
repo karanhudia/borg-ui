@@ -362,7 +362,9 @@ async def test_adopt_leaves_out_a_user_named_repository_in_the_data_volume(
     plan, system = _system(test_db, host)
     _delete_system_repository(test_db, system)
     repos = {}
-    for order, name in enumerate(("photos", "this-machine", "this-machine-2"), 1):
+    not_setups = ("photos", "this-machine-1", "this-machine-02", "this-machine-101")
+    setups = ("this-machine", "this-machine-2", "this-machine-100")
+    for order, name in enumerate((*not_setups, *setups), 1):
         (data / name).mkdir(parents=True)
         (data / name / "config").write_text("[repository]\n")
         repos[name] = Repository(
@@ -373,7 +375,7 @@ async def test_adopt_leaves_out_a_user_named_repository_in_the_data_volume(
         _link(test_db, plan, repos[name], order)
 
     choices = tms.build_status(test_db, now=NOW)["adoptable_repositories"]
-    assert [choice["name"] for choice in choices] == ["this-machine", "this-machine-2"]
+    assert [choice["name"] for choice in choices] == list(setups)
     with pytest.raises(HTTPException) as refused:
         await tms.adopt_repository(test_db, admin_user, repos["photos"].id)
     assert refused.value.status_code == 422
@@ -403,6 +405,56 @@ def test_an_unreadable_repository_is_not_offered(test_db, host, tmp_path, monkey
     monkeypatch.setattr(Path, "exists", exists)
     choices = tms.build_status(test_db, now=NOW)["adoptable_repositories"]
     assert [choice["id"] for choice in choices] == [rebuilt.id]
+
+
+@pytest.mark.unit
+def test_a_symlink_loop_does_not_break_the_status(test_db, host, tmp_path):
+    """Before Python 3.13 resolving one raises RuntimeError, not OSError."""
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    rebuilt = _rebuilt(test_db, plan, tmp_path)
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    broken = Repository(name="Loop", path=str(loop), repository_type="local")
+    test_db.add(broken)
+    test_db.commit()
+    _link(test_db, plan, broken, 9)
+
+    choices = tms.build_status(test_db, now=NOW)["adoptable_repositories"]
+    assert [choice["id"] for choice in choices] == [rebuilt.id]
+
+
+@pytest.mark.unit
+async def test_a_failed_host_move_keeps_the_surviving_repository_excluded(
+    test_db, host, admin_user, tmp_path, monkeypatch
+):
+    """The folders are of another host, the repository in the data volume is
+    still there. It stays the plan's repository, so it must never be backed up,
+    even if a later step fails."""
+    data = tmp_path / "data"
+    monkeypatch.setattr(tm.settings, "data_dir", str(data))
+    plan, repository = _system(test_db, host)
+    survivor = data / "this-machine-3"
+    survivor.mkdir(parents=True)
+    (survivor / "config").write_text("[repository]\n")
+    repository.path = str(survivor)
+    plan.source_directories = json.dumps(["/old-host/data"])
+    plan.exclude_patterns = json.dumps([str(survivor), "**/this-machine-3"])
+    test_db.commit()
+
+    with (
+        patch.object(tm, "_ensure_restore_check", new=AsyncMock(side_effect=OSError)),
+        pytest.raises(OSError),
+    ):
+        await tms.repoint(test_db, admin_user)
+
+    test_db.expire_all()
+    plan = test_db.get(BackupPlan, plan.id)
+    assert str(host / "etc") in json.loads(plan.source_directories)
+    excludes = json.loads(plan.exclude_patterns)
+    assert str(survivor) in excludes
+    assert "**/this-machine-3" in excludes
+    assert len(excludes) == len(set(excludes))
 
 
 @pytest.mark.unit

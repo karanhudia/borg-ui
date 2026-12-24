@@ -118,8 +118,9 @@ def _adoptable(repository: Repository) -> bool:
         return (
             repository.mode != "observe"
             and _on_this_machine(repository)
-            and tm.excludable_by_name(repository)
+            # First: a symlink loop is gone here, but resolving it raises.
             and not _repository_gone(repository)
+            and tm.excludable_by_name(repository)
         )
     except OSError:
         return False
@@ -423,6 +424,9 @@ async def repoint(db: Session, user: User) -> dict:
                     source_type="local", source_directories=sources
                 )
             )
+            if repository is not None and not _repository_gone(repository):
+                # It stays, and may not be where this host's default is.
+                excludes = tm.with_repository_excluded(excludes, repository)
             plan.exclude_patterns = json.dumps(excludes)
             db.commit()
         if repository is None:

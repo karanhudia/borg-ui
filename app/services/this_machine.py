@@ -223,11 +223,13 @@ def excludable_by_name(repository: Repository) -> bool:
     """Whether the name patterns above only take This machine's own folders
     out of the backup. A repository a user named `photos` in the data volume
     would take every photos folder of the host with it."""
-    return not repository_in_data_volume(repository) or bool(
-        re.fullmatch(
-            rf"{re.escape(DATA_VOLUME_SNAPSHOT_DIR)}(-\d+)?",
-            Path(repository.path).name,
-        )
+    setup_names = {DATA_VOLUME_SNAPSHOT_DIR} | {
+        f"{DATA_VOLUME_SNAPSHOT_DIR}-{number}"
+        for number in range(2, MAX_SNAPSHOT_FOLDERS + 1)
+    }
+    return (
+        not repository_in_data_volume(repository)
+        or Path(repository.path).name in setup_names
     )
 
 
@@ -504,18 +506,23 @@ def _excludes_for(
     )
 
 
+def with_repository_excluded(patterns: list[str], repository: Repository) -> list[str]:
+    """The patterns, plus those that keep the repository out of the backup."""
+    needed = [repository.path]
+    if repository_in_data_volume(repository):
+        needed += data_volume_excludes(Path(repository.path))
+    return [*patterns, *(p for p in needed if p not in patterns)]
+
+
 def _ensure_repository_excluded(
     db: Session, plan: BackupPlan, repository: Repository
 ) -> None:
     """A reused plan must not back up the repository setup selected. Only
     adds; every existing exclude, an admin's included, stays."""
     current = json.loads(plan.exclude_patterns) if plan.exclude_patterns else []
-    needed = [repository.path]
-    if repository_in_data_volume(repository):
-        needed += data_volume_excludes(Path(repository.path))
-    missing = [p for p in needed if p not in current]
-    if missing:
-        plan.exclude_patterns = json.dumps([*current, *missing])
+    excludes = with_repository_excluded(current, repository)
+    if excludes != current:
+        plan.exclude_patterns = json.dumps(excludes)
         db.commit()
 
 
