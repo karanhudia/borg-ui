@@ -71,7 +71,8 @@ address was trusted. If you are running an older version, upgrade.
 
 ## What Leaves Your Machine
 
-Two things, both of which you can see and control.
+Three things: the license service, usage analytics, and two public files the web
+UI downloads.
 
 ### The license service
 
@@ -186,7 +187,18 @@ backend's reports stop once any user on the install turns analytics off. Errors 
 such as on the login page, are sent without the install hash, since no answer is
 known yet.
 
-Nothing else phones home. No update beacon.
+### Announcements and plan list
+
+While you use the web UI, your browser downloads two public files from
+`updates.borgui.com`: `announcements.json` (release notes, notices and sale
+messages) and `plan-content.json` (what each plan includes). These are plain
+`GET` requests. Borg UI adds no instance id, version, plan or user to them, and
+the app picks which notices to show on your side. Like any web request, they
+show the host (Cloudflare) your IP address, your browser's user agent and an
+`Origin` header naming the address you reach Borg UI at.
+
+There is no setting to turn these downloads off. Block `updates.borgui.com` and
+Borg UI uses the copies that shipped with your version.
 
 ### What never leaves
 

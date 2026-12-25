@@ -567,7 +567,7 @@
     },
     {
       "id": "centralized_management",
-      "plan": "enterprise",
+      "plan": "pro",
       "label": "Centralized backup management",
       "label_localized": {
         "es": "Gestión centralizada de copias de seguridad",
