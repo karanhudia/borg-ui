@@ -1068,23 +1068,28 @@ class RestoreCheckService:
         A backup's index follow-up lists the repository at the moment a plan
         starts its restore check. Every other refusal propagates unchanged,
         and so does the last one after `TRANSIENT_READ_WAIT_SECONDS`. None
-        when the check was cancelled during the wait.
+        when the check was cancelled meanwhile.
         """
         from app.services.operations.runner import operation_runner
 
-        deadline = time.monotonic() + TRANSIENT_READ_WAIT_SECONDS
-        while True:
-            try:
-                return await self._agent_list_archives(db, repository)
-            except HTTPException as exc:
-                if not refused_by_running_listing(exc) or time.monotonic() >= deadline:
-                    raise
-            if (
+        def cancelled() -> bool:
+            return (
                 job_id in self.cancelled_jobs
                 or job_id in operation_runner.cancel_requested
-            ):
-                return None
+            )
+
+        deadline = time.monotonic() + TRANSIENT_READ_WAIT_SECONDS
+        while not cancelled():
+            try:
+                archives = await self._agent_list_archives(db, repository)
+                return None if cancelled() else archives
+            except HTTPException as exc:
+                if cancelled():
+                    return None
+                if not refused_by_running_listing(exc) or time.monotonic() >= deadline:
+                    raise
             await asyncio.sleep(poll_interval_seconds)
+        return None
 
     async def _agent_list_archives(self, db, repository: Repository) -> list:
         from app.api.repositories import get_operation_timeouts

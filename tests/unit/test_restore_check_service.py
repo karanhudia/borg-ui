@@ -1696,6 +1696,51 @@ async def test_agent_restore_check_waits_for_a_running_listing(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "moment", ["between two tries", "before a list", "before an error"]
+)
+async def test_agent_restore_check_sees_a_cancel_whenever_it_comes(
+    db_session, agent_restore_check, moment
+):
+    _agent, repo, job = agent_restore_check
+    service = RestoreCheckService()
+    tries = []
+
+    async def list_archives(_db, _repository):
+        tries.append(moment)
+        if moment == "between two tries" and len(tries) == 1:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "key": "backend.errors.jobs.repositoryOperationActive",
+                    "params": {
+                        "active_operation": "repository.list_archives",
+                        "requested_operation": "repository.list_archives",
+                    },
+                },
+            )
+        service.cancelled_jobs.add(job.id)
+        if moment == "before an error":
+            raise HTTPException(status_code=502, detail="agent went away")
+        return [{"name": "archive-1"}]
+
+    async def cancel_during_the_pause(_seconds):
+        service.cancelled_jobs.add(job.id)
+
+    with (
+        patch.object(service, "_agent_list_archives", list_archives),
+        patch(
+            "app.services.restore_check_service.asyncio.sleep", cancel_during_the_pause
+        ),
+    ):
+        archives = await service._agent_list_archives_in_turn(db_session, repo, job.id)
+
+    assert archives is None
+    assert len(tries) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_agent_restore_check_gives_up_on_a_listing_that_does_not_end(
     db_session, agent_restore_check, running_listing, monkeypatch
 ):
