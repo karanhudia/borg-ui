@@ -15,6 +15,10 @@ from app.core.borg_errors import is_borg_warning_exit_code
 from app.core.borg_router import BorgRouter
 from app.database.database import SessionLocal
 from app.database.models import AgentJob, AgentMachine, Repository
+from app.services.job_admission import (
+    TRANSIENT_READ_WAIT_SECONDS,
+    refused_by_running_listing,
+)
 from app.services.notification_service import NotificationService
 from app.services.operations.job_facade import resolve_maintenance_job
 from app.services.restore_check_probe import (
@@ -838,7 +842,7 @@ class RestoreCheckService:
 
         # 1. List archives on the node and pick the latest.
         try:
-            archives = await self._agent_list_archives(db, repository)
+            archives = await self._agent_list_archives_in_turn(db, repository, job_id)
         except HTTPException as exc:
             self._finish_agent_restore_check_failure(
                 db,
@@ -850,6 +854,10 @@ class RestoreCheckService:
             await self._send_completion_notification(
                 db=db, repository=repository, job=job
             )
+            return
+
+        if archives is None:
+            self._finish_agent_restore_check_cancelled(db, job, job_id, raw_logs)
             return
 
         archive = _select_latest_archive(archives, job.archive_name, job.archive_id)
@@ -1046,6 +1054,37 @@ class RestoreCheckService:
 
         agent_job = db.get(AgentJob, agent_job_id)
         return agent_job.completed_at if agent_job is not None else None
+
+    async def _agent_list_archives_in_turn(
+        self,
+        db,
+        repository: Repository,
+        job_id: int,
+        *,
+        poll_interval_seconds: float = 1.0,
+    ) -> list | None:
+        """List the archives, waiting out a listing that is already running.
+
+        A backup's index follow-up lists the repository at the moment a plan
+        starts its restore check. Every other refusal propagates unchanged,
+        and so does the last one after `TRANSIENT_READ_WAIT_SECONDS`. None
+        when the check was cancelled during the wait.
+        """
+        from app.services.operations.runner import operation_runner
+
+        deadline = time.monotonic() + TRANSIENT_READ_WAIT_SECONDS
+        while True:
+            try:
+                return await self._agent_list_archives(db, repository)
+            except HTTPException as exc:
+                if not refused_by_running_listing(exc) or time.monotonic() >= deadline:
+                    raise
+            if (
+                job_id in self.cancelled_jobs
+                or job_id in operation_runner.cancel_requested
+            ):
+                return None
+            await asyncio.sleep(poll_interval_seconds)
 
     async def _agent_list_archives(self, db, repository: Repository) -> list:
         from app.api.repositories import get_operation_timeouts

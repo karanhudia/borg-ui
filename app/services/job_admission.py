@@ -579,6 +579,27 @@ def refused_by_read_work(exc: BaseException, *, transient_only: bool = True) -> 
     return not transient_only or active in TRANSIENT_READ_OPERATIONS
 
 
+def refused_by_running_listing(exc: BaseException) -> bool:
+    """True for the admission's 409 that refuses an archive listing because
+    one is already active: a duplicate, but one that is over in seconds."""
+    if getattr(exc, "status_code", None) != status.HTTP_409_CONFLICT:
+        return False
+    detail = getattr(exc, "detail", None)
+    if (
+        not isinstance(detail, dict)
+        or detail.get("key") != REPOSITORY_OPERATION_ACTIVE_KEY
+    ):
+        return False
+    params = detail.get("params")
+    if not isinstance(params, dict):
+        return False
+    return (
+        params.get("active_operation")
+        == params.get("requested_operation")
+        == OPERATION_REPOSITORY_LIST_ARCHIVES
+    )
+
+
 def refused_by_write_work(exc: BaseException) -> bool:
     """True for the admission's 409 whose blocker is write work: another
     backup (the same operation), a prune, a compact, a check, a wipe. Such
