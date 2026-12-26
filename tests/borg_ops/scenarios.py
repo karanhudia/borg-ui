@@ -43,7 +43,8 @@ def restore_destination(repo: Repo) -> Path:
     return Path(repo.path).with_name("restore")
 
 
-def _files(root: Path) -> dict[str, bytes]:
+def files(root: Path) -> dict[str, bytes]:
+    """Every file below `root` with its content, by its path there."""
     return {
         path.relative_to(root).as_posix(): path.read_bytes()
         for path in root.rglob("*")
@@ -54,7 +55,7 @@ def _files(root: Path) -> dict[str, bytes]:
 def restored_files(repo: Repo) -> dict[str, bytes]:
     """What the restores of the case wrote, by path below the destination."""
     destination = restore_destination(repo)
-    return _files(destination) if destination.exists() else {}
+    return files(destination) if destination.exists() else {}
 
 
 def assert_restored(repo: Repo) -> None:
@@ -62,20 +63,28 @@ def assert_restored(repo: Repo) -> None:
     repository) under its full path, file by file with its content, and
     nothing else."""
     source = Path(repo.path).with_name("src")
+    assert_same_files(archived_files(source), restored_files(repo), "destination")
+
+
+def archived_files(source: Path) -> dict[str, bytes]:
+    """What an archive of `source`, made now, holds: each file under its full
+    path."""
     prefix = source.as_posix().lstrip("/") + "/"
-    expected = {prefix + name: content for name, content in _files(source).items()}
+    return {prefix + name: content for name, content in files(source).items()}
+
+
+def assert_same_files(
+    expected: dict[str, bytes], found: dict[str, bytes], where: str
+) -> None:
+    """`found` is `expected`, file by file with its content, and nothing else."""
     assert expected, "the case has no source files to compare with"
-    restored = restored_files(repo)
-    missing = sorted(expected.keys() - restored.keys())
-    extra = sorted(restored.keys() - expected.keys())
+    missing = sorted(expected.keys() - found.keys())
+    extra = sorted(found.keys() - expected.keys())
     changed = sorted(
-        name
-        for name in expected.keys() & restored.keys()
-        if expected[name] != restored[name]
+        name for name in expected.keys() & found.keys() if expected[name] != found[name]
     )
     assert not (missing or extra or changed), (
-        f"restore destination: missing {missing}, unexpected {extra}, "
-        f"other content {changed}"
+        f"{where}: missing {missing}, unexpected {extra}, other content {changed}"
     )
 
 

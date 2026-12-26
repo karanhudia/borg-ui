@@ -46,8 +46,10 @@ if [ -n "${BORG_OPS_E2E_ARTIFACTS:-}" ]; then
 fi
 
 # The licence variables are passed by name, so their values never appear on a
-# command line.
+# command line. FUSE for the archive mounts: the narrow rights the
+# installation docs name instead of --privileged.
 docker run --rm --name "$id" --network "$id" \
+  --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
   -v "$ROOT:/src:ro" \
   -v borgops-e2e-pip-cache:/root/.cache/pip \
   -e REDIS_HOST="$id-redis" \

@@ -21,7 +21,8 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_DB=0
-    # Optional FUSE access for archive mounting / SSHFS pull backups. Uncomment all four lines together.
+    # Optional FUSE access for archive mounting, SSHFS pull backups, SSH restore
+    # destinations and cloud mirrors of SSH repositories. Uncomment all four lines together.
     # cap_add:
     #   - SYS_ADMIN
     # devices:
