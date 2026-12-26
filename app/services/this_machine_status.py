@@ -113,19 +113,27 @@ def _on_this_machine(repository: Repository) -> bool:
     )
 
 
+def _usable_here(repository: Repository) -> bool:
+    """A full Borg repository on this machine. One that cannot be read is
+    not usable, not an error."""
+    try:
+        return (
+            repository.mode != "observe"
+            and _on_this_machine(repository)
+            and not _repository_gone(repository)
+        )
+    except OSError:
+        return False
+
+
 def _adoptable(repository: Repository) -> bool:
     """A repository that can become This machine's own: a full Borg
     repository on this machine that can be excluded from the plan. A remote
     one would read as gone to re-point (`_repository_gone`), which would then
     replace it. One that cannot be read is left out, not an error."""
     try:
-        return (
-            repository.mode != "observe"
-            and _on_this_machine(repository)
-            # First: a symlink loop is gone here, but resolving it raises.
-            and not _repository_gone(repository)
-            and tm.excludable_by_name(repository)
-        )
+        # Usable first: a symlink loop is gone there, but resolving it raises.
+        return _usable_here(repository) and tm.excludable_by_name(repository)
     except OSError:
         return False
 
@@ -400,12 +408,14 @@ def build_status(db: Session, now: Optional[datetime] = None) -> dict:
     status["kit_prompt"] = status["off_machine"] and not status["kit_current"]
     if repository is None:
         status["adoptable_repositories"] = _adoptable_repositories(db, plan)
+        repositories = _plan_repositories(db, plan)
         remote = [
             repo
-            for repo in _plan_repositories(db, plan)
+            for repo in repositories
             if repo.mode != "observe" and not _on_this_machine(repo)
         ]
-        if remote and not status["adoptable_repositories"]:
+        # Not `adoptable`: a local copy that cannot be adopted is still one.
+        if remote and not any(_usable_here(repo) for repo in repositories):
             # Backing up to a NAS or server only is a choice, not a fault: the
             # state follows the runs, once one has reached a remote copy.
             last_snapshot = _last_remote_snapshot(db, plan, remote)

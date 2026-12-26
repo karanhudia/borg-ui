@@ -1046,3 +1046,37 @@ def test_a_link_to_a_user_named_folder_in_the_data_volume_is_not_excludable(
     for name, expected in (("this-machine", False), ("this-machine-2", True)):
         repository = Repository(path=str(tmp_path / name))
         assert tm.excludable_by_name(repository) is expected
+
+
+@pytest.mark.unit
+def test_a_local_copy_that_cannot_be_adopted_is_still_a_local_copy(
+    test_db, host, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(tm.settings, "data_dir", str(tmp_path))
+    plan, _ = _nas_only(test_db, host)
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "config").write_text("[repository]\n")
+    local = Repository(
+        name="Photos", path=str(photos), repository_type="local", mode="full"
+    )
+    test_db.add(local)
+    test_db.commit()
+    _link(test_db, plan, local, 2)
+    status = tms.build_status(test_db, now=NOW)
+    assert status["adoptable_repositories"] == []
+    assert status["remote_only"] is False
+
+
+@pytest.mark.unit
+def test_numbered_folders_beside_a_linked_repository_stay_excluded(
+    test_db, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(tm.settings, "data_dir", str(tmp_path))
+    for name in ("this-machine", "this-machine-3"):
+        (tmp_path / "disk" / name).mkdir(parents=True)
+    link = tmp_path / "this-machine"
+    link.symlink_to(tmp_path / "disk" / "this-machine")
+    patterns = tm.with_repository_excluded([], Repository(path=str(link)))
+    assert "**/this-machine-3" in patterns
+    assert len(patterns) == len(set(patterns))

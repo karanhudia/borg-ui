@@ -528,6 +528,8 @@ def with_repository_excluded(patterns: list[str], repository: Repository) -> lis
     patterns = [p for p in patterns if p not in globs]
     if repository_in_data_volume(repository):
         needed += data_volume_excludes(path)
+        needed += data_volume_excludes(path.resolve())
+        needed = list(dict.fromkeys(needed))
     return [*patterns, *(p for p in needed if p not in patterns)]
 
 
