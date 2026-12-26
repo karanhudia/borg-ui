@@ -22,7 +22,7 @@
 
 ### Improved
 
-- **Restore checks on agents:** a check of chosen paths now compares the size and SHA-256 of every restored item with the archive. Update the agent to get this. (#1773)
+- **Restore checks on agents:** a check of chosen paths now compares the size and SHA-256 of every restored file with the archive. Links and other items are checked for presence only. Update the agent to get this. (#1773)
 
 Thanks to Benjamin Stein (@ioanalytica) for the restore, backup, archive delete, notification and restore check work.
 
