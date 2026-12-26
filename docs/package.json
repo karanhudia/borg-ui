@@ -12,5 +12,8 @@
   "description": "Borg UI documentation site",
   "devDependencies": {
     "vitepress": "^1.6.4"
+  },
+  "overrides": {
+    "vite": "^6.4.6"
   }
 }
