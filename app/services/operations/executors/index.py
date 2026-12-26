@@ -5,6 +5,7 @@ Series inference follows spec 6.6 through `app.services.operations.series`.
 import json
 import re
 from datetime import timedelta
+from functools import partial
 from typing import Iterable, Optional, Sequence
 
 import structlog
@@ -25,6 +26,7 @@ from app.api.repositories import (
 )
 from app.config import settings
 from app.core.borg_router import BorgRouter
+from app.database.database import check_out_off_loop, run_transaction_off_loop
 from app.database.models import (
     AgentJob,
     Archive,
@@ -767,22 +769,30 @@ async def run_archive_sync(ctx) -> Outcome:
         # The listing that finds a removal deletes the row, in every index
         # mode, folding its history into its successor first (spec 8.4). One
         # transaction per archive: a run that dies halfway leaves rows the
-        # next listing reports again (#1141).
+        # next listing reports again (#1141). Each fold runs in a thread: it
+        # takes seconds, on a slow disk far longer. A cancel (a shutdown) waits
+        # for the one at work and leaves the rest to the next listing.
         from app.services.operations.executors.history import merge_removed_archive
 
         folds = {"folded": 0, "reset": 0, "dropped": 0}
         fold_failed: list[int] = []
-        for archive_id in removed_ids:
-            removed = db.get(Archive, archive_id)
-            if removed is None:
-                continue
+        not_folded: list[int] = []
+        for position, archive_id in enumerate(removed_ids):
+            if ctx.cancelled():
+                not_folded = removed_ids[position:]
+                break
             try:
                 # A successor that loses its base waits for a history run, or
                 # takes the state the listing writes below where none will come.
-                outcome = merge_removed_archive(
+                outcome = await run_transaction_off_loop(
                     db,
-                    removed,
-                    reset_state="skipped" if history_unreachable else "pending",
+                    partial(
+                        merge_removed_archive,
+                        db,
+                        archive_id,
+                        reset_state="skipped" if history_unreachable else "pending",
+                    ),
+                    keep=(repository,),
                 )
             except Exception as exc:
                 # The fold rolled back and the row stays for the next listing;
@@ -796,7 +806,10 @@ async def run_archive_sync(ctx) -> Outcome:
                 )
                 fold_failed.append(archive_id)
                 continue
-            folds[outcome] += 1
+            if outcome is not None:
+                folds[outcome] += 1
+        if removed_ids:
+            await check_out_off_loop(db)
         if history_unreachable:
             # No history run reaches an agent's repository whose agent cannot
             # produce the change listing, so the listing records the state the
@@ -846,12 +859,14 @@ async def run_archive_sync(ctx) -> Outcome:
                 repository,
                 limit=settings.index_archive_info_per_run,
                 include_missing_end=True,
-                exclude_ids=fold_failed,
+                exclude_ids=[*fold_failed, *not_folded],
             ),
             env,
             limit=settings.index_archive_info_per_run,
         )
-        write_repository_archive_columns(db, repository, exclude_ids=fold_failed)
+        write_repository_archive_columns(
+            db, repository, exclude_ids=[*fold_failed, *not_folded]
+        )
         _publish_mqtt_state(db, "operations archive sync")
         ctx.log(
             f"listed {len(entries)} archives, {len(new_rows)} new, "
