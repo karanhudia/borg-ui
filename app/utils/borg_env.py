@@ -9,6 +9,7 @@ from typing import Iterator, Optional
 from sqlalchemy.orm import object_session
 
 from app.config import settings
+from app.utils.borg_arguments import validate_repository_location
 from app.utils.ssh_host_keys import (
     host_key_ssh_opts,
     host_key_ssh_opts_for_connection_id,
@@ -138,8 +139,14 @@ def with_lock_wait(cmd, env=None) -> list[str]:
     on a held lock almost at once (#1216). Borg 1 takes common options before
     the subcommand, and a --lock-wait the caller put after it still wins.
     `env=None` means the inherited environment, as for subprocess.
+
+    Also refuses an unsafe ssh:// location, for a caller that prepared its
+    environment without the check in BorgRouter.prepare_env.
     """
     cmd = list(cmd)
+    for argument in cmd:
+        if argument.startswith("ssh://"):
+            validate_repository_location(argument)
     lock_wait = (os.environ if env is None else env).get("BORG_LOCK_WAIT")
     if not lock_wait or os.path.basename(cmd[0]) != "borg" or "--lock-wait" in cmd:
         return cmd
@@ -234,6 +241,7 @@ def build_ssh_key_borg_env(
     base_env=None,
 ):
     """Build Borg env for an arbitrary Borg path plus optional SSH key ID."""
+    validate_repository_location(path)
     temp_key_file = None
     connection = None
     if ssh_key_id and path.startswith("ssh://"):

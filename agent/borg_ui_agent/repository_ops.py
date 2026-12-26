@@ -57,7 +57,10 @@ from agent.borg_ui_agent.pipes import (
     bounded_text_pipe,
     close_bounded_pipe,
 )
-from agent.borg_ui_agent.borg_arguments import validate_operand
+from agent.borg_ui_agent.borg_arguments import (
+    validate_operand,
+    validate_repository_location,
+)
 from agent.borg_ui_agent.restore_probe import (
     ComparisonStopped,
     compare_restored_probe_paths,
@@ -234,6 +237,7 @@ class RepositoryOperationPayload:
         repository_path = repository.get("path") or payload.get("repository_path")
         if not isinstance(repository_path, str) or not repository_path.strip():
             raise ValueError("repository operation payload requires repository.path")
+        validate_repository_location(repository_path)
 
         borg_version = job_borg_major(repository, payload)
         return cls(

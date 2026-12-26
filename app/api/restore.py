@@ -57,7 +57,7 @@ from app.utils.ssh_utils import (
     resolve_repo_ssh_key_file,
     resolve_repository_ssh_connection,
 )  # Backward-compatible patch target for tests
-from app.utils.borg_arguments import validate_operand
+from app.utils.borg_arguments import validate_operand, validate_repository_location
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -127,6 +127,7 @@ def _restore_job_logs_visible(job: Any, log_save_policy: str, logs: Any) -> bool
 
 
 def _build_repo_env(repo: Repository, db: Session):
+    validate_repository_location(repo.path)
     temp_key_file = resolve_repo_ssh_key_file(repo, db)
     ssh_opts = get_standard_ssh_opts(
         include_key_path=temp_key_file,

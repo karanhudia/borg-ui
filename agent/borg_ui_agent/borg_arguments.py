@@ -29,3 +29,26 @@ def validate_source(value: str) -> str:
         except ValueError as exc:
             raise ValueError("Invalid SSH backup source") from exc
     return value
+
+
+def validate_repository_location(value: str) -> str:
+    """Refuse a repository location whose SSH user or host ssh could read as
+    an option.
+
+    Borg puts ``user@host`` on the ssh command line without a ``--`` before
+    it, so a leading hyphen there (``ssh://-oProxyCommand=...@host/repo``)
+    runs a command on the machine that runs Borg. Borg also expands
+    ``{placeholders}`` before it reads the location, which can produce that
+    hyphen or the ``ssh://`` itself, so none is accepted before the path.
+    """
+    text = (value or "").strip()
+    address = text.removeprefix("ssh://").lstrip().split("/", 1)[0]
+    if text.startswith("-") or address.startswith("-") or "@-" in address:
+        raise ValueError(
+            "The repository location must not start its SSH user or host with a hyphen"
+        )
+    if "{" in address:
+        raise ValueError(
+            "The repository location must not use a placeholder before its path"
+        )
+    return value

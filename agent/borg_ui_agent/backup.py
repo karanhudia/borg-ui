@@ -33,7 +33,11 @@ from agent.borg_ui_agent.cancel import (
 )
 from agent.borg_ui_agent.client import AgentClient
 from agent.borg_ui_agent.failure_report import FailureTail, failure_report
-from agent.borg_ui_agent.borg_arguments import validate_operand, validate_source
+from agent.borg_ui_agent.borg_arguments import (
+    validate_operand,
+    validate_repository_location,
+    validate_source,
+)
 from agent.borg_ui_agent.pipes import bounded_text_pipe, close_bounded_pipe
 
 
@@ -193,6 +197,7 @@ class BackupCreatePayload:
 
         if not isinstance(repository_path, str) or not repository_path.strip():
             raise ValueError("backup.create payload requires repository.path")
+        validate_repository_location(repository_path)
         if not isinstance(archive_name, str) or not archive_name.strip():
             raise ValueError("backup.create payload requires backup.archive_name")
         if not isinstance(source_paths, list) or not all(

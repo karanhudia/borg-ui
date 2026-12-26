@@ -141,11 +141,16 @@ def _secret_file(data: bytes) -> Iterator[str]:
 @contextlib.contextmanager
 def _repository_env(repo: KitRepository) -> Iterator[dict]:
     """Borg's environment for a repository that has no database record yet."""
+    from app.utils.borg_arguments import validate_repository_location
     from app.utils.ssh_host_keys import host_key_ssh_opts
     from app.utils.ssh_utils import public_key_only_ssh_args
 
     # Borg prints archive times in local time without an offset.
     env = {"BORG_PASSPHRASE": repo.passphrase or "", "TZ": "UTC"}
+    try:
+        validate_repository_location(repo.path)
+    except ValueError as exc:
+        raise RestoreUnreachable([f"{repo.name}: {exc}"]) from exc
     if repo.remote_path:
         # Borg is not always on the remote user's PATH (the repository's
         # own remote_path setting, as backups use it).

@@ -41,7 +41,11 @@ from app.services.operations.backup_facade import (
     resolve_backup_job,
 )
 from app.services.restore_check_canary import agent_restore_canary_payload
-from app.utils.borg_arguments import validate_operand, validate_source
+from app.utils.borg_arguments import (
+    validate_operand,
+    validate_repository_location,
+    validate_source,
+)
 from app.utils.borg_flags import parse_borg_flags
 from app.utils.redaction import redact_secrets
 
@@ -312,7 +316,7 @@ def build_agent_backup_payload(
         validate_source(source)
     repository_payload = {
         "id": repository.id,
-        "path": repository.path,
+        "path": validate_repository_location(repository.path),
         "borg_version": borg_major(repository),
     }
     if repository.remote_path:
@@ -373,7 +377,7 @@ def build_agent_repository_operation_payload(
 
     repository_payload = {
         "id": repository.id,
-        "path": repository.path,
+        "path": validate_repository_location(repository.path),
         "borg_version": borg_major(repository),
     }
     if repository.remote_path:

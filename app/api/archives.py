@@ -58,13 +58,14 @@ from app.utils.ssh_utils import (
     resolve_repository_ssh_connection,
 )  # Backward-compatible patch target for tests
 from app.utils.datetime_utils import serialize_borg_archive_time, serialize_datetime
-from app.utils.borg_arguments import validate_operand
+from app.utils.borg_arguments import validate_operand, validate_repository_location
 
 logger = structlog.get_logger()
 router = APIRouter()
 
 
 def _build_repo_env(repo: Repository, db: Session):
+    validate_repository_location(repo.path)
     temp_key_file = resolve_repo_ssh_key_file(repo, db)
     ssh_opts = get_standard_ssh_opts(
         include_key_path=temp_key_file,
