@@ -152,13 +152,44 @@
         "de": "Angebot ansehen",
         "it": "Vedi l'offerta"
       },
-      "cta_url": "https://borgui.com/buy?src=app-year-end",
+      "cta_url": "https://borgui.com/buy?src=app-year-end&plan=lite",
       "dismissible": true,
       "snooze_days": 2,
       "starts_at": "2026-12-24T00:00:00Z",
       "ends_at": "2027-01-03T23:59:59Z",
       "min_app_version": "2.0.0",
       "target_plans": ["community"]
+    },
+    {
+      "id": "sale-year-end-2026-full-access",
+      "type": "custom_announcement",
+      "emoji": "🎁",
+      "priority": 100,
+      "title": "15% off if you want to keep the paid features",
+      "title_localized": {
+        "es": "15 % de descuento si quieres conservar las funciones de pago",
+        "de": "15 % Rabatt, falls Sie die Bezahlfunktionen behalten möchten",
+        "it": "15% di sconto se vuoi mantenere le funzioni a pagamento"
+      },
+      "message": "If this install is in its first 30 days, it has full access now and moves to Community by itself afterwards. If you would like to keep the Pro features, Lite and Pro are 15% off until 3 January, including lifetime licences. There is no need to decide now: Community stays free.",
+      "message_localized": {
+        "es": "Si esta instalación está en sus primeros 30 días, ahora tiene acceso completo y después pasa sola a Community. Si quieres conservar las funciones Pro, Lite y Pro tienen un 15 % de descuento hasta el 3 de enero, incluidas las licencias de por vida. No hace falta decidir ahora: Community sigue siendo gratis.",
+        "de": "Wenn diese Installation in ihren ersten 30 Tagen ist, hat sie jetzt vollen Zugriff und wechselt danach von selbst zu Community. Wenn Sie die Pro-Funktionen behalten möchten: Lite und Pro sind bis zum 3. Januar um 15 % reduziert, auch lebenslange Lizenzen. Sie müssen sich jetzt nicht entscheiden: Community bleibt kostenlos.",
+        "it": "Se questa installazione è nei suoi primi 30 giorni, ora ha accesso completo e poi passa da sola a Community. Se vuoi mantenere le funzioni Pro, Lite e Pro sono scontati del 15% fino al 3 gennaio, comprese le licenze a vita. Non devi decidere ora: Community resta gratuita."
+      },
+      "cta_label": "See prices",
+      "cta_label_localized": {
+        "es": "Ver precios",
+        "de": "Preise ansehen",
+        "it": "Vedi i prezzi"
+      },
+      "cta_url": "https://borgui.com/buy?src=app-year-end-full-access&plan=lite",
+      "dismissible": true,
+      "snooze_days": 7,
+      "starts_at": "2026-12-26T00:00:00Z",
+      "ends_at": "2027-01-03T23:59:59Z",
+      "min_app_version": "2.0.0",
+      "target_plans": ["enterprise"]
     },
     {
       "id": "sale-black-friday-2026",
@@ -1421,7 +1452,7 @@
         "de": "15% Rabatt auf Lite und Pro, auch dauerhafte Lizenzen",
         "it": "15% di sconto su Lite e Pro, licenze a vita incluse"
       },
-      "cta_url": "https://borgui.com/buy?src=app-year-end-badge",
+      "cta_url": "https://borgui.com/buy?src=app-year-end-badge&plan=lite",
       "cta_plans": ["community"],
       "starts_at": "2026-12-24T00:00:00Z",
       "ends_at": "2027-01-03T23:59:59Z"
