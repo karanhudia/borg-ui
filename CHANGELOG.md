@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.4.15 (2026-12-26)
+
+### Analytics now ask first
+
+- After login, a dialog asks whether to allow analytics, with "Allow analytics" and "No thanks" as equal choices and nothing pre-selected. No page view or usage event is sent unless you choose Allow, and anything done before that is not recorded. People who turned analytics off in Settings are not asked. (#1730)
+- Error reports are different: they are sent from the start and stop when you choose No thanks. MCP server events do not wait for the answer either. [docs/trust.md](docs/trust.md) lists what is sent and how to stop it.
+- The trust page now also names the update feed (`updates.borgui.com`) that the app reads for notices and plan details. (#1786)
+
+### Fixed
+
+- **Login:** pressing Enter after typing a two-factor code now verifies it. Before, it asked for a new code in a loop. (#1784)
+- **Restore:** a restore that prints very many lines no longer fills the server's memory or stops it from answering. (#1762)
+- **Restore:** Borg 2 restores count their files, so a restore that ended with a warning after writing every file is no longer reported as failed. (#1772)
+- **Backup:** a repository's pre-backup script can mount the drive or share that holds the repository, because the path is now checked after the script runs. Thanks to @SomSamantray. (#1763)
+- **Backup:** a very long line in Borg's output no longer makes a backup hang. (#1758)
+- **Archive delete:** on Borg 2, cancelling a delete no longer starts the compact that follows it, and the one-hour limit is gone. (#1757)
+- **Borgmatic:** a disabled prune stays disabled on export and import, and two repositories with the same directory name are both imported. Thanks to @Bungic. (#1775, #1776)
+- **Notifications:** names, paths and messages with characters such as `<` and `&` show correctly in HTML mails. (#1778)
+- **Icons:** every icon file now has the complete logo, so it is readable on dark pages in TrueNAS, CasaOS and Homarr. (#1774)
+
+### Improved
+
+- **Restore checks on agents:** a check of chosen paths now compares the size and SHA-256 of every restored file with the archive. Links and other items are checked for presence only. Update the agent to get this. (#1773)
+
+Thanks to Benjamin Stein (@ioanalytica) for the restore, backup, archive delete, notification and restore check work.
+
 ## 2.4.14 (2026-12-19)
 
 ### Security
