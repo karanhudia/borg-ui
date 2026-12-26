@@ -886,6 +886,7 @@ class RestoreService:
                     stdin=asyncio.subprocess.PIPE,  # Pipe stdin so we can close it
                     cwd=destination,
                     env=env,
+                    start_new_session=True,
                 )
 
                 # Close stdin immediately to prevent hanging on prompts
@@ -1363,6 +1364,7 @@ class RestoreService:
                 stdin=asyncio.subprocess.DEVNULL,
                 cwd=str(into),
                 env=env,
+                start_new_session=True,
             )
             # Tracked so cancel_restore stops the recovery too.
             self.running_processes[job_id] = process
@@ -1383,6 +1385,7 @@ class RestoreService:
                 stderr=asyncio.subprocess.DEVNULL,
                 stdin=asyncio.subprocess.DEVNULL,
                 env=env,
+                start_new_session=True,
             )
             self.running_processes[job_id] = process
             stdout, _ = await process.communicate()
@@ -1723,6 +1726,7 @@ class RestoreService:
                 stdin=asyncio.subprocess.PIPE,
                 cwd=mount_path,
                 env=env,
+                start_new_session=True,
             )
 
             if process.stdin:

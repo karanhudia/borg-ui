@@ -930,6 +930,7 @@ class BackupService:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     env=env,
+                    start_new_session=True,
                 )
                 info_stdout, info_stderr = await communicate_or_kill(
                     info_process, timeout=timeouts["info_timeout"]

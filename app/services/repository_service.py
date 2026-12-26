@@ -139,6 +139,7 @@ class RepositoryService:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     env=env,
+                    start_new_session=True,
                 )
                 stdout, stderr = await communicate_or_kill(
                     process, timeout=_get_operation_timeouts()["init_timeout"]
@@ -178,6 +179,7 @@ class RepositoryService:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                start_new_session=True,
             )
             stdout, stderr = await communicate_or_kill(process, timeout=30)
         return {

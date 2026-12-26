@@ -10,8 +10,11 @@ the only thing that differed between the copies.
 """
 
 import asyncio
+import os
+import signal
 from typing import Optional, Tuple
 
+import psutil
 import structlog
 
 logger = structlog.get_logger()
@@ -75,10 +78,7 @@ async def _kill_after_grace(process, job_id: int, label: str) -> bool:
         kind=label,
         pid=process.pid,
     )
-    try:
-        process.kill()
-    except ProcessLookupError:
-        pass
+    _kill(process)
     if not await _exited_within(process, _GRACE_SECONDS):
         logger.warning(
             "Killed process still holds its pipes open",
@@ -87,6 +87,50 @@ async def _kill_after_grace(process, job_id: int, label: str) -> bool:
             pid=process.pid,
         )
     return process.returncode is not None
+
+
+def _kill(process) -> None:
+    """SIGKILL, for a process that leads a session of its own together with
+    what it started.
+
+    Borg starts the ssh of an `ssh://` repository. Killed alone it leaves
+    that ssh behind, and with it the remote `borg serve` and its lock. So the
+    commands that may open such a repository are started with
+    `start_new_session`, and the kill goes to their process group. SIGTERM
+    does not: Borg needs its ssh to release the lock.
+    """
+    try:
+        if _leads_live_group(process):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except (ProcessLookupError, PermissionError):
+        # Nothing left to kill; macOS answers EPERM for a group of zombies.
+        pass
+
+
+def _leads_live_group(process) -> bool:
+    """Whether this process is a child of the server that leads a session, and
+    so a process group, of its own, and that group still has members.
+
+    A process started without a session of its own is in the server's group,
+    which must not be signalled. Asked of the system at the time of the kill,
+    so it holds however the process was started.
+    """
+    pid = process.pid
+    try:
+        if process.returncode is None:
+            return os.getsid(pid) == pid and psutil.Process(pid).ppid() == os.getpid()
+        # It has exited. Its id is not given to a new process while its
+        # group has members: a process with that id is another one.
+        try:
+            os.kill(pid, 0)
+            return False
+        except ProcessLookupError:
+            os.killpg(pid, 0)
+            return True
+    except (OSError, psutil.Error):
+        return False
 
 
 async def _exited_within(process, seconds: float) -> bool:
@@ -123,10 +167,10 @@ async def end_child(process: asyncio.subprocess.Process) -> None:
     The pipes are drained while waiting: asyncio reports the exit only once
     both are closed, and a reader paused on a full buffer stops reading when
     `communicate` is cancelled, so `wait()` alone could never return. A pipe a
-    grandchild still holds (Borg's ssh inherits its stderr) can outlive even
-    SIGKILL, so that wait is bounded too.
+    grandchild outside the killed group still holds can outlive even SIGKILL,
+    so that wait is bounded too.
     """
-    for send_signal in (process.terminate, process.kill):
+    for send_signal in (process.terminate, lambda: _kill(process)):
         try:
             send_signal()
         except ProcessLookupError:

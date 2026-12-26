@@ -40,7 +40,8 @@ async def test_large_stderr_file_preserves_readiness_and_failure_diagnostics(
     async def spawn(*args, **kwargs):
         stderr = kwargs["stderr"]
         assert stat.S_ISREG(os.fstat(stderr.fileno()).st_mode)
-        assert not kwargs.get("start_new_session", False)
+        # Its ssh is killed with it only then (process_cancel).
+        assert kwargs["start_new_session"] is True
         handles.append(stderr)
         child = await original_spawn(
             sys.executable,

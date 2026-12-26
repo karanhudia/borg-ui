@@ -7,10 +7,14 @@ import sys
 import time
 from unittest.mock import AsyncMock, MagicMock
 
+import psutil
 import pytest
+import pytest_asyncio
 
 from app.services.process_cancel import (
+    _kill,
     communicate_or_kill,
+    end_child,
     terminate_process,
     terminate_tracked_process,
 )
@@ -117,6 +121,8 @@ def slow_children(monkeypatch):
     real_exec = asyncio.create_subprocess_exec
 
     async def fake_exec(*_args, **kwargs):
+        # Borg's ssh goes with it only then
+        assert kwargs["start_new_session"] is True
         process = await real_exec(
             "sleep",
             "30",
@@ -246,8 +252,8 @@ async def test_a_timed_out_borg2_command_ends_its_borg(slow_children):
 async def test_communicate_or_kill_gives_up_on_a_pipe_a_grandchild_holds(
     monkeypatch,
 ):
-    """Borg's ssh inherits its stderr; a pipe held past SIGKILL must not keep
-    the caller waiting for as long as the grandchild lives."""
+    """A pipe held past SIGKILL must not keep the caller waiting for as long
+    as the grandchild lives."""
     monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.2)
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -355,3 +361,145 @@ async def test_a_process_still_running_after_sigkill_is_false(monkeypatch):
 
     assert await terminate_process(process, 7, "check") is False
     process.kill.assert_called_once()
+
+
+# A command and the child it starts, as Borg and its ssh. The child notes a
+# SIGTERM instead of ending on it, and ends by itself after 30 s.
+_CHILD = """
+import pathlib, signal, sys, time
+signal.signal(signal.SIGTERM, lambda *_: pathlib.Path(sys.argv[1]).touch())
+print("ready", flush=True)
+for _ in range(300):
+    time.sleep(0.1)
+"""
+_LEADER = """
+import os, signal, subprocess, sys, time
+on_term = signal.SIG_IGN if sys.argv[1] == "ignores" else lambda *_: os._exit(0)
+signal.signal(signal.SIGTERM, on_term)
+child = subprocess.Popen([sys.executable, "-c", sys.argv[2], sys.argv[3]])
+print(child.pid, flush=True)
+time.sleep(30)
+"""
+
+
+def _alive(pid: int) -> bool:
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
+async def _gone(pid: int) -> bool:
+    for _ in range(100):
+        if not _alive(pid):
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+@pytest_asyncio.fixture
+async def start_with_child(monkeypatch, tmp_path):
+    """Start a leader that "ignores" or "obeys" SIGTERM and its child; return
+    the process and the child's pid."""
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.3)
+    started = []
+
+    async def start(on_sigterm: str, own_session: bool = True):
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            _LEADER,
+            on_sigterm,
+            _CHILD,
+            str(tmp_path / "child-got-sigterm"),
+            stdout=asyncio.subprocess.PIPE,
+            start_new_session=own_session,
+        )
+        lines = [await asyncio.wait_for(process.stdout.readline(), 10) for _ in "ab"]
+        child = next(int(line) for line in lines if line.strip().isdigit())
+        started.append((process, child))
+        return process, child
+
+    yield start
+    for process, child in started:
+        if process.returncode is None:
+            process.kill()
+        if _alive(child):
+            os.kill(child, signal.SIGKILL)
+        await asyncio.wait_for(process.communicate(), 5)
+
+
+async def _terminate(process) -> None:
+    await terminate_process(process, 7, "check")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stop", [_terminate, end_child])
+async def test_the_kill_takes_what_the_process_started(
+    start_with_child, tmp_path, stop
+):
+    """The SIGTERM is for the process alone: Borg needs its ssh to release
+    its lock."""
+    process, child = await start_with_child("ignores")
+    await asyncio.wait_for(stop(process), 10)
+    assert process.returncode == -signal.SIGKILL
+    assert await _gone(child)
+    assert not (tmp_path / "child-got-sigterm").exists()
+
+
+@pytest.mark.unit
+async def test_a_second_cancellation_does_not_spare_the_child(start_with_child):
+    process, child = await start_with_child("ignores")
+    stop = asyncio.ensure_future(_terminate(process))
+    await asyncio.sleep(0.05)
+    stop.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stop
+    assert await _gone(child)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stop", [_terminate, end_child])
+async def test_a_child_that_outlives_its_leader_is_killed(start_with_child, stop):
+    """The leader ends on SIGTERM; its child holds the output pipe open."""
+    process, child = await start_with_child("obeys")
+    await asyncio.wait_for(stop(process), 10)
+    assert process.returncode == 0
+    assert await _gone(child)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stop", [_terminate, end_child])
+async def test_no_group_is_signalled_for_a_process_in_the_servers_group(
+    start_with_child, monkeypatch, stop
+):
+    killpg = MagicMock()
+    monkeypatch.setattr("app.services.process_cancel.os.killpg", killpg)
+    process, child = await start_with_child("ignores", own_session=False)
+    await asyncio.wait_for(stop(process), 10)
+    assert process.returncode == -signal.SIGKILL
+    assert _alive(child)
+    killpg.assert_not_called()
+
+
+@pytest.mark.unit
+async def test_an_empty_group_is_not_signalled(monkeypatch):
+    """Nor one whose id went to another process after the group had emptied,
+    nor the group of a process that is not a child of the server."""
+    process = await asyncio.create_subprocess_exec("true", start_new_session=True)
+    await process.wait()
+    _kill(process)
+
+    other = await asyncio.create_subprocess_exec("sleep", "30", start_new_session=True)
+    try:
+        _kill(MagicMock(pid=other.pid, returncode=0))
+        await asyncio.sleep(0.2)
+        assert other.returncode is None
+        with monkeypatch.context() as patched:
+            patched.setattr("app.services.process_cancel.os.getpid", lambda: 1)
+            _kill(MagicMock(pid=other.pid, returncode=None))
+        await asyncio.sleep(0.2)
+        assert other.returncode is None
+    finally:
+        other.kill()
+        await other.wait()

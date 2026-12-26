@@ -294,6 +294,7 @@ async def borg2_index_size(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=child_env,
+            start_new_session=True,
         )
         stdout, stderr = await communicate_or_kill(process, timeout=timeout)
     except asyncio.TimeoutError:

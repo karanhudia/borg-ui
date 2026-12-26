@@ -113,6 +113,7 @@ async def run_borg_job_process(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT if merge_stderr else asyncio.subprocess.PIPE,
         env=env,
+        start_new_session=True,
         cwd=cwd,
         limit=LINE_LIMIT,
     )
