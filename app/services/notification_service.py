@@ -68,14 +68,59 @@ def _format_event_time(dt: Optional[datetime], tz: ZoneInfo) -> str:
     return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
+# The start of an address, which can be stored with spaces in front; a path may
+# contain `://` as well
+_SCHEME = r"\s*[A-Za-z][A-Za-z0-9+.-]*://"
+# In `s3:`, `b2:` and `http(s)://` addresses everything up to the last `@` counts
+# as credentials. Simple on purpose: a path with an `@` is shortened too much, but
+# no part of a secret stays.
+_STORE_CREDENTIALS = re.compile(
+    r"^(\s*(?:(?:s3|b2):(?://)?(?:https?://)?|https?://))([^:@/]*).*@",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 def _sanitize_ssh_url(url: str) -> str:
     """
     Remove username from SSH URL to prevent @ mentions in chat services.
 
     Example: ssh://user@host:23/path -> ssh://host:23/path
     """
-    # Up to the last `@` of the netloc: a password may contain `@`
-    return re.sub(r"://[^\s/?#]*@", "://", url)
+    url = _STORE_CREDENTIALS.sub(r"\1", url)
+    # Up to the last `@` of the netloc: a password may contain `@` and spaces
+    return re.sub(rf"^({_SCHEME})[^/?#]*@", r"\1", url)
+
+
+def _without_password(address: Optional[str]) -> Optional[str]:
+    """
+    Remove only the password of an address: receivers of the JSON data may
+    match on the rest.
+
+    Example: ssh://user:password@host:23/path -> ssh://user@host:23/path
+    """
+    if not address:
+        return address
+    address = _STORE_CREDENTIALS.sub(r"\1\2@", address)
+    return re.sub(rf"^({_SCHEME}[^/?#:]*):[^/?#]*@", r"\1@", address)
+
+
+def _repository_label(repo, name_or_path: Optional[str]) -> Optional[str]:
+    """The repository's name; without a repository row the value the event
+    was given, which can be an address."""
+    if repo:
+        return repo.name
+    if not name_or_path:
+        return name_or_path
+    return _sanitize_ssh_url(name_or_path)
+
+
+def _repository_json(repo, name_or_path: Optional[str]) -> dict:
+    """The repository's fields in the JSON data."""
+    if repo:
+        name, path = repo.name, repo.path
+    else:
+        name = path = _without_password(name_or_path)
+    return {"repository_name": name, "repository_path": _without_password(path)}
 
 
 def _repository_filter(name_or_path: str):
@@ -822,7 +867,7 @@ class NotificationService:
             {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
 
@@ -888,8 +933,7 @@ class NotificationService:
                 json_data = _build_json_data(
                     "backup_start",
                     {
-                        "repository_name": repo.name if repo else repository_name,
-                        "repository_path": repo.path if repo else repository_name,
+                        **_repository_json(repo, repository_name),
                         "archive_name": archive_name,
                         "job_name": job_name,
                         "source_directories": source_directories,
@@ -956,7 +1000,7 @@ class NotificationService:
             {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
 
@@ -1063,7 +1107,7 @@ class NotificationService:
             {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
         if repo:
@@ -1121,8 +1165,7 @@ class NotificationService:
                 json_data = _build_json_data(
                     "backup_success",
                     {
-                        "repository_name": repo.name if repo else repository_name,
-                        "repository_path": repo.path if repo else repository_name,
+                        **_repository_json(repo, repository_name),
                         "archive_name": archive_name,
                         "job_name": job_name,
                         "stats": stats,
@@ -1183,7 +1226,7 @@ class NotificationService:
         content_blocks = [
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
 
@@ -1221,7 +1264,7 @@ class NotificationService:
         markdown_blocks = [
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
         if repo:
@@ -1264,8 +1307,7 @@ class NotificationService:
                 json_data = _build_json_data(
                     "backup_failure",
                     {
-                        "repository_name": repo.name if repo else repository_name,
-                        "repository_path": repo.path if repo else repository_name,
+                        **_repository_json(repo, repository_name),
                         "job_name": job_name,
                         "job_id": job_id,
                         "error_message": error_message,
@@ -1335,7 +1377,7 @@ class NotificationService:
             {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
 
@@ -1456,7 +1498,7 @@ class NotificationService:
             {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
         if repo:
@@ -1510,8 +1552,7 @@ class NotificationService:
                 json_data = _build_json_data(
                     "backup_warning",
                     {
-                        "repository_name": repo.name if repo else repository_name,
-                        "repository_path": repo.path if repo else repository_name,
+                        **_repository_json(repo, repository_name),
                         "archive_name": archive_name,
                         "job_name": job_name,
                         "warning_message": warning_message,
@@ -1576,7 +1617,7 @@ class NotificationService:
             {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
         # Add path if repository found
@@ -1631,8 +1672,7 @@ class NotificationService:
                 json_data = _build_json_data(
                     "restore_success",
                     {
-                        "repository_name": repo.name if repo else repository_name,
-                        "repository_path": repo.path if repo else repository_name,
+                        **_repository_json(repo, repository_name),
                         "archive_name": archive_name,
                         "job_name": job_name,
                         "target_path": target_path,
@@ -1694,7 +1734,7 @@ class NotificationService:
             {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
 
@@ -1727,7 +1767,7 @@ class NotificationService:
             {"label": "Archive", "value": archive_name},
             {
                 "label": "Repository",
-                "value": f"{repo.name if repo else repository_name} ({repo_type})",
+                "value": f"{_repository_label(repo, repository_name)} ({repo_type})",
             },
         ]
         if repo:
@@ -1769,8 +1809,7 @@ class NotificationService:
                 json_data = _build_json_data(
                     "restore_failure",
                     {
-                        "repository_name": repo.name if repo else repository_name,
-                        "repository_path": repo.path if repo else repository_name,
+                        **_repository_json(repo, repository_name),
                         "archive_name": archive_name,
                         "job_name": job_name,
                         "error_message": error_message,
@@ -1822,7 +1861,7 @@ class NotificationService:
         # Build content blocks
         content_blocks = [
             {"label": "Schedule", "value": schedule_name},
-            {"label": "Repository", "value": repo.name if repo else repository_name},
+            {"label": "Repository", "value": _repository_label(repo, repository_name)},
         ]
         # Add path if repository found
         if repo:
@@ -1853,7 +1892,7 @@ class NotificationService:
         # Create markdown body
         markdown_blocks = [
             {"label": "Schedule", "value": schedule_name},
-            {"label": "Repository", "value": repo.name if repo else repository_name},
+            {"label": "Repository", "value": _repository_label(repo, repository_name)},
         ]
         if repo:
             markdown_blocks.append(
@@ -1897,8 +1936,7 @@ class NotificationService:
                     "schedule_failure",
                     {
                         "schedule_name": schedule_name,
-                        "repository_name": repo.name if repo else repository_name,
-                        "repository_path": repo.path if repo else repository_name,
+                        **_repository_json(repo, repository_name),
                         "error_message": error_message,
                         "failed_at": serialize_datetime(failure_time),
                     },
@@ -2014,8 +2052,9 @@ class NotificationService:
                     freshness = (
                         f"{repository.days_since_backup} day(s) since latest archive"
                     )
+                location = _sanitize_ssh_url(repository.path)
                 lines.append(
-                    f"- {repository.name} ({repository.mode}): {freshness} - {repository.path}"
+                    f"- {repository.name} ({repository.mode}): {freshness} - {location}"
                 )
             return title, "\n".join(lines)
 
@@ -2197,7 +2236,7 @@ class NotificationService:
                     f"restore_check_{status}",
                     {
                         "repository_name": repository_name,
-                        "repository_path": repository_path,
+                        "repository_path": _without_password(repository_path),
                         "job_name": job_name,
                         "check_type": check_type,
                         "status": status,
@@ -2361,7 +2400,7 @@ class NotificationService:
                     event_type,
                     {
                         "repository_name": repository_name,
-                        "repository_path": repository_path,
+                        "repository_path": _without_password(repository_path),
                         "job_name": job_name,
                         "check_type": check_type,
                         "status": status,
