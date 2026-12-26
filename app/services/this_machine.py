@@ -178,12 +178,18 @@ def source_directories(host_root: Path) -> list[str]:
     ]
 
 
+def _literal_exclude(path: str) -> str:
+    """Borg reads a bare exclude as a glob, so `backup[1]` would leave
+    `backup1` out of the backup instead of itself."""
+    return f"pp:{path}" if any(c in path for c in "*?[") else path
+
+
 def exclude_patterns(
     host_root: Path, repo_path: Path, data_dir: Path, in_data_volume: bool = False
 ) -> list[str]:
     patterns = [*CACHE_EXCLUDES, *LIVE_DATABASE_EXCLUDES]
     patterns += [str(host_root / path) for path in HOST_EXCLUDES]
-    patterns.append(str(repo_path))
+    patterns.append(_literal_exclude(str(repo_path)))
     if in_data_volume:
         # ponytail: a data volume under /var/lib/docker/volumes shows the
         # fallback repository at a host path we cannot predict, so exclude it
@@ -219,6 +225,21 @@ def data_volume_excludes(repo_path: Path) -> list[str]:
     return [f"**/{name}" for name in names]
 
 
+def excludable_by_name(repository: Repository) -> bool:
+    """Whether the name patterns above only take This machine's own folders
+    out of the backup. A repository a user named `photos` in the data volume
+    would take every photos folder of the host with it. A link must lead to a
+    folder of the same name: Borg meets the folder, not the link."""
+    setup_names = {DATA_VOLUME_SNAPSHOT_DIR} | {
+        f"{DATA_VOLUME_SNAPSHOT_DIR}-{number}"
+        for number in range(2, MAX_SNAPSHOT_FOLDERS + 1)
+    }
+    path = Path(repository.path)
+    return not repository_in_data_volume(repository) or (
+        path.name in setup_names and path.resolve().name == path.name
+    )
+
+
 def _present(path: Path) -> bool:
     try:
         return path.exists()
@@ -237,7 +258,9 @@ def compact_due(
 
 
 def _excluded(path: str, patterns: list[str]) -> bool:
-    return any(path == p or fnmatch.fnmatch(path, p) for p in patterns)
+    return any(
+        path == p.removeprefix("pp:") or fnmatch.fnmatch(path, p) for p in patterns
+    )
 
 
 def estimate_size(
@@ -353,7 +376,7 @@ def plan_sources() -> tuple[list[str], list[str], Path, bool]:
         self_backup.mkdir(parents=True, exist_ok=True)
         return (
             [str(self_backup)],
-            [*LIVE_DATABASE_EXCLUDES, str(repo_path)],
+            [*LIVE_DATABASE_EXCLUDES, _literal_exclude(str(repo_path))],
             repo_path,
             True,
         )
@@ -365,14 +388,27 @@ def plan_sources() -> tuple[list[str], list[str], Path, bool]:
     )
 
 
-async def _create_repository(db: Session, user: User, path: Path) -> Repository:
+def free_repository_name(db: Session) -> str:
+    """The default name, or the next numbered one if a user's own repository
+    has it."""
+    taken = {name for (name,) in db.query(Repository.name).all()}
+    name, number = REPOSITORY_NAME, 2
+    while name in taken:
+        name = f"{REPOSITORY_NAME} {number}"
+        number += 1
+    return name
+
+
+async def _create_repository(
+    db: Session, user: User, path: Path, name: str = REPOSITORY_NAME
+) -> Repository:
     from app.api.repositories import RepositoryCreate, create_repository
 
     token = creating_system_role.set(THIS_MACHINE_ROLE)
     try:
         response = await create_repository(
             RepositoryCreate(
-                name=REPOSITORY_NAME,
+                name=name,
                 path=str(path),
                 borg_version=1,
                 encryption="repokey-blake2",
@@ -470,7 +506,10 @@ def _excludes_for(
 ) -> list[str]:
     repo_path = Path(repository.path)
     if host_root is None:
-        return [p for p in planned if p != str(planned_repo_path)] + [str(repo_path)]
+        planned_exclude = _literal_exclude(str(planned_repo_path))
+        return [p for p in planned if p != planned_exclude] + [
+            _literal_exclude(str(repo_path))
+        ]
     return exclude_patterns(
         host_root,
         repo_path,
@@ -479,18 +518,30 @@ def _excludes_for(
     )
 
 
+def with_repository_excluded(patterns: list[str], repository: Repository) -> list[str]:
+    """The patterns, plus those that keep the repository out of the backup."""
+    path = Path(repository.path)
+    locations = dict.fromkeys((repository.path, str(path.resolve())))
+    needed = [_literal_exclude(p) for p in locations]
+    # A glob of the same path, stored before, would still hit other folders.
+    globs = {p for p in locations if _literal_exclude(p) != p}
+    patterns = [p for p in patterns if p not in globs]
+    if repository_in_data_volume(repository):
+        needed += data_volume_excludes(path)
+        needed += data_volume_excludes(path.resolve())
+        needed = list(dict.fromkeys(needed))
+    return [*patterns, *(p for p in needed if p not in patterns)]
+
+
 def _ensure_repository_excluded(
     db: Session, plan: BackupPlan, repository: Repository
 ) -> None:
     """A reused plan must not back up the repository setup selected. Only
     adds; every existing exclude, an admin's included, stays."""
     current = json.loads(plan.exclude_patterns) if plan.exclude_patterns else []
-    needed = [repository.path]
-    if repository_in_data_volume(repository):
-        needed += data_volume_excludes(Path(repository.path))
-    missing = [p for p in needed if p not in current]
-    if missing:
-        plan.exclude_patterns = json.dumps([*current, *missing])
+    excludes = with_repository_excluded(current, repository)
+    if excludes != current:
+        plan.exclude_patterns = json.dumps(excludes)
         db.commit()
 
 

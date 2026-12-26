@@ -238,6 +238,22 @@ so before they confirm.
   disk, add a NAS or server (existing add-repository flow pre-attached to the
   plan), copy to cloud (existing rclone sync on the local repository). Dismiss
   hides it for 30 days.
+- With the system repository deleted (#1764), the card shows Warning and no
+  figures, since they would read as never backed up. An admin chooses one of
+  the plan's Borg repositories on this machine to become This machine's own
+  (`POST /api/this-machine/repository`): it takes the system role and its
+  guards, gets the weekly restore check unless it has its own schedule, and is
+  excluded from the plan. One in the data volume is only offered under a folder
+  name setup uses (`this-machine`, `this-machine-2`), since it is excluded by
+  name. With
+  none to choose, the card offers re-point, which then creates a new one and
+  keeps the plan's folders and excludes, unless none of the folders exist on
+  this host. A plan whose usable repositories are all remote is a choice, not a
+  fault: the card follows that plan's own runs and only offers a local copy.
+  A repository that is gone while the plan's folders exist may be on an
+  unplugged disk, so the card says to connect it, and re-point leaves its name
+  and path alone unless it holds the default folder and nothing else uses it.
+  Setup still never takes over a repository a user made by itself.
 
 ### UI rules that apply
 

@@ -52,3 +52,29 @@ export const notSetUpStatus: ThisMachineStatus = {
   last_restore_check: null,
   timeline: [],
 }
+
+/** The local repository was deleted on purpose; a NAS holds the snapshots. */
+export const remoteOnlyStatus: ThisMachineStatus = {
+  ...protectedStatus,
+  repository_id: null,
+  remote_only: true,
+  off_machine: true,
+  space_used_bytes: null,
+  last_restore_check: null,
+  timeline: [],
+}
+
+/** #1764: This machine's own repository was deleted and rebuilt by hand. */
+export const noRepositoryStatus: ThisMachineStatus = {
+  ...protectedStatus,
+  repository_id: null,
+  state: 'warning',
+  last_snapshot_at: null,
+  space_used_bytes: null,
+  last_restore_check: null,
+  timeline: [],
+  adoptable_repositories: [
+    { id: 7, name: 'This machine (rebuilt)', path: '/data/this-machine' },
+    { id: 8, name: 'External disk', path: '/mnt/usb/borg' },
+  ],
+}
