@@ -3980,6 +3980,10 @@ class BackupPlanExecutionService:
             # False means "ask again": the agent has not taken the job yet.
             if is_agent_executor(repo):
                 stopped = await cancel_agent_operation_job(db, repo, operation_id)
+                if not stopped:
+                    # the check may still be waiting for its turn to list the
+                    # archives, before there is a job to cancel
+                    await restore_check_service.cancel_restore_check(operation_id)
             else:
                 stopped = await restore_check_service.cancel_restore_check(operation_id)
         await task

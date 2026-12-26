@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.orm import sessionmaker
 
 from app.database.models import Repository
@@ -1625,6 +1626,211 @@ async def test_agent_archive_listing_waits_for_the_configured_list_timeout(
 
     assert archives == [{"name": "archive-1"}]
     assert wait.await_args.kwargs["timeout_seconds"] == 900
+
+
+# -- #1787: another listing of the repository is already running ---------------
+
+
+@pytest.fixture
+def running_listing(db_session, agent_restore_check):
+    """The listing a backup's index follow-up runs when the check starts."""
+    from app.database.models import AgentJob
+
+    agent, repo, _job = agent_restore_check
+    listing = AgentJob(
+        agent_machine_id=agent.id,
+        job_type="repository",
+        status="claimed",
+        payload={
+            "job_kind": "repository.list_archives",
+            "repository": {"id": repo.id, "path": repo.path},
+        },
+    )
+    db_session.add(listing)
+    db_session.commit()
+    return listing
+
+
+def _agent_lists(archives):
+    """The agent's side of the check's own listing."""
+    stack = ExitStack()
+    stack.enter_context(
+        patch(
+            "app.services.agent_job_dispatcher.dispatch_agent_job_best_effort",
+            AsyncMock(),
+        )
+    )
+    stack.enter_context(
+        patch(
+            "app.services.repository_executor.wait_for_agent_repository_operation_job",
+            AsyncMock(return_value={"data": {"archives": archives}}),
+        )
+    )
+    return stack
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_agent_restore_check_waits_for_a_running_listing(
+    db_session, agent_restore_check, running_listing
+):
+    import asyncio
+
+    _agent, repo, job = agent_restore_check
+    service = RestoreCheckService()
+
+    with _agent_lists([{"name": "archive-1"}]):
+        check = asyncio.create_task(
+            service._agent_list_archives_in_turn(
+                db_session, repo, job.id, poll_interval_seconds=0.01
+            )
+        )
+        await asyncio.sleep(0.05)
+        assert not check.done()
+        running_listing.status = "completed"
+        db_session.commit()
+        archives = await asyncio.wait_for(check, 5)
+
+    assert archives == [{"name": "archive-1"}]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "moment", ["between two tries", "before a list", "before an error"]
+)
+async def test_agent_restore_check_sees_a_cancel_whenever_it_comes(
+    db_session, agent_restore_check, moment
+):
+    _agent, repo, job = agent_restore_check
+    service = RestoreCheckService()
+    tries = []
+
+    async def list_archives(_db, _repository):
+        tries.append(moment)
+        if moment == "between two tries" and len(tries) == 1:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "key": "backend.errors.jobs.repositoryOperationActive",
+                    "params": {
+                        "active_operation": "repository.list_archives",
+                        "requested_operation": "repository.list_archives",
+                    },
+                },
+            )
+        service.cancelled_jobs.add(job.id)
+        if moment == "before an error":
+            raise HTTPException(status_code=502, detail="agent went away")
+        return [{"name": "archive-1"}]
+
+    async def cancel_during_the_pause(_seconds):
+        service.cancelled_jobs.add(job.id)
+
+    with (
+        patch.object(service, "_agent_list_archives", list_archives),
+        patch(
+            "app.services.restore_check_service.asyncio.sleep", cancel_during_the_pause
+        ),
+    ):
+        archives = await service._agent_list_archives_in_turn(db_session, repo, job.id)
+
+    assert archives is None
+    assert len(tries) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_agent_restore_check_gives_up_on_a_listing_that_does_not_end(
+    db_session, agent_restore_check, running_listing, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.services.restore_check_service.TRANSIENT_READ_WAIT_SECONDS", 0.05
+    )
+    _agent, repo, job = agent_restore_check
+
+    with _agent_lists([]), pytest.raises(HTTPException) as refused:
+        await RestoreCheckService()._agent_list_archives_in_turn(
+            db_session, repo, job.id, poll_interval_seconds=0.01
+        )
+
+    assert refused.value.status_code == 409
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_agent_restore_check_does_not_wait_for_a_write(
+    db_session, agent_restore_check, monkeypatch
+):
+    _agent, repo, job = agent_restore_check
+    seed_job_operation(
+        db_session,
+        "prune",
+        repository_id=repo.id,
+        repository_path=repo.path,
+        status="running",
+    )
+    db_session.commit()
+    sleep = AsyncMock()
+    monkeypatch.setattr("app.services.restore_check_service.asyncio.sleep", sleep)
+
+    with _agent_lists([]), pytest.raises(HTTPException) as refused:
+        await RestoreCheckService()._agent_list_archives_in_turn(
+            db_session, repo, job.id
+        )
+
+    assert refused.value.detail["params"]["active_operation"] == "prune"
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", ["operation", "plan run"])
+async def test_a_cancel_while_a_listing_runs_ends_the_agent_restore_check(
+    testing_session_local, db_session, agent_restore_check, running_listing, cancelled
+):
+    import asyncio
+
+    from app.services.backup_plan_execution_service import (
+        backup_plan_execution_service,
+    )
+    from app.services.operations.runner import operation_runner
+
+    _agent, repo, job = agent_restore_check
+    notify = AsyncMock()
+    plan_run = cancelled == "plan run"
+
+    with (
+        patch("app.services.restore_check_service.SessionLocal", testing_session_local),
+        patch(
+            "app.services.restore_check_service.NotificationService"
+            ".send_restore_check_completion",
+            notify,
+        ),
+        patch.object(
+            operation_runner, "cancel_requested", set() if plan_run else {job.id}
+        ),
+        patch.object(
+            backup_plan_execution_service, "_is_run_cancelled", return_value=plan_run
+        ),
+        patch(
+            "app.services.backup_plan_execution_service"
+            ".RESTORE_CHECK_CANCEL_POLL_SECONDS",
+            0.01,
+        ),
+    ):
+        await asyncio.wait_for(
+            backup_plan_execution_service._restore_check_until_cancelled(
+                db_session, repo, job.id, run_id=1
+            ),
+            timeout=10,
+        )
+
+    verification = testing_session_local()
+    refreshed = resolve_maintenance_job(verification, job.id, "restore_check")
+    assert refreshed.status == "cancelled"
+    notify.assert_not_awaited()
+    verification.close()
 
 
 def _restore_check_patches(testing_session_local, create_subprocess_exec):
