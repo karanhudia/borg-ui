@@ -7,7 +7,6 @@ import asyncio
 import fnmatch
 import json
 import os
-import re
 import secrets
 import time
 from contextvars import ContextVar
@@ -200,27 +199,23 @@ def exclude_patterns(
 
 def data_volume_excludes(repo_path: Path) -> list[str]:
     """Name patterns for the fallback repository. A repository removed from
-    Borg UI leaves its folder behind, so the default folder and every numbered
-    one beside it stay excluded too. Exact names only: a same-named folder
+    Borg UI leaves its folder behind, so the default folder and numbered
+    folders setup can create beside it stay excluded too. A same-named folder
     elsewhere would be excluded as well."""
-    numbered = re.compile(rf"{re.escape(DATA_VOLUME_SNAPSHOT_DIR)}-\d+")
+    numbered = [
+        f"{DATA_VOLUME_SNAPSHOT_DIR}-{number}"
+        for number in range(2, MAX_SNAPSHOT_FOLDERS + 1)
+    ]
     try:
         siblings = sorted(
-            entry.name
-            for entry in os.scandir(repo_path.parent)
-            if numbered.fullmatch(entry.name)
+            set(numbered).intersection(
+                entry.name for entry in os.scandir(repo_path.parent)
+            )
         )
     except OSError:
         # The folder can be entered but not listed: look each numbered name
         # up instead, as far as setup ever numbers them.
-        siblings = [
-            name
-            for name in (
-                f"{DATA_VOLUME_SNAPSHOT_DIR}-{number}"
-                for number in range(2, MAX_SNAPSHOT_FOLDERS + 1)
-            )
-            if _present(repo_path.parent / name)
-        ]
+        siblings = [name for name in numbered if _present(repo_path.parent / name)]
     names = dict.fromkeys((DATA_VOLUME_SNAPSHOT_DIR, *siblings, repo_path.name))
     return [f"**/{name}" for name in names]
 

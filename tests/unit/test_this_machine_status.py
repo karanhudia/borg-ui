@@ -1073,10 +1073,23 @@ def test_numbered_folders_beside_a_linked_repository_stay_excluded(
     test_db, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(tm.settings, "data_dir", str(tmp_path))
-    for name in ("this-machine", "this-machine-3"):
+    for name in (
+        "this-machine",
+        "this-machine-2",
+        "this-machine-100",
+        "this-machine-1",
+        "this-machine-02",
+        "this-machine-101",
+    ):
         (tmp_path / "disk" / name).mkdir(parents=True)
     link = tmp_path / "this-machine"
     link.symlink_to(tmp_path / "disk" / "this-machine")
     patterns = tm.with_repository_excluded([], Repository(path=str(link)))
-    assert "**/this-machine-3" in patterns
-    assert len(patterns) == len(set(patterns))
+    assert set(patterns) == {
+        str(link),
+        str(link.resolve()),
+        "**/this-machine",
+        "**/this-machine-2",
+        "**/this-machine-100",
+    }
+    assert len(patterns) == 5
