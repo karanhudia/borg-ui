@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.orm import Session
 
 from app.database.models import (
     Archive,
@@ -1093,3 +1094,68 @@ def test_numbered_folders_beside_a_linked_repository_stay_excluded(
         "**/this-machine-100",
     }
     assert len(patterns) == 5
+
+
+@pytest.mark.unit
+async def test_repoint_replaces_a_repository_whose_links_loop(
+    test_db, host, admin_user, tmp_path, monkeypatch
+):
+    plan, system = _system(test_db, host)
+    plan_id = plan.id
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    system.path = str(loop)
+    test_db.commit()
+    system_id = system.id
+    resolve = Path.resolve
+
+    def resolve_as_python_312(self, strict=False):
+        # 3.13 returns the path instead.
+        if self == loop:
+            raise RuntimeError("Symlink loop")
+        return resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve_as_python_312)
+    monkeypatch.setattr(tms, "_sources_missing", lambda *_: True)
+    await _repoint(test_db, admin_user)
+
+    current = tm.system_repository(test_db)
+    assert current is not None and current.id != system_id
+    excludes = json.loads(test_db.get(BackupPlan, plan_id).exclude_patterns)
+    assert str(loop) in excludes and current.path in excludes
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("guided", ["false", "true"])
+def test_a_path_edit_is_refused_when_adoption_overtakes_it(
+    test_client, test_db, admin_headers, tmp_path, guided
+):
+    """The plan excludes the location the repository had when it was adopted,
+    so an edit still waiting for Borg must not move it afterwards."""
+    old, new = str(tmp_path / "old"), str(tmp_path / "new")
+    repo = Repository(name="Disk", path=old, repository_type="local", mode="full")
+    test_db.add(repo)
+    test_db.commit()
+    repo_id = repo.id
+
+    async def adopted_meanwhile(*_args, **_kwargs):
+        with Session(test_db.get_bind()) as other:
+            other.get(Repository, repo_id).system_role = tm.THIS_MACHINE_ROLE
+            other.commit()
+        return {"success": True}
+
+    with patch(
+        "app.api.repositories.BorgRouter.verify_repository", new=adopted_meanwhile
+    ):
+        response = test_client.put(
+            f"/api/repositories/{repo_id}?guided={guided}",
+            json={"path": new},
+            headers=admin_headers,
+        )
+    assert response.status_code == 409
+    assert response.json()["detail"]["key"] == (
+        "backend.errors.thisMachine.useGuidedChange"
+    )
+    test_db.expire_all()
+    stored = test_db.get(Repository, repo_id)
+    assert (stored.path, stored.system_role) == (old, tm.THIS_MACHINE_ROLE)

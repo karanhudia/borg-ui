@@ -5372,7 +5372,8 @@ async def update_repository(
 
         # The This machine repository's location and secrets are in the
         # recovery kit; checked below, once the SSH path is rebuilt.
-        kit_guarded = bool(repository.system_role) and not guided
+        was_system = bool(repository.system_role)
+        kit_guarded = was_system and not guided
         old_connection_id = repository.connection_id
         if kit_guarded and passphrase_changed:
             # The field sets the passphrase Borg UI opens the repository with;
@@ -6318,6 +6319,24 @@ async def update_repository(
             )
 
         repository.updated_at = datetime.utcnow()
+        if not was_system and (
+            path_changed
+            or passphrase_changed
+            or repository.connection_id != old_connection_id
+        ):
+            # An admin may have made it This machine's own while this request
+            # waited for Borg: the plan excludes the location it had then.
+            # Flushed first, so nothing can change the role before the commit.
+            db.flush()
+            if (
+                db.query(Repository.system_role)
+                .filter(Repository.id == repo_id)
+                .scalar()
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail={"key": "backend.errors.thisMachine.useGuidedChange"},
+                )
         db.commit()
 
         if repo_data.index_mode is not None:

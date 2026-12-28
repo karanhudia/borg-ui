@@ -283,10 +283,19 @@ def estimate_size(
     return SizeEstimate(bytes=total, complete=True)
 
 
+def _resolved(path: Path) -> Path:
+    """Where the path leads, or the path itself when links loop: such a
+    repository is gone, and must still be replaceable."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path
+
+
 def repository_in_data_volume(repository: Repository) -> bool:
     """Where an existing This machine repository actually lives."""
     data_dir = Path(settings.data_dir).resolve()
-    path = Path(repository.path).resolve()
+    path = _resolved(Path(repository.path))
     return path == data_dir or data_dir in path.parents
 
 
@@ -516,14 +525,15 @@ def _excludes_for(
 def with_repository_excluded(patterns: list[str], repository: Repository) -> list[str]:
     """The patterns, plus those that keep the repository out of the backup."""
     path = Path(repository.path)
-    locations = dict.fromkeys((repository.path, str(path.resolve())))
+    resolved = _resolved(path)
+    locations = dict.fromkeys((repository.path, str(resolved)))
     needed = [_literal_exclude(p) for p in locations]
     # A glob of the same path, stored before, would still hit other folders.
     globs = {p for p in locations if _literal_exclude(p) != p}
     patterns = [p for p in patterns if p not in globs]
     if repository_in_data_volume(repository):
         needed += data_volume_excludes(path)
-        needed += data_volume_excludes(path.resolve())
+        needed += data_volume_excludes(resolved)
         needed = list(dict.fromkeys(needed))
     return [*patterns, *(p for p in needed if p not in patterns)]
 
