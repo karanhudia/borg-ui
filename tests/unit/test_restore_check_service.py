@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.orm import sessionmaker
+from structlog.testing import capture_logs
 
 from app.database.models import Repository
 from app.services.restore_check_canary import (
@@ -1749,12 +1750,22 @@ async def test_agent_restore_check_gives_up_on_a_listing_that_does_not_end(
     )
     _agent, repo, job = agent_restore_check
 
-    with _agent_lists([]), pytest.raises(HTTPException) as refused:
+    with (
+        _agent_lists([]),
+        capture_logs() as logs,
+        pytest.raises(HTTPException) as refused,
+    ):
         await RestoreCheckService()._agent_list_archives_in_turn(
             db_session, repo, job.id, poll_interval_seconds=0.01
         )
 
     assert refused.value.status_code == 409
+    # One line when the wait starts, not one per try, and one when it ends.
+    waits = [line["event"] for line in logs if "archive listing" in line["event"]]
+    assert waits == [
+        "Restore check waits for the running archive listing",
+        "Restore check gave up waiting for the running archive listing",
+    ]
 
 
 @pytest.mark.unit

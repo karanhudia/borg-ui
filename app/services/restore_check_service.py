@@ -1061,7 +1061,7 @@ class RestoreCheckService:
         repository: Repository,
         job_id: int,
         *,
-        poll_interval_seconds: float = 1.0,
+        poll_interval_seconds: float = 5.0,
     ) -> list | None:
         """List the archives, waiting out a listing that is already running.
 
@@ -1078,7 +1078,8 @@ class RestoreCheckService:
                 or job_id in operation_runner.cancel_requested
             )
 
-        deadline = time.monotonic() + TRANSIENT_READ_WAIT_SECONDS
+        # Every try takes the repository's write lock, hence the long pause.
+        deadline = None
         while not cancelled():
             try:
                 archives = await self._agent_list_archives(db, repository)
@@ -1086,7 +1087,23 @@ class RestoreCheckService:
             except HTTPException as exc:
                 if cancelled():
                     return None
-                if not refused_by_running_listing(exc) or time.monotonic() >= deadline:
+                if not refused_by_running_listing(exc):
+                    raise
+                if deadline is None:
+                    deadline = time.monotonic() + TRANSIENT_READ_WAIT_SECONDS
+                    logger.info(
+                        "Restore check waits for the running archive listing",
+                        job_id=job_id,
+                        repository_id=repository.id,
+                        timeout_seconds=TRANSIENT_READ_WAIT_SECONDS,
+                    )
+                elif time.monotonic() >= deadline:
+                    logger.warning(
+                        "Restore check gave up waiting for the running archive listing",
+                        job_id=job_id,
+                        repository_id=repository.id,
+                        timeout_seconds=TRANSIENT_READ_WAIT_SECONDS,
+                    )
                     raise
             await asyncio.sleep(poll_interval_seconds)
         return None
