@@ -1089,19 +1089,19 @@ class RestoreCheckService:
                     return None
                 if not refused_by_running_listing(exc):
                     raise
+                # The refusal rolled back: reading the repository for the log lines
+                # would hold a connection during the pause.
                 if deadline is None:
                     deadline = time.monotonic() + TRANSIENT_READ_WAIT_SECONDS
                     logger.info(
                         "Restore check waits for the running archive listing",
                         job_id=job_id,
-                        repository_id=repository.id,
                         timeout_seconds=TRANSIENT_READ_WAIT_SECONDS,
                     )
                 elif time.monotonic() >= deadline:
                     logger.warning(
                         "Restore check gave up waiting for the running archive listing",
                         job_id=job_id,
-                        repository_id=repository.id,
                         timeout_seconds=TRANSIENT_READ_WAIT_SECONDS,
                     )
                     raise
