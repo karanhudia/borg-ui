@@ -23,7 +23,7 @@ export function ThisMachinePanel() {
   const navigate = useNavigate()
   const { hasGlobalPermission } = useAuth()
   const canManage = hasGlobalPermission('settings.system.manage')
-  const { status, estimate, setup, dismissNudge, repoint } = useThisMachine({ canManage })
+  const { status, estimate, setup, dismissNudge, repoint, adopt } = useThisMachine({ canManage })
   const [kitOpen, setKitOpen] = useState(false)
   const [restoreOpen, setRestoreOpen] = useState(false)
   useLastRestoreNotice(status.data?.last_restore)
@@ -49,6 +49,7 @@ export function ThisMachinePanel() {
         estimate={estimate.data}
         settingUp={setup.isPending}
         repointing={repoint.isPending}
+        adopting={adopt.isPending}
         browseHref={(archiveId) =>
           archiveId != null
             ? `/archives/${repositoryId}/${archiveId}`
@@ -60,6 +61,7 @@ export function ThisMachinePanel() {
         onDismissNudge={() => dismissNudge.mutate(undefined, { onError: showError })}
         onSetUp={() => setup.mutate(undefined, { onError: showError })}
         onRepoint={() => repoint.mutate(undefined, { onError: showError })}
+        onAdopt={(repositoryId) => adopt.mutate(repositoryId, { onError: showError })}
         onSaveKit={() => setKitOpen(true)}
         onRestoreSettings={() => setRestoreOpen(true)}
       />

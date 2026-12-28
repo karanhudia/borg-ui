@@ -253,13 +253,25 @@ The card also says when something needs you:
   so and offers **Add a second disk**, **Add a NAS or server** and **Copy to
   cloud**. A repository added from there joins the This machine plan. **Remind
   me in 30 days** hides the note for 30 days.
-- **Skipped folders.** Folders Borg UI could not read in the last run. See
+- **Skipped folders.** Folders Borg UI could not read in the last run. Only
+  admins see them. See
   [Reading every file on the host](installation.md#reading-every-file-on-the-host).
 - **Moved host.** After restoring Borg UI onto another machine, the plan's
   folders may not exist there. **Re-point This machine to this host** works
   them out again for the new host and creates a new local repository if the old
-  one is gone. The old repository record stays, renamed
-  **This machine (local, previous host)**.
+  one is gone. The old repository record stays. If it used the default folder
+  and nothing else backs up to it, it is renamed
+  **This machine (local, previous host)**; otherwise its name and path do not
+  change.
+- **Repository not found.** The repository may be on a disk that is not
+  connected. Connect it again and the card recovers by itself. Re-point only if
+  Borg UI moved to a new host: it sets the plan's folders and excludes back to
+  the defaults.
+- **Repository deleted.** If This machine's own repository was deleted, an
+  admin can choose one of the plan's other repositories on this machine to take
+  its place, or create a new one. A plan that backs up only to a NAS, a server
+  or the cloud needs neither: the card follows those backups, and
+  **Add a local copy** is optional.
 
 ### Restoring files root owns
 

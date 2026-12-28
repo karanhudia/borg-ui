@@ -572,7 +572,9 @@
     },
     "thisMachine": {
       "adminRequired": "Only an admin can change what the This machine plan backs up.",
+      "cannotAdopt": "Only a Borg repository on this machine that the This machine plan backs up to can be This machine's own.",
       "confirmDelete": "This is the plan or repository that protects this machine and Borg UI itself. Confirm to delete it anyway.",
+      "hasRepository": "This machine already has its own repository.",
       "kitCodeMismatch": "That code doesn't open this recovery kit. Check it and try again.",
       "kitInvalid": "That file isn't a Borg UI recovery kit.",
       "kitKeyfileMissing": "Borg UI couldn't find the keyfile of {{name}} on this server, so a kit made now couldn't open it. Copy its keyfile into the borg_keys folder of Borg UI's data directory, then try again.",
