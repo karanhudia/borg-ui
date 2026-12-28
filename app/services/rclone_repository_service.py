@@ -506,6 +506,8 @@ class RcloneRepositoryService:
             else:
                 if not source:
                     raise ValueError("rclone sync source path is not available")
+                _require_own_folder(db, repository, source)
+                _require_repository_in(source)
                 result = await self.service.sync(
                     source,
                     target,
@@ -595,6 +597,7 @@ class RcloneRepositoryService:
             # whatever symlinks or ".." the stored path holds. The parents are
             # resolved; the last component is not, so a symlink there is seen
             # and refused rather than followed.
+            _require_own_folder(db, repository, storage.cache_path)
             local_path = _resolve_hydrate_target(storage.cache_path)
             _require_replaceable_directory(local_path)
             parent = Path(local_path).parent
@@ -659,6 +662,31 @@ class RcloneRepositoryService:
         hydrate_job.log_text = log_text or hydrate_job.error_text
         db.commit()
         return self.serialize_status(repository, storage, remote)
+
+
+def _require_own_folder(db: Session, repository: Repository, path: str) -> None:
+    """A mirror whose folder another repository took over would copy that
+    repository over its own cloud copy, or restore on top of it."""
+    other = (
+        db.query(Repository.name)
+        .filter(Repository.path == path, Repository.id != repository.id)
+        .first()
+    )
+    if other is not None:
+        raise ValueError(
+            f"{path} now belongs to the repository {other.name}; the cloud copy "
+            "was left as it is"
+        )
+
+
+def _require_repository_in(path: str) -> None:
+    """`rclone sync` deletes what the source lacks, so the empty folder of a
+    disk that is not connected would empty the cloud copy. A folder that does
+    not exist is left to rclone, which stops without deleting."""
+    if os.path.isdir(path) and not os.path.exists(os.path.join(path, "config")):
+        raise ValueError(
+            f"no Borg repository was found in {path}; the cloud copy was left as it is"
+        )
 
 
 def _resolve_hydrate_target(cache_path: str) -> str:

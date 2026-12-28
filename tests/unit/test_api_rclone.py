@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 from collections import OrderedDict, deque
 from datetime import datetime, timedelta, timezone
@@ -109,6 +110,14 @@ class FakeRcloneOAuthProcess:
 
     def kill(self) -> None:
         self.killed = True
+
+
+async def _init_repository(path, *_args, **_kwargs):
+    """Leaves a repository behind like borg init: a mirror is not synced from
+    a folder without one."""
+    Path(path).mkdir(parents=True, exist_ok=True)
+    (Path(path) / "config").write_text("[repository]")
+    return {"success": True, "already_existed": False}
 
 
 @pytest.mark.unit
@@ -2657,7 +2666,7 @@ def test_create_local_repository_with_cloud_mirror_preserves_primary_path_and_sy
     repo_path = tmp_path / "repositories" / "app"
     monkeypatch.setattr(
         "app.api.repositories.initialize_borg_repository",
-        AsyncMock(return_value={"success": True, "already_existed": False}),
+        AsyncMock(side_effect=_init_repository),
     )
     monkeypatch.setattr(
         "app.services.rclone_repository_service.rclone_service.lsjson",
@@ -3474,7 +3483,7 @@ def test_create_local_repository_cloud_mirror_first_sync_failure_preserves_repos
     repo_path = tmp_path / "repositories" / "app"
     monkeypatch.setattr(
         "app.api.repositories.initialize_borg_repository",
-        AsyncMock(return_value={"success": True, "already_existed": False}),
+        AsyncMock(side_effect=_init_repository),
     )
     monkeypatch.setattr(
         "app.services.rclone_repository_service.rclone_service.lsjson",
@@ -3711,7 +3720,7 @@ def test_create_rclone_repository_derives_cache_path_and_syncs(
     )
     monkeypatch.setattr(
         "app.api.repositories.initialize_borg_repository",
-        AsyncMock(return_value={"success": True, "already_existed": False}),
+        AsyncMock(side_effect=_init_repository),
     )
     monkeypatch.setattr(
         "app.services.rclone_repository_service.rclone_service.sync",
@@ -4261,7 +4270,7 @@ def test_create_rclone_repository_persists_sync_failure_state(
     )
     monkeypatch.setattr(
         "app.api.repositories.initialize_borg_repository",
-        AsyncMock(return_value={"success": True, "already_existed": False}),
+        AsyncMock(side_effect=_init_repository),
     )
     monkeypatch.setattr(
         "app.services.rclone_repository_service.rclone_service.sync",
