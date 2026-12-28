@@ -14,6 +14,7 @@ Tests cover:
 from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock, patch
 import json
+import socket
 import threading
 from types import SimpleNamespace
 
@@ -1316,6 +1317,61 @@ class TestMQTTServiceConnection:
         service._on_disconnect(None, None, 0)
 
         assert service.connected is False
+
+    def test_connects_when_the_broker_comes_up_after_the_start(self):
+        """Should keep trying if the first connection fails."""
+        service = MQTTService()
+        connected = threading.Event()
+        service.sync_state = Mock(side_effect=lambda reason: connected.set())
+
+        # Bound but not listening yet, so the port refuses connections.
+        with socket.socket() as broker:
+            broker.bind(("127.0.0.1", 0))
+            broker.settimeout(10)
+            with patch("app.services.mqtt_service.logger") as log:
+                failed = threading.Event()
+                log.error.side_effect = lambda *args, **kwargs: failed.set()
+                service.configure(
+                    {
+                        "enabled": True,
+                        "broker_url": "127.0.0.1",
+                        "broker_port": broker.getsockname()[1],
+                    }
+                )
+                try:
+                    assert failed.wait(10)
+                    assert service.is_connected() is False
+                    assert "refused" in log.error.call_args.kwargs["error"]
+
+                    broker.listen()
+                    connection, _ = broker.accept()
+                    with connection:
+                        connection.recv(1024)
+                        connection.sendall(b"\x20\x02\x00\x00")  # CONNACK
+                        assert connected.wait(10)
+                        assert service.is_connected() is True
+                finally:
+                    service.disconnect()
+
+    def test_disconnect_while_the_broker_is_unreachable(self):
+        """Should stop the retries when MQTT is turned off."""
+        service = MQTTService()
+        with socket.socket() as broker:
+            broker.bind(("127.0.0.1", 0))
+            service.configure(
+                {
+                    "enabled": True,
+                    "broker_url": "127.0.0.1",
+                    "broker_port": broker.getsockname()[1],
+                }
+            )
+            network_thread = service.client._thread
+            assert network_thread.is_alive()
+
+            service.configure({"enabled": False})
+
+        assert not network_thread.is_alive()
+        assert service.client is None
 
     def test_disconnect_stops_loop_and_disconnects(self):
         """Should stop loop and disconnect client."""

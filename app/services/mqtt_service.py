@@ -9,6 +9,7 @@ Home Assistant sensor state is always published from database state so that:
 
 import datetime
 import json
+import sys
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -880,6 +881,7 @@ class MQTTService:
             )
 
             self.client.on_connect = self._on_connect
+            self.client.on_connect_fail = self._on_connect_fail
             self.client.on_disconnect = self._on_disconnect
             self.client.on_publish = self._on_publish
 
@@ -909,7 +911,9 @@ class MQTTService:
                 broker_port=broker_port,
             )
 
-            self.client.connect(broker_url, broker_port, keepalive)
+            # The network loop makes the first connection too, so it retries
+            # when the broker is not reachable yet. `connect` would raise.
+            self.client.connect_async(broker_url, broker_port, keepalive)
             self.client.loop_start()
 
         except Exception as e:
@@ -934,6 +938,16 @@ class MQTTService:
                 message=mqtt.connack_string(rc),
             )
             self.connected = False
+
+    def _on_connect_fail(self, client, userdata):
+        """Callback when the broker can't be reached. The network loop retries."""
+        logger.error(
+            "Failed to connect to MQTT broker",
+            broker_url=self.config["broker_url"],
+            # paho calls this while it handles the exception.
+            error=str(sys.exc_info()[1]),
+        )
+        self.connected = False
 
     def _on_disconnect(self, client, userdata, rc):
         """Callback when client disconnects."""
