@@ -734,6 +734,12 @@ def test_status_hides_archives_from_users_without_access(
     assert other["timeline"] == [] and other["skipped_paths"] == []
     assert other["state"] == admin["state"]
 
+    # Skipped folders come from every destination of the run, so access to
+    # this repository alone does not show them.
+    with patch("app.api.this_machine._can_view", return_value=True):
+        viewer = test_client.get("/api/this-machine", headers=auth_headers).json()
+    assert len(viewer["timeline"]) == 1 and viewer["skipped_paths"] == []
+
     # With the system repository gone, only admins see host paths.
     repo.system_role = None
     test_db.commit()
@@ -1127,8 +1133,9 @@ async def test_repoint_replaces_a_repository_whose_links_loop(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("guided", ["false", "true"])
+@pytest.mark.parametrize("new_is_repository", [True, False])
 def test_a_path_edit_is_refused_when_adoption_overtakes_it(
-    test_client, test_db, admin_headers, tmp_path, guided
+    test_client, test_db, admin_headers, tmp_path, guided, new_is_repository
 ):
     """The plan excludes the location the repository had when it was adopted,
     so an edit still waiting for Borg must not move it afterwards."""
@@ -1142,10 +1149,18 @@ def test_a_path_edit_is_refused_when_adoption_overtakes_it(
         with Session(test_db.get_bind()) as other:
             other.get(Repository, repo_id).system_role = tm.THIS_MACHINE_ROLE
             other.commit()
-        return {"success": True}
+        if new_is_repository:
+            return {"success": True}
+        return {"success": False, "error": "Repository does not exist"}
 
-    with patch(
-        "app.api.repositories.BorgRouter.verify_repository", new=adopted_meanwhile
+    with (
+        patch(
+            "app.api.repositories.BorgRouter.verify_repository", new=adopted_meanwhile
+        ),
+        patch(
+            "app.api.repositories.BorgRouter.initialize_repository",
+            new=AsyncMock(return_value={"success": True}),
+        ) as initialize,
     ):
         response = test_client.put(
             f"/api/repositories/{repo_id}?guided={guided}",
@@ -1159,3 +1174,38 @@ def test_a_path_edit_is_refused_when_adoption_overtakes_it(
     test_db.expire_all()
     stored = test_db.get(Repository, repo_id)
     assert (stored.path, stored.system_role) == (old, tm.THIS_MACHINE_ROLE)
+    # Refused before a repository is created at the new path.
+    initialize.assert_not_awaited()
+
+
+@pytest.mark.unit
+def test_adoption_waits_while_a_path_edit_creates_its_repository(
+    test_client, test_db, admin_headers, tmp_path
+):
+    repo = Repository(
+        name="Disk", path=str(tmp_path / "old"), repository_type="local", mode="full"
+    )
+    test_db.add(repo)
+    test_db.commit()
+    locked = []
+
+    async def initialize(*_args, **_kwargs):
+        locked.append(tm._setup_lock.locked())
+        return {"success": True}
+
+    with (
+        patch(
+            "app.api.repositories.BorgRouter.verify_repository",
+            new=AsyncMock(
+                return_value={"success": False, "error": "Repository does not exist"}
+            ),
+        ),
+        patch("app.api.repositories.BorgRouter.initialize_repository", new=initialize),
+    ):
+        response = test_client.put(
+            f"/api/repositories/{repo.id}",
+            json={"path": str(tmp_path / "new")},
+            headers=admin_headers,
+        )
+    assert response.status_code == 200
+    assert locked == [True] and not tm._setup_lock.locked()

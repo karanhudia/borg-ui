@@ -97,15 +97,17 @@ def get_status(
         db.get(Repository, status["repository_id"]) if status["repository_id"] else None
     )
     if not _can_view(db, current_user, repository):
-        status.update(timeline=[], skipped_paths=[])
+        status["timeline"] = []
     if current_user.role != "admin":
         # Only an admin can choose one; names and paths stay theirs to see.
-        status["adoptable_repositories"] = []
+        # Skipped folders come from every destination of the run, not only
+        # from the repository a viewer has access to.
+        status.update(adoptable_repositories=[], skipped_paths=[])
     return status
 
 
 def _can_view(db: Session, user: User, repository: Optional[Repository]) -> bool:
-    """Archive names and host paths are the repository's to show. With no
+    """Archive names are the repository's to show. With no
     system repository left, only admins see them."""
     if user.role == "admin":
         return True

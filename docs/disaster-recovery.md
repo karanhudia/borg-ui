@@ -253,7 +253,8 @@ The card also says when something needs you:
   so and offers **Add a second disk**, **Add a NAS or server** and **Copy to
   cloud**. A repository added from there joins the This machine plan. **Remind
   me in 30 days** hides the note for 30 days.
-- **Skipped folders.** Folders Borg UI could not read in the last run. See
+- **Skipped folders.** Folders Borg UI could not read in the last run. Only
+  admins see them. See
   [Reading every file on the host](installation.md#reading-every-file-on-the-host).
 - **Moved host.** After restoring Borg UI onto another machine, the plan's
   folders may not exist there. **Re-point This machine to this host** works

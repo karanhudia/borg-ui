@@ -105,6 +105,7 @@ from app.core.features import (
 )
 from app.config import settings
 from app.services.this_machine import (
+    _setup_lock,
     creating_system_role,
     require_system_delete_confirmed,
 )
@@ -5335,6 +5336,16 @@ async def _verify_updated_passphrase(
     )
 
 
+def _refuse_if_adopted(db: Session, repo_id: int) -> None:
+    """Read from the database: another request may have set the role."""
+    role = db.query(Repository.system_role).filter(Repository.id == repo_id).scalar()
+    if role:
+        raise HTTPException(
+            status_code=409,
+            detail={"key": "backend.errors.thisMachine.useGuidedChange"},
+        )
+
+
 @router.put("/{repo_id}")
 async def update_repository(
     repo_id: int,
@@ -6047,10 +6058,16 @@ async def update_repository(
                         old_path=old_path,
                         borg_version=borg_major(repository),
                     )
-                    init_result = await router.initialize_repository(
-                        ssh_key_id=ssh_key_id_for_init,
-                        init_timeout=get_operation_timeouts(db)["init_timeout"],
-                    )
+                    # Adoption takes the same lock, and nothing waits between
+                    # here and the commit, so a repository is never created
+                    # for an edit that adoption then refuses.
+                    async with _setup_lock:
+                        if not was_system:
+                            _refuse_if_adopted(db, repo_id)
+                        init_result = await router.initialize_repository(
+                            ssh_key_id=ssh_key_id_for_init,
+                            init_timeout=get_operation_timeouts(db)["init_timeout"],
+                        )
                     if not init_result["success"]:
                         raise HTTPException(
                             status_code=repository_failure_status(init_result),
@@ -6328,15 +6345,7 @@ async def update_repository(
             # waited for Borg: the plan excludes the location it had then.
             # Flushed first, so nothing can change the role before the commit.
             db.flush()
-            if (
-                db.query(Repository.system_role)
-                .filter(Repository.id == repo_id)
-                .scalar()
-            ):
-                raise HTTPException(
-                    status_code=409,
-                    detail={"key": "backend.errors.thisMachine.useGuidedChange"},
-                )
+            _refuse_if_adopted(db, repo_id)
         db.commit()
 
         if repo_data.index_mode is not None:
