@@ -239,13 +239,13 @@ def _state(
 ) -> str:
     if active:
         return "running"
+    status = last_run.status if last_run else None
+    if status in FAILED_RUN_STATUSES:
+        return "failed"
     if not has_repository:
         # The card cannot show what protects the machine until a repository
         # is This machine's own again (#1764).
         return "warning"
-    status = last_run.status if last_run else None
-    if status in FAILED_RUN_STATUSES:
-        return "failed"
     if status == "completed_with_warnings" or not read_all:
         return "warning"
     if status == "completed" or has_snapshot:
