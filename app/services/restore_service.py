@@ -186,7 +186,7 @@ class RestoreService:
             archive_name: Name of the archive to restore
             destination: Destination path for restore
             paths: Optional list of specific paths to restore (empty for full restore)
-            repository_type: Type of repository ('local' or 'ssh')
+            repository_type: Type of repository ('local', 'ssh' or 'rclone')
             destination_type: Type of destination ('local' or 'ssh')
             destination_connection_id: SSH connection ID for SSH destinations
             ssh_connection_id: SSH connection ID for SSH repositories
@@ -216,7 +216,10 @@ class RestoreService:
             return
 
         # Determine execution mode and route to appropriate method
-        execution_mode = f"{repository_type}_to_{destination_type}"
+        # An rclone repository runs as a local one: Borg opens a cached one at
+        # its folder on this server and starts rclone itself for a direct one.
+        source_type = "local" if repository_type == "rclone" else repository_type
+        execution_mode = f"{source_type}_to_{destination_type}"
 
         logger.info(
             "Routing restore operation",
