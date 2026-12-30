@@ -95,7 +95,7 @@ describe('ThisMachineCard', () => {
       { onAdopt: vi.fn() }
     )
     expect(
-      screen.getByText(/Add the new repository to the This machine plan first/)
+      screen.getByText(/To use an existing repository, add it to the This machine plan first/)
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Create a new one' }))
     expect(onRepoint).toHaveBeenCalled()
