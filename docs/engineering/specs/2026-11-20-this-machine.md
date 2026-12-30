@@ -238,9 +238,10 @@ so before they confirm.
   disk, add a NAS or server (existing add-repository flow pre-attached to the
   plan), copy to cloud (existing rclone sync on the local repository). Dismiss
   hides it for 30 days.
-- With the system repository deleted (#1764), the card shows Warning and no
-  figures, since they would read as never backed up. An admin chooses one of
-  the plan's Borg repositories on this machine to become This machine's own
+- With the system repository deleted (#1764), the card shows Warning, or
+  Failed if the last run failed, and no figures, since they would read as
+  never backed up. An admin chooses one of the plan's Borg repositories on
+  this machine to become This machine's own
   (`POST /api/this-machine/repository`): it takes the system role and its
   guards, gets the weekly restore check unless it has its own schedule, and is
   excluded from the plan. One in the data volume is only offered under a folder

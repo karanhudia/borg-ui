@@ -267,6 +267,22 @@ def test_deleted_system_repository_offers_the_plans_local_ones(test_db, host, tm
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("run_status", ["failed", "partial"])
+def test_deleted_system_repository_does_not_hide_a_failed_run(
+    test_db, host, tmp_path, run_status
+):
+    plan, system = _system(test_db, host)
+    _delete_system_repository(test_db, system)
+    rebuilt = _rebuilt(test_db, plan, tmp_path)
+    _run(test_db, plan, run_status, "boom")
+
+    status = tms.build_status(test_db, now=NOW)
+    assert status["state"] == "failed"
+    # The card still offers the repositories that can take its place.
+    assert [r["id"] for r in status["adoptable_repositories"]] == [rebuilt.id]
+
+
+@pytest.mark.unit
 def test_no_choice_offered_while_the_system_repository_exists(test_db, host):
     _system(test_db, host)
     assert tms.build_status(test_db, now=NOW)["adoptable_repositories"] == []
