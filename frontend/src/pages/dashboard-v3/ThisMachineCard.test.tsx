@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitForElementToBeRemoved } from '@testing-library/react'
 import { renderWithProviders } from '../../test/test-utils'
 import { ThisMachineCard, type ThisMachineCardProps } from './ThisMachineCard'
 import {
@@ -72,12 +72,21 @@ describe('ThisMachineCard', () => {
     expect(screen.getByText(/New database found: mariadb/)).toBeInTheDocument()
   })
 
-  it('offers re-point only when the sources are missing', () => {
+  it('offers re-point only when the sources are missing', async () => {
     renderCard()
     expect(screen.queryByRole('button', { name: /Re-point/ })).not.toBeInTheDocument()
     const { onRepoint } = renderCard({ sources_missing: true })
-    fireEvent.click(screen.getByRole('button', { name: /Re-point/ }))
-    expect(onRepoint).toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /Re-point This machine/ }))
+    expect(
+      screen.getByText(/resets the plan's folders and excludes to the defaults/)
+    ).toBeInTheDocument()
+    expect(onRepoint).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onRepoint).not.toHaveBeenCalled()
+    await waitForElementToBeRemoved(() => screen.queryByRole('dialog'))
+    fireEvent.click(screen.getByRole('button', { name: /Re-point This machine/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Re-point and reset' }))
+    expect(onRepoint).toHaveBeenCalledTimes(1)
   })
 
   it('offers the plan repositories when This machine has none of its own', () => {
