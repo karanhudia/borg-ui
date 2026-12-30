@@ -53,57 +53,75 @@ def main() -> int:
                 "docs/remote-dest.txt": "restore to ssh destination\n",
             },
         )
-        repo_id, repo_path, _backup_job_id, _backup = (
-            client.create_repository_and_backup(
-                name=f"Restore To SSH Repo {client.temp_dir.name}",
-                repo_path=client.temp_dir / "restore-to-ssh-repo",
-                source_dirs=[source_root],
+        # The repository's connection and the destination's are independent, so
+        # a repository that is itself on SSH restores to an SSH destination too.
+        run_id = client.temp_dir.name
+        for kind, new_repo_path, extra in (
+            ("local", client.temp_dir / "restore-to-ssh-repo", None),
+            (
+                "ssh",
+                f"{args.remote_root}/restore-to-ssh-repo-{run_id}",
+                {"connection_id": connection["id"]},
+            ),
+        ):
+            repo_id, repo_path, _backup_job_id, _backup = (
+                client.create_repository_and_backup(
+                    name=f"Restore To SSH {kind} Repo {run_id}",
+                    repo_path=new_repo_path,
+                    source_dirs=[source_root],
+                    extra=extra,
+                )
             )
-        )
 
-        archives = client.list_archives(repo_path)
-        if len(archives) != 1:
-            raise SmokeFailure(
-                f"Expected one archive before restore-to-SSH, got {archives}"
+            archives = client.list_archives(repo_path)
+            if len(archives) != 1:
+                raise SmokeFailure(
+                    f"Expected one archive before restore-to-SSH, got {archives}"
+                )
+            archive_name = archives[0]["name"]
+
+            destination_root = Path(args.remote_root) / f"restore-dest-{kind}-{run_id}"
+            destination_root.mkdir(parents=True, exist_ok=True)
+            repo_root = client.container_path(source_root).lstrip("/")
+
+            restore_job_id = client.start_restore(
+                repository=repo_path,
+                archive_name=archive_name,
+                repository_id=repo_id,
+                destination=destination_root.as_posix(),
+                paths=[f"{repo_root}/docs"],
+                destination_type="ssh",
+                destination_connection_id=connection["id"],
             )
-        archive_name = archives[0]["name"]
+            client.wait_for_job(
+                "/api/restore/status",
+                restore_job_id,
+                expected={"completed"},
+                timeout=180,
+            )
 
-        destination_root = (
-            Path(args.remote_root) / f"restore-dest-{client.temp_dir.name}"
-        )
-        destination_root.mkdir(parents=True, exist_ok=True)
-        repo_root = client.container_path(source_root).lstrip("/")
-
-        restore_job_id = client.start_restore(
-            repository=repo_path,
-            archive_name=archive_name,
-            repository_id=repo_id,
-            destination=destination_root.as_posix(),
-            paths=[f"{repo_root}/docs"],
-            destination_type="ssh",
-            destination_connection_id=connection["id"],
-        )
-        client.wait_for_job(
-            "/api/restore/status", restore_job_id, expected={"completed"}, timeout=180
-        )
-
-        restored_files = sorted(
-            path for path in destination_root.rglob("remote-dest.txt") if path.is_file()
-        )
-        if not restored_files:
-            all_files = sorted(
-                path.relative_to(destination_root).as_posix()
-                for path in destination_root.rglob("*")
+            restored_files = sorted(
+                path
+                for path in destination_root.rglob("remote-dest.txt")
                 if path.is_file()
             )
-            raise SmokeFailure(
-                f"Restore to SSH destination did not produce expected file: {all_files}"
-            )
-        restored_file = restored_files[0]
-        if restored_file.read_text(encoding="utf-8") != "restore to ssh destination\n":
-            raise SmokeFailure(
-                f"Unexpected restore-to-SSH file contents: {restored_file.read_text(encoding='utf-8')!r}"
-            )
+            if not restored_files:
+                all_files = sorted(
+                    path.relative_to(destination_root).as_posix()
+                    for path in destination_root.rglob("*")
+                    if path.is_file()
+                )
+                raise SmokeFailure(
+                    f"Restore to SSH destination did not produce expected file: {all_files}"
+                )
+            restored_file = restored_files[0]
+            if (
+                restored_file.read_text(encoding="utf-8")
+                != "restore to ssh destination\n"
+            ):
+                raise SmokeFailure(
+                    f"Unexpected restore-to-SSH file contents: {restored_file.read_text(encoding='utf-8')!r}"
+                )
 
         client.log("Restore to SSH destination smoke passed")
         return 0

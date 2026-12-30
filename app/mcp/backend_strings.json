@@ -390,8 +390,7 @@
       "postRestoreHooksFailed": "Restore succeeded but post-restore hooks failed: {{failed}}/{{total}} scripts failed",
       "preRestoreHooksFailed": "Pre-restore hooks failed: {{failed}}/{{total}} scripts failed",
       "repositoryNotFound": "Repository not found",
-      "restoreJobNotFound": "Restore job not found",
-      "sshToSshNotSupported": "Restoring from SSH repository to SSH destination is not supported"
+      "restoreJobNotFound": "Restore job not found"
     },
     "schedule": {
       "adminAccessRequired": "Admin access required",

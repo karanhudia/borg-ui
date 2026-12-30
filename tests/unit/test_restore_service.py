@@ -197,7 +197,8 @@ class TestRestoreServiceRouting:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
-    async def test_execute_restore_routes_local_to_ssh(self):
+    @pytest.mark.parametrize("repository_type", ["local", "ssh"])
+    async def test_execute_restore_routes_to_ssh_destination(self, repository_type):
         service = RestoreService()
 
         with (
@@ -211,7 +212,7 @@ class TestRestoreServiceRouting:
                 "/repo",
                 "arch",
                 "/dest",
-                repository_type="local",
+                repository_type=repository_type,
                 destination_type="ssh",
                 destination_connection_id=9,
             )
@@ -241,7 +242,7 @@ class TestRestoreServiceRouting:
                 restore_job.repository,
                 restore_job.archive,
                 restore_job.destination,
-                repository_type="ssh",
+                repository_type="sftp",
                 destination_type="ssh",
             )
 

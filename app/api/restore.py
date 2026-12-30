@@ -336,16 +336,6 @@ def start_restore(
         check_repo_access(db, current_user, repository, RESTORE_ROLE)
         _require_allowed_local_destination(restore_request, repository, current_user)
 
-        # Validate scenario: SSH repository → SSH destination is not supported
-        if (
-            repository.repository_type == "ssh"
-            and restore_request.destination_type == "ssh"
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail={"key": "backend.errors.restore.sshToSshNotSupported"},
-            )
-
         # Determine execution_mode based on repository_type + destination_type
         execution_mode = (
             f"{repository.repository_type}_to_{restore_request.destination_type}"

@@ -248,7 +248,9 @@ class RestoreService:
                 path_metadata=path_metadata,
                 existing_files=existing_files,
             )
-        elif execution_mode == "local_to_ssh":
+        elif execution_mode in ("local_to_ssh", "ssh_to_ssh"):
+            # The repository's connection goes into Borg's environment and the
+            # destination's into the SSHFS mount, so the two are independent.
             await self._execute_local_to_ssh(
                 job_id,
                 repository_path,
@@ -1563,7 +1565,8 @@ class RestoreService:
         existing_files: str = "refuse",
     ):
         """
-        Execute restore from local repository to SSH destination using SSHFS.
+        Execute restore from a local or SSH repository to an SSH destination
+        using SSHFS.
         Single-phase approach: Mount SSH destination and extract directly (no temp storage needed).
         """
         from app.services.mount_service import mount_service

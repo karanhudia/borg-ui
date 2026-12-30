@@ -537,7 +537,6 @@ export default function ArchiveDetail() {
             onClose={() => setShowRestoreWizard(false)}
             archive={legacyRestoreArchive ?? legacyArchive}
             repository={repository}
-            repositoryType={repository.repository_type || 'local'}
             onRestore={(data) => restoreMutation.mutate(data)}
             initialSelectedPaths={restorePreselection?.paths}
             initialSelectedItems={restorePreselection?.items}

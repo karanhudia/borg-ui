@@ -4216,6 +4216,7 @@ async def create_repository(
             source_directories=source_directories_json,
             exclude_patterns=exclude_patterns_json,
             connection_id=repo_data.connection_id,
+            repository_type="ssh" if repo_data.connection_id else "local",
             remote_path=repo_data.remote_path,
             pre_backup_script=repo_data.pre_backup_script,
             post_backup_script=repo_data.post_backup_script,
@@ -4607,6 +4608,7 @@ async def import_repository(
             source_directories=source_directories_json,
             exclude_patterns=exclude_patterns_json,
             connection_id=repo_data.connection_id,
+            repository_type="ssh" if repo_data.connection_id else "local",
             remote_path=repo_data.remote_path,
             archive_count=0,  # Will be updated below
             pre_backup_script=repo_data.pre_backup_script,

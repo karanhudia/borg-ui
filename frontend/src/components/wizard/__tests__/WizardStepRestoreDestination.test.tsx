@@ -20,7 +20,6 @@ describe('WizardStepRestoreDestination', () => {
         }}
         selectedItems={selectedItems}
         sshConnections={[]}
-        repositoryType="local"
         onChange={vi.fn()}
         onBrowsePath={vi.fn()}
       />
@@ -46,7 +45,6 @@ describe('WizardStepRestoreDestination', () => {
         }}
         selectedItems={selectedItems}
         sshConnections={[]}
-        repositoryType="local"
         onChange={vi.fn()}
         onBrowsePath={vi.fn()}
       />
@@ -75,7 +73,6 @@ describe('WizardStepRestoreDestination', () => {
         }}
         selectedItems={selectedItems}
         sshConnections={[]}
-        repositoryType="local"
         onChange={onChange}
         onBrowsePath={vi.fn()}
       />
@@ -109,7 +106,6 @@ describe('WizardStepRestoreDestination', () => {
           borgVersion={borgVersion}
           selectedItems={selectedItems}
           sshConnections={[]}
-          repositoryType="local"
           onChange={onChange}
           onBrowsePath={vi.fn()}
         />
@@ -144,7 +140,6 @@ describe('WizardStepRestoreDestination', () => {
           borgVersion={2}
           selectedItems={selectedItems}
           sshConnections={[]}
-          repositoryType="local"
           onChange={onChange}
           onBrowsePath={vi.fn()}
         />

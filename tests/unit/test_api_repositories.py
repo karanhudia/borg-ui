@@ -718,7 +718,6 @@ class TestRepositoriesCreate:
                     "encryption": "repokey",
                     "passphrase": "test-passphrase",
                     "compression": "zstd",
-                    "repository_type": "ssh",
                     "connection_id": connection.id,
                     "source_directories": ["/tmp/source"],
                 },
@@ -726,6 +725,44 @@ class TestRepositoriesCreate:
             )
 
         assert response.status_code == 200
+        repo = test_db.query(Repository).filter_by(name="Remote SSH Repo").one()
+        assert repo.connection_id == connection.id
+        assert repo.repository_type == "ssh"
+
+    def test_import_ssh_repository_stores_the_ssh_type(
+        self, test_client: TestClient, admin_headers, test_db
+    ):
+        connection = SSHConnection(host="server", username="user", port=22)
+        test_db.add(connection)
+        test_db.commit()
+        test_db.refresh(connection)
+
+        with (
+            patch(
+                "app.api.repositories.verify_existing_repository",
+                new=AsyncMock(
+                    return_value={
+                        "success": True,
+                        "info": {"encryption": {"mode": "none"}},
+                    }
+                ),
+            ),
+            patch("app.api.repositories.mqtt_service.sync_state_with_db"),
+        ):
+            response = test_client.post(
+                "/api/repositories/import",
+                json={
+                    "name": "Imported SSH Repo",
+                    "path": "/path/to/repo",
+                    "connection_id": connection.id,
+                },
+                headers=admin_headers,
+            )
+
+        assert response.status_code == 200
+        repo = test_db.query(Repository).filter_by(name="Imported SSH Repo").one()
+        assert repo.connection_id == connection.id
+        assert repo.repository_type == "ssh"
 
     def test_create_repository_init_failure_includes_borg_error(
         self, test_client: TestClient, admin_headers, tmp_path
@@ -3799,6 +3836,41 @@ class TestRepositoriesUpdate:
         assert repo.repository_type == "ssh"
         assert repo.connection_id == ssh_conn.id
         assert repo.path == "ssh://backupuser@backup.example.com:22/home/borg-backup"
+
+    def test_update_repository_type_ssh_to_local(
+        self, test_client: TestClient, admin_headers, test_db, tmp_path
+    ):
+        connection = SSHConnection(host="server", username="user", port=22)
+        test_db.add(connection)
+        test_db.commit()
+        repo = Repository(
+            name="SSH Repo",
+            path="ssh://user@server:22/srv/repo",
+            encryption="none",
+            compression="lz4",
+            connection_id=connection.id,
+            repository_type="ssh",
+        )
+        test_db.add(repo)
+        test_db.commit()
+
+        with (
+            patch(
+                "app.api.repositories.BorgRouter.verify_repository",
+                new=AsyncMock(return_value={"success": True}),
+            ),
+            patch("app.api.repositories.mqtt_service.sync_state_with_db"),
+        ):
+            response = test_client.put(
+                f"/api/repositories/{repo.id}",
+                json={"connection_id": None, "path": str(tmp_path / "repo")},
+                headers=admin_headers,
+            )
+
+        assert response.status_code == 200
+        test_db.refresh(repo)
+        assert repo.connection_id is None
+        assert repo.repository_type == "local"
 
     def test_update_ssh_repository_path_reconstruction(
         self, test_client: TestClient, admin_headers, test_db

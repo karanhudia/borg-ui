@@ -23,7 +23,6 @@ const renderWizard = (borgVersion: 1 | 2, onRestore = vi.fn()) =>
       onClose={vi.fn()}
       archive={archive}
       repository={{ id: 1, name: 'Repo', path: '/repo', borg_version: borgVersion } as Repository}
-      repositoryType="local"
       onRestore={onRestore}
       initialSelectedPaths={['home/alex/docs']}
     />
@@ -111,7 +110,6 @@ describe('RestoreWizard and existing files', () => {
         onClose={vi.fn()}
         archive={archive}
         repository={{ id: 1, name: 'Repo', path: '/repo', borg_version: 1 } as Repository}
-        repositoryType="local"
         onRestore={onRestore}
       />
     )

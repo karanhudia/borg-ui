@@ -32,7 +32,6 @@ describe('RestoreWizard funnel', () => {
         onClose={onClose}
         archive={{ id: 'a1', name: 'a1' }}
         repository={repository}
-        repositoryType="local"
         onRestore={vi.fn()}
         initialSelectedPaths={['home/alex/docs']}
       />

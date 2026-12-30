@@ -1061,7 +1061,6 @@ const Archives: React.FC = () => {
           onClose={() => setShowRestoreWizard(false)}
           archive={restoreArchive}
           repository={selectedRepository}
-          repositoryType={selectedRepository.repository_type || 'local'}
           onRestore={handleRestoreFromWizard}
           initialSelectedPaths={restorePreselection?.paths}
           initialSelectedItems={restorePreselection?.items}
