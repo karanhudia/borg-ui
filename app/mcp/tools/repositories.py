@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Optional
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -63,16 +64,27 @@ class ListArgs(BaseModel):
     )
 
 
+def _host(repo: dict) -> Optional[str]:
+    """`host` is a legacy column; a repository on a connection has it in its URL."""
+    if repo.get("host") or repo.get("repository_type") != "ssh":
+        return repo.get("host")
+    try:
+        return urlsplit(repo.get("path") or "").hostname
+    except ValueError:  # a path such as //backups[old]/repo
+        return None
+
+
 def _where(repo: dict) -> str:
     if repo.get("execution_target") == "agent":
         return f"on agent *{repo.get('agent_machine_name') or 'unknown'}*"
     if repo.get("repository_type") == "ssh" or repo.get("host"):
-        return f"over SSH on {repo.get('host')}"
+        host = _host(repo)
+        return f"over SSH on {host}" if host else "over SSH"
     return "on this server"
 
 
 def _fields(repo: dict) -> dict:
-    return {key: repo.get(key) for key in REPO_FIELDS}
+    return {key: repo.get(key) for key in REPO_FIELDS} | {"host": _host(repo)}
 
 
 @tool(

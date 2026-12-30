@@ -30,6 +30,46 @@ def test_get_repository(admin_mcp, seeded):
 
 
 @pytest.mark.unit
+def test_get_repository_names_the_host_of_an_ssh_repository(admin_mcp, seeded, test_db):
+    from app.database.models import Repository
+
+    test_db.add(
+        Repository(
+            name="Offsite",
+            path="ssh://borg@backup.example:22/srv/offsite",
+            repository_type="ssh",
+            borg_version=1,
+        )
+    )
+    test_db.commit()
+    result = admin_mcp.call("get_repository", repository="offsite")
+    assert result["text"].startswith(
+        "*Offsite* is a Borg 1 repository over SSH on backup.example."
+    )
+    assert result["data"]["repository"]["host"] == "backup.example"
+
+
+@pytest.mark.unit
+def test_a_path_that_is_no_url_does_not_break_the_repository_tools(
+    admin_mcp, seeded, test_db
+):
+    from app.database.models import Repository
+
+    test_db.add(
+        Repository(
+            name="Offsite",
+            path="//backups[old]/repo",
+            repository_type="ssh",
+            borg_version=1,
+        )
+    )
+    test_db.commit()
+    text = admin_mcp.call("get_repository", repository="offsite")["text"]
+    assert text.startswith("*Offsite* is a Borg 1 repository over SSH.")
+    assert "*Offsite*: Borg 1, over SSH," in admin_mcp.call("list_repositories")["text"]
+
+
+@pytest.mark.unit
 def test_get_repository_ambiguous(admin_mcp, seeded, test_db):
     from app.database.models import Repository
 

@@ -56,7 +56,6 @@ interface WizardStepRestoreDestinationProps {
   borgVersion?: 1 | 2
   selectedItems: RestorePathMetadata[]
   sshConnections: SSHConnection[]
-  repositoryType: string
   onChange: (data: Partial<RestoreDestinationStepData>) => void
   onBrowsePath: () => void
 }
@@ -66,19 +65,12 @@ export default function WizardStepRestoreDestination({
   borgVersion = 1,
   selectedItems,
   sshConnections,
-  repositoryType,
   onChange,
   onBrowsePath,
 }: WizardStepRestoreDestinationProps) {
   const { t } = useTranslation()
-  const isSSHRepository = repositoryType === 'ssh'
 
   const handleLocationChange = (location: 'local' | 'ssh') => {
-    // Prevent SSH-to-SSH restore
-    if (isSSHRepository && location === 'ssh') {
-      return
-    }
-
     onChange({
       destinationType: location,
       destinationConnectionId: '',
@@ -251,75 +243,68 @@ export default function WizardStepRestoreDestination({
           </CardActionArea>
         </Card>
 
-        {!isSSHRepository && (
-          <Card
-            variant="outlined"
-            sx={{
-              flex: '1 1 200px',
-              border: data.destinationType === 'ssh' ? 2 : 1,
-              borderColor: data.destinationType === 'ssh' ? '#1976d2' : 'divider',
-              boxShadow:
-                data.destinationType === 'ssh' ? `0 4px 12px ${alpha('#1976d2', 0.2)}` : 'none',
-              bgcolor:
-                data.destinationType === 'ssh'
-                  ? (theme) => alpha('#1976d2', theme.palette.mode === 'dark' ? 0.12 : 0.08)
-                  : 'background.paper',
-              transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-              transform: data.destinationType === 'ssh' ? 'translateY(-2px)' : 'none',
-              '&:hover': {
-                transform: 'translateY(-2px)',
-                boxShadow: (theme) => `0 4px 12px ${alpha(theme.palette.text.primary, 0.08)}`,
-                borderColor: data.destinationType === 'ssh' ? '#1976d2' : 'text.primary',
-              },
-            }}
-          >
-            <CardActionArea onClick={() => handleLocationChange('ssh')} sx={{ p: 1 }}>
-              <CardContent>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
-                  <Box
+        <Card
+          variant="outlined"
+          sx={{
+            flex: '1 1 200px',
+            border: data.destinationType === 'ssh' ? 2 : 1,
+            borderColor: data.destinationType === 'ssh' ? '#1976d2' : 'divider',
+            boxShadow:
+              data.destinationType === 'ssh' ? `0 4px 12px ${alpha('#1976d2', 0.2)}` : 'none',
+            bgcolor:
+              data.destinationType === 'ssh'
+                ? (theme) => alpha('#1976d2', theme.palette.mode === 'dark' ? 0.12 : 0.08)
+                : 'background.paper',
+            transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+            transform: data.destinationType === 'ssh' ? 'translateY(-2px)' : 'none',
+            '&:hover': {
+              transform: 'translateY(-2px)',
+              boxShadow: (theme) => `0 4px 12px ${alpha(theme.palette.text.primary, 0.08)}`,
+              borderColor: data.destinationType === 'ssh' ? '#1976d2' : 'text.primary',
+            },
+          }}
+        >
+          <CardActionArea onClick={() => handleLocationChange('ssh')} sx={{ p: 1 }}>
+            <CardContent>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
+                <Box
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 48,
+                    height: 48,
+                    borderRadius: 3,
+                    bgcolor: data.destinationType === 'ssh' ? '#1976d2' : 'action.hover',
+                    color: data.destinationType === 'ssh' ? 'white' : 'text.secondary',
+                    transition: 'all 0.3s ease',
+                    boxShadow:
+                      data.destinationType === 'ssh'
+                        ? `0 4px 12px ${alpha('#1976d2', 0.4)}`
+                        : 'none',
+                  }}
+                >
+                  <Cloud size={28} />
+                </Box>
+                <Box>
+                  <Typography variant="h6" sx={{ fontSize: '1rem', fontWeight: 600 }}>
+                    {t('wizard.restoreDestination.remoteMachine')}
+                  </Typography>
+                  <Typography
+                    variant="body2"
                     sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      width: 48,
-                      height: 48,
-                      borderRadius: 3,
-                      bgcolor: data.destinationType === 'ssh' ? '#1976d2' : 'action.hover',
-                      color: data.destinationType === 'ssh' ? 'white' : 'text.secondary',
-                      transition: 'all 0.3s ease',
-                      boxShadow:
-                        data.destinationType === 'ssh'
-                          ? `0 4px 12px ${alpha('#1976d2', 0.4)}`
-                          : 'none',
+                      color: 'text.secondary',
+                      fontSize: '0.8125rem',
                     }}
                   >
-                    <Cloud size={28} />
-                  </Box>
-                  <Box>
-                    <Typography variant="h6" sx={{ fontSize: '1rem', fontWeight: 600 }}>
-                      {t('wizard.restoreDestination.remoteMachine')}
-                    </Typography>
-                    <Typography
-                      variant="body2"
-                      sx={{
-                        color: 'text.secondary',
-                        fontSize: '0.8125rem',
-                      }}
-                    >
-                      {t('wizard.restoreDestination.remoteMachineDesc')}
-                    </Typography>
-                  </Box>
+                    {t('wizard.restoreDestination.remoteMachineDesc')}
+                  </Typography>
                 </Box>
-              </CardContent>
-            </CardActionArea>
-          </Card>
-        )}
+              </Box>
+            </CardContent>
+          </CardActionArea>
+        </Card>
       </Box>
-
-      {/* SSH Repository Info Alert */}
-      {isSSHRepository && (
-        <Alert severity="info">{t('wizard.restoreDestination.sshToSshNotSupported')}</Alert>
-      )}
 
       {/* SSH Connection Selection (shown first so strategy options appear below) */}
       {data.destinationType === 'ssh' && (

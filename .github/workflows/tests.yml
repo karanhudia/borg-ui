@@ -1086,6 +1086,16 @@ jobs:
           SSH_SMOKE_USER: borgsmoke
           SSH_SMOKE_AUTH_KEYS: /home/borgsmoke/.ssh/authorized_keys
 
+      - name: Run restore to SSH destination smoke
+        run: |
+          python3 tests/smoke/test_restore_to_ssh_destination_smoke.py --url ${{ env.SMOKE_URL }}
+        env:
+          BORG_UI_CONTAINER: false
+          SSH_SMOKE_HOST: 127.0.0.1
+          SSH_SMOKE_PORT: 2222
+          SSH_SMOKE_USER: borgsmoke
+          SSH_SMOKE_AUTH_KEYS: /home/borgsmoke/.ssh/authorized_keys
+
       - name: Run remote source plan routes smoke
         run: |
           python3 tests/smoke/test_remote_source_plan_routes_smoke.py --url ${{ env.SMOKE_URL }}

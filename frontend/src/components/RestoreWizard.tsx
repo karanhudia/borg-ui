@@ -48,7 +48,6 @@ interface RestoreWizardProps {
   onClose: () => void
   archive: Pick<Archive, 'id' | 'name'>
   repository: Repository
-  repositoryType: string
   onRestore: (data: RestoreData) => void
   /** Paths chosen elsewhere (the archive Files tab). When given, the wizard
    *  opens on the destination step with these already selected. */
@@ -101,7 +100,6 @@ const RestoreWizard = ({
   onClose,
   archive,
   repository,
-  repositoryType,
   onRestore,
   initialSelectedPaths,
   initialSelectedItems,
@@ -188,23 +186,8 @@ const RestoreWizard = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
-  // Force destinationType to 'local' for SSH repositories (SSH-to-SSH not supported)
-  useEffect(() => {
-    if (open && repositoryType === 'ssh' && wizardState.destinationType === 'ssh') {
-      setWizardState((prev) => ({
-        ...prev,
-        destinationType: 'local',
-        destinationConnectionId: '',
-      }))
-    }
-  }, [open, repositoryType, wizardState.destinationType])
-
   // Handle state changes
   const handleStateChange = (updates: Partial<WizardState>) => {
-    // Prevent SSH destination for SSH repositories
-    if (repositoryType === 'ssh' && updates.destinationType === 'ssh') {
-      return // Silently ignore
-    }
     setWizardState((prev) => {
       const next: WizardState = { ...prev, ...updates }
 
@@ -359,7 +342,6 @@ const RestoreWizard = ({
             borgVersion={isBorg2 ? 2 : 1}
             selectedItems={wizardState.selectedItems}
             sshConnections={sshConnections}
-            repositoryType={repositoryType}
             onChange={(updates) => {
               // Handle SSH connection selection
               if (

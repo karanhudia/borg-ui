@@ -424,8 +424,9 @@ class TestRestoreStart:
         assert details.destination_type == "local"
         assert details.repository_type == "local"
 
+    @pytest.mark.parametrize("repository_type", ["local", "ssh"])
     def test_start_restore_records_the_ssh_destination_on_the_details_row(
-        self, test_client: TestClient, admin_headers, test_db
+        self, test_client: TestClient, admin_headers, test_db, repository_type
     ):
         from app.database.models import SSHConnection
 
@@ -433,7 +434,7 @@ class TestRestoreStart:
             name="Restore Repo",
             path="/test/restore-repo",
             encryption="none",
-            repository_type="local",
+            repository_type=repository_type,
         )
         connection = SSHConnection(host="backup.example", username="borg", port=22)
         test_db.add_all([repo, connection])
@@ -464,6 +465,7 @@ class TestRestoreStart:
         assert details.destination_type == "ssh"
         assert details.destination_connection_id == connection.id
         assert details.destination_hostname == "backup.example"
+        assert details.repository_type == repository_type
 
     def test_status_reads_an_operation_with_the_legacy_shape(
         self, test_client: TestClient, admin_headers, test_db

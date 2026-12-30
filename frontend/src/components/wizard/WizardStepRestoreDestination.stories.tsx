@@ -26,7 +26,6 @@ const meta = {
     borgVersion: 2,
     selectedItems: [{ path: 'home/alex/documents', type: 'directory' }],
     sshConnections: [],
-    repositoryType: 'local',
     onChange: noop,
     onBrowsePath: noop,
   },
@@ -63,5 +62,22 @@ export const Borg1OriginalLocation: Story = {
   args: {
     borgVersion: 1,
     data: { ...customPathData, restoreStrategy: 'original', customPath: '' },
+  },
+}
+
+/** A remote machine as the destination, offered for local and SSH repositories alike. */
+export const RemoteMachineDestination: Story = {
+  args: {
+    data: { ...customPathData, destinationType: 'ssh', destinationConnectionId: 1 },
+    sshConnections: [
+      {
+        id: 1,
+        host: 'backup.example.com',
+        username: 'borg',
+        port: 22,
+        ssh_key_id: 1,
+        status: 'connected',
+      },
+    ],
   },
 }

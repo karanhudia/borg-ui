@@ -24,7 +24,6 @@ const openReviewStep = async (repository: Repository) => {
       onClose={vi.fn()}
       archive={archive}
       repository={repository}
-      repositoryType={repository.repository_type || 'local'}
       onRestore={vi.fn()}
       initialSelectedPaths={['home/alex/docs']}
     />

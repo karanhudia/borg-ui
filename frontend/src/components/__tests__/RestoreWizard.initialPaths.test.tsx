@@ -26,7 +26,6 @@ describe('RestoreWizard with preselected paths', () => {
         onClose={vi.fn()}
         archive={archive}
         repository={repository}
-        repositoryType="local"
         onRestore={vi.fn()}
         initialSelectedPaths={['home/alex/docs']}
       />
@@ -45,7 +44,6 @@ describe('RestoreWizard with preselected paths', () => {
         onClose={vi.fn()}
         archive={archive}
         repository={repository}
-        repositoryType="local"
         onRestore={onRestore}
         initialSelectedPaths={['home/alex/docs/invoices.xlsx']}
         initialSelectedItems={[]}
@@ -68,7 +66,6 @@ describe('RestoreWizard with preselected paths', () => {
         onClose={vi.fn()}
         archive={archive}
         repository={repository}
-        repositoryType="local"
         onRestore={vi.fn()}
       />
     )

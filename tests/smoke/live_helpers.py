@@ -163,7 +163,8 @@ class SmokeClient:
         )
         data = response.json().get("repository", response.json())
         repo_id = data["id"]
-        repo_path_value = payload["path"]
+        # An SSH repository is stored under its ssh:// URL, not the path sent.
+        repo_path_value = data["path"]
         self.log(f"Created repository {repo_id} ({name})")
         return repo_id, repo_path_value
 
