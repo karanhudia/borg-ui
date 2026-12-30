@@ -537,6 +537,14 @@ async def repoint(db: Session, user: User) -> dict:
                     else PREVIOUS_HOST_REPOSITORY_NAME
                 )
                 repository.path = f"{repository.path} (previous host {repository.id})"
+                storage = repository.storage
+                if storage is not None and storage.cache_path:
+                    # The mirror goes with the record. Left on the default
+                    # folder, its next sync would replace the old cloud copy,
+                    # maybe the last one, with the new repository.
+                    storage.cache_path = repository.path
+                    storage.sync_policy = "manual"
+                    storage.next_scheduled_sync_at = None
             db.commit()
             repository = None
         if repository is None:

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1116,6 +1117,44 @@ def test_numbered_folders_beside_a_linked_repository_stay_excluded(
         "**/this-machine-100",
     }
     assert len(patterns) == 5
+
+
+@pytest.mark.unit
+async def test_repoint_detaches_the_cloud_copy_of_the_old_repository(
+    test_db, host, admin_user
+):
+    """The new repository takes the default folder: a mirror still reading it
+    would replace the old cloud copy, maybe the last one."""
+    _, system = _system(test_db, host)
+    folder = tm.plan_sources()[2]
+    system.path = str(folder)
+    shutil.rmtree(folder)
+    remote = RcloneRemote(name="cloud", provider="s3")
+    test_db.add(remote)
+    test_db.flush()
+    test_db.add(
+        RepositoryStorage(
+            repository_id=system.id,
+            backend="rclone",
+            rclone_remote_id=remote.id,
+            rclone_remote_path="backups/pc",
+            cache_path=system.path,
+            sync_policy="scheduled",
+            sync_cron_expression="0 3 * * *",
+            next_scheduled_sync_at=NOW,
+        )
+    )
+    test_db.commit()
+    system_id = system.id
+    await _repoint(test_db, admin_user)
+
+    assert tm.system_repository(test_db).path == str(folder)
+    old = test_db.get(Repository, system_id)
+    assert old.path != str(folder)
+    assert old.storage.cache_path == old.path
+    assert old.storage.rclone_remote_path == "backups/pc"
+    assert old.storage.sync_policy == "manual"
+    assert old.storage.next_scheduled_sync_at is None
 
 
 @pytest.mark.unit
