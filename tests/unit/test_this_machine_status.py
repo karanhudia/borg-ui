@@ -919,6 +919,7 @@ async def test_repoint_leaves_an_unplugged_disk_as_it_is(
     await _repoint(test_db, admin_user)
     kept = test_db.get(Repository, disk_id)
     assert (kept.name, kept.path, kept.system_role) == (name, path, None)
+    assert kept.restore_check_schedule_enabled is True
     links = test_db.query(BackupPlanRepository).filter_by(repository_id=disk_id)
     assert [link.backup_plan_id for link in links] == [other.id]
     current = tm.system_repository(test_db)
@@ -962,6 +963,31 @@ async def test_repoint_keeps_the_default_folder_of_a_shared_repository(
     kept = test_db.get(Repository, shared_id)
     assert (kept.path, kept.system_role) == (path, None)
     assert tm.system_repository(test_db).path == f"{path}-2"
+
+
+@pytest.mark.unit
+async def test_repoint_stops_the_checks_of_a_renamed_repository(
+    test_db, host, admin_user
+):
+    _, old = _system(test_db, host)
+    old_id = old.id
+    old.check_cron_expression = "0 3 * * 0"
+    old.next_scheduled_check = NOW
+    old.restore_check_cron_expression = "0 4 * * 0"
+    old.next_scheduled_restore_check = NOW
+    test_db.commit()
+    (Path(old.path) / "config").unlink()
+
+    await _repoint(test_db, admin_user)
+    kept = test_db.get(Repository, old_id)
+    assert kept.check_schedule_enabled is False
+    assert kept.next_scheduled_check is None
+    assert kept.restore_check_schedule_enabled is False
+    assert kept.next_scheduled_restore_check is None
+    # The times stay, so both checks can be switched on again.
+    assert kept.check_cron_expression == "0 3 * * 0"
+    assert kept.restore_check_cron_expression == "0 4 * * 0"
+    assert tm.system_repository(test_db).restore_check_schedule_enabled is True
 
 
 def _nas_only(test_db, host):

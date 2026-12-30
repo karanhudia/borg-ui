@@ -536,6 +536,12 @@ async def repoint(db: Session, user: User) -> dict:
                     if taken
                     else PREVIOUS_HOST_REPOSITORY_NAME
                 )
+                # Nothing is at the new path, so its checks stop. Their times are
+                # kept for a record whose path is set back by hand.
+                repository.check_schedule_enabled = False
+                repository.next_scheduled_check = None
+                repository.restore_check_schedule_enabled = False
+                repository.next_scheduled_restore_check = None
                 repository.path = f"{repository.path} (previous host {repository.id})"
             db.commit()
             repository = None

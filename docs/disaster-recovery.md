@@ -260,7 +260,7 @@ The card also says when something needs you:
   folders may not exist there. **Re-point This machine to this host** works
   them out again for the new host and creates a new local repository if the old
   one is gone. The old repository record stays. If it used the default folder
-  and nothing else backs up to it, it is renamed
+  and nothing else backs up to it, its scheduled checks stop and it is renamed
   **This machine (local, previous host)**; otherwise its name and path do not
   change.
 - **Repository not found.** The repository may be on a disk that is not
