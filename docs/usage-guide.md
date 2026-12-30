@@ -373,7 +373,7 @@ Typical flow:
 
 The old `/ssh-keys` route redirects to Remote Machines.
 
-Remote source backups and SSH restore destinations use SSHFS. The container needs FUSE access for those flows; see [Installation](installation#optional-fuse-access).
+Remote source backups in SSHFS pull mode, SSH restore destinations and cloud mirrors of SSH repositories use SSHFS. The container needs FUSE access for those flows; see [Installation](installation#optional-fuse-access).
 
 ## Backup Plan Schedules
 

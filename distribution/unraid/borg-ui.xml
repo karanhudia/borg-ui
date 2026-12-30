@@ -20,7 +20,7 @@
     Setup notes:
     - Map the shares you want to back up into /local (or add more paths and list them in LOCAL_MOUNT_POINTS).
     - Redis is optional. The default REDIS_HOST=disabled uses an in-memory archive cache. To use Redis, install any Redis/Valkey container from CA and set REDIS_URL, for example redis://[UNRAID-IP]:6379/0.
-    - The container runs non-privileged. Archive mounting (borg mount) and SSHFS pull backups need FUSE. Only if you use those, add "--cap-add=SYS_ADMIN --device=/dev/fuse --security-opt apparmor=unconfined" to Extra Parameters and set BORG_FUSE_IMPL=pyfuse3. Everything else works without it.
+    - The container runs non-privileged. Archive mounting (borg mount), SSHFS pull backups, SSH restore destinations and cloud mirrors of SSH repositories need FUSE. Only if you use those, add "--cap-add=SYS_ADMIN --device=/dev/fuse --security-opt apparmor=unconfined" to Extra Parameters and set BORG_FUSE_IMPL=pyfuse3. Everything else works without it.
     - Login: admin / the Initial Admin Password you set below. You are asked to change it at first login.
   </Overview>
   <Category>Backup: Tools:Utilities Status:Stable</Category>
@@ -35,7 +35,7 @@
   <DonateLink/>
   <Requires>
     Optional: a Redis or Valkey container for a persistent archive-browsing cache (set REDIS_URL). Not required; the default in-memory cache works without it.
-    Optional: FUSE (SYS_ADMIN + /dev/fuse) only for archive mounting or SSHFS pull backups. See https://docs.borgui.com/installation#optional-fuse-access
+    Optional: FUSE (SYS_ADMIN + /dev/fuse) only for archive mounting, SSHFS pull backups, SSH restore destinations or cloud mirrors of SSH repositories. See https://docs.borgui.com/installation#optional-fuse-access
   </Requires>
   <ExtraSearchTerms>borg borgbackup backup restore archive deduplication encrypted ssh sftp schedule vorta borgmatic backrest</ExtraSearchTerms>
   <Changes>

@@ -45,6 +45,30 @@ fi
 
 WORK="$(mktemp -d /tmp/borg-ops-e2e.XXXXXX)"
 mkdir -p "$WORK/data" "$WORK/control" "$WORK/shim" "$WORK/scratch"
+# The server's user and the SSH user pass through the work dir; the server's
+# data (database, keys, licence) stays closed to the SSH user.
+chmod 0711 "$WORK"
+chmod 0700 "$WORK/data"
+
+# The server runs as the user the image's entrypoint runs it as, not as this
+# script's root: what it may read, write and mount is then what an install may.
+as_server=()
+server_user="$(id -un)"
+if [ "${BORG_OPS_E2E_IN_CONTAINER:-}" = 1 ] && [ "$(id -u)" = 0 ]; then
+  server_user=borg
+  as_server=(gosu "$server_user")
+  if ! "${as_server[@]}" true; then
+    echo "✗ the server's user $server_user cannot be used in this container" >&2
+    exit 1
+  fi
+  if ! "${as_server[@]}" test -r "$SRC/app/main.py"; then
+    echo "✗ the server's user $server_user cannot read the checkout $SRC;" \
+      "use a clone made with umask 022" >&2
+    exit 1
+  fi
+  chown "$server_user" "$WORK/data" "$WORK/control"
+fi
+export BORG_OPS_E2E_SERVER_USER="$server_user"
 
 # borg and borg2 shims first on the server's PATH: each runs the real binary
 # with tests/borg_ops/borg_shim on PYTHONPATH, which lets a test hold a Borg
@@ -61,6 +85,42 @@ BORG_OPS_E2E_CONTROL="$WORK/control" PYTHONPATH="$WORK/borg_shim\${PYTHONPATH:+:
 EOF
   chmod +x "$WORK/shim/$name"
 done
+
+# The archive mount cases need FUSE. Without it they would only report what
+# the environment lacks, so a missing FUSE stops the run here, as a harness
+# failure: a real mount of an empty repository as the server's user, with the
+# options the server uses, then its unmount.
+fuse_problem() {
+  echo "✗ FUSE is not usable here: $1" >&2
+  echo "  The suite needs /dev/fuse and CAP_SYS_ADMIN (run.sh passes" >&2
+  echo "  --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined;" >&2
+  echo "  the CI job sets the same container options)." >&2
+  exit 1
+}
+check_fuse() {
+  [ -c /dev/fuse ] || fuse_problem "/dev/fuse is no character device"
+  local dir="$WORK/fuse-probe" log
+  mkdir -p "$dir/mnt"
+  [ "$(id -u)" != 0 ] || chown -R "$server_user" "$dir"
+  log="$dir/mount.log"
+  if ! BORG_BASE_DIR="$dir/base" BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
+    timeout 60 ${as_server[@]+"${as_server[@]}"} \
+    sh -c 'borg init -e none "$1/repo" && borg mount -o allow_other "$1/repo" "$1/mnt"' \
+    _ "$dir" >"$log" 2>&1; then
+    fuse_problem "a probe mount failed: $(tail -n 3 "$log" | tr '\n' ' ')"
+  fi
+  if ! mountpoint -q "$dir/mnt"; then
+    fuse_problem "the probe mount did not appear at $dir/mnt"
+  fi
+  if ! ${as_server[@]+"${as_server[@]}"} borg umount "$dir/mnt"; then
+    ${as_server[@]+"${as_server[@]}"} fusermount3 -uz "$dir/mnt" || true
+    fuse_problem "the probe mount could not be unmounted"
+  fi
+  rm -rf "$dir"
+}
+# In a subshell without the licence values: they are for pytest alone.
+(unset BORG_UI_E2E_INSTANCE_ID BORG_UI_E2E_ENTITLEMENT; check_fuse)
+echo "▶ FUSE usable (probe mount and unmount)"
 
 server_pid=""
 sshd_pid=""
@@ -169,10 +229,6 @@ EOF
   done
   ssh_problem="sshd did not listen on 127.0.0.1:$SSH_PORT within 5 s"
 }
-# The SSH user passes through the work dir to its home and the shims; the
-# server's data (database, keys, licence) stays closed to it.
-chmod 0711 "$WORK"
-chmod 0700 "$WORK/data"
 ssh_problem=""
 setup_ssh_target
 if [ -n "$ssh_problem" ]; then
@@ -195,7 +251,7 @@ if curl -sS --max-time 5 -o /dev/null "$BORG_OPS_E2E_URL/" 2>/dev/null; then
   exit 1
 fi
 
-echo "▶ starting Borg UI on $BORG_OPS_E2E_URL (work dir $WORK)"
+echo "▶ starting Borg UI on $BORG_OPS_E2E_URL as $server_user (work dir $WORK)"
 # The licence values are for pytest alone: the server, and the Borg and hook
 # processes it starts, never have them in their environment. Redis is the
 # one named by REDIS_HOST and REDIS_PORT, never an inherited REDIS_URL.
@@ -211,6 +267,7 @@ env -u BORG_UI_E2E_INSTANCE_ID -u BORG_UI_E2E_ENTITLEMENT -u REDIS_URL \
   ENABLE_STARTUP_LICENSE_SYNC=false \
   ERROR_REPORTING_ENABLED=false \
   PYTHONDONTWRITEBYTECODE=1 \
+  ${as_server[@]+"${as_server[@]}"} \
   python3 -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" \
   >"$WORK/backend.log" 2>&1 &
 server_pid=$!

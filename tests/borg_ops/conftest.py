@@ -11,6 +11,7 @@ import itertools
 import json
 import os
 import re
+import shutil
 import sqlite3
 import uuid
 from contextlib import closing
@@ -167,6 +168,8 @@ def workdir(request) -> Path:
     slug = re.sub(r"[^A-Za-z0-9]+", "-", request.node.name).strip("-")[:60]
     path = Path(os.environ["BORG_OPS_E2E_SCRATCH"]) / f"{slug}-{uuid.uuid4().hex[:6]}"
     path.mkdir(parents=True)
+    # The server makes repositories and restores in it.
+    shutil.chown(path, os.environ["BORG_OPS_E2E_SERVER_USER"])
     return path
 
 

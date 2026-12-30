@@ -6,6 +6,7 @@ A driver holds what really differs between Borg 1 and Borg 2 in the API:
   Borg 2 archive name is a series shared by many archives), also in a
   restore (Borg 2: the `aid:` selector, as the archive pages send it);
 - the Borg command that lists the archives;
+- where a mount shows an archive's files;
 - the files Borg keeps while it holds a lock;
 - whether a failed check sends a notification;
 - whether the backup of an archive that a prune or delete removed says so;
@@ -108,6 +109,15 @@ class BorgDriver(ABC):
     def restore_selector(self, archive: Archive) -> str:
         """How a restore names `archive`."""
 
+    @abstractmethod
+    def mount_fields(self, archive: Archive) -> dict:
+        """The fields of a mount request that name `archive`."""
+
+    @abstractmethod
+    def mounted_at(self, archive: Archive, whole_repository: bool) -> str:
+        """Where below the mount point the files of `archive` are, in a mount
+        of that archive or of a repository with more archives."""
+
     def start_restore(
         self, repo: Repo, archive: Archive, destination: Path, paths: Sequence[str] = ()
     ) -> int:
@@ -193,6 +203,12 @@ class Borg1Driver(BorgDriver):
 
     def restore_selector(self, archive) -> str:
         return archive.name
+
+    def mount_fields(self, archive) -> dict:
+        return {"archive_name": archive.name}
+
+    def mounted_at(self, archive, whole_repository) -> str:
+        return archive.name if whole_repository else ""
 
     def list_archives(self, repo) -> list[Archive]:
         body = self.api.get(f"/api/repositories/{repo.id}/archives/live")
@@ -329,6 +345,13 @@ class Borg2Driver(BorgDriver):
 
     def restore_selector(self, archive) -> str:
         return f"aid:{archive.ref}"
+
+    def mount_fields(self, archive) -> dict:
+        return {"archive_name": archive.name, "archive_id": archive.ref}
+
+    def mounted_at(self, archive, whole_repository) -> str:
+        # Archives of one series share the name: Borg adds the id's start.
+        return f"{archive.name}-{archive.ref[:8]}" if whole_repository else archive.name
 
     def list_archives(self, repo) -> list[Archive]:
         body = self.api.get(f"/api/v2/repositories/{repo.id}/archives/live")

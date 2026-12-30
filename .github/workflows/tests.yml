@@ -1225,10 +1225,14 @@ jobs:
   e2e-borg-operations:
     name: E2E / Borg operations
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     needs: [prepare]
-    # The runtime base image: the Borg 1 and Borg 2 builds users get.
-    container: ${{ needs.prepare.outputs.image }}
+    # The runtime base image: the Borg 1 and Borg 2 builds users get. FUSE for
+    # the archive mounts: the narrow rights docs/installation.md names instead
+    # of --privileged (the SSH smoke job runs privileged for its sshfs mounts).
+    container:
+      image: ${{ needs.prepare.outputs.image }}
+      options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
 
     services:
       redis:

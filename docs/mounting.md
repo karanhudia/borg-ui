@@ -15,7 +15,7 @@ Use archive mounting when you need filesystem access to archive contents. For no
 
 Archive mounting requires FUSE support from the Docker host.
 
-The same Docker FUSE access is also needed for SSHFS-based remote source backups and SSH restore destinations.
+The same Docker FUSE access is also needed for SSHFS-based remote source backups, SSH restore destinations and cloud mirrors of SSH repositories.
 
 Add this to the Borg UI service:
 
@@ -73,7 +73,7 @@ Your Docker host and filesystem must support shared mount propagation.
 
 Use Settings > Management > Mounts to unmount.
 
-Force unmount is available when a mount is busy. Use it only after closing processes that may be reading from the mount.
+Close processes that may be reading from the mount first. An unmount goes through even while a file in the mount is open, and the process reading it then gets an I/O error. Force unmount does the same without retrying an ordinary unmount first.
 
 Mounts do not survive container restarts.
 
@@ -92,9 +92,9 @@ restricts where FUSE filesystems may be mounted, and the container's
 [Optional FUSE Access](installation#optional-fuse-access) for the host-side
 drop-in.
 
-### Mount is busy
+### Unmounting takes a few seconds
 
-Close shells, file browsers, or processes using the mounted path, then unmount again.
+A shell, file browser, or process is still using the mounted path. Borg UI retries for a few seconds and then detaches the mount anyway.
 
 ### Mount takes too long
 

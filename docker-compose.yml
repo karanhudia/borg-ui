@@ -20,9 +20,9 @@ services:
     container_name: borg-web-ui
     restart: unless-stopped
 
-    # Privileged mode: Required ONLY for remote-to-remote backups via SSHFS
-    # This allows mounting remote SSH locations as local filesystems
-    # If you only use local or direct SSH backups, you can disable this
+    # Privileged mode: Required ONLY for FUSE mounts: archive mounts, SSHFS pull
+    # backups, SSH restore destinations and cloud mirrors of SSH repositories
+    # If you use none of these, you can disable this
     # See: docs/installation.md for details
     privileged: true
 
