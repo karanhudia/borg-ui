@@ -1017,7 +1017,7 @@
       "noRepository": "Il repository di questa macchina è stato eliminato, quindi questa scheda non può mostrare snapshot né spazio usato.",
       "noRepositoryChoose": "Scegli il repository che li contiene ora:",
       "useRepository": "Usa {{name}}",
-      "noRepositoryNone": "Nessuno dei repository del piano può prenderne il posto.",
+      "noRepositoryNone": "Nessuno dei repository del piano può prenderne il posto. Aggiungi prima il nuovo repository al piano Questa macchina.",
       "createRepository": "Creane uno nuovo",
       "selfBackupUnsupported": "Le impostazioni di Borg UI vengono salvate solo nelle installazioni con SQLite o PostgreSQL. Per altri database segui la guida al ripristino di emergenza.",
       "selfBackupMissed": "L'ultimo snapshot non includeva le impostazioni di Borg UI.",

@@ -1017,7 +1017,7 @@
       "noRepository": "This machine's own repository was deleted, so this card can't show its snapshots or space used.",
       "noRepositoryChoose": "Choose the repository that holds them now:",
       "useRepository": "Use {{name}}",
-      "noRepositoryNone": "None of the plan's repositories can take its place.",
+      "noRepositoryNone": "None of the plan's repositories can take its place. Add the new repository to the This machine plan first.",
       "createRepository": "Create a new one",
       "selfBackupUnsupported": "Borg UI settings are not backed up on this database, only on SQLite and PostgreSQL. Follow the disaster recovery guide instead.",
       "selfBackupMissed": "The last snapshot did not include Borg UI's settings.",

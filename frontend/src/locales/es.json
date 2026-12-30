@@ -1017,7 +1017,7 @@
       "noRepository": "Se eliminó el repositorio propio de este equipo, así que esta tarjeta no puede mostrar sus instantáneas ni el espacio usado.",
       "noRepositoryChoose": "Elige el repositorio que las guarda ahora:",
       "useRepository": "Usar {{name}}",
-      "noRepositoryNone": "Ninguno de los repositorios del plan puede ocupar su lugar.",
+      "noRepositoryNone": "Ninguno de los repositorios del plan puede ocupar su lugar. Añade primero el repositorio nuevo al plan de Este equipo.",
       "createRepository": "Crear uno nuevo",
       "selfBackupUnsupported": "Los ajustes de Borg UI solo se copian en instalaciones con SQLite o PostgreSQL. Para otras bases de datos, sigue la guía de recuperación ante desastres.",
       "selfBackupMissed": "La última instantánea no incluyó los ajustes de Borg UI.",

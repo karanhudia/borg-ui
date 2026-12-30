@@ -1017,7 +1017,7 @@
       "noRepository": "Das eigene Repository dieses Rechners wurde gelöscht, daher kann diese Karte weder Snapshots noch belegten Speicher anzeigen.",
       "noRepositoryChoose": "Wähle das Repository, das sie jetzt enthält:",
       "useRepository": "{{name}} verwenden",
-      "noRepositoryNone": "Keines der Repositories des Plans kann seinen Platz einnehmen.",
+      "noRepositoryNone": "Keines der Repositories des Plans kann seinen Platz einnehmen. Füge das neue Repository zuerst zum Plan „Dieser Rechner“ hinzu.",
       "createRepository": "Neues anlegen",
       "selfBackupUnsupported": "Die Einstellungen von Borg UI werden nur bei SQLite- und PostgreSQL-Installationen gesichert. Folge bei anderen Datenbanken der Anleitung zur Notfallwiederherstellung.",
       "selfBackupMissed": "Der letzte Snapshot enthielt die Einstellungen von Borg UI nicht.",
