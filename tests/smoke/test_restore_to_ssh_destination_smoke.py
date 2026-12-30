@@ -82,6 +82,8 @@ def main() -> int:
 
             destination_root = Path(args.remote_root) / f"restore-dest-{kind}-{run_id}"
             destination_root.mkdir(parents=True, exist_ok=True)
+            # Written over SSHFS as the SSH user, not as whoever runs this.
+            destination_root.chmod(0o777)
             repo_root = client.container_path(source_root).lstrip("/")
 
             restore_job_id = client.start_restore(
