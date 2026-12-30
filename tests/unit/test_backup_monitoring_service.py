@@ -316,6 +316,69 @@ def test_build_backup_report_uses_daily_activity_window(db_session):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("personal", [False, True])
+@pytest.mark.parametrize(
+    "path, shown",
+    [
+        ("ssh://borg@host.example:23/repo", "ssh://host.example:23/repo"),
+        ("ssh://borg:p@ss@host.example:23/repo", "ssh://host.example:23/repo"),
+        ("/repos/user@recent", "/repos/user@recent"),
+        ("/repos/a://b:c@d", "/repos/a://b:c@d"),
+    ],
+)
+def test_build_backup_report_shows_the_address_without_its_user_part(
+    db_session, path, shown, personal
+):
+    now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
+    settings = SystemSettings(backup_reports_include_recent_activity=True)
+    repository = Repository(name="recent", path=path, encryption="none")
+    db_session.add_all([settings, repository])
+    db_session.flush()
+    seed_job_operation(
+        db_session,
+        "backup",
+        repository=path,
+        status="completed",
+        started_at=now - timedelta(hours=3),
+        completed_at=now - timedelta(hours=2),
+    )
+    db_session.commit()
+
+    report = build_backup_report(
+        db_session,
+        settings,
+        now,
+        repository_ids={repository.id} if personal else None,
+    )
+
+    assert f"- recent ({shown}): completed at " in report.body
+
+
+@pytest.mark.unit
+def test_build_backup_report_tells_apart_accounts_on_the_same_host(db_session):
+    now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
+    settings = SystemSettings(backup_reports_include_recent_activity=True)
+    db_session.add(settings)
+    for user, status in (("alice", "completed"), ("bob", "failed")):
+        path = f"ssh://{user}@host.example/./repo"
+        db_session.add(Repository(name=f"{user}-docs", path=path, encryption="none"))
+        seed_job_operation(
+            db_session,
+            "backup",
+            repository=path,
+            status=status,
+            started_at=now - timedelta(hours=3),
+            completed_at=now - timedelta(hours=2),
+        )
+    db_session.commit()
+
+    report = build_backup_report(db_session, settings, now)
+
+    assert "- alice-docs (ssh://host.example/./repo): completed at " in report.body
+    assert "- bob-docs (ssh://host.example/./repo): failed at " in report.body
+
+
+@pytest.mark.unit
 def test_build_backup_report_uses_monthly_activity_window(db_session):
     now = datetime(2026, 5, 20, 8, 30, tzinfo=timezone.utc)
     settings = SystemSettings(

@@ -16,7 +16,7 @@ from app.services.job_admission import lock_settings_row
 from app.services.operations.backup_facade import backup_jobs_started_since
 from app.services.job_history_retention import DEFAULT_CLEANUP_RETENTION_DAYS
 from app.services.operations.vocab import SUCCESS_STATUSES
-from app.services.notification_service import NotificationService
+from app.services.notification_service import NotificationService, _sanitize_ssh_url
 from app.utils.datetime_utils import serialize_datetime
 from app.utils.schedule_time import (
     DEFAULT_SCHEDULE_TIMEZONE,
@@ -477,9 +477,14 @@ def build_backup_report(
             f"{serialize_datetime(period_start)} to {serialize_datetime(now_naive)}"
         )
         if recent_jobs:
+            names = {repo.id: repo.name for repo in repositories}
             for job in recent_jobs:
                 started_at = serialize_datetime(job.started_at)
-                lines.append(f"- {job.repository}: {job.status} at {started_at}")
+                label = _sanitize_ssh_url(str(job.repository))
+                # Without the user part, two addresses can read the same
+                if job.repository_id in names:
+                    label = f"{names[job.repository_id]} ({label})"
+                lines.append(f"- {label}: {job.status} at {started_at}")
         else:
             lines.append("- No backup jobs started in this activity window")
         lines.append("")
