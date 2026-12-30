@@ -1,9 +1,11 @@
 """The security stack upgrades the latest public notifications schema."""
 
 import pytest
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session
 
+from app.database.db_upgrade import _alembic_config
 from app.database.models import NotificationSettings, SystemSettings, User
 from tests.migrations.conftest import DIALECTS, require_releases
 
@@ -35,7 +37,9 @@ def test_security_stack_upgrades_2_4_13_and_preserves_personal_notifications(
         assert session.get(SystemSettings, 7393).personal_notifications_enabled
         assert session.scalars(
             text("SELECT version_num FROM alembic_version")
-        ).all() == ["a7c9e1f3b5d2"]
+        ).all() == [
+            ScriptDirectory.from_config(_alembic_config("sqlite://")).get_current_head()
+        ]
         assert (
             session.scalar(select(User.username).where(User.id == 7391))
             == "security-upgrade-user"
