@@ -33,6 +33,7 @@ from app.services.operations.enqueue import enqueue_chain
 from app.services.operations.executors.history import (
     MAX_HISTORY_ATTEMPTS,
     SIZE_LOOKUP_CHUNK,
+    lock_archives,
     predecessor_of,
     successor_of,
 )
@@ -59,6 +60,7 @@ from app.services.operations.series import (
 from app.services.operations.runner import operation_runner
 from app.services.operations.vocab import PRIORITY_RECONCILE, SUCCESS_STATUSES
 from app.services.path_search_index import index_serves
+from app.database.database import run_transaction_off_loop
 from app.utils.datetime_utils import serialize_datetime
 
 router = APIRouter()
@@ -687,8 +689,10 @@ def repository_status_route(
 # list, its excludes and its row cap before the rebuild, and goes on writing
 # rows (and marking archives `indexed`) after the rebuild deleted them, so a
 # `from = history` rebuild has to stop it first (#1079). archive_sync's fold
-# of a removed archive also writes rows, but reads the states it folds in the
-# same synchronous step, so a rebuild before it leaves nothing stale to write.
+# of a removed archive also writes rows, but it and the rebuild both hold the
+# archives (`lock_archives`) from before their first write, and the fold
+# checks under that lock that what it folded still stands: whichever comes
+# second works on what the first has left.
 HISTORY_WRITE_KINDS = ("history_index",)
 # Cancellation is cooperative: the executor sees the flag between two lines
 # of `borg diff`, and a diff of two large archives can be silent for a long
@@ -748,6 +752,38 @@ async def _stop_history_writers(db: Session, repository_id: int) -> None:
         )
 
 
+def _invalidate(db: Session, repository_id: int, from_stage: str) -> bool:
+    """Reset what a rebuild from `from_stage` derives again. False, with
+    nothing changed, when a history writer has started meanwhile."""
+    lock_archives(db, Archive.repository_id == repository_id)
+    if from_stage == "history":
+        writing = db.query(Operation.id).filter(
+            Operation.repository_id == repository_id,
+            Operation.kind.in_(HISTORY_WRITE_KINDS),
+            Operation.status == "running",
+        )
+        if writing.first() is not None:
+            return False
+    archives = db.query(Archive).filter(Archive.repository_id == repository_id).all()
+    if from_stage == "archives":
+        for a in archives:
+            a.original_size = None
+    else:
+        ids = [a.id for a in archives]
+        if ids:
+            db.query(ArchiveChange).filter(ArchiveChange.archive_id.in_(ids)).delete(
+                synchronize_session=False
+            )
+        for a in archives:
+            a.history_state = "pending"
+            a.history_attempts = 0
+            a.history_indexed_at = None
+            a.history_rows = None
+            a.history_truncated = False
+    db.commit()
+    return True
+
+
 class RebuildRequest(BaseModel):
     from_stage: Literal["stats", "archives", "history"] = Field(alias="from")
 
@@ -780,35 +816,27 @@ async def rebuild(
         )
     if body.from_stage == "history":
         require_feature_access(db, "archive_history")
-        # Nothing between here and the commit below awaits, so the runner
-        # cannot claim a queued writer of this repository while the rows are
-        # being deleted: it runs in this process (both entrypoints pin
-        # gunicorn to `--workers 1`, and the repository command lock is an
-        # in-process asyncio lock for the same reason), so it only advances
-        # at an await of this coroutine. A writer that starts after the
-        # commit reads the archive list, the excludes and the row cap fresh,
-        # which is the point of the rebuild.
         await _stop_history_writers(db, repository.id)
-    archives = db.query(Archive).filter(Archive.repository_id == repository.id).all()
-    if body.from_stage == "archives":
-        for a in archives:
-            a.original_size = None
-        kinds = ["archive_sync", "history_index", "stats"]
-    elif body.from_stage == "history":
-        ids = [a.id for a in archives]
-        if ids:
-            db.query(ArchiveChange).filter(ArchiveChange.archive_id.in_(ids)).delete(
-                synchronize_session=False
-            )
-        for a in archives:
-            a.history_state = "pending"
-            a.history_attempts = 0
-            a.history_indexed_at = None
-            a.history_rows = None
-            a.history_truncated = False
-        kinds = ["history_index", "stats"]
-    else:
-        kinds = ["stats"]
+    if body.from_stage != "stats":
+        # In a thread: a fold or an index run can hold the archives for as
+        # long as its write takes. The runner can claim a queued writer
+        # meanwhile, so one that has started is stopped too. A writer that
+        # starts after the commit reads the archive list, the excludes and the
+        # row cap fresh, which is the point of the rebuild.
+        while not await run_transaction_off_loop(
+            db,
+            _invalidate,
+            db,
+            repository.id,
+            body.from_stage,
+            keep=(repository, current_user),
+        ):
+            await _stop_history_writers(db, repository.id)
+    kinds = {
+        "archives": ["archive_sync", "history_index", "stats"],
+        "history": ["history_index", "stats"],
+        "stats": ["stats"],
+    }[body.from_stage]
     if capability != HISTORY_AVAILABLE:
         kinds = [k for k in kinds if k not in PLAN_GATED_KINDS]
     mode = index_mode_of(repository)

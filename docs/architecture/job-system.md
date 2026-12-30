@@ -613,7 +613,9 @@ Two more index kinds fill and maintain `archive_changes`:
   `INDEX_HISTORY_MAX_ROWS` the rest is collapsed into `summary` rows keyed
   by the first three path segments and the archive is marked truncated.
   Each archive is written in one transaction; a crash leaves it either
-  fully indexed or pending. A run stops once it has spent
+  fully indexed or pending. It also stays pending when a listing has removed
+  the predecessor it was compared with, or a rebuild has reset it, before the
+  write. A run stops once it has spent
   `INDEX_HISTORY_SECONDS_PER_RUN` (checked between archives, so one archive
   is always indexed); the rest stay pending for the next reconcile run and
   the run reports `remaining`, so a long backfill cannot hold an index
@@ -632,7 +634,11 @@ Two more index kinds fill and maintain `archive_changes`:
   (the table in the spec, section 8.4), or the successor is reset to
   pending when the removed archive was never indexed, or the rows are
   simply dropped when there is no successor; the archive row is deleted in
-  the same transaction, one per archive. The listing holds the repository's
+  the same transaction, one per archive. The fold runs in a thread: it reads
+  and folds the rows without a lock, then locks the archives, starts over if
+  they changed meanwhile, and writes only the rows that differ, since every
+  row written also goes through the filename search index.
+  The listing holds the repository's
   metadata lane throughout, so nothing can reuse a row ID in between, and a
   run that dies halfway leaves rows the next listing reports and deletes
   again. A fold that fails is logged and left for the next listing; the

@@ -266,13 +266,13 @@ async def test_merge_is_atomic_per_archive(db, repo):
     s = _archive(db, repo, "s", 3)
     _row(db, r, "a", "added", after=3)
     _row(db, s, "b", "added", after=1)
-    with patch.object(
-        db, "bulk_insert_mappings", side_effect=RuntimeError("disk full")
-    ):
+    # the last step of the write: the rows of `r` have moved to `s` by then
+    with patch.object(history, "insert_rows", side_effect=RuntimeError("disk full")):
         with pytest.raises(RuntimeError):
-            history.merge_removed_archive(db, r)
+            history.merge_removed_archive(db, r.id)
     assert db.get(Archive, r.id) is not None
     assert {x.path for x in db.query(ArchiveChange).filter_by(archive_id=s.id)} == {"b"}
+    assert {x.path for x in db.query(ArchiveChange).filter_by(archive_id=r.id)} == {"a"}
 
 
 @pytest.mark.unit
@@ -384,11 +384,11 @@ async def test_a_failed_fold_does_not_fail_the_listing(db, repo, monkeypatch):
     stuck_id, gone_id = stuck.id, gone.id
     real = history.merge_removed_archive
 
-    def merge(db, removed, **kwargs):
-        if removed.id == stuck_id:
+    def merge(db, removed_id, **kwargs):
+        if removed_id == stuck_id:
             db.rollback()
             raise RuntimeError("disk full")
-        return real(db, removed, **kwargs)
+        return real(db, removed_id, **kwargs)
 
     monkeypatch.setattr(history, "merge_removed_archive", merge)
     out = await _sync(db, repo, stuck, gone, monkeypatch=monkeypatch)
