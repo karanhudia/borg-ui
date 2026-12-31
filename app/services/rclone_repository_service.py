@@ -669,23 +669,39 @@ class RcloneRepositoryService:
 def _require_own_folder(db: Session, repository: Repository, path: str) -> None:
     """A mirror whose folder another repository took over would copy that
     repository over its own cloud copy, or restore on top of it."""
-    other = (
-        db.query(Repository.name)
-        .filter(Repository.path == path, Repository.id != repository.id)
-        .first()
-    )
-    if other is not None:
-        raise ValueError(
-            f"{path} now belongs to the repository {other.name}; the cloud copy "
-            "was left as it is"
+    path_real = os.path.realpath(path)
+    others = (
+        db.query(Repository)
+        .filter(
+            Repository.id != repository.id,
+            Repository.connection_id.is_(None),
+            Repository.agent_machine_id.is_(None),
         )
+        .all()
+    )
+    for other in others:
+        if not other.path:
+            continue
+        if os.path.realpath(other.path) == path_real:
+            raise ValueError(
+                f"{path} now belongs to the repository {other.name}; the cloud copy "
+                "was left as it is"
+            )
 
 
 def _require_repository_in(path: str) -> None:
     """`rclone sync` deletes what the source lacks, so the empty folder of a
     disk that is not connected would empty the cloud copy. A folder that does
     not exist is left to rclone, which stops without deleting."""
-    if os.path.isdir(path) and not os.path.exists(os.path.join(path, "config")):
+    if not os.path.isdir(path):
+        return
+    config = os.path.join(path, "config")
+    borg1 = os.path.isfile(config)
+    borg2 = os.path.isdir(config) and all(
+        os.path.isfile(os.path.join(config, name))
+        for name in ("version", "id", "readme")
+    )
+    if not (borg1 or borg2):
         raise ValueError(
             f"no Borg repository was found in {path}; the cloud copy was left as it is"
         )

@@ -1329,3 +1329,64 @@ async def test_hydrate_fails_when_folder_is_taken_over_during_download(
     assert status["sync_status"] == "failed"
     assert "now belongs to the repository New" in status["last_sync_error"]
     assert (folder / "config").exists()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_sync_accepts_borg2_config_layout(db_session, tmp_path):
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    config = folder / "config"
+    config.mkdir()
+    for name in ("version", "id", "readme"):
+        (config / name).write_text("x")
+    repository = _mirrored(db_session, folder)
+    rclone = _RecordingRcloneService()
+    service = RcloneRepositoryService(cache_root="/cache", service=rclone)
+
+    status = await service.sync_repository(db_session, repository)
+    assert len(rclone.sync_calls) == 1
+    assert status["sync_status"] == "current"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_sync_refuses_invalid_config_directory(db_session, tmp_path):
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    (folder / "config").mkdir()  # not a Borg 1 file, not a valid Borg 2 dir
+    repository = _mirrored(db_session, folder)
+    rclone = _RecordingRcloneService()
+    service = RcloneRepositoryService(cache_root="/cache", service=rclone)
+
+    status = await service.sync_repository(db_session, repository)
+    assert rclone.sync_calls == []
+    assert status["sync_status"] == "failed"
+    assert "no Borg repository was found" in status["last_sync_error"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["sync_repository", "hydrate_repository"])
+async def test_mirror_refuses_folder_owned_through_symlinked_parent(
+    db_session, tmp_path, action
+):
+    real = tmp_path / "real"
+    alias = tmp_path / "alias"
+    real.mkdir()
+    alias.symlink_to(real)
+    folder = alias / "repo"
+    folder.mkdir()
+    (folder / "config").write_text("[repository]")
+
+    repository = _mirrored(db_session, folder)
+    db_session.add(Repository(name="Other", path=str(real / "repo"), encryption="none"))
+    db_session.commit()
+
+    rclone = _RecordingRcloneService()
+    service = RcloneRepositoryService(cache_root="/cache", service=rclone)
+
+    status = await getattr(service, action)(db_session, repository)
+    assert rclone.sync_calls == []
+    assert status["sync_status"] == "failed"
+    assert "now belongs to the repository Other" in status["last_sync_error"]
