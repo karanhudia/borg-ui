@@ -35,13 +35,16 @@ CASE_AXES = {
     "twice": ("mount-second",),
     "busy": ("mount-busy_unmount", "mount-busy_forced_unmount"),
     "failure": ("mount-failure",),
-    "timeout": ("mount-timeout",),
+    "timeout": ("mount-timeout", "mount-timeout_repository_open"),
     "unknown": ("mount-unknown_id",),
 }
 
 
 def ON_SSH(major: int, **case: str) -> bool:
-    """All but the one that reaches no repository."""
+    """All but the one that reaches no repository, and on Borg 1 the one whose
+    client does not end on SIGTERM (README, Limits)."""
+    if major == 1 and case.get("timeout") == "mount-timeout_repository_open":
+        return False
     return "unknown" not in case
 
 
@@ -242,16 +245,21 @@ def test_mount_borg_refuses(driver, api, make_repo, borg_control, location, fail
 def test_mount_that_does_not_come_up(
     driver, api, make_repo, borg_control, short_mount_timeout, location, timeout
 ):
-    """Borg waits at its start for longer than the mount timeout."""
+    """Borg takes longer than the mount timeout: it waits at its start, or
+    with the repository open and locked."""
     repo = make_repo()
     make_archives(driver, api, repo, 1)
     archive = driver.list_archives(repo)[0]
-    control = borg_control(repo, "mount", hold_at_start=HOLD_SECONDS)
+    opened = timeout == "mount-timeout_repository_open"
+    hold = "hold" if opened else "hold_at_start"
+    control = borg_control(repo, "mount", **{hold: HOLD_SECONDS})
     answer = mount(api, repo, driver.mount_fields(archive), expected=(500,))
     assert answer["detail"]["key"] == "backend.errors.mounts.failedMountArchive"
     assert "Mount timeout" in answer["detail"]["params"]["error"], answer
-    # Borg never got to ssh, so there is no `borg serve` to look for.
-    control.over_ssh = False
+    assert control.opened_repository() == opened
+    if not opened:
+        # Borg never got to ssh, so there is no `borg serve` to look for.
+        control.over_ssh = False
     assert_nothing_mounted(driver, api, repo, control, 1)
 
 

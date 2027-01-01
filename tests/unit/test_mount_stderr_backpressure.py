@@ -69,6 +69,9 @@ async def test_large_stderr_file_preserves_readiness_and_failure_diagnostics(
         else:
             await original_sleep(0.01)
 
+    # A MountService sweeps `borg_mount_*` from the temp dir when it is made,
+    # also those of a test in another process.
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     monkeypatch.setattr("app.services.mount_service.settings.data_dir", str(tmp_path))
     monkeypatch.setattr("app.services.mount_service.SessionLocal", lambda: db)
     service = MountService()
