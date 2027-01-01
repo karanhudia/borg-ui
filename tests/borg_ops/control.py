@@ -40,7 +40,11 @@ class BorgControl:
         """The processes the instruction matched on this machine's side: the
         Borg commands, and for a repository reached over SSH their `ssh`
         children (which carry the instruction's name, see borg_shim)."""
-        return self._read(".pids") + ssh_children(self.stem)
+        return self.recorded_pids() + ssh_children(self.stem)
+
+    def recorded_pids(self) -> list[int]:
+        """The Borg commands the instruction matched, ended ones included."""
+        return self._read(".pids")
 
     def remote_pids(self) -> list[int]:
         """The `borg serve` processes on the other side of an SSH repository

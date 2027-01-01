@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -197,6 +198,25 @@ def test_a_hard_link_whose_original_is_not_found_fails(tmp_path):
         [_link("b/link", "a/master")], ["b"], tmp_path
     )
     assert result.mismatched == ["b/link"]
+
+
+@pytest.mark.unit
+def test_an_original_whose_name_is_not_utf8_is_matched():
+    """Borg 1 lists such a name with a `?` for each byte it cannot show, and
+    the listed name then names nothing in the archive."""
+    from app.services.restore_check_probe import (
+        link_sources_to_resolve,
+        source_pattern,
+    )
+
+    link = _link("b", "a?")
+    assert link_sources_to_resolve([link, _item("a?", b"x")]) == ["a?"]
+    assert source_pattern("a/-b*c") == "pf:a/-b*c"
+    pattern = source_pattern("a/b*c.?")
+    assert pattern.startswith("re:")
+    assert re.search(pattern[3:], os.fsdecode(b"a/b*c.\xff"))
+    assert not re.search(pattern[3:], "a/bxc.y")
+    assert not re.search(pattern[3:], "x/a/b*c.y")
 
 
 @pytest.mark.unit

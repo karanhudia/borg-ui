@@ -26,6 +26,7 @@ from app.services.restore_check_probe import (
     is_pattern,
     link_sources_to_resolve,
     parse_archive_items,
+    source_pattern,
 )
 from app.services.restore_check_canary import (
     CANARY_MANIFEST,
@@ -626,9 +627,7 @@ class RestoreCheckService:
                 if items is not None and (sources := link_sources_to_resolve(items)):
                     # Borg 1 hard links whose original is outside the probe
                     # paths: the original carries the size and digest.
-                    # `pf:` names each one exactly: a name starting with
-                    # `-` is no option.
-                    masters = await list_items([f"pf:{p}" for p in sources])
+                    masters = await list_items([source_pattern(p) for p in sources])
                 # One listing cannot tell which pattern-style probe matched
                 # what: with other probes beside one, it is listed on its own.
                 unmatched_patterns: list[str] | None = None

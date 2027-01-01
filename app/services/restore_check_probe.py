@@ -127,9 +127,19 @@ def _is_link(item: dict) -> bool:
 
 def link_sources_to_resolve(items: list[dict]) -> list[str]:
     """Originals of Borg 1 hard links that the listing does not hold: they
-    are listed on their own for their size and digest."""
-    listed = {item["path"] for item in items}
+    are listed on their own for their size and digest. A listed name with a
+    `?` can be another file's, so such an original is listed in any case."""
+    listed = {item["path"] for item in items if "?" not in item["path"]}
     return sorted({item["source"] for item in items if _is_link(item)} - listed)
+
+
+def source_pattern(source: str) -> str:
+    """Names exactly one original for a listing: `pf:` keeps a name starting
+    with `-` from being an option. A `?` may stand for a byte that is not
+    UTF-8, so it matches any character."""
+    if "?" not in source:
+        return f"pf:{source}"
+    return "re:^" + re.escape(source).replace(r"\?", ".") + "$"
 
 
 def _sha256(path: Path) -> str:

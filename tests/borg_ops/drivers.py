@@ -134,6 +134,16 @@ class BorgDriver(ABC):
             },
         )["job_id"]
 
+    def start_restore_check(
+        self, repo: Repo, paths: Sequence[str] = (), full_archive: bool = False
+    ) -> int:
+        """Check that the newest archive can be restored: all of it, `paths`
+        of it, or with neither the canary files. One route for both majors."""
+        return self.api.post(
+            f"/api/repositories/{repo.id}/restore-check",
+            {"paths": list(paths), "full_archive": full_archive},
+        )["job_id"]
+
     @abstractmethod
     def list_archives(self, repo: Repo) -> list[Archive]: ...
 
