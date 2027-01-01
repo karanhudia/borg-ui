@@ -2135,6 +2135,42 @@ async def test_a_borg1_hard_link_is_compared_through_its_listed_original(
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_hard_link_originals_are_listed_in_batches(
+    testing_session_local, db_session, restore_check_repository, monkeypatch
+):
+    """One command line does not hold any number of names."""
+    import json
+
+    from app.services import restore_check_service
+
+    monkeypatch.setattr(restore_check_service, "PROBE_SOURCES_PER_LISTING", 2)
+    job = _probe_job(db_session, restore_check_repository, ["b"])
+    links = [
+        {"type": "-", "path": f"b/{n}", "size": 0, "sha256": "", "source": f"a/{n}"}
+        for n in "123"
+    ]
+    listings = []
+
+    def listing(paths):
+        listings.append(paths)
+        if paths == ["b"]:
+            return "\n".join(map(json.dumps, links)).encode()
+        return _listing(*((path.removeprefix("pf:"), b"same\n") for path in paths))
+
+    _commands, (status, _error, result), _log_text = await _run_probe_check(
+        testing_session_local,
+        restore_check_repository,
+        job,
+        {f"b/{n}": b"same\n" for n in "123"},
+        listing,
+    )
+    assert listings == [["b"], ["pf:a/1", "pf:a/2"], ["pf:a/3"]]
+    assert status == "completed"
+    assert result["probe_verification"]["files"] == 3
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_the_probe_comparison_runs_off_the_event_loop(
     testing_session_local, db_session, restore_check_repository
 ):
