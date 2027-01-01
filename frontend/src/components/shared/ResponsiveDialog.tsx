@@ -1,6 +1,7 @@
 import { useTheme, useMediaQuery, Dialog, SwipeableDrawer, Box, IconButton } from '@mui/material'
 import Close from '@mui/icons-material/Close'
 import type { DialogProps, SxProps, Theme } from '@mui/material'
+import { useId } from 'react'
 import type { ReactNode } from 'react'
 
 type ResponsiveDialogProps = DialogProps & {
@@ -18,13 +19,25 @@ type ResponsiveDialogProps = DialogProps & {
   PaperProps?: NonNullable<DialogProps['slotProps']>['paper']
 }
 
+const PassThrough = ({ children }: { children?: ReactNode }) => children
+
+// DialogTitle takes its id from MUI's DialogContext, which only Dialog provides and
+// MUI does not export. With pass-through slots, Dialog adds that context and no DOM.
+const contextOnlySlots = {
+  root: PassThrough,
+  transition: PassThrough,
+  container: PassThrough,
+  paper: PassThrough,
+}
+
 export default function ResponsiveDialog({
   open,
   onClose,
   children,
   footer,
   // maxWidth, fullWidth, PaperProps, TransitionProps, and other DialogProps spread to <Dialog>
-  // via ...rest — silently ignored on mobile, except for mobilePaperSx (see prop docs).
+  // via ...rest — silently ignored on mobile, except for mobilePaperSx (see prop docs)
+  // and the aria-* props that name and describe the dialog.
   maxWidth,
   fullWidth,
   mobilePaperSx,
@@ -34,8 +47,11 @@ export default function ResponsiveDialog({
 }: ResponsiveDialogProps) {
   const theme = useTheme()
   const isMobile = useMediaQuery(theme.breakpoints.down('md'))
+  const generatedTitleId = useId()
 
   if (isMobile) {
+    const ariaLabel = rest['aria-label']
+    const titleId = rest['aria-labelledby'] ?? generatedTitleId
     return (
       <SwipeableDrawer
         anchor="bottom"
@@ -51,6 +67,10 @@ export default function ResponsiveDialog({
         ModalProps={{ keepMounted: false }}
         slotProps={{
           paper: {
+            'aria-label': ariaLabel,
+            // aria-labelledby beats aria-label, so leave the generated id out when a label is given.
+            'aria-labelledby': ariaLabel ? rest['aria-labelledby'] : titleId,
+            'aria-describedby': rest['aria-describedby'],
             sx: [
               {
                 borderRadius: '16px 16px 0 0',
@@ -93,7 +113,11 @@ export default function ResponsiveDialog({
         </Box>
 
         {/* Scrollable content — overscroll-behavior prevents pull-to-refresh */}
-        <Box sx={{ overflowY: 'auto', flex: 1, overscrollBehavior: 'contain' }}>{children}</Box>
+        <Box sx={{ overflowY: 'auto', flex: 1, overscrollBehavior: 'contain' }}>
+          <Dialog open aria-labelledby={titleId} slots={contextOnlySlots}>
+            {children}
+          </Dialog>
+        </Box>
 
         {/* Sticky footer — always visible above safe area, outside scroll */}
         {footer && (
