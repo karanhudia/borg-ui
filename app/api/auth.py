@@ -73,6 +73,8 @@ from app.core.security import (
     decrypt_secret,
     encrypt_secret,
     get_password_hash,
+    DEFAULT_ADMIN_PASSWORD,
+    must_replace_default_password,
     require_browser_session,
     update_user_password,
     taken_user_key,
@@ -2926,6 +2928,12 @@ def change_password(
             detail={"key": "backend.errors.auth.currentPasswordIncorrect"},
         )
 
+    if password_data.new_password == DEFAULT_ADMIN_PASSWORD:
+        raise HTTPException(
+            status_code=400,
+            detail={"key": "backend.errors.auth.defaultPasswordMustChange"},
+        )
+
     # Update password, unless it was changed since the check, and clear the
     # must_change_password flag with it
     if not update_user_password(
@@ -2946,11 +2954,17 @@ def change_password(
 
 
 @router.post("/password-setup/skip", response_model=PasswordSetupCompleteResponse)
-async def skip_password_setup(
+def skip_password_setup(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Mark the first-login password setup step as completed without changing the password."""
+    """Mark the first-login password setup step as completed without changing the password.
+    Not with the documented default password, which anyone can look up."""
+    if must_replace_default_password(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"key": "backend.errors.auth.defaultPasswordMustChange"},
+        )
     current_user.must_change_password = False
     db.commit()
 

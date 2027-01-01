@@ -2,8 +2,12 @@ import type { APIRequestContext, Page } from 'playwright/test'
 
 export const STORAGE_STATE = 'e2e-results/.auth/admin.json'
 
-// Fresh-database defaults and the throwaway sshd from tests/e2e/setup-sshd.sh.
-export const ADMIN = { username: 'admin', password: 'admin123' }
+// The admin of the fresh database (a server on the default password refuses
+// everything but replacing it) and the throwaway sshd from tests/e2e/setup-sshd.sh.
+export const ADMIN = {
+  username: 'admin',
+  password: process.env.INITIAL_ADMIN_PASSWORD || 'admin123',
+}
 export const SSH = {
   host: process.env.E2E_SSH_HOST || '127.0.0.1',
   port: Number(process.env.E2E_SSH_PORT || 2222),

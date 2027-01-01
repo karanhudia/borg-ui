@@ -1,4 +1,5 @@
 import threading
+from functools import lru_cache
 from datetime import datetime, timedelta
 from typing import Annotated, Optional
 import jwt
@@ -751,6 +752,52 @@ def _resolve_api_token_user(token: str, db: Session) -> Optional[User]:
     return None
 
 
+# The documented password of the first admin when INITIAL_ADMIN_PASSWORD is unset.
+DEFAULT_ADMIN_PASSWORD = "admin123"
+
+# What a login that still has to replace the default password may call.
+_PASSWORD_SETUP_PATHS = frozenset(
+    {
+        "/api/auth/me",
+        "/api/auth/logout",
+        "/api/auth/refresh",
+        "/api/auth/change-password",
+        "/api/auth/password-setup/skip",
+        "/api/settings/change-password",
+    }
+)
+
+
+@lru_cache(maxsize=16)
+def _is_default_password_hash(password_hash: str) -> bool:
+    return verify_password(DEFAULT_ADMIN_PASSWORD, password_hash)
+
+
+def must_replace_default_password(user: User) -> bool:
+    """True while the first-login password step is open and the password is the
+    documented default. bcrypt is slow: the answer is kept per hash, and only
+    accounts with the step open are checked at all."""
+    return bool(user.must_change_password and user.password_hash) and (
+        _is_default_password_hash(user.password_hash)
+    )
+
+
+def _require_default_password_replaced(user: User, request: Optional[Request]) -> None:
+    """The default password is public, so a login with it may only replace it.
+    The web UI asked for that; the API has to insist on it as well."""
+    if not must_replace_default_password(user):
+        return
+    if request is not None:
+        # Under BASE_PATH the path carries the prefix.
+        root_path = request.scope.get("root_path", "")
+        if request.scope["path"].removeprefix(root_path) in _PASSWORD_SETUP_PATHS:
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"key": "backend.errors.auth.defaultPasswordMustChange"},
+    )
+
+
 def _get_active_user_from_token(
     token: Optional[str],
     db: Session,
@@ -791,6 +838,10 @@ def _get_active_user_from_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"key": "backend.errors.auth.inactiveUser"},
         )
+
+    # A personal token was made by someone who was already past this step.
+    if not token.startswith(API_TOKEN_PREFIX):
+        _require_default_password_replaced(user, request)
 
     return user
 
@@ -1108,7 +1159,7 @@ async def create_first_user():
             import os
 
             configured = os.getenv("INITIAL_ADMIN_PASSWORD", "")
-            default_password = configured.strip() or "admin123"
+            default_password = configured.strip() or DEFAULT_ADMIN_PASSWORD
             if configured.strip() and configured != configured.strip():
                 logger.warning(
                     "Surrounding whitespace dropped from INITIAL_ADMIN_PASSWORD",
@@ -1129,7 +1180,7 @@ async def create_first_user():
             db.commit()
 
             logger.info("Created default admin user", username="admin")
-            if default_password == "admin123":
+            if default_password == DEFAULT_ADMIN_PASSWORD:
                 logger.warning(
                     "⚠️  SECURITY: Using default admin password 'admin123'. "
                     "CHANGE IT IMMEDIATELY or set INITIAL_ADMIN_PASSWORD env var!",

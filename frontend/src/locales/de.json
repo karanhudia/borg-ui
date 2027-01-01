@@ -6104,6 +6104,7 @@
         "emailAlreadyRegistered": "E-Mail-Adresse bereits registriert",
         "failedUpdatePassword": "Passwort konnte nicht aktualisiert werden",
         "inactiveUser": "Konto ist inaktiv",
+        "defaultPasswordMustChange": "Ersetzen Sie zuerst das Standardpasswort. Bis dahin kann dieses Konto nur sein Passwort ändern.",
         "incorrectCredentials": "Falscher Benutzername oder Passwort",
         "notEnoughPermissions": "Nicht genügend Berechtigungen",
         "userNotFound": "Benutzer nicht gefunden",

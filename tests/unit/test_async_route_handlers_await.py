@@ -49,7 +49,6 @@ STILL_ASYNC = {
     "api/auth.py:finish_passkey_authentication",
     "api/auth.py:update_user",
     "api/auth.py:delete_user",
-    "api/auth.py:skip_password_setup",
     "api/settings.py:update_user",
     "api/settings.py:delete_user",
     "api/settings.py:get_system_settings",

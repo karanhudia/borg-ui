@@ -107,6 +107,35 @@ describe('FirstLoginPasswordSetup', () => {
     })
   })
 
+  it('offers no skip after a sign-in with the default password', () => {
+    useAuthMock.mockReturnValue({
+      canChangePasswordFromRecentLogin: true,
+      signedInWithDefaultPassword: true,
+    })
+
+    renderWithProviders(<FirstLoginPasswordSetup onComplete={onCompleteMock} />)
+
+    expect(screen.queryByRole('button', { name: /skip for now/i })).not.toBeInTheDocument()
+  })
+
+  it('returns to sign-in when the server refuses the skip after a reload', async () => {
+    const logout = vi.fn()
+    useAuthMock.mockReturnValue({
+      canChangePasswordFromRecentLogin: false,
+      signedInWithDefaultPassword: false,
+      skipPasswordSetup: skipPasswordSetupMock,
+      logout,
+    })
+    skipPasswordSetupMock.mockRejectedValue(new Error('403'))
+    const user = userEvent.setup()
+
+    renderWithProviders(<FirstLoginPasswordSetup onComplete={onCompleteMock} />)
+    await user.click(screen.getByRole('button', { name: /skip for now/i }))
+
+    await waitFor(() => expect(logout).toHaveBeenCalled())
+    expect(onCompleteMock).not.toHaveBeenCalled()
+  })
+
   it('blocks submission when the passwords do not match', async () => {
     const user = userEvent.setup()
 

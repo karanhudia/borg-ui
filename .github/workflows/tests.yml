@@ -770,6 +770,7 @@ jobs:
         env:
           DATA_DIR: ${{ github.workspace }}/data
           SECRET_KEY: test-secret-key-for-ci-only
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           DATABASE_URL: sqlite:///${{ github.workspace }}/data/test.db
           REDIS_HOST: ${{ matrix.borg == 'image' && 'redis' || 'localhost' }}
           REDIS_PORT: 6379
@@ -783,6 +784,7 @@ jobs:
         run: |
           python3 tests/smoke/run_core_smoke.py --url ${{ env.SMOKE_URL }}
         env:
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           BORG_UI_CONTAINER: false
 
       - name: Stop Borg UI
@@ -891,6 +893,7 @@ jobs:
         env:
           DATA_DIR: ${{ github.workspace }}/data
           SECRET_KEY: test-secret-key-for-ci-only
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           DATABASE_URL: sqlite:///${{ github.workspace }}/data/test.db
           REDIS_HOST: ${{ matrix.borg == 'image' && 'redis' || 'localhost' }}
           REDIS_PORT: 6379
@@ -904,6 +907,7 @@ jobs:
         run: |
           python3 tests/smoke/run_extended_smoke.py --url ${{ env.SMOKE_URL }}
         env:
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           BORG_UI_CONTAINER: false
 
       - name: Stop Borg UI
@@ -1046,6 +1050,7 @@ jobs:
         env:
           DATA_DIR: ${{ github.workspace }}/data
           SECRET_KEY: test-secret-key-for-ci-only
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           DATABASE_URL: sqlite:///${{ github.workspace }}/data/test.db
           REDIS_HOST: ${{ matrix.borg == 'image' && 'redis' || 'localhost' }}
           REDIS_PORT: 6379
@@ -1059,6 +1064,7 @@ jobs:
         run: |
           python3 tests/smoke/test_remote_ssh_smoke.py --url ${{ env.SMOKE_URL }}
         env:
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           BORG_UI_CONTAINER: false
           SSH_SMOKE_HOST: 127.0.0.1
           SSH_SMOKE_PORT: 2222
@@ -1070,6 +1076,7 @@ jobs:
         run: |
           python3 tests/smoke/test_per_connection_ssh_key_smoke.py --url ${{ env.SMOKE_URL }}
         env:
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           BORG_UI_CONTAINER: false
           SSH_SMOKE_HOST: 127.0.0.1
           SSH_SMOKE_PORT: 2222
@@ -1080,6 +1087,7 @@ jobs:
         run: |
           python3 tests/smoke/test_sshfs_busy_unmount_smoke.py --url ${{ env.SMOKE_URL }}
         env:
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           BORG_UI_CONTAINER: false
           SSH_SMOKE_HOST: 127.0.0.1
           SSH_SMOKE_PORT: 2222
@@ -1090,6 +1098,7 @@ jobs:
         run: |
           python3 tests/smoke/test_restore_to_ssh_destination_smoke.py --url ${{ env.SMOKE_URL }}
         env:
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           BORG_UI_CONTAINER: false
           SSH_SMOKE_HOST: 127.0.0.1
           SSH_SMOKE_PORT: 2222
@@ -1100,6 +1109,7 @@ jobs:
         run: |
           python3 tests/smoke/test_remote_source_plan_routes_smoke.py --url ${{ env.SMOKE_URL }}
         env:
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           BORG_UI_CONTAINER: false
           SSH_SMOKE_HOST: 127.0.0.1
           SSH_SMOKE_ALT_HOST: localhost
@@ -1204,6 +1214,7 @@ jobs:
         env:
           DATA_DIR: ${{ github.workspace }}/data
           SECRET_KEY: test-secret-key-for-ci-only
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           DATABASE_URL: sqlite:///${{ github.workspace }}/data/test.db
           REDIS_HOST: localhost
           REDIS_PORT: 6379
@@ -1217,6 +1228,7 @@ jobs:
         working-directory: frontend
         run: npm run test:e2e
         env:
+          INITIAL_ADMIN_PASSWORD: ci-admin-password
           E2E_BASE_URL: ${{ env.SMOKE_URL }}
           E2E_SSH_HOST: 127.0.0.1
           E2E_SSH_PORT: 2222

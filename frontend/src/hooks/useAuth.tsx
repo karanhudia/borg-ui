@@ -54,11 +54,16 @@ interface AuthContextType {
   canChangePasswordFromRecentLogin: boolean
   changePasswordFromRecentLogin: (newPassword: string) => Promise<void>
   skipPasswordSetup: () => Promise<void>
+  /** This sign-in used the documented default password, which has to be replaced. */
+  signedInWithDefaultPassword: boolean
   markRecentPasswordConfirmation: (password: string) => void
   clearRecentPasskeyEnrollmentState: () => void
   logout: () => Promise<void>
   refreshUser: () => Promise<void>
 }
+
+// As in app/core/security.py, which enforces it.
+const DEFAULT_ADMIN_PASSWORD = 'admin123'
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
@@ -444,6 +449,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     canChangePasswordFromRecentLogin: !!recentPasswordForPasskeyPrompt,
     changePasswordFromRecentLogin,
     skipPasswordSetup,
+    signedInWithDefaultPassword: recentPasswordForPasskeyPrompt === DEFAULT_ADMIN_PASSWORD,
     markRecentPasswordConfirmation,
     clearRecentPasskeyEnrollmentState,
     logout,
