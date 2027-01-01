@@ -116,9 +116,6 @@ const INLINE_BUTTON = {
   verticalAlign: 'baseline',
 } as const
 
-/** This machine's own repository was deleted (#1764): say so in place of
- *  figures that would read as never backed up, and let an admin choose the
- *  repository that holds its snapshots now. */
 /** Re-point replaces the plan's folders and excludes with the defaults for this host. */
 function RepointConfirmDialog({
   open,
@@ -152,6 +149,9 @@ function RepointConfirmDialog({
   )
 }
 
+/** This machine's own repository was deleted (#1764): say so in place of
+ *  figures that would read as never backed up, and let an admin choose the
+ *  repository that holds its snapshots now. */
 function NoRepositoryNotice({
   repositories,
   canManage,
