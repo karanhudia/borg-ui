@@ -263,6 +263,9 @@ The card also says when something needs you:
   and nothing else backs up to it, its scheduled checks stop and it is renamed
   **This machine (local, previous host)**; otherwise its name and path do not
   change.
+  A renamed repository's **Copy to cloud** stops running on its schedule, so
+  the old cloud copy stays as it is. Set up **Copy to cloud** again for the new
+  repository, with a different cloud folder.
 - **Repository not found.** The repository may be on a disk that is not
   connected. Connect it again and the card recovers by itself. Re-point only if
   Borg UI moved to a new host: it sets the plan's folders and excludes back to
