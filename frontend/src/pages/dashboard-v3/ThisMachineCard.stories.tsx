@@ -1,7 +1,7 @@
 import { Box } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { fn } from 'storybook/test'
+import { fn, userEvent, within } from 'storybook/test'
 import { ThisMachineCard } from './ThisMachineCard'
 import {
   noRepositoryStatus,
@@ -92,6 +92,17 @@ export const SelfBackupUnsupported: Story = {
 
 export const MovedHost: Story = {
   args: { status: { ...protectedStatus, state: 'warning', sources_missing: true } },
+}
+
+export const RepointConfirmation: Story = {
+  args: { status: { ...protectedStatus, state: 'warning', sources_missing: true } },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    await userEvent.click(
+      await page.findByRole('button', { name: 'Re-point This machine to this host' })
+    )
+    await page.findByRole('button', { name: 'Re-point and reset' })
+  },
 }
 
 export const RepositoryMissing: Story = {

@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Box, Button, Link, Stack, Typography } from '@mui/material'
+import {
+  Box,
+  Button,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Link,
+  Stack,
+  Typography,
+} from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { useTranslation } from 'react-i18next'
 import { Link as RouterLink } from 'react-router-dom'
@@ -18,6 +27,7 @@ import {
 } from 'lucide-react'
 import { formatDistance } from 'date-fns'
 import { formatBytes, parseBackendDate } from '../../utils/dateUtils'
+import ResponsiveDialog from '../../components/shared/ResponsiveDialog'
 import { ThisMachineNudge } from './ThisMachineNudge'
 import { ThisMachineTimeline } from './ThisMachineTimeline'
 import { useT, type Tokens } from './tokens'
@@ -105,6 +115,39 @@ const INLINE_BUTTON = {
   minWidth: 0,
   verticalAlign: 'baseline',
 } as const
+
+/** Re-point replaces the plan's folders and excludes with the defaults for this host. */
+function RepointConfirmDialog({
+  open,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean
+  busy?: boolean
+  onClose: () => void
+  onConfirm: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <ResponsiveDialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>{t('dashboard.thisMachine.repointConfirmTitle')}</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+          {t('dashboard.thisMachine.repointConfirmBody')}
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>
+          {t('dashboard.thisMachine.repointConfirmCancel')}
+        </Button>
+        <Button onClick={onConfirm} variant="contained" color="warning" disabled={busy}>
+          {t('dashboard.thisMachine.repointConfirm')}
+        </Button>
+      </DialogActions>
+    </ResponsiveDialog>
+  )
+}
 
 /** This machine's own repository was deleted (#1764): say so in place of
  *  figures that would read as never backed up, and let an admin choose the
@@ -213,6 +256,7 @@ function SetupPrompt({
 export function ThisMachineCard(props: ThisMachineCardProps) {
   const { status, canManage } = props
   const [clock, setClock] = useState(() => Date.now())
+  const [repointConfirmOpen, setRepointConfirmOpen] = useState(false)
   // Relative times move on while the dashboard stays open.
   useEffect(() => {
     if (props.now) return
@@ -414,7 +458,7 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
               {canManage && (
                 <Button
                   size="small"
-                  onClick={props.onRepoint}
+                  onClick={() => setRepointConfirmOpen(true)}
                   disabled={props.repointing}
                   sx={{ textTransform: 'none', p: 0, minWidth: 0, verticalAlign: 'baseline' }}
                 >
@@ -484,6 +528,15 @@ export function ThisMachineCard(props: ThisMachineCardProps) {
           )}
         </Stack>
       )}
+      <RepointConfirmDialog
+        open={repointConfirmOpen}
+        busy={props.repointing}
+        onClose={() => setRepointConfirmOpen(false)}
+        onConfirm={() => {
+          setRepointConfirmOpen(false)
+          props.onRepoint()
+        }}
+      />
     </Box>
   )
 }
