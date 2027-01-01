@@ -557,6 +557,7 @@ class Borg2Interface:
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
                 env=exec_env,
+                start_new_session=True,
             )
             stdout, stderr = await communicate_or_kill(process, timeout=timeout)
             result = {

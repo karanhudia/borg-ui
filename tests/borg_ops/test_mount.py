@@ -41,10 +41,7 @@ CASE_AXES = {
 
 
 def ON_SSH(major: int, **case: str) -> bool:
-    """All but the one that reaches no repository, and on Borg 1 the one whose
-    client does not end on SIGTERM (README, Limits)."""
-    if major == 1 and case.get("timeout") == "mount-timeout_repository_open":
-        return False
+    """All but the one that reaches no repository."""
     return "unknown" not in case
 
 
@@ -260,6 +257,10 @@ def test_mount_that_does_not_come_up(
     if not opened:
         # Borg never got to ssh, so there is no `borg serve` to look for.
         control.over_ssh = False
+    # On Borg 1 the hold is in the `borg serve`, which notices that its client
+    # has gone once its call is done: released here, as after a cancel.
+    assert_processes_gone(control, remote=False)
+    control.release()
     assert_nothing_mounted(driver, api, repo, control, 1)
 
 

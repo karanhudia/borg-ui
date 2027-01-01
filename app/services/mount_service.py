@@ -1200,6 +1200,7 @@ class MountService:
                         stdout=asyncio.subprocess.DEVNULL,
                         stderr=stderr_file,
                         stdin=asyncio.subprocess.DEVNULL,
+                        start_new_session=True,
                     )
 
                 logger.info("Process created", mount_id=mount_id, pid=process.pid)

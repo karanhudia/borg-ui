@@ -48,16 +48,12 @@ CASE_AXES = {"case": CASES}
 # whether a cancel ends Borg, its ssh and the remote side. A warning or a
 # cancel before Borg has connected takes the same path as locally.
 SSH_COURSES = ("success", "failure", "cancel_mid_run", "second_cancel")
-CANCELS = ("cancel_mid_run", "second_cancel")
 
 
 def ON_SSH(major, case):
     operation, course = case.split("-", 1)
     # Restore over SSH is not covered yet.
     if operation == "restore":
-        return False
-    # Not yet for Borg 1: a cancel leaves its ssh behind (README, Limits).
-    if major == 1 and course in CANCELS:
         return False
     return course in SSH_COURSES
 

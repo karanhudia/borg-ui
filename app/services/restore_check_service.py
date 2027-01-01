@@ -493,6 +493,7 @@ class RestoreCheckService:
                     stderr=asyncio.subprocess.PIPE,
                     cwd=temp_restore_dir,
                     env=env,
+                    start_new_session=True,
                 )
 
                 self.running_processes[job_id] = process

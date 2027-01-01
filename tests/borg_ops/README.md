@@ -121,7 +121,7 @@ does not open.
 
 | Axis | Values |
 |---|---|
-| Repository | local; over SSH: `success`, `failure`, `cancel_mid_run`, `second_cancel` of every operation but restore, and the backup's `cancel_finished` and `cancel_dense_output` (Borg 1: without its cancels, see Limits); every mount case but `unknown_id` (Borg 1: and `timeout_repository_open`) |
+| Repository | local; over SSH: `success`, `failure`, `cancel_mid_run`, `second_cancel` of every operation but restore, and the backup's `cancel_finished` and `cancel_dense_output`; every mount case but `unknown_id` |
 | Operation | backup, check, compact, prune, delete, restore (the whole archive into a new local directory) |
 | Course | `success`, `warning` (Borg exit code 1), `failure` (exit code 2), `early_cancel` (while Borg is starting), `cancel_mid_run` (while Borg holds the repository lock), `second_cancel` (two cancels in a row) |
 | Backup hooks | pre and post hook from the script library: `success`, `failure`, `cancel` while the script runs (a pre hook: the backup is cancelled; a post hook: the backup is done, the cancel is refused and the hook ends by itself) |
@@ -130,7 +130,7 @@ does not open.
 | Restore hooks | pre and post hook from the script library: `success`, `failure` (a pre hook: Borg never starts, the job reads `failed`; a post hook: the files stay, the job reads `failed`); `pre-restore-cancel`: a cancel while the pre hook runs, Borg never starts and the job reads `cancelled`. A post hook hears how the restore went |
 | Restore | `encrypted`: from a repokey repository with a passphrase. Cancels: `cancel_finished`: Borg has written every file when the cancel arrives; the job ends `cancelled` and the files stay. `cancel_operation_route` (through `/api/operations/{id}/cancel`) and `cancel_restore_route` (through `/api/restore/cancel/{id}`) while Borg holds the repository, `cancel_dense_output` (Borg writes without a pause and goes on while it stops). `dense_output`: Borg writes without a pause, then extracts and ends with exit code 0; the job completes and the server answers within five seconds all along |
 | Delete cancel | `cancel_finished`: Borg has removed the archive when the cancel arrives. The job ends `cancelled`, the archive is gone and its backup job is marked (Borg 1), and on Borg 2 the compact that would free its space is not started |
-| Mount | `archive` (one of two) and `repository` (both): what each archive holds is readable through the mount, the mount is listed, and it belongs to the server's user. `second`: the same archive mounted twice gets two mount points, and the first unmount leaves the other readable. `busy_unmount` and `busy_forced_unmount`: a file below the mount is open; both go through. `failure`: an archive Borg does not find. `timeout`: Borg waits at its start for longer than the mount timeout; `timeout_repository_open`: it has the repository open and locked by then (over SSH on Borg 2 only, see Limits). `unknown_id`: the unmount answers 404 |
+| Mount | `archive` (one of two) and `repository` (both): what each archive holds is readable through the mount, the mount is listed, and it belongs to the server's user. `second`: the same archive mounted twice gets two mount points, and the first unmount leaves the other readable. `busy_unmount` and `busy_forced_unmount`: a file below the mount is open; both go through. `failure`: an archive Borg does not find. `timeout`: Borg waits at its start for longer than the mount timeout; `timeout_repository_open`: it has the repository open and locked by then. `unknown_id`: the unmount answers 404 |
 | Prune preview | what Borg's dry run says about every archive is in the answer, and no archive is removed |
 | Check notifications | `failure`: a check that failed sends one notification (Borg 1; a Borg 2 check sends none); `cancel`: a check the user cancelled sends none |
 
@@ -244,9 +244,3 @@ the cases that need it fail saying so.
   compact until the remote `borg serve` has finished its current call: it
   notices that its client has gone only then. Borg 2 is not affected. The
   cases release their hold and wait for that end.
-- Borg 1 over SSH runs without its cancel cases (`cancel_mid_run`,
-  `second_cancel`, `backup-cancel_dense_output`): the server ends a Borg 1
-  client that does not stop on SIGTERM with SIGKILL, and its `ssh` stays
-  behind; with remote output pending that `ssh` also keeps the `borg serve`
-  and its lock. They come with the fix, and so does
-  `mount-timeout_repository_open`, whose client ends the same way.
