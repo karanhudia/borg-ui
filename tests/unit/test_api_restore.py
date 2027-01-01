@@ -416,6 +416,7 @@ class TestRestoreStart:
             "paths": ["docs/"],
             "restore_layout": "contents_only",
             "existing_files": "refuse",
+            "confine_to_mounts": False,
             "path_metadata": [{"path": "docs/", "type": "directory"}],
         }
         details = test_db.get(OperationRestoreDetails, operation.id)

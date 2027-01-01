@@ -186,7 +186,10 @@ its repository links, then edit plans that exceed the intended access:
 
 These are selection-time checks, not complete filesystem confinement. A path
 that is safe when selected can later be replaced by a symlink; execution does
-not repeat the check. The contents of `--patterns-from` and `--exclude-from`
+not repeat the check. The destination of a non-admin's restore on the server is
+the exception: it is checked again when the restore starts, and Borg starts in
+the directory that was checked, even if its path leads elsewhere by then. Inside
+that directory Borg itself decides how it treats links. The contents of `--patterns-from` and `--exclude-from`
 files are not validated by these new checks (their file paths retain the
 existing mount-point validation). ZFS `dataset`/`mountpoint` and database
 `backup_paths` retain their existing behavior. Metadata path strings, including

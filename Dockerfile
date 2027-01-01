@@ -100,6 +100,8 @@ COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 ENV PYTHONPATH=/app
+# No code from ~/.local: a restore must not be able to add any (Borg, the app)
+ENV PYTHONNOUSERSITE=1
 ENV DATA_DIR=/data
 # No DATABASE_URL default: the app derives sqlite:///$DATA_DIR/borg.db itself
 # when none is set. A default here would always win over DB_HOST (DATABASE_URL
@@ -174,6 +176,8 @@ RUN chmod +x /entrypoint.sh
 
 # Set environment variables
 ENV PYTHONPATH=/app
+# No code from ~/.local: a restore must not be able to add any (Borg, the app)
+ENV PYTHONNOUSERSITE=1
 ENV DATA_DIR=/data
 # No DATABASE_URL default: the app derives sqlite:///$DATA_DIR/borg.db itself
 # when none is set. A default here would always win over DB_HOST (DATABASE_URL

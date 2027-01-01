@@ -2,6 +2,7 @@ import asyncio
 import structlog
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from datetime import date, datetime, timezone
@@ -30,7 +31,10 @@ from app.utils.restore_layout import (
 from app.services.process_cancel import terminate_tracked_process
 from app.services import side_by_side_restore
 from app.utils.http_detail import detail_text, structured_detail
-from app.utils.local_paths import is_restore_destination_allowed
+from app.utils.local_paths import (
+    is_restore_destination_allowed,
+    open_restore_destination,
+)
 from app.utils.borg_arguments import validate_operand
 from app.services.restore_output import (
     DENIED_PATHS_LIMIT,
@@ -175,6 +179,7 @@ class RestoreService:
         restore_layout: str = RESTORE_LAYOUT_PRESERVE_PATH,
         path_metadata: Optional[list] = None,
         existing_files: str = "refuse",
+        confine_to_mounts: bool = False,
     ):
         """
         Execute a restore operation with progress tracking
@@ -194,6 +199,8 @@ class RestoreService:
             path_metadata: Selected path type metadata from the archive browser
             existing_files: "refuse" (exact restore, an occupied Borg 2
                 destination is refused) or "continue" (write into it, #1261)
+            confine_to_mounts: a non-admin asked for it, so a destination on
+                this server is checked against the mount points again
         """
         validate_operand(archive_name, "archive selector")
         for path in paths or []:
@@ -239,6 +246,7 @@ class RestoreService:
                 restore_layout=restore_layout,
                 path_metadata=path_metadata,
                 existing_files=existing_files,
+                confine_to_mounts=confine_to_mounts,
             )
         elif execution_mode == "ssh_to_local":
             await self._execute_ssh_to_local(
@@ -250,6 +258,7 @@ class RestoreService:
                 restore_layout=restore_layout,
                 path_metadata=path_metadata,
                 existing_files=existing_files,
+                confine_to_mounts=confine_to_mounts,
             )
         elif execution_mode in ("local_to_ssh", "ssh_to_ssh"):
             # The repository's connection goes into Borg's environment and the
@@ -742,6 +751,7 @@ class RestoreService:
         restore_layout: str = RESTORE_LAYOUT_PRESERVE_PATH,
         path_metadata: Optional[list] = None,
         existing_files: str = "refuse",
+        confine_to_mounts: bool = False,
     ):
         """
         Execute restore from local repository to local destination
@@ -750,6 +760,7 @@ class RestoreService:
         # Create new database session
         db_session = SessionLocal()
         temp_key_file = None
+        destination_fd = None
 
         try:
             # Get job record
@@ -789,11 +800,30 @@ class RestoreService:
                 restore_layout=restore_layout,
             )
 
-            # The API confines non-admins to the mount points; re-check here
-            # that no queued or replayed job writes into the app or its data.
-            if not is_restore_destination_allowed(
-                destination, paths, restore_layout, confine_to_mounts=False
-            ):
+            # The API checked the destination when the restore was requested,
+            # but a directory can be swapped for a link since. A non-admin's
+            # is checked in full again and opened here; Borg starts in the
+            # opened directory, whatever its path leads to by then.
+            try:
+                if confine_to_mounts:
+                    destination_fd = open_restore_destination(
+                        destination, paths, restore_layout
+                    )
+                    allowed = destination_fd is not None
+                else:
+                    allowed = is_restore_destination_allowed(
+                        destination, paths, restore_layout, confine_to_mounts=False
+                    )
+            except OSError as e:
+                logger.error("Failed to open restore destination", error=str(e))
+                job.status = "failed"
+                job.error_message = json.dumps(
+                    restore_error_detail("failedCreateDestinationDir", str(e))
+                )
+                job.completed_at = datetime.now(timezone.utc)
+                db_session.commit()
+                return
+            if not allowed:
                 job.status = "failed"
                 job.error_message = json.dumps(
                     {
@@ -807,7 +837,7 @@ class RestoreService:
 
             # Ensure destination directory exists
             dest_path = Path(destination)
-            if not dest_path.exists():
+            if destination_fd is None and not dest_path.exists():
                 try:
                     self._ensure_local_destination(destination)
                     logger.info("Created destination directory", path=destination)
@@ -877,6 +907,12 @@ class RestoreService:
                 live = JobLiveValues(job, *_LIVE_RESTORE_PROGRESS)
                 db_session.rollback()
 
+                # The child still has the descriptor when it changes directory;
+                # it closes on exec, so Borg does not inherit it.
+                start_in = destination
+                if destination_fd is not None and sys.platform.startswith("linux"):
+                    start_in = f"/proc/self/fd/{destination_fd}"
+
                 # Execute command with progress tracking
                 # Extract directly to destination (no temp directory)
                 process = await asyncio.create_subprocess_exec(
@@ -884,7 +920,7 @@ class RestoreService:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     stdin=asyncio.subprocess.PIPE,  # Pipe stdin so we can close it
-                    cwd=destination,
+                    cwd=start_in,
                     env=env,
                     start_new_session=True,
                 )
@@ -1325,6 +1361,8 @@ class RestoreService:
                 del self.running_processes[job_id]
                 logger.debug("Removed restore process from tracking", job_id=job_id)
 
+            if destination_fd is not None:
+                os.close(destination_fd)
             cleanup_temp_key_file(temp_key_file)
             db_session.close()
 
@@ -1539,6 +1577,7 @@ class RestoreService:
         restore_layout: str = RESTORE_LAYOUT_PRESERVE_PATH,
         path_metadata: Optional[list] = None,
         existing_files: str = "refuse",
+        confine_to_mounts: bool = False,
     ):
         """
         Execute restore from SSH repository to local destination
@@ -1556,6 +1595,7 @@ class RestoreService:
             restore_layout=restore_layout,
             path_metadata=path_metadata,
             existing_files=existing_files,
+            confine_to_mounts=confine_to_mounts,
         )
 
     async def _execute_local_to_ssh(

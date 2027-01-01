@@ -143,7 +143,8 @@ sharing, or the image layers behind `/app`. Keep the host directory behind
 
 Restoring an agent repository requires a global administrator; operators receive
 a permission error before a restore is queued. Server restores retain their
-local mount-point restrictions. SSH destinations, restore checks, previews, and
+local mount-point restrictions, which are checked when the restore is requested
+and again when it starts. SSH destinations, restore checks, previews, and
 archive downloads keep their existing access rules.
 
 Existing plans keep their stored sources, metadata, and pattern roots and can

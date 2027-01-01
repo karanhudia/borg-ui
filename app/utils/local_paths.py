@@ -190,6 +190,44 @@ def is_restore_destination_allowed(
     return True
 
 
+def open_restore_destination(
+    destination: str,
+    paths: Optional[Iterable[str]] = None,
+    restore_layout: str = "preserve_path",
+) -> Optional[int]:
+    """Check a non-admin's restore destination again and open it, creating what
+    is missing. Returns a directory descriptor to start Borg in, or None when
+    the destination is not allowed. The caller closes it.
+
+    The path is resolved once and then walked from "/" without following a
+    link, so a directory swapped for a link after the check makes this raise
+    OSError instead of leading Borg somewhere else. A new directory gets the
+    owner of the one it is made in, as the server may run as root."""
+    resolved = os.path.realpath(destination)
+    if not destination or not is_restore_destination_allowed(
+        resolved, paths, restore_layout, confine_to_mounts=True
+    ):
+        return None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    current = os.open("/", flags)
+    try:
+        for name in resolved.strip("/").split("/") if resolved != "/" else []:
+            try:
+                child = os.open(name, flags, dir_fd=current)
+            except FileNotFoundError:
+                os.mkdir(name, dir_fd=current)
+                child = os.open(name, flags, dir_fd=current)
+                if os.geteuid() == 0:
+                    parent = os.fstat(current)
+                    os.fchown(child, parent.st_uid, parent.st_gid)
+            os.close(current)
+            current = child
+    except BaseException:
+        os.close(current)
+        raise
+    return current
+
+
 def is_operator_metadata_path_allowed(path: str) -> bool:
     """True when a non-admin may set ``path`` as a backup location's dump,
     export or snapshot staging directory: absolute, without a ".." segment, and

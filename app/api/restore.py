@@ -380,6 +380,7 @@ def start_restore(
                 "paths": list(restore_request.paths),
                 "restore_layout": restore_request.restore_layout,
                 "existing_files": restore_request.existing_files,
+                "confine_to_mounts": current_user.role != "admin",
                 "path_metadata": [
                     _restore_path_metadata_to_dict(item)
                     for item in restore_request.path_metadata
