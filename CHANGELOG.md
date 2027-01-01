@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.4.16 (2027-01-02)
+
+### Security
+
+Update soon, above all if people other than admins use your Borg UI, or if it runs with the default password.
+
+- **GHSA-rmg8-fc7j-cf38:** A login with the default password `admin123` can only replace that password. Before, only the web UI insisted on it and the API did not. Reported by @gzhk9190.
+- **GHSA-8ff4-2fxh-7j4f:** An SSH repository address that `ssh` could read as an option is refused, on the server and on agents. Reported by @amir-benamor.
+- **GHSA-76cj-qm7w-c5gx:** The destination of an operator's restore is checked again when the restore starts, so swapping the folder for a link no longer leads it out of the mount points. Reported by @pegielm.
+- **GHSA-r2pv-8wvw-6v8q:** Only admins can read archives that hold Borg UI's own data, because its secret key is in them.
+- **GHSA-7r5m-955m-gpm4:** Borg UI's data directory stays off limits to non-admins when a second mount also leads to it.
+- **GHSA-5xgq-v522-rg37:** Downloads and live updates use a 60-second token in their address instead of the login token, and each user has a limited number of live streams.
+- **GHSA-39j5-h5j8-46mr:** Error details of restoring Borg UI itself are shown to admins only.
+
+Thanks to Benjamin Stein (@ioanalytica) for reporting and fixing the last four.
+
+### Upgrade notes
+
+- New installations: the first login with `admin123` has no Skip any more. A script that signs in with it must set `INITIAL_ADMIN_PASSWORD` first. Installations whose password step is already done are not asked again: if yours still uses `admin123`, change it in Settings.
+- Update your agents too: the check of repository addresses also runs there.
+- An SSH repository address with a placeholder such as `{hostname}` in the user or host part is refused. Write the real name instead.
+- Operators and viewers can no longer browse or restore from a repository that holds a This machine backup. Use a separate repository for it if they need the other archives.
+- A login token in an address (`?token=`) still works and logs a warning. Use `POST /api/auth/url-token` instead.
+
+### Fixed
+
+- **rclone:** a sync no longer replaces a cloud copy with another repository, or with a folder that holds none. Thanks to @arminazimi. (#1806)
+- **rclone:** a server can restore from an rclone repository. (#1801)
+- **Cancel:** stopping a Borg 1 job over SSH no longer leaves its `ssh` and the repository lock behind. (#1809)
+- **Mounts:** a mount that times out no longer leaves a repository lock behind. (#1802)
+- **History:** Borg UI keeps answering while it tidies its history after a prune. (#1792)
+- **Restore checks:** a plan's check on an agent repository waits for a running archive listing instead of failing. Thanks to @zuromu. (#1788)
+- **SSH repositories:** ones made through the older API are stored with the right type, and can be restored to an SSH destination. (#1800)
+- **This machine:** re-point asks before it resets your folders, its card says what to do when the repository is gone, and a rebuilt repository can take its place. Thanks to @tuandinh0801 and @jzps333. (#1768, #1798, #1803, #1804, #1805)
+- **MQTT:** Borg UI connects when the broker starts after it. Thanks to @imanhaikal. (#1797)
+- **Notifications:** backup reports and stale backup alerts no longer show the user name or password in a repository address. (#1781)
+- **Accessibility:** dialogs on phones have a name for screen readers. (#1808)
+
+Thanks to Benjamin Stein (@ioanalytica) for the cancel, mount, history and notification work.
+
 ## 2.4.15 (2026-12-26)
 
 ### Analytics now ask first
