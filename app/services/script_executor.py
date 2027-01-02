@@ -68,11 +68,15 @@ async def execute_script(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=script_env,
+            start_new_session=True,
         )
 
         # Wait for completion; a timeout or a cancelled caller ends the script
+        # and the commands it is running
         try:
-            stdout, stderr = await communicate_or_kill(process, timeout=timeout)
+            stdout, stderr = await communicate_or_kill(
+                process, timeout=timeout, whole_group=True
+            )
             exit_code = process.returncode
         except asyncio.TimeoutError:
             execution_time = time.time() - start_time

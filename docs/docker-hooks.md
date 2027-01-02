@@ -158,6 +158,12 @@ Then back up `/local/db-dumps`.
 - Use repository-specific parameters for container names.
 - Keep scripts idempotent.
 - Make post-backup cleanup run on failure.
+- A script that is cancelled or reaches its timeout while it runs is ended
+  together with the commands it started, also in the background. Only a command
+  in a process group of its own (`setsid`, or job control with `set -m`) goes
+  on, and on an agent one that ignores SIGTERM. Start a service that has to
+  outlive the script through its service manager or Docker, or with `setsid`.
+  What a script leaves running when it ends by itself is not touched.
 
 ## Restore Hooks
 
@@ -173,6 +179,8 @@ overwritten and start it again afterwards.
 - The repository's `continue_on_restore_hook_failure` setting (API only)
   overrides this for every pre-restore hook: library, agent or inline. With
   it on, the restore runs even when a pre-restore hook fails.
+- Cancelling a restore while a pre-restore script runs ends the script, and
+  nothing is restored.
 - Post-restore scripts always run, whatever the restore outcome, and see it
   in `BORG_UI_RESTORE_STATUS` (`success`, `failure` or `warning`).
 - `BORG_UI_ARCHIVE_NAME` and `BORG_UI_RESTORE_DESTINATION` name the archive

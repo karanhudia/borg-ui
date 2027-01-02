@@ -10,6 +10,9 @@ import asyncio
 import signal
 import tempfile
 import os
+
+import psutil
+
 from app.services.script_executor import execute_script
 
 
@@ -372,3 +375,85 @@ exit 0
         assert "Processing: app2" in result["stdout"]
         assert "Processing: db1" in result["stdout"]
         assert "Backup preparation complete" in result["stdout"]
+
+
+# --- the commands a script is running -----------------------------------------
+
+REDIRECTED = "> /dev/null 2>&1"
+
+
+def _running(pid: int) -> bool:
+    """Whether the process runs; a zombie has ended."""
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
+@pytest.fixture
+def started(tmp_path):
+    """Where a script's command writes its PID; it is ended after the test."""
+    path = tmp_path / "command.pid"
+    yield path
+    if path.exists():
+        _end(int(path.read_text()))
+
+
+def _command(started, redirect: str = "", before: str = "") -> str:
+    return f"bash -c '{before} echo $$ > {started}; exec sleep 30' {redirect}"
+
+
+async def _pid(started) -> int:
+    async with asyncio.timeout(10):
+        while not started.exists() or not started.read_text().endswith("\n"):
+            await asyncio.sleep(0.01)
+    return int(started.read_text())
+
+
+@pytest.mark.parametrize("redirect", ["", REDIRECTED])
+@pytest.mark.parametrize("end", ["timeout", "cancel"])
+@pytest.mark.asyncio
+async def test_the_command_a_script_runs_ends_with_it(started, end, redirect):
+    script = f"{_command(started, redirect)}\necho after\n"
+    running = asyncio.create_task(
+        execute_script(script, timeout=1.0 if end == "timeout" else 30.0)
+    )
+    pid = await _pid(started)
+    if end == "cancel":
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    else:
+        assert "timed out" in (await running)["stderr"]
+    # at once: what follows must not run beside the command
+    assert not _running(pid)
+
+
+@pytest.mark.parametrize("redirect", ["", REDIRECTED])
+@pytest.mark.asyncio
+async def test_a_command_that_ignores_sigterm_is_killed(started, redirect, monkeypatch):
+    monkeypatch.setattr("app.services.process_cancel._GRACE_SECONDS", 0.3)
+    command = _command(started, redirect, before='trap "" TERM;')
+    script = f"{command}\necho after\n"
+    running = asyncio.create_task(execute_script(script, timeout=30.0))
+    pid = await _pid(started)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert not _running(pid)
+
+
+@pytest.mark.asyncio
+async def test_a_script_that_ends_keeps_what_it_left_running(started):
+    script = f"{_command(started, REDIRECTED)} &\nexit 0\n"
+    result = await execute_script(script, timeout=10.0)
+    assert result["success"] is True
+    assert _running(await _pid(started))
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_after_the_script_ended_keeps_what_it_left_running(started):
+    """The service holds the script's output open, so the run waits for it."""
+    result = await execute_script(f"{_command(started)} &\nexit 0\n", timeout=1.0)
+    assert "timed out" in result["stderr"]
+    assert _running(await _pid(started))

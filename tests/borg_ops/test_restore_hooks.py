@@ -1,6 +1,6 @@
 """Pre- and post-restore hooks from the script library, on both Borg majors:
-a hook that succeeds, one that fails, and a cancel while a pre-restore hook
-runs.
+a hook that succeeds, one that fails, and a cancel that ends a running
+pre-restore hook.
 
 A pre-restore hook that fails fails the restore before Borg starts. A
 post-restore hook runs after Borg and hears how the restore went; one that
@@ -29,7 +29,13 @@ from tests.borg_ops.scenarios import (
     start,
     wait_until,
 )
-from tests.borg_ops.test_backup_hooks import attach_hook, hook_script, wait_for_marker
+from tests.borg_ops.test_backup_hooks import (
+    attach_hook,
+    hook_script,
+    hook_that_looks_for,
+    hook_with_child,
+    wait_for_marker,
+)
 
 CASE_AXES = {
     "hook": ("pre-restore", "post-restore"),
@@ -86,41 +92,43 @@ def test_restore_hook(driver, api, make_repo, borg_control, workdir, hook, cours
 def test_cancel_during_pre_restore_hook(
     driver, api, make_repo, borg_control, workdir, pre_cancel
 ):
-    """The cancel arrives while the pre-restore hook runs: Borg never starts,
-    nothing is restored, and the job ends `cancelled`. The hook waits until
-    the case lets it go after the cancel has been answered, so the case
-    holds whether the cancel ends the hook or lets it finish."""
+    """The cancel arrives while the pre-restore hook runs and ends it with the
+    command it is running: Borg never starts, nothing is restored, and the job
+    ends `cancelled`. The post-restore hook still runs, only after that, and
+    hears a failure, as after a cancelled backup."""
     repo = make_repo()
     make_archives(driver, api, repo, 1)
-    marker = workdir / "hook.marker"
-    release = workdir / "hook.release"
-    wait = (
-        f"n=0\nwhile [ ! -e {release} ] && [ $n -lt 600 ]; do sleep 0.1; "
-        "n=$((n+1)); done"
+    marker, command, heard = (
+        workdir / f"hook.{name}" for name in ("marker", "child", "heard")
     )
+    attach_hook(api, repo, "pre", hook_with_child(marker, command), operation="restore")
     attach_hook(
         api,
         repo,
-        "pre",
-        f"#!/bin/sh\necho $$ > {marker}\n{wait}\necho done > {marker}\n",
+        "post",
+        hook_that_looks_for(command, heard, "BORG_UI_RESTORE_STATUS"),
         operation="restore",
     )
     borg = borg_control(repo, RESTORE.borg_command)  # only records Borg's PIDs
     job_id = start(driver, RESTORE, repo)
-    hook_pid = int(wait_for_marker(marker))
+    pids = int(wait_for_marker(marker)), int(wait_for_marker(command))
     try:
-        assert alive(hook_pid), "the hook ended before the cancel could be sent"
+        assert all(map(alive, pids)), "the hook ended before the cancel"
         assert cancel(api, RESTORE, job_id) == 200
-        release.touch()
+        wait_until(
+            lambda: not any(map(alive, pids)), CANCEL_TIMEOUT, "the hook was not ended"
+        )
+        assert marker.read_text().strip() == str(pids[0]), "the hook ran to its end"
         finished = api.wait_for_end(job_id, timeout=CANCEL_TIMEOUT)
         assert finished["status"] == "cancelled", finished["status"]
-        wait_until(lambda: not alive(hook_pid), CANCEL_TIMEOUT, "the hook did not end")
+        assert wait_for_marker(heard) == "failure ended"
         assert not borg.pids(), "the server started Borg after the cancel"
         assert restored_files(repo) == {}
         assert_processes_gone(borg)
         assert_left_clean(driver, api, repo, borg, RESTORE, job_id, 1)
     finally:
-        end_process(hook_pid)
+        for pid in pids:
+            end_process(pid)
 
 
 def run_finished(job_id: int) -> bool:

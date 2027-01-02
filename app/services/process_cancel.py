@@ -146,21 +146,24 @@ async def communicate_or_kill(
     *,
     timeout: Optional[float],
     input: Optional[bytes] = None,
+    whole_group: bool = False,
 ) -> Tuple[bytes, bytes]:
     """`communicate` with a deadline that also ends the child.
 
     `wait_for` only cancels the wait: a timed-out or cancelled Borg would
     otherwise keep running, and keep its repository lock, after the caller
-    has given up on it (#1259).
+    has given up on it (#1259). `whole_group` as in `end_child`.
     """
     try:
         return await asyncio.wait_for(process.communicate(input=input), timeout)
     except (asyncio.TimeoutError, asyncio.CancelledError):
-        await asyncio.shield(end_child(process))
+        await asyncio.shield(end_child(process, whole_group=whole_group))
         raise
 
 
-async def end_child(process: asyncio.subprocess.Process) -> None:
+async def end_child(
+    process: asyncio.subprocess.Process, *, whole_group: bool = False
+) -> None:
     """SIGTERM, which Borg answers by releasing its lock, then SIGKILL after
     the grace period.
 
@@ -169,8 +172,18 @@ async def end_child(process: asyncio.subprocess.Process) -> None:
     `communicate` is cancelled, so `wait()` alone could never return. A pipe a
     grandchild outside the killed group still holds can outlive even SIGKILL,
     so that wait is bounded too.
+
+    `whole_group` is for a script, started with `start_new_session`: the
+    SIGTERM goes to the commands it is running too, and the wait is for all
+    of them, since a shell ends at once and leaves its command behind. A
+    script that has already ended by itself keeps what it left running.
     """
-    for send_signal in (process.terminate, lambda: _kill(process)):
+    if whole_group and process.returncode is not None:
+        return
+    terminate = (
+        (lambda: _terminate_group(process)) if whole_group else process.terminate
+    )
+    for send_signal in (terminate, lambda: _kill(process)):
         try:
             send_signal()
         except ProcessLookupError:
@@ -178,11 +191,28 @@ async def end_child(process: asyncio.subprocess.Process) -> None:
             # cancellation with an OSError.
             pass
         try:
-            await asyncio.wait_for(_drain_and_wait(process), _GRACE_SECONDS)
+            await asyncio.wait_for(_ended(process, whole_group), _GRACE_SECONDS)
             return
         except asyncio.TimeoutError:
             pass
     logger.warning("Killed process still holds its pipes open", pid=process.pid)
+
+
+def _terminate_group(process) -> None:
+    try:
+        if _leads_live_group(process):
+            os.killpg(process.pid, signal.SIGTERM)
+        else:
+            process.terminate()
+    except (ProcessLookupError, PermissionError):
+        # as in `_kill`
+        pass
+
+
+async def _ended(process: asyncio.subprocess.Process, whole_group: bool) -> None:
+    await _drain_and_wait(process)
+    while whole_group and _leads_live_group(process):
+        await asyncio.sleep(0.05)
 
 
 async def _drain_and_wait(process: asyncio.subprocess.Process) -> None:

@@ -1,7 +1,10 @@
 # ruff: noqa: F811  (the db and repository fixtures are imported)
 """#1518: pre-restore and post-restore hooks around every restore."""
 
+import asyncio
+
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from app.database.models import AgentMachine, Operation
 from app.services.agent_repository_hooks import AgentHookResult
@@ -236,3 +239,126 @@ async def test_a_raising_post_restore_hook_keeps_the_pre_restore_verdict(
     assert "preRestoreHooksFailed" in row.error_message
     assert "postRestoreHooksAlsoFailed" in row.error_message
     assert row.completed_at is not None
+
+
+# --- a cancel while the pre-restore hooks run ---------------------------------
+
+
+@pytest.fixture
+def fast_cancel_poll(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.operations.executors.maintenance._CANCEL_POLL_SECONDS", 0.01
+    )
+
+
+class _Hooks:
+    """A stand-in for `_execute_hooks` whose pre-restore hooks run until they
+    are cancelled. They leave the session in the middle of a failed write
+    then, so that it refuses every statement until it is rolled back."""
+
+    def __init__(self, monkeypatch, ends_in: float = 0.0):
+        self.ends_in = ends_in
+        self.started = asyncio.Event()
+        self.cancellations = 0
+        self.ended = False
+        self.post_results = []
+        monkeypatch.setattr(
+            "app.services.backup_service.backup_service._execute_hooks", self._run
+        )
+
+    async def _run(self, *, db, hook_type, backup_result, **kwargs):
+        if hook_type == "post-restore":
+            self.post_results.append(backup_result)
+        else:
+            self.started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.cancellations += 1
+                # what ending the script takes
+                await asyncio.sleep(self.ends_in)
+                db.add(Operation(kind=None, status=None))
+                with pytest.raises(IntegrityError):
+                    db.flush()
+                self.ended = True
+                raise
+        return {"scripts_executed": 1, "scripts_failed": 0, "execution_logs": []}
+
+
+async def _started(db, repository, monkeypatch, hooks):
+    load_default_executors()
+    op = _operation(db, repository)
+    calls = []
+    monkeypatch.setattr(SERVICE, _fake_service(db, calls=calls))
+    ctx = FakeContext(db, op)
+    restore = asyncio.create_task(get_executor("restore")(ctx))
+    await asyncio.wait_for(hooks.started.wait(), 5)
+    return ctx, op, restore, calls
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_ends_the_running_pre_restore_script(
+    db, repository, monkeypatch, tmp_path, notified, fast_cancel_poll
+):
+    started, done, out = (tmp_path / n for n in ("started", "done", "hooks.txt"))
+    repository.pre_restore_script = (
+        f"touch {started}; for i in $(seq 200); do sleep 0.1; done; touch {done}"
+    )
+    repository.post_restore_script = HOOK_ENV.replace("{out}", str(out))
+    db.commit()
+    load_default_executors()
+    op = _operation(db, repository)
+    calls = []
+    monkeypatch.setattr(SERVICE, _fake_service(db, calls=calls))
+    ctx = FakeContext(db, op)
+    restore = asyncio.create_task(get_executor("restore")(ctx))
+    async with asyncio.timeout(10):
+        while not started.exists():
+            await asyncio.sleep(0.01)
+        ctx._cancelled = True
+        await restore
+
+    assert not done.exists()
+    assert calls == []
+    assert db.get(Operation, op.id).status == "cancelled"
+    assert _lines(out) == ["post-restore|nas-2026-09-08|/restore/target|failure|"]
+    assert notified == []
+
+
+@pytest.mark.asyncio
+async def test_cancelled_pre_restore_hooks_end_once_and_are_rolled_back(
+    db, repository, monkeypatch, fast_cancel_poll
+):
+    # many polls of the cancel flag pass while the script ends
+    hooks = _Hooks(monkeypatch, ends_in=0.1)
+    ctx, op, restore, calls = await _started(db, repository, monkeypatch, hooks)
+
+    ctx._cancelled = True
+    await asyncio.wait_for(restore, 5)
+
+    assert hooks.cancellations == 1
+    assert hooks.ended
+    assert calls == []
+    assert hooks.post_results == ["failure"]
+    assert db.get(Operation, op.id).status == "cancelled"
+
+
+@pytest.mark.parametrize("user_cancelled_too", [False, True])
+@pytest.mark.asyncio
+async def test_cancelling_the_restore_task_itself_is_passed_on(
+    db, repository, monkeypatch, fast_cancel_poll, user_cancelled_too
+):
+    hooks = _Hooks(monkeypatch, ends_in=0.1)
+    ctx, _op, restore, calls = await _started(db, repository, monkeypatch, hooks)
+
+    if user_cancelled_too:
+        ctx._cancelled = True
+        async with asyncio.timeout(5):
+            while not hooks.cancellations:
+                await asyncio.sleep(0.01)
+    restore.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await restore
+
+    assert calls == []
+    assert hooks.post_results == []
