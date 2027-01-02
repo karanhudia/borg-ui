@@ -175,17 +175,26 @@ export BORG_RSH='ssh -i ~/.ssh/borg_prune -o IdentitiesOnly=yes'
 
 borg list
 borg check
-# stop here if an archive is missing or the check reports a problem
-borg prune --keep-daily 7 --keep-weekly 4 --keep-monthly 6
+borg prune --dry-run --list --glob-archives 'PREFIX-*' \
+  --keep-daily 7 --keep-weekly 4 --keep-monthly 6
+```
+
+If an archive is missing or the check reports a problem, stop here and contact
+ServerCrate. Deletions sent with the backup key can be rolled back until a prune
+or compact with the prune key makes them permanent, and `borg list` alone does not
+show deleted file data. Use `borg check --verify-data` when the repository is
+small enough to download inside the window: it also finds altered data.
+
+Only when everything looks right, and with backups paused, run:
+
+```bash
+borg prune --glob-archives 'PREFIX-*' \
+  --keep-daily 7 --keep-weekly 4 --keep-monthly 6
 borg compact
 ```
 
-Do not skip the first two commands. Deletions sent with the backup key can be
-rolled back until a prune or compact with the prune key makes them permanent, and
-`borg list` alone does not show deleted file data. If anything is wrong, stop and
-contact ServerCrate. `borg check` reads the whole repository on the server, so
-open a long enough window, and pause backups until `borg compact` has finished.
-`borg check --verify-data` also finds altered data, but it downloads everything.
+Replace `PREFIX` with the start of your archive names and the keep rules with your
+own. Run the prune once for each prefix in the repository.
 
 ## Hetzner Storage Box
 
