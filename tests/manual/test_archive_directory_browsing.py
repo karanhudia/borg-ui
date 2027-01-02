@@ -61,7 +61,10 @@ class ArchiveBrowsingTester:
         try:
             response = self.session.post(
                 f"{self.base_url}/api/auth/login",
-                data={"username": "admin", "password": "admin123"},
+                data={
+                    "username": "admin",
+                    "password": os.environ.get("INITIAL_ADMIN_PASSWORD") or "admin123",
+                },
                 timeout=10,
             )
             if response.status_code == 200:

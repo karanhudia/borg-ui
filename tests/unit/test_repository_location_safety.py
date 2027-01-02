@@ -326,3 +326,18 @@ def test_agent_refuses_a_job_with_an_unsafe_location(major):
                 "backup": {"archive_name": "daily", "source_paths": ["/srv"]},
             }
         )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "location", ["borg@backup.example.com:repo@-daily", "borg@host:{hostname}/repo"]
+)
+def test_the_path_after_the_host_is_not_judged_as_an_address(location):
+    from agent.borg_ui_agent import borg_arguments as agent_arguments
+    from app.utils import borg_arguments
+
+    for module in (borg_arguments, agent_arguments):
+        assert module.validate_repository_location(location) == location
+        for refused in ("borg@-oX=y:repo", "{now:ssh:}//-oX=y/repo"):
+            with pytest.raises(ValueError):
+                module.validate_repository_location(refused)

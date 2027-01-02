@@ -142,6 +142,17 @@ describe('useOperationEvents', () => {
     expect(FakeEventSource.instances).toHaveLength(0)
   })
 
+  it('fetches a token again when a consumer returns while the first request hangs', async () => {
+    fetchUrlTokenParams.mockReturnValueOnce(new Promise(() => {}))
+    const { unmount } = renderHook(() => useOperationEvents(vi.fn(), vi.fn()))
+    unmount()
+
+    renderHook(() => useOperationEvents(vi.fn(), vi.fn()))
+
+    await settle()
+    expect(FakeEventSource.instances).toHaveLength(1)
+  })
+
   it('opens the stream for the target that is active once the token arrives', async () => {
     renderHook(() => useOperationEvents(vi.fn(), vi.fn()))
     activeTargetId = 'remote-1'

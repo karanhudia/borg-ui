@@ -66,6 +66,16 @@ def test_the_mount_on_top_counts_and_names_are_unescaped():
     assert other_paths_to("/data", mounts) == ["/local/disk one/my data"]
 
 
+@pytest.mark.unit
+def test_a_second_path_hidden_by_another_mount_is_not_reserved():
+    data = "40 30 8:17 /srv/data /data rw - ext4 /dev/sdb1 rw\n"
+    host = "41 30 8:17 / /local rw - ext4 /dev/sdb1 rw\n"
+    over = "42 41 8:33 / /local/srv/data rw - ext4 /dev/sdc1 rw\n"
+    assert other_paths_to("/data", data + host + over) == []
+    # The host tree mounted over it again shows the directory again.
+    assert other_paths_to("/data", data + host + over + host) == ["/local/srv/data"]
+
+
 @pytest.fixture
 def second_mount(tmp_path, monkeypatch):
     """`data` is mounted from the tree that is also mounted at `local`."""

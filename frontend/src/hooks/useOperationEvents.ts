@@ -26,8 +26,9 @@ type Handlers = {
 const subscribers = new Set<{ current: Handlers }>()
 let source: EventSource | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-// A URL token for the next stream is being fetched.
-let opening = false
+// The attempt that is fetching a URL token for the next stream. Closing the
+// stream or switching the target drops it, and its answer is then ignored.
+let opening: symbol | null = null
 let openTargetId: string | null = null
 let unsubscribeTargetChanges: (() => void) | null = null
 // Set once the stream has failed, cleared when it opens again. The stream has
@@ -104,23 +105,20 @@ function openSource(): void {
   // does, or the board would merge the local machine's events into a remote
   // machine's queue.
   openTargetId = target.id
-  opening = true
+  const attempt = Symbol('opening')
+  opening = attempt
   fetchUrlTokenParams(target).then(
     (tokenParams) => {
-      opening = false
-      if (subscribers.size === 0 || source) return
-      if (getActiveBackendTarget().id !== target.id) {
-        // The target changed while the token was fetched.
-        openSource()
-        return
-      }
+      if (opening !== attempt) return
+      opening = null
       source = new EventSource(buildApiUrl('/events/stream', tokenParams, target))
       source.onopen = handleOpen
       source.onmessage = handleMessage
       source.onerror = handleError
     },
     () => {
-      opening = false
+      if (opening !== attempt) return
+      opening = null
       connectionLost = true
       scheduleReconnect()
     }
@@ -142,6 +140,7 @@ function handleTargetChange(): void {
   // A new target starts from an empty query cache, so there is nothing to
   // catch up on.
   connectionLost = false
+  opening = null
   source?.close()
   source = null
   openSource()
@@ -156,6 +155,7 @@ function closeSourceIfIdle(): void {
   unsubscribeTargetChanges?.()
   unsubscribeTargetChanges = null
   openTargetId = null
+  opening = null
   if (!source) return
   source.close()
   source = null

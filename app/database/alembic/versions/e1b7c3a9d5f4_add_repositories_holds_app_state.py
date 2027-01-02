@@ -24,6 +24,11 @@ _USED_BY_THE_SYSTEM_PLAN = (
     "JOIN backup_plan_runs run ON run.id = target.backup_plan_run_id "
     "JOIN backup_plans plan ON plan.id = run.backup_plan_id "
     "WHERE plan.system_role IS NOT NULL)",
+    # A system plan deleted since took its runs along; its backups remain, and
+    # only they read everything.
+    "id IN (SELECT repository_id FROM operations WHERE kind = 'backup' "
+    "AND repository_id IS NOT NULL "
+    "AND CAST(params AS TEXT) LIKE '%\"read_all\": true%')",
 )
 
 

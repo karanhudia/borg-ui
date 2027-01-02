@@ -32,6 +32,9 @@ export function buildApiUrl(
   return query ? `${apiBaseUrl}${path}?${query}` : `${apiBaseUrl}${path}`
 }
 
+// A request that hangs must not keep live updates from being tried again.
+const URL_TOKEN_TIMEOUT_MS = 15_000
+
 /**
  * The `token` parameter of a URL the browser opens without headers (the event
  * stream, downloads): a short-lived URL token from the server. The access
@@ -49,6 +52,7 @@ export async function fetchUrlTokenParams(
     method: 'POST',
     headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(target.kind === 'remote' ? { remote_client_id: target.id } : {}),
+    signal: AbortSignal.timeout(URL_TOKEN_TIMEOUT_MS),
   })
   if (!response.ok) {
     throw new Error(`URL token request failed with status ${response.status}`)

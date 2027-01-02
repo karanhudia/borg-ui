@@ -66,6 +66,33 @@ def test_a_directory_swapped_for_a_link_after_the_check_is_not_followed(
 
 
 @pytest.mark.unit
+@pytest.mark.skipif(
+    not hasattr(os, "O_PATH") or os.geteuid() == 0, reason="needs Linux, not root"
+)
+def test_a_folder_on_the_way_need_not_be_listable(tree):
+    mount, _ = tree
+    (mount / "a" / "b").mkdir(parents=True)
+    (mount / "a").chmod(0o311)
+    try:
+        os.close(open_restore_destination(str(mount / "a" / "b")))
+    finally:
+        (mount / "a").chmod(0o755)
+
+
+@pytest.mark.unit
+def test_an_owner_that_cannot_be_set_does_not_stop_the_restore(tree, monkeypatch):
+    mount, _ = tree
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(os, "chown", refuse)
+    os.close(open_restore_destination(str(mount / "new")))
+    assert (mount / "new").is_dir()
+
+
+@pytest.mark.unit
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc")
 @pytest.mark.parametrize("loop", ["asyncio", "uvloop"])
 def test_a_process_starts_in_the_opened_directory_after_a_swap(tree, loop):

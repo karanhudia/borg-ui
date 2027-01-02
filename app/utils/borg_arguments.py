@@ -43,6 +43,9 @@ def validate_repository_location(value: str) -> str:
     """
     text = (value or "").strip()
     address = text.removeprefix("ssh://").lstrip().split("/", 1)[0]
+    if not text.startswith("ssh://"):
+        # user@host:path, where what follows the first colon is the path.
+        address = address.split(":", 1)[0]
     if text.startswith("-") or address.startswith("-") or "@-" in address:
         raise ValueError(
             "The repository location must not start its SSH user or host with a hyphen"

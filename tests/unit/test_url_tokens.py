@@ -410,6 +410,42 @@ def test_the_carried_authorization_is_for_its_remote_client_only(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("path", "signed_in_by_header", "carried"),
+    [
+        ("api/events/stream", False, True),
+        ("api/activity/backup/7/logs/download", False, True),
+        ("api/archives/download", False, True),
+        ("api/rclone/oauth/sessions/abc/authorize", False, True),
+        ("api/auth/users", False, False),
+        ("api/archives/download", True, False),
+    ],
+)
+def test_the_carried_authorization_is_for_what_url_tokens_are_issued_for(
+    test_client: TestClient,
+    admin_headers,
+    remote_client,
+    path,
+    signed_in_by_header,
+    carried,
+):
+    token = _issue(
+        test_client,
+        {**admin_headers, "X-Borg-Remote-Authorization": "Bearer remote-token"},
+        json={"remote_client_id": remote_client},
+    )
+
+    response = test_client.get(
+        f"/api/remote-clients/{remote_client}/proxy/{path}?token={token}",
+        headers=admin_headers if signed_in_by_header else {},
+    )
+
+    assert response.status_code == 200
+    sent = _RecordingAsyncClient.calls[0]["headers"]
+    assert ("X-Borg-Authorization" in sent) is carried
+
+
+@pytest.mark.unit
 def test_a_url_token_does_not_write_through_the_proxy(
     test_client: TestClient, admin_headers, remote_client
 ):

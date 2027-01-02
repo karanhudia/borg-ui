@@ -21,6 +21,7 @@ WITH_SYSTEM_PLAN = [
     and tuple(int(part) for part in release[1:].split(".")[:3]) >= (2, 4, 11)
 ] or ["no-release-tags"]
 PLAIN, SYSTEM, LINKED, WRITTEN = 831, 832, 833, 834
+ORPHANED = 837
 PLAN, RUN = 835, 836
 
 
@@ -30,6 +31,18 @@ def _repository(key: int, name: str, system_role: str | None = None) -> dict:
         "name": name,
         "path": f"/data/example/{name}",
         "system_role": system_role,
+    }
+
+
+def _backup(key: int, repository_id: int, read_all: bool) -> dict:
+    return {
+        "id": key,
+        "repository_id": repository_id,
+        "kind": "backup",
+        "category": "backup",
+        "status": "completed",
+        "run_id": f"run-{key}",
+        "params": {"read_all": read_all},
     }
 
 
@@ -62,6 +75,7 @@ def test_repositories_of_the_system_plan_are_marked(release, dialect, upgraded_f
                 _repository(SYSTEM, "system", system_role="this_machine"),
                 _repository(LINKED, "linked"),
                 _repository(WRITTEN, "written"),
+                _repository(ORPHANED, "orphaned"),
             ],
             "backup_plans": [
                 {"id": PLAN, "name": "This machine", "system_role": "this_machine"}
@@ -73,13 +87,24 @@ def test_repositories_of_the_system_plan_are_marked(release, dialect, upgraded_f
             "backup_plan_run_repositories": [
                 {"backup_plan_run_id": RUN, "repository_id": WRITTEN}
             ],
+            # The plan that made the first one is deleted.
+            "operations": [
+                _backup(841, ORPHANED, read_all=True),
+                _backup(842, PLAIN, read_all=False),
+            ],
         },
     )
 
     with Session(db.engine) as session:
         marked = {
             key: session.get(Repository, key).holds_app_state
-            for key in (PLAIN, SYSTEM, LINKED, WRITTEN)
+            for key in (PLAIN, SYSTEM, LINKED, WRITTEN, ORPHANED)
         }
     # A link alone sets no flag: while it exists, the link itself counts.
-    assert marked == {PLAIN: False, SYSTEM: True, LINKED: False, WRITTEN: True}
+    assert marked == {
+        PLAIN: False,
+        SYSTEM: True,
+        LINKED: False,
+        WRITTEN: True,
+        ORPHANED: True,
+    }

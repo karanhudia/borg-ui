@@ -76,7 +76,7 @@ def other_paths_to(path: str, table: str) -> List[str]:
         )
     found = []
     for device, directory in parts:
-        for other_device, other_root, other_point in mounts:
+        for index, (other_device, other_root, other_point) in enumerate(mounts):
             if other_device != device:
                 continue
             if _is_within(directory, other_root):
@@ -88,7 +88,13 @@ def other_paths_to(path: str, table: str) -> List[str]:
                 other = other_point
             else:
                 continue
-            if not _is_within(other, path) and other not in found:
+            # A later mount at or above it, below this one's mount point, is
+            # what the path shows; if that leads here too, it has its own turn.
+            hidden = any(
+                _is_within(other, point) and _is_within(point, other_point)
+                for _, _, point in mounts[index + 1 :]
+            )
+            if not hidden and not _is_within(other, path) and other not in found:
                 found.append(other)
     return found
 
@@ -208,7 +214,9 @@ def open_restore_destination(
         resolved, paths, restore_layout, confine_to_mounts=True
     ):
         return None
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    # O_PATH (Linux) needs no right to list the directories on the way.
+    access = getattr(os, "O_PATH", os.O_RDONLY)
+    flags = access | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     current = os.open("/", flags)
     try:
         for name in resolved.strip("/").split("/") if resolved != "/" else []:
@@ -216,10 +224,24 @@ def open_restore_destination(
                 child = os.open(name, flags, dir_fd=current)
             except FileNotFoundError:
                 os.mkdir(name, dir_fd=current)
-                child = os.open(name, flags, dir_fd=current)
                 if os.geteuid() == 0:
                     parent = os.fstat(current)
-                    os.fchown(child, parent.st_uid, parent.st_gid)
+                    try:
+                        os.chown(
+                            name,
+                            parent.st_uid,
+                            parent.st_gid,
+                            dir_fd=current,
+                            follow_symlinks=False,
+                        )
+                    except OSError as exc:
+                        logger.warning(
+                            "Could not set the owner of %s in the restore "
+                            "destination: %s",
+                            name,
+                            exc,
+                        )
+                child = os.open(name, flags, dir_fd=current)
             os.close(current)
             current = child
     except BaseException:

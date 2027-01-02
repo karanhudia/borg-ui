@@ -73,7 +73,10 @@ class ArchiveContentsTester:
     def authenticate(self) -> bool:
         """Authenticate with Borg UI"""
         try:
-            login_data = {"username": "admin", "password": "admin123"}
+            login_data = {
+                "username": "admin",
+                "password": os.environ.get("INITIAL_ADMIN_PASSWORD") or "admin123",
+            }
             response = self.session.post(
                 f"{self.base_url}/api/auth/login", data=login_data, timeout=10
             )

@@ -229,17 +229,43 @@ def _compare_backend_versions(
     return "compatible", f"Borg UI {backend_version} is compatible with this frontend."
 
 
+# What URL tokens are issued for, as paths on the remote server.
+_URL_TOKEN_PROXY_PATHS = re.compile(
+    r"api/(?:events/stream"
+    r"|(?:[\w-]+/)+download(?:-folder)?"
+    r"|rclone/oauth/sessions/[\w-]+/authorize)"
+)
+
+
+def _may_use_carried_authorization(request: Request) -> bool:
+    """Only for a GET the URL token itself signs in (a header would be used
+    instead of it, and its login session not checked), of a route that
+    browsers open without headers."""
+    header = request.headers.get(AUTH_TOKEN_HEADER) or request.headers.get(
+        "Authorization"
+    )
+    return (
+        request.method == "GET"
+        and not (header or "").startswith("Bearer ")
+        and _URL_TOKEN_PROXY_PATHS.fullmatch(
+            request.path_params.get("path", "").lstrip("/")
+        )
+        is not None
+    )
+
+
 def _extract_remote_target_auth(request: Request, client_id: str) -> Optional[str]:
     header_value = request.headers.get(REMOTE_TARGET_AUTH_HEADER)
     if header_value:
         return header_value
 
     # A URL token issued for this client carries the client's authorization.
-    carried = url_token_remote_authorization(
-        request.query_params.get("token"), client_id
-    )
-    if carried:
-        return carried
+    if _may_use_carried_authorization(request):
+        carried = url_token_remote_authorization(
+            request.query_params.get("token"), client_id
+        )
+        if carried:
+            return carried
 
     token = request.query_params.get(REMOTE_TARGET_AUTH_QUERY_PARAM)
     if not token:

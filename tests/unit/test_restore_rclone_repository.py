@@ -5,6 +5,7 @@ and a direct Borg 2 one at its `rclone:` URL."""
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import os
 import pytest
 from sqlalchemy.orm import sessionmaker
 
@@ -83,14 +84,19 @@ async def test_a_server_restore_of_an_rclone_repository_runs_borg(
     db_session.commit()
 
     mount = AsyncMock(return_value=(str(tmp_path), [("mount-1", "mounted")]))
-    borg = AsyncMock(
-        return_value=FakeRestoreProcess(
+    started_in = []
+
+    def start(*_args, cwd, **_kwargs):
+        # A confined restore names the opened folder, open only until the end.
+        started_in.append(os.path.realpath(cwd))
+        return FakeRestoreProcess(
             stderr_chunks=[
                 '{"type":"progress_percent","current":1,"total":1,'
                 '"info":["etc/hosts"],"finished":false}\n'
             ]
         )
-    )
+
+    borg = AsyncMock(side_effect=start)
     notifications = SimpleNamespace(
         send_restore_success=AsyncMock(), send_restore_failure=AsyncMock()
     )
@@ -122,7 +128,6 @@ async def test_a_server_restore_of_an_rclone_repository_runs_borg(
         assert borg.await_args.kwargs["env"]["RCLONE_CONFIG"].startswith(
             str(settings.rclone_config_root)
         )
-    assert borg.await_args.kwargs["cwd"] == str(
-        tmp_path / ("target" if destination_type == "local" else "mounted")
-    )
+    folder = "target" if destination_type == "local" else "mounted"
+    assert started_in == [os.path.realpath(tmp_path / folder)]
     assert mount.await_count == (1 if destination_type == "ssh" else 0)
