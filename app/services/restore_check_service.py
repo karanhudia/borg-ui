@@ -26,6 +26,7 @@ from app.services.restore_check_probe import (
     is_pattern,
     link_sources_to_resolve,
     parse_archive_items,
+    source_pattern,
 )
 from app.services.restore_check_canary import (
     CANARY_MANIFEST,
@@ -49,6 +50,9 @@ from app.services.process_cancel import (
 )
 
 logger = structlog.get_logger()
+
+# Hard-link originals named in one listing: a command line has a size limit.
+PROBE_SOURCES_PER_LISTING = 200
 
 
 def get_process_start_time(pid: int) -> int:
@@ -623,12 +627,22 @@ class RestoreCheckService:
                 # these.
                 items = await list_items(restore_paths)
                 masters: list[dict] | None = []
-                if items is not None and (sources := link_sources_to_resolve(items)):
+                if items is not None:
                     # Borg 1 hard links whose original is outside the probe
                     # paths: the original carries the size and digest.
-                    # `pf:` names each one exactly: a name starting with
-                    # `-` is no option.
-                    masters = await list_items([f"pf:{p}" for p in sources])
+                    sources = [
+                        source_pattern(p) for p in link_sources_to_resolve(items)
+                    ]
+                    for start in range(0, len(sources), PROBE_SOURCES_PER_LISTING):
+                        if job_id in self.cancelled_jobs:
+                            break
+                        found = await list_items(
+                            sources[start : start + PROBE_SOURCES_PER_LISTING]
+                        )
+                        if found is None:
+                            masters = None
+                            break
+                        masters += found
                 # One listing cannot tell which pattern-style probe matched
                 # what: with other probes beside one, it is listed on its own.
                 unmatched_patterns: list[str] | None = None

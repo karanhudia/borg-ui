@@ -6,7 +6,7 @@ repositories and on repositories reached over SSH, and checks what the job,
 the repository and, for a restore, its destination look like afterwards. It
 covers the server-side process handling of these operations: how a job ends
 when Borg succeeds, warns or fails, and what a cancel leaves behind. It also
-mounts archives and unmounts them.
+mounts archives and unmounts them, and runs the restore check.
 
 ## Run it
 
@@ -111,7 +111,8 @@ Every case is named `<major>-<operation>-<course>`, and
 `<major>-<hook>-<course>` for the backup hooks, `<major>-<hook>-restore-<course>`
 for the restore hooks, `<major>-notify-check-<course>` for the notifications of a
 check, `<major>-delete-cancel_finished` for the delete cancel,
-`<major>-prune-preview` for the preview of a prune, `<major>-mount-<course>` and
+`<major>-prune-preview` for the preview of a prune,
+`<major>-restore_check-<mode>-<course>` for the restore check, `<major>-mount-<course>` and
 `<major>-ssh-mount-<course>` for the archive mounts), for example
 `borg2-prune-warning`. The run ends with a table of all cases per major and pytest's summary line, which counts passed,
 failed and skipped separately. No case passes without having run: Borg 2
@@ -121,7 +122,7 @@ does not open.
 
 | Axis | Values |
 |---|---|
-| Repository | local; over SSH: `success`, `failure`, `cancel_mid_run`, `second_cancel` of every operation but restore, and the backup's `cancel_finished` and `cancel_dense_output`; every mount case but `unknown_id` |
+| Repository | local; over SSH: `success`, `failure`, `cancel_mid_run`, `second_cancel` of every operation but restore, and the backup's `cancel_finished` and `cancel_dense_output`; every mount case but `unknown_id`; the restore check's `success` and cancels |
 | Operation | backup, check, compact, prune, delete, restore (the whole archive into a new local directory) |
 | Course | `success`, `warning` (Borg exit code 1), `failure` (exit code 2), `early_cancel` (while Borg is starting), `cancel_mid_run` (while Borg holds the repository lock), `second_cancel` (two cancels in a row) |
 | Backup hooks | pre and post hook from the script library: `success`, `failure`, `cancel` while the script runs (a pre hook: the backup is cancelled; a post hook: the backup is done, the cancel is refused and the hook ends by itself) |
@@ -131,6 +132,7 @@ does not open.
 | Restore | `encrypted`: from a repokey repository with a passphrase. Cancels: `cancel_finished`: Borg has written every file when the cancel arrives; the job ends `cancelled` and the files stay. `cancel_operation_route` (through `/api/operations/{id}/cancel`) and `cancel_restore_route` (through `/api/restore/cancel/{id}`) while Borg holds the repository, `cancel_dense_output` (Borg writes without a pause and goes on while it stops). `dense_output`: Borg writes without a pause, then extracts and ends with exit code 0; the job completes and the server answers within five seconds all along |
 | Delete cancel | `cancel_finished`: Borg has removed the archive when the cancel arrives. The job ends `cancelled`, the archive is gone and its backup job is marked (Borg 1), and on Borg 2 the compact that would free its space is not started |
 | Mount | `archive` (one of two) and `repository` (both): what each archive holds is readable through the mount, the mount is listed, and it belongs to the server's user. `second`: the same archive mounted twice gets two mount points, and the first unmount leaves the other readable. `busy_unmount` and `busy_forced_unmount`: a file below the mount is open; both go through. `failure`: an archive Borg does not find. `timeout`: Borg waits at its start for longer than the mount timeout; `timeout_repository_open`: it has the repository open and locked by then. `unknown_id`: the unmount answers 404 |
+| Restore check | `canary`, `probe_paths` and `full_archive`, each with `success` and `cancel_extract` (a cancel while Borg extracts). `canary-success`: an archive without the canary asks for a backup, the next backup's archive completes. `probe_paths`: the counts of the comparison are on the job; `absent` (one probe path is not in the archive), `listing_failure` and `cancel_listing` (the listing after the extract fails, or is cancelled), `hard_link` (a hard link to a file outside the probe paths, both with names that are not UTF-8). `full_archive`: every file of the archive was restored before the check removed it; `warning` and `failure` |
 | Prune preview | what Borg's dry run says about every archive is in the answer, and no archive is removed |
 | Check notifications | `failure`: a check that failed sends one notification (Borg 1; a Borg 2 check sends none); `cancel`: a check the user cancelled sends none |
 
@@ -142,6 +144,9 @@ server does not clean it up, and what is there is what Borg had written.
 A prune or delete that ended well has marked the backup jobs of the archives it
 removed, and no others (Borg 1; on Borg 2 the archives of a series share a name,
 so none is marked).
+
+After every restore check, whichever way it ended, the temporary directory it
+restored into is gone.
 
 After every unmount, and every mount that failed, nothing is mounted or listed,
 the mount directory is gone, no process of the mount is left (over SSH: on
@@ -167,6 +172,7 @@ test_backup_hooks.py  hook × course, hooks that skip the backup
 test_backup_cancel.py  the cancels only a backup has
 test_delete_cancel.py  a cancel that reaches a delete which has done its work
 test_restore.py       a restore from an encrypted repository, the cancels only a restore has
+test_restore_check.py  the restore check: its three modes, and its cancels
 test_restore_hooks.py  pre- and post-restore hook × course
 test_mount.py         archive mounts: read, unmount, busy, refused, timed out
 test_check_notifications.py  who hears of a check that failed or was cancelled
