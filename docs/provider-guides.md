@@ -138,6 +138,33 @@ Typical flow:
 | `Permission denied (publickey)` | The key is not on the BorgBase account, or it has no access to this repository.                | Add the key under SSH Keys, then grant it Full access on the repository's Access tab. |
 | `Connection timed out`          | The host was entered as `borgbase.com` or the account name instead of the repository host.     | Use the per-repository host from the URL, for example `abcd.repo.borgbase.com`.       |
 
+## ServerCrate
+
+[ServerCrate](https://servercrate.net/borg-backup-hosting/) repositories are SSH
+repositories with a restricted key and no shell. The URL looks like this:
+
+```text
+ssh://ACCOUNT@borg.servercrate.net/./repo
+```
+
+Map it into Borg UI like this:
+
+```text
+Host: borg.servercrate.net
+Port: 22
+Username: ACCOUNT
+Default path: /./repo
+Repository path: /./repo
+```
+
+Paste the Borg UI public key in the ServerCrate portal when you create the
+repository. Leave SFTP deployment mode off.
+
+The backup key is append-only. Turn off scheduled prune and compact for this
+repository: with the backup key they free no space, and a prune can hide
+archives from the list. Prune with the separate prune key, inside the time
+window you open in the portal.
+
 ## Hetzner Storage Box
 
 Hetzner Storage Box repositories need explicit mapping because Borg access uses
