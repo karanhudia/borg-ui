@@ -2,7 +2,8 @@
 a hook that succeeds, one that fails, a cancel while the hook runs, and a
 pre-backup hook that skips the backup.
 
-A cancel during a pre-backup hook cancels the backup. A post-backup hook
+A cancel during a pre-backup hook cancels the backup and ends the hook with
+the command it is running. A post-backup hook
 runs after the backup is done: the job reads `completed` by then, a cancel
 is refused, and the hook is left to end by itself.
 
@@ -30,6 +31,7 @@ from tests.borg_ops.scenarios import (
 CASE_AXES = {
     "hook": ("pre", "post"),
     "course": ("success", "failure", "cancel"),
+    "child": ("pre-cancel_child",),
     "skip": ("pre-skip", "pre-failure_then_skip"),
 }
 
@@ -59,6 +61,28 @@ def hook_script(hook: str, course: str, marker, release) -> str:
     else:
         body, code = "echo 'hook line one'; echo 'hook line two'", 0
     return f"#!/bin/sh\necho $$ > {marker}\n{body}\necho done > {marker}\nexit {code}\n"
+
+
+def hook_with_child(marker, child) -> str:
+    """A hook that runs a command of five minutes, far longer than a case
+    waits for its end. The command writes its PID to `child`. Its output goes
+    elsewhere, so the hook's pipes say nothing about it."""
+    command = f"sh -c 'echo $$ > {child}; exec sleep 300' > /dev/null 2>&1"
+    return f"#!/bin/sh\necho $$ > {marker}\n{command}\necho done > {marker}\n"
+
+
+def hook_that_looks_for(marker, child, heard, variable: str) -> str:
+    """A post hook that writes the result it is told and whether the shell or
+    the command of `hook_with_child` still runs when it starts."""
+    return (
+        "#!/bin/sh\nstate=ended\n"
+        f"for pid in $(cat {marker} {child}); do\n"
+        "  status=/proc/$pid/status\n"
+        # a zombie has ended
+        "  if [ -e $status ] && ! grep -q '^State:.*Z' $status; then state=running; fi\n"
+        "done\n"
+        f'echo "${variable} $state" > {heard}\n'
+    )
 
 
 def attach_hook(
@@ -136,6 +160,40 @@ def test_backup_hook(driver, api, make_repo, borg_control, workdir, hook, course
         assert_left_clean(driver, api, repo, borg, BACKUP, job_id, archives)
     finally:
         end_process(hook_pid)
+
+
+def test_cancel_ends_the_command_of_a_pre_backup_hook(
+    driver, api, make_repo, borg_control, workdir, child
+):
+    """The cancel ends the command the pre-backup hook is running too, and
+    the post-backup hook starts only after that."""
+    repo = make_repo()
+    marker, command, heard = (
+        workdir / f"hook.{name}" for name in ("marker", "child", "heard")
+    )
+    attach_hook(api, repo, "pre", hook_with_child(marker, command))
+    attach_hook(
+        api,
+        repo,
+        "post",
+        hook_that_looks_for(marker, command, heard, "BORG_UI_BACKUP_STATUS"),
+    )
+    borg = borg_control(repo, BACKUP.borg_command)  # only records Borg's PIDs
+    job_id = start(driver, BACKUP, repo)
+    pids = int(wait_for_marker(marker)), int(wait_for_marker(command))
+    try:
+        assert all(map(alive, pids)), "the hook ended before the cancel"
+        assert cancel(api, BACKUP, job_id) == 200
+        assert wait_for_marker(heard) == "failure ended"
+        assert not any(map(alive, pids)), "the cancel left a part of the hook"
+        assert marker.read_text().strip() == str(pids[0]), "the hook ran to its end"
+        finished = api.wait_for_end(job_id, timeout=CANCEL_TIMEOUT)
+        assert finished["status"] == "cancelled", finished["status"]
+        assert_processes_gone(borg)
+        assert_left_clean(driver, api, repo, borg, BACKUP, job_id, 0)
+    finally:
+        for pid in pids:
+            end_process(pid)
 
 
 def cancel_refused_during_post_hook(

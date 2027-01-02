@@ -14,7 +14,8 @@ repository lock, so neither does this shell.
 The repository's restore hooks (#1518) run here, around every restore however
 it was started: a failed pre-restore hook cancels the restore unless the
 repository continues on hook failure, and the post-restore hooks run on every
-way out, so a service a pre-restore hook stopped is started again.
+way out, so a service a pre-restore hook stopped is started again. A cancel
+ends a running pre-restore hook, never a post-restore hook.
 
 A restore whose extract runs on a managed agent goes on through a server
 restart: the run taken up again (`ctx.resumed`) waits on the agent job that
@@ -315,13 +316,7 @@ async def run_restore(ctx) -> Outcome:
         pre = RestoreHookResult()
         await _wait_on_kept_agent_restore(ctx, repository)
     else:
-        pre = await run_restore_hooks(
-            ctx.db,
-            repository,
-            "pre-restore",
-            is_cancelled=ctx.cancelled,
-            **hook_context,
-        )
+        pre = await _run_pre_restore_hooks(ctx, repository, hook_context)
         # The hooks' read ends here, with the rows loaded for what follows.
         await run_transaction_off_loop(ctx.db, lambda: None, keep=kept)
         # a cancel that arrived while the pre-restore hooks ran stops the
@@ -545,6 +540,51 @@ def _verdict(ctx, job: RestoreJobFacade, cancel_requested: bool) -> Outcome:
         result=_side_by_side_result(operation) or None,
         error_message=job.error_message,
     )
+
+
+async def _run_pre_restore_hooks(
+    ctx, repository: Repository, hook_context: dict
+) -> RestoreHookResult:
+    """The pre-restore hooks. A cancel of the restore ends the running one:
+    on the server here, on an agent through `is_cancelled`. Hooks ended that
+    way are no failed hooks."""
+    hooks = run_restore_hooks(
+        ctx.db,
+        repository,
+        "pre-restore",
+        is_cancelled=ctx.cancelled,
+        **hook_context,
+    )
+    if is_agent_executor(repository):
+        return await hooks
+
+    # as a task, so that the cancel can end them
+    hooks = asyncio.create_task(hooks)
+    ended_by_cancel = False
+
+    async def end_hooks(operation_id: int) -> bool:
+        # The watcher stops after this: a second cancellation would cut the
+        # end of the script short.
+        nonlocal ended_by_cancel
+        ended_by_cancel = hooks.cancel()
+        return True
+
+    watcher = asyncio.create_task(cancel_watcher(ctx, end_hooks))
+    try:
+        return await hooks
+    except asyncio.CancelledError:
+        if not ended_by_cancel or asyncio.current_task().cancelling():
+            # this task itself was cancelled
+            raise
+    finally:
+        watcher.cancel()
+    logger.info(
+        "Restore cancelled during its pre-restore hooks",
+        operation_id=ctx.operation_id,
+    )
+    # the cancelled hooks may have left the session mid-write
+    ctx.db.rollback()
+    return RestoreHookResult()
 
 
 async def _execute_restore(ctx, repository, job, params) -> None:
