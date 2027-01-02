@@ -209,7 +209,7 @@ username: admin
 password: admin123
 ```
 
-Change the password immediately after first login. You can set a different first password with `INITIAL_ADMIN_PASSWORD`.
+You have to choose a new password at the first login. Set a different first password with `INITIAL_ADMIN_PASSWORD` if others can reach the port before you sign in.
 
 ## Portainer
 

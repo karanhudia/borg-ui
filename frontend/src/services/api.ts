@@ -7,13 +7,9 @@ import { BASE_PATH } from '@/utils/basePath'
 import { getBrowserTimeZone } from '@/utils/dateUtils'
 import { trackApiError } from '@/utils/analytics'
 import { openUpgradeForRefusal } from '@/utils/upgradeDialog'
-import {
-  API_BASE_URL,
-  buildApiUrl,
-  buildDownloadUrl,
-  getApiBaseUrl,
-} from './remoteBackends/gateway'
+import { API_BASE_URL, buildApiUrl, getApiBaseUrl } from './remoteBackends/gateway'
 import { getActiveBackendTarget } from './remoteBackends/storage'
+import { openDownloadInNewTab, startDownload } from '@/utils/downloadUrl'
 import {
   attachBackendTargetAccessHeaders,
   BACKEND_TARGET_ID_CONFIG_KEY,
@@ -841,8 +837,7 @@ export const backupAPI = {
   cancelJob: (jobId: string) => api.post(`/backup/cancel/${jobId}`),
   retryJob: (jobId: string | number) => api.post(`/backup/jobs/${jobId}/retry`),
   // Download logs as file (only for failed/cancelled backups)
-  downloadLogs: (jobId: string) =>
-    window.open(buildDownloadUrl(`/backup/logs/${jobId}/download`), '_blank'),
+  downloadLogs: (jobId: string) => openDownloadInNewTab(`/backup/logs/${jobId}/download`),
 }
 
 export const archivesAPI = {
@@ -854,12 +849,8 @@ export const archivesAPI = {
       `/archives/${encodeURIComponent(archive)}?repository=${encodeURIComponent(repository)}`
     ),
   downloadFile: (repository: string, archive: string, filePath: string) =>
-    window.location.assign(
-      buildDownloadUrl('/archives/download', {
-        repository,
-        archive,
-        file_path: filePath,
-      })
+    startDownload('/archives/download', { repository, archive, file_path: filePath }, (url) =>
+      window.location.assign(url)
     ),
   rebuild: (repositoryId: number, from: RebuildStage) =>
     api.post<RebuildResponse>(`/repositories/${repositoryId}/rebuild`, { from }),
@@ -1715,7 +1706,7 @@ export const activityAPI = {
   deleteJob: (jobType: string, jobId: string | number) =>
     api.delete(`/activity/${jobType}/${jobId}`),
   downloadLogs: (jobType: string, jobId: number) =>
-    window.open(buildDownloadUrl(`/activity/${jobType}/${jobId}/logs/download`), '_blank'),
+    openDownloadInNewTab(`/activity/${jobType}/${jobId}/logs/download`),
 }
 
 export const configExportImportAPI = {

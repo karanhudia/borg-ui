@@ -40,7 +40,11 @@ from app.utils.ssh_utils import (
     ssh_key_auth_args,
     write_ssh_key_to_tempfile,
 )
-from app.utils.borg_arguments import validate_operand, validate_source
+from app.utils.borg_arguments import (
+    validate_operand,
+    validate_repository_location,
+    validate_source,
+)
 
 logger = structlog.get_logger()
 
@@ -856,10 +860,12 @@ class RemoteBackupService:
             if repository.path.startswith("ssh://") or re.match(
                 r"^[^@]+@[^:]+:.+", repository.path
             ):
-                return repository.path
+                return validate_repository_location(repository.path)
 
             # Get SSH connection details
-            return f"ssh://{connection.username}@{connection.host}:{connection.port}{repository.path}"
+            return validate_repository_location(
+                f"ssh://{connection.username}@{connection.host}:{connection.port}{repository.path}"
+            )
         else:
             raise NotImplementedError(
                 "Local repositories are not yet supported for remote backups. "

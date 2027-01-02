@@ -18,6 +18,7 @@ from app.core.permissions import REPOSITORY_ACTION_RULES
 from app.core.security import (
     get_current_user,
     check_repo_access,
+    require_archive_contents_access,
     require_repository_access_by_path,
 )
 from app.services.log_policy import get_log_save_policy, job_has_logs_by_policy
@@ -57,7 +58,7 @@ from app.utils.ssh_utils import (
     resolve_repo_ssh_key_file,
     resolve_repository_ssh_connection,
 )  # Backward-compatible patch target for tests
-from app.utils.borg_arguments import validate_operand
+from app.utils.borg_arguments import validate_operand, validate_repository_location
 
 logger = structlog.get_logger()
 router = APIRouter()
@@ -127,6 +128,7 @@ def _restore_job_logs_visible(job: Any, log_save_policy: str, logs: Any) -> bool
 
 
 def _build_repo_env(repo: Repository, db: Session):
+    validate_repository_location(repo.path)
     temp_key_file = resolve_repo_ssh_key_file(repo, db)
     ssh_opts = get_standard_ssh_opts(
         include_key_path=temp_key_file,
@@ -270,6 +272,7 @@ async def preview_restore(
             restore_request.repository,
             RESTORE_ROLE,
         )
+        require_archive_contents_access(db, current_user, repo)
         if is_agent_executor(repo):
             # The preview is Borg's extract dry run: on the agent, never on
             # the server.
@@ -334,6 +337,7 @@ def start_restore(
                 detail={"key": "backend.errors.restore.repositoryNotFound"},
             )
         check_repo_access(db, current_user, repository, RESTORE_ROLE)
+        require_archive_contents_access(db, current_user, repository)
         _require_allowed_local_destination(restore_request, repository, current_user)
 
         # Determine execution_mode based on repository_type + destination_type
@@ -376,6 +380,7 @@ def start_restore(
                 "paths": list(restore_request.paths),
                 "restore_layout": restore_request.restore_layout,
                 "existing_files": restore_request.existing_files,
+                "confine_to_mounts": current_user.role != "admin",
                 "path_metadata": [
                     _restore_path_metadata_to_dict(item)
                     for item in restore_request.path_metadata

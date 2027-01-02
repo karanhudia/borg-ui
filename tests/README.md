@@ -168,10 +168,10 @@ docker run -d --name borgui-e2e-sshd -p 127.0.0.1:2223:2222 -v "$PWD/tests/e2e:/
 #    sshd drops the login with "Too many authentication failures".
 export E2E_DATA=$(mktemp -d)
 env -u SSH_AUTH_SOCK DATA_DIR=$E2E_DATA DATABASE_URL=sqlite:///$E2E_DATA/test.db \
-  SECRET_KEY=e2e-local ACTIVATION_SERVICE_URL= uvicorn app.main:app --port 8082
+  INITIAL_ADMIN_PASSWORD=e2e-password SECRET_KEY=e2e-local ACTIVATION_SERVICE_URL= uvicorn app.main:app --port 8082
 
 # 4. In another shell
-cd frontend && npx playwright install chromium && E2E_SSH_PORT=2223 npm run test:e2e
+cd frontend && npx playwright install chromium && INITIAL_ADMIN_PASSWORD=e2e-password E2E_SSH_PORT=2223 npm run test:e2e
 ```
 
 To rerun, start again from step 3 with a new data dir and empty the target's

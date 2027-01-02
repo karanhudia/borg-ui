@@ -26,7 +26,7 @@ Default credentials:
 admin / admin123
 ```
 
-Change the password in Settings > Account.
+Borg UI asks for a new password at the first login.
 
 For your first backup, the easiest path is **New backup** at the top of the
 sidebar. See [Quick Start](quick-start). The rest of this guide walks through

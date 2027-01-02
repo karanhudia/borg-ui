@@ -59,9 +59,12 @@ from app.core.oidc import (
     verify_id_token,
     verify_oidc_state_token,
 )
+from app.api.remote_clients import REMOTE_TARGET_AUTH_HEADER
 from app.core.security import (
     authenticate_user,
     BcryptPassword,
+    create_url_token,
+    URL_TOKEN_EXPIRE_SECONDS,
     create_login_challenge_token,
     create_totp_setup_token,
     get_current_user,
@@ -70,6 +73,8 @@ from app.core.security import (
     decrypt_secret,
     encrypt_secret,
     get_password_hash,
+    DEFAULT_ADMIN_PASSWORD,
+    must_replace_default_password,
     require_browser_session,
     update_user_password,
     taken_user_key,
@@ -134,6 +139,15 @@ class Token(BaseModel):
     must_change_password: bool = False
     totp_required: bool = False
     login_challenge_token: Optional[str] = None
+
+
+class UrlTokenRequest(BaseModel):
+    remote_client_id: Optional[str] = None
+
+
+class UrlTokenResponse(BaseModel):
+    token: str
+    expires_in: int
 
 
 class AuthConfig(BaseModel):
@@ -2272,6 +2286,31 @@ async def refresh_token(
     }
 
 
+@router.post("/url-token", response_model=UrlTokenResponse)
+def issue_url_token(
+    request: Request,
+    payload: Optional[UrlTokenRequest] = None,
+    current_user: User = Depends(require_browser_session),
+):
+    """A short-lived token for URLs the browser opens without headers: the
+    event stream and downloads. It belongs to the caller's login session and
+    ends with it. For a remote client it carries the client's authorization
+    from this request's header, so that never enters a URL."""
+    remote_client_id = payload.remote_client_id if payload else None
+    remote_authorization = (
+        request.headers.get(REMOTE_TARGET_AUTH_HEADER) if remote_client_id else None
+    )
+    return {
+        "token": create_url_token(
+            current_user.username,
+            session_id=current_session_id(request),
+            remote_client_id=remote_client_id,
+            remote_authorization=remote_authorization,
+        ),
+        "expires_in": URL_TOKEN_EXPIRE_SECONDS,
+    }
+
+
 @router.get("/totp", response_model=TotpStatusResponse)
 def get_totp_status(current_user: User = Depends(get_current_user)):
     return {
@@ -2889,6 +2928,12 @@ def change_password(
             detail={"key": "backend.errors.auth.currentPasswordIncorrect"},
         )
 
+    if password_data.new_password == DEFAULT_ADMIN_PASSWORD:
+        raise HTTPException(
+            status_code=400,
+            detail={"key": "backend.errors.auth.defaultPasswordMustChange"},
+        )
+
     # Update password, unless it was changed since the check, and clear the
     # must_change_password flag with it
     if not update_user_password(
@@ -2909,11 +2954,17 @@ def change_password(
 
 
 @router.post("/password-setup/skip", response_model=PasswordSetupCompleteResponse)
-async def skip_password_setup(
+def skip_password_setup(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Mark the first-login password setup step as completed without changing the password."""
+    """Mark the first-login password setup step as completed without changing the password.
+    Not with the documented default password, which anyone can look up."""
+    if must_replace_default_password(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"key": "backend.errors.auth.defaultPasswordMustChange"},
+        )
     current_user.must_change_password = False
     db.commit()
 

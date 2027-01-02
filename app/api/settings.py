@@ -19,6 +19,7 @@ from app.services import analytics_sender, backup_monitoring_service
 from app.core.authorization import authorize_request
 from app.core.security import (
     BcryptPassword,
+    DEFAULT_ADMIN_PASSWORD,
     encrypt_secret,
     get_current_user,
     get_current_admin_user,
@@ -1798,6 +1799,12 @@ def change_password(
             raise HTTPException(
                 status_code=400,
                 detail={"key": "backend.errors.auth.currentPasswordIncorrect"},
+            )
+
+        if password_data.new_password == DEFAULT_ADMIN_PASSWORD:
+            raise HTTPException(
+                status_code=400,
+                detail={"key": "backend.errors.auth.defaultPasswordMustChange"},
             )
 
         # Update password, unless it was changed since the check, and clear

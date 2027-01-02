@@ -25,6 +25,7 @@ EnvironmentFile=@ENV_FILE@
 # the env file because the env file is written once and never rewritten, so an
 # install made before this existed would not pick it up on upgrade.
 Environment=OPENSSL_armcap=0
+Environment=PYTHONNOUSERSITE=1
 Environment=PATH=@PREFIX@/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WorkingDirectory=@PREFIX@/current
 # One virtualenv per release, so an upgrade builds the new environment while

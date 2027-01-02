@@ -171,6 +171,7 @@ class TestRestoreServiceRouting:
             restore_layout="preserve_path",
             path_metadata=None,
             existing_files="refuse",
+            confine_to_mounts=False,
         )
 
     @pytest.mark.unit

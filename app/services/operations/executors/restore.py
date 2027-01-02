@@ -569,6 +569,9 @@ async def _execute_restore(ctx, repository, job, params) -> None:
             restore_layout=params.get("restore_layout") or RESTORE_LAYOUT_PRESERVE_PATH,
             path_metadata=list(params.get("path_metadata") or []),
             existing_files=params.get("existing_files") or "refuse",
+            # Absent on a restore queued before this was recorded: then the
+            # stricter rule applies.
+            confine_to_mounts=params.get("confine_to_mounts", True),
         )
     finally:
         watcher.cancel()

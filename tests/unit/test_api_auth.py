@@ -580,6 +580,7 @@ class TestPasswordSetupFlow:
         self, test_client: TestClient, admin_headers, admin_user, test_db
     ):
         admin_user.must_change_password = True
+        admin_user.password_hash = get_password_hash("chosen-by-the-operator")
         test_db.commit()
 
         response = test_client.post(

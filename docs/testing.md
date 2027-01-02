@@ -153,9 +153,13 @@ trusted visual publisher keeps its separate serialization and permissions.
 
 Smoke tests need a running Borg UI instance.
 
+The default password only lets a login replace it, so set `INITIAL_ADMIN_PASSWORD`
+of the service in `docker-compose.yml` before its first start, and give the tests
+the same value:
+
 ```bash
 docker compose up -d --build
-python3 tests/smoke/run_core_smoke.py --url http://localhost:8081
+INITIAL_ADMIN_PASSWORD=your-secure-password python3 tests/smoke/run_core_smoke.py --url http://localhost:8081
 ```
 
 Run broader suites when touching backup, restore, repository, archive, SSH, or scheduling behavior.

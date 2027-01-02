@@ -29,7 +29,7 @@ The first admin user is created with:
 admin / admin123
 ```
 
-Change the password after first login. For new deployments, set a stronger first password:
+The first login with `admin123` has to replace it: until then the account can do nothing else, in the web UI and over the API. Whoever signs in first chooses the new password, so set your own first password before Borg UI can be reached from a network:
 
 ```yaml
 environment:

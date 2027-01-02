@@ -25,7 +25,7 @@ class Api:
         self.base_url = base_url.rstrip("/")
         self.session = requests.Session()
 
-    def login(self, username: str = "admin", password: str = "admin123") -> None:
+    def login(self, username: str = "admin", password: str = "borg-ops-admin") -> None:
         response = self.session.post(
             f"{self.base_url}/api/auth/login",
             data={"username": username, "password": password},

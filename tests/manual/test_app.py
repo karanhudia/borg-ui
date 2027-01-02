@@ -7,6 +7,7 @@ Tests all core functionality including API endpoints, authentication, routing, a
 import requests
 import json
 import sys
+import os
 from typing import Dict, Any
 
 
@@ -160,7 +161,10 @@ class BorgWebUITester:
         """Test authentication flow"""
         try:
             # Test login with correct credentials
-            login_data = {"username": "admin", "password": "admin123"}
+            login_data = {
+                "username": "admin",
+                "password": os.environ.get("INITIAL_ADMIN_PASSWORD") or "admin123",
+            }
             response = self.session.post(
                 f"{self.base_url}/api/auth/login", data=login_data, timeout=5
             )

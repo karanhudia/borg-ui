@@ -11,11 +11,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.config import get_runtime_app_version
+from app.config import get_runtime_app_version, settings
 from app.core.security import (
     get_current_admin_user,
     get_current_download_admin_user,
     require_any_role,
+    decode_url_token,
+    url_token_remote_authorization,
+    warn_access_token_in_url,
 )
 from app.database.database import get_db
 from app.database.models import RemoteBackendClient, User
@@ -227,14 +230,57 @@ def _compare_backend_versions(
     return "compatible", f"Borg UI {backend_version} is compatible with this frontend."
 
 
-def _extract_remote_target_auth(request: Request) -> Optional[str]:
+# What URL tokens are issued for, as paths on the remote server.
+_URL_TOKEN_PROXY_PATHS = re.compile(
+    r"api/(?:events/stream"
+    r"|(?:[\w-]+/)+download(?:-folder)?"
+    r"|rclone/oauth/sessions/[\w-]+/authorize)"
+)
+
+
+def _may_use_carried_authorization(request: Request, user: User) -> bool:
+    """Only for a GET by the user the URL token was issued to, of a route that
+    browsers open without headers. With logins of our own the token itself
+    must sign the request in: a header would be used instead of it, and the
+    token's login session not checked."""
+    payload = decode_url_token(request.query_params.get("token"))
+    if payload is None or payload["sub"] != user.username:
+        return False
+    own_logins = not (
+        settings.disable_authentication or settings.allow_insecure_no_auth
+    )
+    header = request.headers.get(AUTH_TOKEN_HEADER) or request.headers.get(
+        "Authorization"
+    )
+    return (
+        request.method == "GET"
+        and not (own_logins and (header or "").startswith("Bearer "))
+        and _URL_TOKEN_PROXY_PATHS.fullmatch(
+            request.path_params.get("path", "").lstrip("/")
+        )
+        is not None
+    )
+
+
+def _extract_remote_target_auth(
+    request: Request, client_id: str, user: User
+) -> Optional[str]:
     header_value = request.headers.get(REMOTE_TARGET_AUTH_HEADER)
     if header_value:
         return header_value
 
+    # A URL token issued for this client carries the client's authorization.
+    if _may_use_carried_authorization(request, user):
+        carried = url_token_remote_authorization(
+            request.query_params.get("token"), client_id
+        )
+        if carried:
+            return carried
+
     token = request.query_params.get(REMOTE_TARGET_AUTH_QUERY_PARAM)
     if not token:
         return None
+    warn_access_token_in_url(request)
     return token if token.startswith("Bearer ") else f"Bearer {token}"
 
 
@@ -430,12 +476,12 @@ def update_remote_client_health(
 async def check_remote_client(
     client_id: str,
     request: Request,
-    _: User = Depends(get_current_admin_user),
+    current_user: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):
     client = _get_client_or_404(db, client_id)
     checked_at = datetime.now(timezone.utc)
-    remote_auth = _extract_remote_target_auth(request)
+    remote_auth = _extract_remote_target_auth(request, client_id, current_user)
 
     try:
         system_info = await _fetch_remote_system_info(client, remote_auth)
@@ -489,7 +535,7 @@ async def proxy_remote_client_request(
     require_any_role(current_user, "admin")
     client = _get_client_or_404(db, client_id)
     target_url = f"{client.web_base_url.rstrip('/')}/{path.lstrip('/')}"
-    remote_auth = _extract_remote_target_auth(request)
+    remote_auth = _extract_remote_target_auth(request, client_id, current_user)
     # Give the pooled connection back before waiting on the agent: each
     # in-flight proxy request held one and exhausted the pool (10 + 20).
     db.close()

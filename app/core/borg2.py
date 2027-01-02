@@ -63,7 +63,11 @@ from app.utils.repository_paths import (  # noqa: F401  (URL rules re-exported)
 from app.utils.ssh_host_keys import host_key_ssh_opts
 from app.utils.ssh_paths import apply_ssh_command_prefix
 from app.utils.ssh_utils import public_key_only_ssh_args
-from app.utils.borg_arguments import validate_operand, validate_source
+from app.utils.borg_arguments import (
+    validate_operand,
+    validate_repository_location,
+    validate_source,
+)
 
 logger = structlog.get_logger()
 
@@ -221,11 +225,15 @@ def borg2_repository_url_refusal(repository: Optional[str]) -> Optional[str]:
     """Why Borg 2 must not be run on this repository URL, or None."""
     if (repository or "").strip().lower().startswith("rest://"):
         return REMOVED_REPOSITORY_URL_MESSAGE
+    try:
+        validate_repository_location(repository)
+    except ValueError as exc:
+        return str(exc)
     return None
 
 
 def ensure_borg2_repository_url(repository: Optional[str]) -> None:
-    """Raise ValueError for a repository URL Borg 2 would misread."""
+    """Raise ValueError for a repository URL Borg 2 must not be run on."""
     refusal = borg2_repository_url_refusal(repository)
     if refusal:
         raise ValueError(refusal)

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from typing import Any, Optional
 import structlog
 
+from app.api.repositories import _reject_unsafe_repository_location
 from app.core.security import require_role_dependency
 from app.database.database import (
     end_read_keeping_loaded,
@@ -238,6 +239,7 @@ def _resolve_repository_target(
 ) -> tuple[str, Optional[int]]:
     repo_path = path.strip()
     if not connection_id:
+        _reject_unsafe_repository_location(repo_path)
         # Borg 2 reads Borg 1's `[user@]host:path` as a local directory.
         host = borg1_ssh_address_host(repo_path)
         if host is not None:
@@ -256,6 +258,8 @@ def _resolve_repository_target(
             status_code=404,
             detail={"key": "backend.errors.repo.sshConnectionNotFound"},
         )
+    # A row from before the user and host were checked on input.
+    _reject_unsafe_repository_location(f"ssh://{conn.username}@{conn.host}")
 
     return (
         borg2_ssh_repository_url(

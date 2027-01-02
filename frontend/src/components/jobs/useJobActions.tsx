@@ -12,7 +12,7 @@ import DeleteJobDialog from '../DeleteJobDialog'
 import RetryJobDialog from '../RetryJobDialog'
 import LockErrorDialog from '../LockErrorDialog'
 import { activityAPI, repositoriesAPI } from '../../services/api'
-import { buildDownloadUrl } from '@/utils/downloadUrl'
+import { startDownload } from '@/utils/downloadUrl'
 import { getApiErrorDetail } from '../../utils/apiErrors'
 import { translateBackendKey } from '../../utils/translateBackendKey'
 import { downloadArchiveFile } from '../../utils/downloadArchiveFile'
@@ -143,14 +143,15 @@ export function useJobActions<T extends Job = Job>({
     } else {
       // Default implementation: use activity API endpoint
       const jobType = job.type || 'backup'
-      const url = buildDownloadUrl(`/activity/${jobType}/${job.id}/logs/download`)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${jobType}-${job.id}-logs.txt`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      toast.success(t('backupJobsTable.toasts.downloadingLogs'))
+      void startDownload(`/activity/${jobType}/${job.id}/logs/download`, {}, (url) => {
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `${jobType}-${job.id}-logs.txt`
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        toast.success(t('backupJobsTable.toasts.downloadingLogs'))
+      })
     }
   }
 

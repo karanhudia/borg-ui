@@ -8,6 +8,9 @@ import type { RcloneOAuthSession, RcloneProvider } from '../../../services/api'
 
 vi.mock('../../shared/CodeEditor', () => ({ default: () => null }))
 
+const { buildDownloadUrl } = vi.hoisted(() => ({ buildDownloadUrl: vi.fn() }))
+vi.mock('../../../utils/downloadUrl', () => ({ buildDownloadUrl }))
+
 const provider: RcloneProvider = {
   type: 'drive',
   label: 'Google Drive',
@@ -56,6 +59,7 @@ async function startPolling(errorSession: RcloneOAuthSession) {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await i18n.changeLanguage('en')
 })
 
@@ -83,5 +87,72 @@ describe('RcloneRemoteDialog authorization polling failures', () => {
     await i18n.changeLanguage('de')
     await startPolling({ ...pendingSession, status: 'failed', error: 'Legacy provider failure' })
     expect(screen.getByText('Legacy provider failure')).toBeInTheDocument()
+  })
+})
+
+describe('RcloneRemoteDialog authorization page', () => {
+  const path = '/rclone/oauth/sessions/polling-test/authorize'
+
+  async function clickLink() {
+    const user = userEvent.setup()
+    // No tab right after the start, as with a popup blocker: the link stays.
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderWithProviders(
+      <RcloneRemoteDialog
+        open
+        providers={[provider]}
+        initialRemote={{
+          name: 'cloud',
+          provider: 'drive',
+          config_source: 'managed',
+          redacted_config: { type: 'drive', token: '' },
+        }}
+        onClose={() => {}}
+        onCreate={() => {}}
+        onStartOAuth={async () => ({ ...pendingSession, authorization_url: path })}
+        onGetOAuthSession={async () => pendingSession}
+      />
+    )
+    await user.click(
+      screen.getByRole('button', {
+        name: String(i18n.t('wizard.location.rcloneOAuthStartBorgUi')),
+      })
+    )
+    const link = await screen.findByRole('button', {
+      name: String(i18n.t('wizard.location.rcloneOAuthOpen')),
+    })
+    expect(buildDownloadUrl).not.toHaveBeenCalled()
+    const tab = { opener: {}, location: { href: '' }, close: vi.fn() }
+    open.mockClear()
+    open.mockReturnValue(tab as unknown as Window)
+    await user.click(link)
+    return { open, tab }
+  }
+
+  it('opens the tab at the click and fills it once the URL token arrives', async () => {
+    let arrive: (url: string) => void = () => {}
+    buildDownloadUrl.mockReset()
+    buildDownloadUrl.mockReturnValue(new Promise<string>((resolve) => (arrive = resolve)))
+
+    const { open, tab } = await clickLink()
+
+    expect(open).toHaveBeenCalledWith('', '_blank')
+    expect(tab.opener).toBeNull()
+    expect(tab.location.href).toBe('')
+    arrive('/api/x?token=url-token')
+    await waitFor(() => expect(tab.location.href).toBe('/api/x?token=url-token'))
+    expect(buildDownloadUrl).toHaveBeenCalledWith(path)
+  })
+
+  it('closes the tab and shows an error when the URL token cannot be fetched', async () => {
+    buildDownloadUrl.mockReset()
+    buildDownloadUrl.mockRejectedValue(new Error('401'))
+
+    const { tab } = await clickLink()
+
+    await waitFor(() => expect(tab.close).toHaveBeenCalled())
+    expect(
+      await screen.findByText(String(i18n.t('wizard.location.rcloneOAuthFailed')))
+    ).toBeInTheDocument()
   })
 })

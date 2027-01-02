@@ -9,7 +9,7 @@ import structlog
 from app.database.models import User, Repository, SystemSettings, AgentJob
 from app.database.database import end_read_loaded, get_db
 from app.api.auth import get_current_user
-from app.core.security import check_repo_access
+from app.core.security import check_repo_access, require_archive_contents_access
 from app.core.borg_router import BorgRouter
 from app.services.agent_job_dispatcher import dispatch_agent_job_best_effort
 from app.services.archive_browse_service import (
@@ -25,6 +25,7 @@ from app.services.repository_executor import (
     queue_agent_repository_operation_job,
     wait_for_agent_repository_operation_job,
 )
+from app.utils.borg_arguments import validate_repository_location
 from app.utils.borg_env import (
     get_standard_ssh_opts,
     REQUEST_LOCK_WAIT,
@@ -70,6 +71,7 @@ ITEM_SIZE_ESTIMATE = 200  # Average bytes per item in memory (conservative estim
 
 
 def _build_repo_env(repo: Repository, db: Session):
+    validate_repository_location(repo.path)
     temp_key_file = resolve_repo_ssh_key_file(repo, db)
     ssh_opts = get_standard_ssh_opts(
         include_key_path=temp_key_file,
@@ -215,6 +217,7 @@ async def browse_archive_contents(
         # Browsing an archive exposes its file tree and per-file metadata, so it
         # needs the same repo-scoped gate as the archive/repository endpoints.
         check_repo_access(db, current_user, repository, "viewer")
+        require_archive_contents_access(db, current_user, repository)
 
         # Get memory limit settings from database
         settings = db.query(SystemSettings).first()

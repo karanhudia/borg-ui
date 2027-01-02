@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database.models import BackupPlan, BackupPlanRepository, Repository, User
+from app.services.self_restore_swap import PAYLOAD, ROLLBACK
 
 THIS_MACHINE_ROLE = "this_machine"
 # Set by setup around its calls to the create routes, which store it on the
@@ -59,6 +60,9 @@ LIVE_DATABASE_EXCLUDES = ("**/borg.db", "**/borg.db-wal", "**/borg.db-shm")
 # User plans that reach the Borg UI data volume never take the self-backup
 # staging folder (a database copy and config export).
 STAGING_EXCLUDE = "**/self-backup/staging"
+# Nor what a Borg UI restore keeps for a rollback: the previous database and
+# secret key.
+APP_STATE_EXCLUDES = (STAGING_EXCLUDE, f"**/{ROLLBACK}/*/{PAYLOAD}")
 HOST_EXCLUDES = ("var/lib/docker/overlay2", "var/lib/docker/image")
 # How many folders (borg-ui, borg-ui-2, ...) setup looks at before it gives up.
 MAX_SNAPSHOT_FOLDERS = 100

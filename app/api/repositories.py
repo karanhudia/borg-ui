@@ -198,6 +198,7 @@ from app.utils.borg_flags import (
     borg_flags_validator,
     parse_borg_flags,
 )
+from app.utils.borg_arguments import validate_repository_location
 from app.utils.borg_env import (
     build_repository_borg_env,
     effective_repository_remote_path,
@@ -374,6 +375,9 @@ def get_connection_details(connection_id: int, db: Session) -> Dict[str, Any]:
                 "params": {"id": connection_id},
             },
         )
+
+    # A row from before the user and host were checked on input.
+    _reject_unsafe_repository_location(f"ssh://{connection.username}@{connection.host}")
 
     return {
         "host": connection.host,
@@ -1689,6 +1693,20 @@ def _uses_borg2_payload(data: Union[RepositoryCreate, RepositoryImport]) -> bool
     return requested_version == 2 or data.encryption in V2_ONLY_ENCRYPTION_MODES
 
 
+def _reject_unsafe_repository_location(path: Optional[str]) -> None:
+    """Refuse a location ssh could read as an option when Borg opens it."""
+    try:
+        validate_repository_location(path)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "key": "backend.errors.repo.verificationFailed",
+                "params": {"error": str(exc)},
+            },
+        ) from exc
+
+
 def _reject_borg2_only_url_for_borg1(
     path: Optional[str],
     *,
@@ -2841,6 +2859,7 @@ async def _create_agent_repository_record(
     # Borg 2 by version or by a Borg-2-only encryption, as the server path
     # decides; the row and the agent's jobs carry this major.
     borg_version = 2 if _uses_borg2_payload(repo_data) else 1
+    _reject_unsafe_repository_location(repo_data.path)
     _reject_borg2_only_url_for_borg1(
         repo_data.path,
         borg2=borg_version == 2,
@@ -5869,6 +5888,8 @@ async def update_repository(
                 )
             # The form sends the path with every edit; only a new one is checked.
             if raw_path != repository.path:
+                if not target_connection_id:
+                    _reject_unsafe_repository_location(raw_path)
                 _reject_borg2_only_url_for_borg1(
                     raw_path,
                     borg2=is_borg2(repository),

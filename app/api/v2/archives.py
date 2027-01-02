@@ -34,6 +34,7 @@ from app.core.security import (
     check_repo_access,
     get_current_user,
     get_current_download_user,
+    require_archive_contents_access,
 )
 from app.core.features import require_feature
 from app.core.borg2 import (
@@ -294,6 +295,8 @@ async def get_archive_info(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     repo = _get_v2_repo(repository, db, current_user)
+    if include_files:
+        require_archive_contents_access(db, current_user, repo)
     archive_selector = _get_archive_selector(archive_id)
     # A server repository's Borg environment, for both calls of the answer:
     # the session's read ends before the first.
@@ -471,6 +474,7 @@ async def get_archive_contents(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     repo = _get_v2_repo(repository, db, current_user)
+    require_archive_contents_access(db, current_user, repo)
     archive_selector = _get_archive_selector(archive_id)
     fast_browse = is_fast_browse_enabled(db)
     cache_key = _get_browse_cache_key(archive_id, path)
@@ -663,6 +667,7 @@ async def download_file_from_archive(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     repo = _get_v2_repo(repository, db, current_user)
+    require_archive_contents_access(db, current_user, repo)
     archive_selector = _get_archive_selector(archive)
     try:
         if is_agent_executor(repo):
@@ -731,6 +736,7 @@ async def download_folder_from_archive(
             detail="directory_path is required",
         )
     repo = _get_v2_repo(repository, db, current_user)
+    require_archive_contents_access(db, current_user, repo)
     archive_selector = _get_archive_selector(archive)
     try:
         if is_agent_executor(repo):

@@ -6104,6 +6104,7 @@
         "emailAlreadyRegistered": "E-Mail-Adresse bereits registriert",
         "failedUpdatePassword": "Passwort konnte nicht aktualisiert werden",
         "inactiveUser": "Konto ist inaktiv",
+        "defaultPasswordMustChange": "Ersetzen Sie zuerst das Standardpasswort. Bis dahin kann dieses Konto nur sein Passwort ändern.",
         "incorrectCredentials": "Falscher Benutzername oder Passwort",
         "notEnoughPermissions": "Nicht genügend Berechtigungen",
         "userNotFound": "Benutzer nicht gefunden",
@@ -6664,6 +6665,7 @@
       "thisMachine": {
         "confirmDelete": "Dieser Plan oder dieses Repository schützt diesen Rechner und Borg UI selbst. Bestätige, um es trotzdem zu löschen.",
         "adminRequired": "Nur ein Admin kann ändern, was der Plan „Dieser Rechner“ sichert.",
+        "archivesAdminOnly": "Nur ein Admin kann Archive lesen, die Borg UIs eigene Daten enthalten.",
         "setupInProgress": "Der Schutz für diesen Rechner wird bereits eingerichtet. Lade die Seite gleich neu.",
         "nameTaken": "Ein Plan oder Repository mit dem Namen „Dieser Rechner“ existiert bereits oder nutzt den Ordner, den Dieser Rechner braucht. Benenne ihn um oder verschiebe ihn und versuche es erneut.",
         "notSetUp": "Dieser Rechner ist noch nicht eingerichtet.",

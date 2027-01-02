@@ -17,6 +17,7 @@ from app.database.database import SessionLocal
 from app.database.models import SystemSettings
 from app.config import settings
 from app.services.process_cancel import communicate_or_kill
+from app.utils.borg_arguments import validate_repository_location
 from app.utils.borg_env import (
     repository_borg_env,
     setup_borg_env,
@@ -163,6 +164,7 @@ class RepositoryService:
             return {"success": False, "error": str(exc)}
 
     async def export_keyfile(self, repository, output_path: str) -> Dict[str, Any]:
+        validate_repository_location(repository.path)
         if repository.path.startswith("ssh://"):
             # `key export` opens the repository, so it needs the SSH key of the
             # repository's connection, as every other command on it does.

@@ -14,8 +14,13 @@ import { translateBackendKey } from '../utils/translateBackendKey'
  */
 export default function PasswordSetupCard({ onComplete }: { onComplete: () => void }) {
   const { t } = useTranslation()
-  const { canChangePasswordFromRecentLogin, changePasswordFromRecentLogin, skipPasswordSetup } =
-    useAuth()
+  const {
+    canChangePasswordFromRecentLogin,
+    changePasswordFromRecentLogin,
+    skipPasswordSetup,
+    signedInWithDefaultPassword,
+    logout,
+  } = useAuth()
   const { trackAuth, EventAction } = useAnalytics()
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -64,6 +69,9 @@ export default function PasswordSetupCard({ onComplete }: { onComplete: () => vo
       toast.error(
         translateBackendKey(getApiErrorDetail(error)) || t('common.errors.unexpectedError')
       )
+      // After a page reload the password typed at sign-in is gone, and the form
+      // needs it: with the default password, signing in again is the way on.
+      if (!canChangePasswordFromRecentLogin) void logout()
     },
   })
 
@@ -87,7 +95,7 @@ export default function PasswordSetupCard({ onComplete }: { onComplete: () => vo
   }
 
   const handleSkip = () => {
-    void skipSetupMutation.mutateAsync()
+    skipSetupMutation.mutate()
   }
 
   return (
@@ -284,32 +292,36 @@ export default function PasswordSetupCard({ onComplete }: { onComplete: () => vo
           </button>
 
           {/* Skip */}
-          <button
-            type="button"
-            onClick={handleSkip}
-            disabled={isLoading}
-            style={{
-              width: '100%',
-              padding: '11px 20px',
-              borderRadius: 8,
-              border: '1px solid rgba(255,255,255,0.12)',
-              background: 'transparent',
-              color: '#cbd5e1',
-              fontSize: 14,
-              fontWeight: 600,
-              cursor: isLoading ? 'not-allowed' : 'pointer',
-              fontFamily: 'inherit',
-            }}
-          >
-            {skipSetupMutation.isPending ? t('common.loading') : t('firstLoginSetup.skip')}
-          </button>
+          {!signedInWithDefaultPassword && (
+            <button
+              type="button"
+              onClick={handleSkip}
+              disabled={isLoading}
+              style={{
+                width: '100%',
+                padding: '11px 20px',
+                borderRadius: 8,
+                border: '1px solid rgba(255,255,255,0.12)',
+                background: 'transparent',
+                color: '#cbd5e1',
+                fontSize: 14,
+                fontWeight: 600,
+                cursor: isLoading ? 'not-allowed' : 'pointer',
+                fontFamily: 'inherit',
+              }}
+            >
+              {skipSetupMutation.isPending ? t('common.loading') : t('firstLoginSetup.skip')}
+            </button>
+          )}
         </div>
       </form>
 
       {/* Skip hint */}
-      <p style={{ margin: '16px 0 0', fontSize: 12, color: '#4a5568', textAlign: 'center' }}>
-        {t('firstLoginSetup.skipHint')}
-      </p>
+      {!signedInWithDefaultPassword && (
+        <p style={{ margin: '16px 0 0', fontSize: 12, color: '#4a5568', textAlign: 'center' }}>
+          {t('firstLoginSetup.skipHint')}
+        </p>
+      )}
     </>
   )
 }

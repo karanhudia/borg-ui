@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -74,10 +75,59 @@ def _remove(path: Path) -> None:
         path.unlink()
 
 
+def _mode_not_set(path: Path, mode: int, exc: OSError) -> None:
+    """Never stops start-up; a filesystem without modes is no news."""
+    if exc.errno not in UNSUPPORTED:
+        log.warning(
+            "Could not make %s owner-only (%s); set mode %o by hand.",
+            path,
+            exc,
+            mode,
+        )
+
+
+def write_private(path: Path, text: str) -> None:
+    """Owner-only, also when the file was already there."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        try:
+            os.fchmod(handle.fileno(), 0o600)
+        except OSError as exc:
+            _mode_not_set(path, 0o600, exc)
+        handle.write(text)
+
+
 def _report(data_dir: Path, name: str, body: dict) -> None:
     for old in (APPLIED_REPORT, FAILED_REPORT):
         (data_dir / old).unlink(missing_ok=True)
-    (data_dir / name).write_text(json.dumps(body))
+    write_private(data_dir / name, json.dumps(body))
+
+
+def tighten_existing(data_dir: Path) -> None:
+    """Reports, staged restores and rollbacks written before they were
+    owner-only. Symlinks and unexpected file types are left alone."""
+    data_dir = Path(data_dir)
+    targets = [
+        (data_dir / name, 0o600, stat.S_ISREG)
+        for name in (APPLIED_REPORT, FAILED_REPORT)
+    ]
+    folders = [data_dir / PENDING, data_dir / f"{PENDING}.tmp"]
+    root = data_dir / ROLLBACK
+    try:
+        if stat.S_ISDIR(os.lstat(root).st_mode):
+            folders += list(root.iterdir())
+    except OSError:
+        pass
+    targets += [(folder, 0o700, stat.S_ISDIR) for folder in folders]
+    for path, mode, expected in targets:
+        try:
+            if not expected(os.lstat(path).st_mode):
+                continue
+            os.chmod(path, mode)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            _mode_not_set(path, mode, exc)
 
 
 def _move(src: Path, dest: Path) -> None:
@@ -347,6 +397,7 @@ def apply_pending_restore(
     With `server_database` the database is not the file `db_path` (pass
     None) and `upgrade` is not called: its `restore` upgrades as well."""
     data_dir = Path(data_dir)
+    tighten_existing(data_dir)
     record = data_dir / PAUSE_RECORD
     paused_before = None
     for source in (pending_dir(data_dir) / "READY", record):
@@ -427,7 +478,8 @@ def _apply_pending_restore(
     rollback = data_dir / ROLLBACK / now.strftime("%Y%m%dT%H%M%S%fZ")
     entries: list[dict] = []
     try:
-        rollback.mkdir(parents=True)
+        # Owner-only: it holds the old database and secret key.
+        rollback.mkdir(parents=True, mode=0o700)
         (rollback / PAYLOAD).mkdir()
         _fsync_dir(data_dir)
         _fsync_dir(rollback.parent)

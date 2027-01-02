@@ -1,4 +1,5 @@
 import threading
+from functools import lru_cache
 from datetime import datetime, timedelta
 from typing import Annotated, Optional
 import jwt
@@ -20,6 +21,7 @@ import base64
 from app.config import settings
 from app.core.forwarded import request_from_trusted_proxy, transport_peer
 from app.core.login_sessions import (
+    SESSION_CLAIM,
     SESSION_STATE_KEY,
     end_user_sessions,
     token_session_is_valid,
@@ -202,6 +204,74 @@ def verify_token(token: str) -> Optional[str]:
     """Verify and decode a JWT access token."""
     payload = verify_access_token(token)
     return payload["sub"] if payload else None
+
+
+# A URL token stands in for the access token where a browser cannot send a
+# header (EventSource, downloads). URLs end up in proxy logs and the browser
+# history, so it is short-lived and only the event stream and the download
+# routes accept it, on GET. Like an access token it counts only while its login
+# session does (`token_session_is_valid`).
+URL_TOKEN_PURPOSE = "url"
+URL_TOKEN_EXPIRE_SECONDS = 60
+
+
+def create_url_token(
+    username: str,
+    session_id: Optional[str] = None,
+    remote_client_id: Optional[str] = None,
+    remote_authorization: Optional[str] = None,
+) -> str:
+    """A URL token for `username`, bound to the login session it was asked for
+    with. With a remote client it also carries that client's authorization,
+    encrypted, for the remote-client proxy."""
+    payload = {
+        "sub": username,
+        "purpose": URL_TOKEN_PURPOSE,
+        "exp": datetime.utcnow() + timedelta(seconds=URL_TOKEN_EXPIRE_SECONDS),
+    }
+    if session_id:
+        payload[SESSION_CLAIM] = session_id
+    if remote_client_id and remote_authorization:
+        payload["remote_client"] = remote_client_id
+        payload["remote_auth"] = encrypt_secret(remote_authorization)
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
+
+
+def decode_url_token(token: Optional[str]) -> Optional[dict]:
+    """The payload of a valid URL token, else None."""
+    if not token:
+        return None
+    payload = decode_token(token)
+    if payload is None or payload.get("purpose") != URL_TOKEN_PURPOSE:
+        return None
+    if not isinstance(payload.get("sub"), str):
+        return None
+    return payload
+
+
+def url_token_remote_authorization(
+    token: Optional[str], remote_client_id: str
+) -> Optional[str]:
+    """The remote client's authorization a URL token carries for that client."""
+    payload = decode_url_token(token)
+    if payload is None or payload.get("remote_client") != remote_client_id:
+        return None
+    encrypted = payload.get("remote_auth")
+    if not encrypted:
+        return None
+    try:
+        return decrypt_secret(encrypted)
+    except Exception:
+        return None
+
+
+def warn_access_token_in_url(request: Request) -> None:
+    logger.warning(
+        "An access token was sent in the URL query string; this is deprecated. "
+        "Send it in the X-Borg-Authorization header, or use a URL token from "
+        "POST /api/auth/url-token",
+        path=request.url.path,
+    )
 
 
 def create_login_challenge_token(username: str) -> str:
@@ -682,13 +752,61 @@ def _resolve_api_token_user(token: str, db: Session) -> Optional[User]:
     return None
 
 
+# The documented password of the first admin when INITIAL_ADMIN_PASSWORD is unset.
+DEFAULT_ADMIN_PASSWORD = "admin123"
+
+# What a login that still has to replace the default password may call.
+_PASSWORD_SETUP_PATHS = frozenset(
+    {
+        "/api/auth/me",
+        "/api/auth/logout",
+        "/api/auth/refresh",
+        "/api/auth/change-password",
+        "/api/auth/password-setup/skip",
+        "/api/settings/change-password",
+    }
+)
+
+
+@lru_cache(maxsize=16)
+def _is_default_password_hash(password_hash: str) -> bool:
+    return verify_password(DEFAULT_ADMIN_PASSWORD, password_hash)
+
+
+def must_replace_default_password(user: User) -> bool:
+    """True while the first-login password step is open and the password is the
+    documented default. bcrypt is slow: the answer is kept per hash, and only
+    accounts with the step open are checked at all."""
+    return bool(user.must_change_password and user.password_hash) and (
+        _is_default_password_hash(user.password_hash)
+    )
+
+
+def require_default_password_replaced(user: User, request: Optional[Request]) -> None:
+    """The default password is public, so a login with it may only replace it.
+    The web UI asked for that; the API has to insist on it as well."""
+    if not must_replace_default_password(user):
+        return
+    if request is not None:
+        # Under BASE_PATH the path carries the prefix.
+        root_path = request.scope.get("root_path", "")
+        if request.scope["path"].removeprefix(root_path) in _PASSWORD_SETUP_PATHS:
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"key": "backend.errors.auth.defaultPasswordMustChange"},
+    )
+
+
 def _get_active_user_from_token(
     token: Optional[str],
     db: Session,
     invalid_exception: HTTPException,
     request: Optional[Request] = None,
+    allow_url_token: bool = False,
 ) -> User:
-    """Resolve an active user from a JWT access token or a personal access token.
+    """Resolve an active user from a JWT access token or a personal access
+    token; with `allow_url_token` also from a URL token.
 
     A JWT is accepted only while its login session allows it; the session id
     is kept on `request.state` for logout, refresh and session revocation."""
@@ -701,6 +819,8 @@ def _get_active_user_from_token(
         user = _resolve_api_token_user(token, db)
     else:
         payload = verify_access_token(token)
+        if payload is None and allow_url_token:
+            payload = decode_url_token(token)
         if payload is None:
             raise invalid_exception
         user = db.query(User).filter(User.username == payload["sub"]).first()
@@ -718,6 +838,10 @@ def _get_active_user_from_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"key": "backend.errors.auth.inactiveUser"},
         )
+
+    # A personal token was made by someone who was already past this step.
+    if not token.startswith(API_TOKEN_PREFIX):
+        require_default_password_replaced(user, request)
 
     return user
 
@@ -773,17 +897,28 @@ def _authenticate_download_user(request: Request, db: Session) -> User:
         "Authorization"
     )
     token: Optional[str] = None
+    from_query = False
 
     if auth_header and auth_header.startswith("Bearer "):
         token = auth_header.split(" ")[1]
     else:
         token = request.query_params.get("token")
+        from_query = bool(token)
 
     invalid_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail={"key": "backend.errors.auth.invalidOrExpiredToken"},
     )
-    return _get_active_user_from_token(token, db, invalid_exception, request)
+    user = _get_active_user_from_token(
+        token,
+        db,
+        invalid_exception,
+        request,
+        allow_url_token=from_query and request.method == "GET",
+    )
+    if from_query and decode_url_token(token) is None:
+        warn_access_token_in_url(request)
+    return user
 
 
 async def get_current_active_user(
@@ -869,6 +1004,56 @@ def has_repo_access(db: Session, user: User, repo, required_role: str) -> bool:
         .first()
     )
     return repository_role_allows(user, perm.role if perm else None, required_role)
+
+
+def repository_holds_app_state(db: Session, repo) -> bool:
+    """True when the repository's archives carry Borg UI's own database and
+    secret key: a system repository, one the system plan is linked to, or one
+    a run of it has started on, whatever became of the plan since."""
+    from app.database.models import BackupPlan, BackupPlanRepository
+
+    if getattr(repo, "system_role", None) is not None or getattr(
+        repo, "holds_app_state", False
+    ):
+        return True
+    linked = (
+        db.query(BackupPlanRepository.id)
+        .join(BackupPlan, BackupPlan.id == BackupPlanRepository.backup_plan_id)
+        .filter(
+            BackupPlanRepository.repository_id == repo.id,
+            BackupPlan.system_role.isnot(None),
+        )
+        .first()
+    )
+    return linked is not None
+
+
+def app_state_repository_ids(db: Session) -> set[int]:
+    """The ids of every repository `repository_holds_app_state` is true for."""
+    from app.database.models import BackupPlan, BackupPlanRepository, Repository
+
+    own = db.query(Repository.id).filter(
+        Repository.system_role.isnot(None) | Repository.holds_app_state.is_(True)
+    )
+    linked = (
+        db.query(BackupPlanRepository.repository_id)
+        .join(BackupPlan, BackupPlan.id == BackupPlanRepository.backup_plan_id)
+        .filter(BackupPlan.system_role.isnot(None))
+    )
+    return {row[0] for row in own} | {row[0] for row in linked}
+
+
+def require_archive_contents_access(db: Session, user: User, repo) -> None:
+    """Raise HTTP 403 when a non-admin asks for the contents of archives that
+    carry Borg UI's own state. The secret key in them signs sign-in tokens, so
+    reading it is as good as being an admin. Call it after the role check."""
+    if user.role == "admin":
+        return
+    if repository_holds_app_state(db, repo):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"key": "backend.errors.thisMachine.archivesAdminOnly"},
+        )
 
 
 def repository_role_allows(
@@ -974,7 +1159,7 @@ async def create_first_user():
             import os
 
             configured = os.getenv("INITIAL_ADMIN_PASSWORD", "")
-            default_password = configured.strip() or "admin123"
+            default_password = configured.strip() or DEFAULT_ADMIN_PASSWORD
             if configured.strip() and configured != configured.strip():
                 logger.warning(
                     "Surrounding whitespace dropped from INITIAL_ADMIN_PASSWORD",
@@ -995,7 +1180,7 @@ async def create_first_user():
             db.commit()
 
             logger.info("Created default admin user", username="admin")
-            if default_password == "admin123":
+            if default_password == DEFAULT_ADMIN_PASSWORD:
                 logger.warning(
                     "⚠️  SECURITY: Using default admin password 'admin123'. "
                     "CHANGE IT IMMEDIATELY or set INITIAL_ADMIN_PASSWORD env var!",

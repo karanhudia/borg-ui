@@ -6104,6 +6104,7 @@
         "emailAlreadyRegistered": "El correo electrónico ya está registrado",
         "failedUpdatePassword": "Error al actualizar la contraseña",
         "inactiveUser": "La cuenta está inactiva",
+        "defaultPasswordMustChange": "Cambia primero la contraseña predeterminada. Hasta entonces, esta cuenta solo puede cambiar su contraseña.",
         "incorrectCredentials": "Nombre de usuario o contraseña incorrectos",
         "notEnoughPermissions": "Permisos insuficientes",
         "userNotFound": "Usuario no encontrado",
@@ -6664,6 +6665,7 @@
       "thisMachine": {
         "confirmDelete": "Este plan o repositorio protege este equipo y el propio Borg UI. Confirma para eliminarlo de todos modos.",
         "adminRequired": "Solo un administrador puede cambiar lo que respalda el plan Este equipo.",
+        "archivesAdminOnly": "Solo un administrador puede leer los archivos que contienen los datos propios de Borg UI.",
         "setupInProgress": "La protección de este equipo ya se está configurando. Actualiza en un momento.",
         "nameTaken": "Ya existe un plan o repositorio llamado \"Este equipo\", o usa la carpeta que necesita Este equipo. Cámbiale el nombre o muévelo y vuelve a intentarlo.",
         "notSetUp": "Este equipo aún no está configurado.",

@@ -90,7 +90,13 @@ class SmokeClient:
             )
         return response
 
-    def authenticate(self, username: str = "admin", password: str = "admin123") -> str:
+    def authenticate(
+        self,
+        username: str = "admin",
+        # A server on the default password lets a login do nothing but
+        # replace it: start the one under test with this variable set.
+        password: str = os.environ.get("INITIAL_ADMIN_PASSWORD") or "admin123",
+    ) -> str:
         response = self.session.post(
             f"{self.base_url}/api/auth/login",
             data={"username": username, "password": password},

@@ -22,7 +22,7 @@ Most configuration is available in the UI under Settings. Use environment variab
 | `SECRET_KEY` | generated | JWT/session signing key. Auto-generated into `/data/.secret_key` if omitted |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Lifetime of a login's access token; refreshing renews it |
 | `SESSION_MAX_LIFETIME_MINUTES` | `10080` | A login session ends this long after the sign-in, however often its token is refreshed; the user signs in again |
-| `INITIAL_ADMIN_PASSWORD` | `admin123` | Password for the first `admin` user, used on first start only. Empty or whitespace-only counts as unset; surrounding whitespace is dropped |
+| `INITIAL_ADMIN_PASSWORD` | `admin123` | Password for the first `admin` user, used on first start only. The default has to be replaced at the first login. Empty or whitespace-only counts as unset; surrounding whitespace is dropped |
 | `LOG_LEVEL` | `INFO` | Backend log level |
 | `LOCAL_MOUNT_POINTS` | `/local` | Comma-separated container paths shown as local mounts in the file browser. Limits non-admin local browsing, server restore destinations, and newly selected server backup sources and pattern roots; admins are not limited |
 | `RUNNING_IN_CONTAINER` | detected | Whether Borg UI runs in a container. Docker and Kubernetes are detected; set `true` for a container runtime that is not, or `false` to treat the install as native. Decides what [This machine](disaster-recovery#borg-ui-backs-up-itself) takes for the host |

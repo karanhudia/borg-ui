@@ -22,7 +22,7 @@ from app.core.borg_major import is_borg2
 from app.core.borg_errors import ArchiveListingError
 from app.utils.borg_env import effective_repository_remote_path
 from app.utils.borg_flags import parse_borg_flags
-from app.utils.borg_arguments import validate_operand
+from app.utils.borg_arguments import validate_operand, validate_repository_location
 
 logger = structlog.get_logger()
 
@@ -337,6 +337,7 @@ class BorgRouter:
         does not extract into one that holds anything, and the restore is
         refused with RestoreRefused unless `existing_files` is "continue";
         Borg 1 writes into such a directory and has no use for either."""
+        validate_repository_location(repository_path)
         validate_operand(archive_name, "archive selector")
         for path in paths or []:
             validate_operand(path, "restore path", archive_path=True)
@@ -386,7 +387,11 @@ class BorgRouter:
     def prepare_env(self, env: dict) -> dict:
         """What the repository's Borg major needs in a prepared environment,
         in place. Borg 2 does not add the port of an ssh:// URL to a remote
-        shell it was given; Borg 1 does."""
+        shell it was given; Borg 1 does.
+
+        Refuses a stored location that ssh could read as an option: rows
+        from before the path was checked on input still reach this."""
+        validate_repository_location(getattr(self.repo, "path", None))
         if self.is_v2:
             from app.core.borg2 import borg2_env_with_repository_port
 

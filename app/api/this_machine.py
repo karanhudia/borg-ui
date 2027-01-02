@@ -103,6 +103,10 @@ def get_status(
         # Skipped folders come from every destination of the run, not only
         # from the repository a viewer has access to.
         status.update(adoptable_repositories=[], skipped_paths=[])
+        last = status["last_restore"]
+        if last:
+            # Restore errors and the rollback folder name host paths.
+            status["last_restore"] = {"status": last["status"], "at": last["at"]}
     return status
 
 

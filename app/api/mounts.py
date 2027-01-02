@@ -14,7 +14,11 @@ from app.database.database import get_db
 from app.database.models import User, Repository
 from app.core.authorization import authorize_request
 from app.core.borg_errors import repository_failure_status
-from app.core.security import get_current_user, check_repo_access
+from app.core.security import (
+    check_repo_access,
+    get_current_user,
+    require_archive_contents_access,
+)
 from app.services.mount_service import (
     MountPointNotAllowed,
     MountType,
@@ -134,6 +138,8 @@ async def mount_borg_archive(
     repository = _require_mount_repo_access(
         db, current_user, request.repository_id, "operator"
     )
+    if repository is not None:
+        require_archive_contents_access(db, current_user, repository)
 
     # The mount service mounts under this server's data directory. An
     # agent-executed repository lives on the agent, so the server has neither
