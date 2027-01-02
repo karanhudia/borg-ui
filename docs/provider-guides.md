@@ -169,10 +169,23 @@ Run maintenance from a separate trusted machine that holds the prune key, inside
 the time window you open in the portal. Do not use the prune action in Borg UI,
 because it connects with the backup key.
 
-1. Run `borg list` and check that every archive you expect is there. If any are
-   missing, stop and contact ServerCrate: pruning would make the loss permanent.
-2. Run `borg prune`.
-3. Run `borg compact` in the same window. Only this step frees space.
+```bash
+export BORG_REPO='ssh://ACCOUNT@borg.servercrate.net/./repo'
+export BORG_RSH='ssh -i ~/.ssh/borg_prune -o IdentitiesOnly=yes'
+
+borg list
+borg check
+# stop here if an archive is missing or the check reports a problem
+borg prune --keep-daily 7 --keep-weekly 4 --keep-monthly 6
+borg compact
+```
+
+Do not skip the first two commands. Deletions sent with the backup key can be
+rolled back until a prune or compact with the prune key makes them permanent, and
+`borg list` alone does not show deleted file data. If anything is wrong, stop and
+contact ServerCrate. `borg check` reads the whole repository on the server, so
+open a long enough window, and pause backups until `borg compact` has finished.
+`borg check --verify-data` also finds altered data, but it downloads everything.
 
 ## Hetzner Storage Box
 
