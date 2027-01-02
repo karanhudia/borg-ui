@@ -175,7 +175,7 @@ export BORG_RSH='ssh -i ~/.ssh/borg_prune -o IdentitiesOnly=yes'
 
 borg list
 borg check
-borg prune --dry-run --list --glob-archives 'PREFIX-*' \
+borg prune --dry-run --list --glob-archives 'PREFIX-[0-9]*' \
   --keep-daily 7 --keep-weekly 4 --keep-monthly 6
 ```
 
@@ -188,13 +188,17 @@ small enough to download inside the window: it also finds altered data.
 Only when everything looks right, and with backups paused, run:
 
 ```bash
-borg prune --glob-archives 'PREFIX-*' \
+borg prune --glob-archives 'PREFIX-[0-9]*' \
   --keep-daily 7 --keep-weekly 4 --keep-monthly 6
 borg compact
 ```
 
 Replace `PREFIX` with the start of your archive names and the keep rules with your
-own. Run the prune once for each prefix in the repository.
+own. Run the prune once for each prefix in the repository, and check that the dry
+run lists only the archives you mean: `nas-*` would also match `nas-docs-...`.
+
+Pausing backups does not stop someone who stole the backup key. If you suspect
+that, do not prune: contact ServerCrate.
 
 ## Hetzner Storage Box
 
