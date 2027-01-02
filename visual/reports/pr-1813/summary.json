@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2027-01-02T06:11:21.461Z",
+  "generatedAt": "2027-01-02T13:41:20.538Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1813 visual report",
     "commitSha": "bca5408b400c",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/53258327910"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/53305178231"
   },
   "totals": {
     "baseline": 1642,
     "actual": 1642,
     "compared": 1642,
-    "changed": 4,
+    "changed": 2,
     "added": 0,
     "removed": 0,
-    "unchanged": 1638
+    "unchanged": 1640
   },
   "changed": [
     {
@@ -35,13 +35,13 @@
       }
     },
     {
-      "fileName": "components-codediffview--compose-file--mobile.png",
-      "baselinePath": "images/baseline/components-codediffview--compose-file--mobile.png",
-      "actualPath": "images/actual/components-codediffview--compose-file--mobile.png",
-      "diffPath": "images/diff/components-codediffview--compose-file--mobile.png",
-      "diffPixels": 28930,
+      "fileName": "pages-cloudstorage--add-guided-remote--mobile.png",
+      "baselinePath": "images/baseline/pages-cloudstorage--add-guided-remote--mobile.png",
+      "actualPath": "images/actual/pages-cloudstorage--add-guided-remote--mobile.png",
+      "diffPath": "images/diff/pages-cloudstorage--add-guided-remote--mobile.png",
+      "diffPixels": 1837,
       "totalPixels": 329160,
-      "diffRatio": 0.08789038765342083,
+      "diffRatio": 0.005580872524000486,
       "dimensionsChanged": false,
       "baseline": {
         "width": 390,
@@ -50,42 +50,6 @@
       "actual": {
         "width": 390,
         "height": 844
-      }
-    },
-    {
-      "fileName": "components-codediffview--compose-file.png",
-      "baselinePath": "images/baseline/components-codediffview--compose-file.png",
-      "actualPath": "images/actual/components-codediffview--compose-file.png",
-      "diffPath": "images/diff/components-codediffview--compose-file.png",
-      "diffPixels": 88729,
-      "totalPixels": 1024000,
-      "diffRatio": 0.0866494140625,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
-      }
-    },
-    {
-      "fileName": "components-codediffview--identical.png",
-      "baselinePath": "images/baseline/components-codediffview--identical.png",
-      "actualPath": "images/actual/components-codediffview--identical.png",
-      "diffPath": "images/diff/components-codediffview--identical.png",
-      "diffPixels": 279966,
-      "totalPixels": 1024000,
-      "diffRatio": 0.273404296875,
-      "dimensionsChanged": false,
-      "baseline": {
-        "width": 1280,
-        "height": 800
-      },
-      "actual": {
-        "width": 1280,
-        "height": 800
       }
     }
   ],
@@ -1632,7 +1596,16 @@
       "fileName": "components-checkwarningdialog--conflicting-advanced-flags.png"
     },
     {
+      "fileName": "components-codediffview--compose-file--mobile.png"
+    },
+    {
+      "fileName": "components-codediffview--compose-file.png"
+    },
+    {
       "fileName": "components-codediffview--identical--mobile.png"
+    },
+    {
+      "fileName": "components-codediffview--identical.png"
     },
     {
       "fileName": "components-commandpreview--borg-2-remote-path--mobile.png"
@@ -3973,9 +3946,6 @@
     },
     {
       "fileName": "pages-backup-plans-content--with-system-plan.png"
-    },
-    {
-      "fileName": "pages-cloudstorage--add-guided-remote--mobile.png"
     },
     {
       "fileName": "pages-cloudstorage--add-guided-remote-setup-missing--mobile.png"
