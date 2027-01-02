@@ -55,6 +55,8 @@ UNSAFE = [
     "ssh://borg@{hostname}/repo",
     "{now:ssh}://-oProxyCommand=touch marker;#@127.0.0.1/repo",
     "{now:-oProxyCommand=touch marker;#}@127.0.0.1:repo",
+    "ssh:{now://}-oProxyCommand=touch marker;#@127.0.0.1/repo",
+    "ssh:/{now:/}-oProxyCommand=touch marker;#@127.0.0.1/repo",
 ]
 SAFE = [
     "/srv/backups/repo",
@@ -68,6 +70,7 @@ SAFE = [
     "ssh://borg@[2001:db8::1]:22/-repo",
     "ssh://borg@backup.example.com//srv/repo",
     "borg@backup.example.com:repo",
+    "ssh:repo/{hostname}",
     "sftp://borg@backup.example.com/srv/repo",
     "s3:profile@/bucket/repo",
     "rclone:remote:repo",
@@ -282,6 +285,8 @@ def test_unsafe_location_is_refused_where_borg_is_prepared(test_db, major):
         build_ssh_key_borg_env(path=BAD_URL)
     with pytest.raises(ValueError):
         with_lock_wait(["borg", "info", BAD_URL], {})
+    with pytest.raises(ValueError):
+        with_lock_wait(["borg", "info", "ssh:{now://}-oX=y@host/repo"], {})
     with pytest.raises(ValueError):
         build_agent_backup_payload(repo, "daily", source_directories=["/srv"])
     with pytest.raises(ValueError):

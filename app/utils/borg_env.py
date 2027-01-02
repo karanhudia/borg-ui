@@ -140,12 +140,12 @@ def with_lock_wait(cmd, env=None) -> list[str]:
     the subcommand, and a --lock-wait the caller put after it still wins.
     `env=None` means the inherited environment, as for subprocess.
 
-    Also refuses an unsafe ssh:// location, for a caller that prepared its
+    Also refuses an unsafe ssh location, for a caller that prepared its
     environment without the check in BorgRouter.prepare_env.
     """
     cmd = list(cmd)
     for argument in cmd:
-        if argument.startswith("ssh://"):
+        if argument.startswith("ssh:"):
             validate_repository_location(argument)
     lock_wait = (os.environ if env is None else env).get("BORG_LOCK_WAIT")
     if not lock_wait or os.path.basename(cmd[0]) != "borg" or "--lock-wait" in cmd:

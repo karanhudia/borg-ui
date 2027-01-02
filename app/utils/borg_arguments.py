@@ -50,7 +50,8 @@ def validate_repository_location(value: str) -> str:
         raise ValueError(
             "The repository location must not start its SSH user or host with a hyphen"
         )
-    if "{" in address:
+    # ssh:{now://}host and ssh:/{now:/}host become ssh://host as well.
+    if "{" in address or text.startswith(("ssh:{", "ssh:/{")):
         raise ValueError(
             "The repository location must not use a placeholder before its path"
         )
