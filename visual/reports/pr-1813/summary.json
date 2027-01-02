@@ -1,21 +1,57 @@
 {
-  "generatedAt": "2027-01-02T13:41:20.538Z",
+  "generatedAt": "2027-01-02T13:59:57.447Z",
   "reportUrl": "",
   "metadata": {
     "title": "PR #1813 visual report",
     "commitSha": "bca5408b400c",
-    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/53305178231"
+    "runUrl": "https://github.com/karanhudia/borg-ui/actions/runs/53307177755"
   },
   "totals": {
     "baseline": 1642,
     "actual": 1642,
     "compared": 1642,
-    "changed": 2,
+    "changed": 4,
     "added": 0,
     "removed": 0,
-    "unchanged": 1640
+    "unchanged": 1638
   },
   "changed": [
+    {
+      "fileName": "components-archives-filepeekdialog--compare--mobile.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare--mobile.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--compare--mobile.png",
+      "diffPixels": 28930,
+      "totalPixels": 329160,
+      "diffRatio": 0.08789038765342083,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 390,
+        "height": 844
+      },
+      "actual": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    {
+      "fileName": "components-archives-filepeekdialog--compare.png",
+      "baselinePath": "images/baseline/components-archives-filepeekdialog--compare.png",
+      "actualPath": "images/actual/components-archives-filepeekdialog--compare.png",
+      "diffPath": "images/diff/components-archives-filepeekdialog--compare.png",
+      "diffPixels": 60622,
+      "totalPixels": 1024000,
+      "diffRatio": 0.059201171875,
+      "dimensionsChanged": false,
+      "baseline": {
+        "width": 1280,
+        "height": 800
+      },
+      "actual": {
+        "width": 1280,
+        "height": 800
+      }
+    },
     {
       "fileName": "components-archives-filepeekdialog--view--mobile.png",
       "baselinePath": "images/baseline/components-archives-filepeekdialog--view--mobile.png",
@@ -35,21 +71,21 @@
       }
     },
     {
-      "fileName": "pages-cloudstorage--add-guided-remote--mobile.png",
-      "baselinePath": "images/baseline/pages-cloudstorage--add-guided-remote--mobile.png",
-      "actualPath": "images/actual/pages-cloudstorage--add-guided-remote--mobile.png",
-      "diffPath": "images/diff/pages-cloudstorage--add-guided-remote--mobile.png",
-      "diffPixels": 1837,
-      "totalPixels": 329160,
-      "diffRatio": 0.005580872524000486,
+      "fileName": "components-codediffview--compose-file.png",
+      "baselinePath": "images/baseline/components-codediffview--compose-file.png",
+      "actualPath": "images/actual/components-codediffview--compose-file.png",
+      "diffPath": "images/diff/components-codediffview--compose-file.png",
+      "diffPixels": 88729,
+      "totalPixels": 1024000,
+      "diffRatio": 0.0866494140625,
       "dimensionsChanged": false,
       "baseline": {
-        "width": 390,
-        "height": 844
+        "width": 1280,
+        "height": 800
       },
       "actual": {
-        "width": 390,
-        "height": 844
+        "width": 1280,
+        "height": 800
       }
     }
   ],
@@ -1323,12 +1359,6 @@
       "fileName": "components-archives-filehistorypanel--with-peek.png"
     },
     {
-      "fileName": "components-archives-filepeekdialog--compare--mobile.png"
-    },
-    {
-      "fileName": "components-archives-filepeekdialog--compare.png"
-    },
-    {
       "fileName": "components-archives-filepeekdialog--failed--mobile.png"
     },
     {
@@ -1597,9 +1627,6 @@
     },
     {
       "fileName": "components-codediffview--compose-file--mobile.png"
-    },
-    {
-      "fileName": "components-codediffview--compose-file.png"
     },
     {
       "fileName": "components-codediffview--identical--mobile.png"
@@ -3946,6 +3973,9 @@
     },
     {
       "fileName": "pages-backup-plans-content--with-system-plan.png"
+    },
+    {
+      "fileName": "pages-cloudstorage--add-guided-remote--mobile.png"
     },
     {
       "fileName": "pages-cloudstorage--add-guided-remote-setup-missing--mobile.png"
