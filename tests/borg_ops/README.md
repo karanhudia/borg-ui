@@ -95,14 +95,14 @@ the user who called `inside.sh`.
 
 ### CI
 
-The job `E2E / Borg operations` in `.github/workflows/tests.yml` runs
-`inside.sh` in the runtime base image, with `BORG_OPS_E2E_IN_CONTAINER=1` for
-the sshd and the FUSE rights as container options. Borg 1 always runs. Borg 2 runs when the
-repository has the two secrets `BORG_UI_E2E_INSTANCE_ID` and
-`BORG_UI_E2E_ENTITLEMENT` (same content as the variables above); without them,
-and on pull requests from forks, which never see secrets, its cases are
-reported as skipped and the job stays green. The backend log is uploaded as an
-artifact, with the sshd's log.
+The job `E2E / Borg operations` in `.github/workflows/tests.yml` runs once per
+Borg major, side by side: `inside.sh 1` and `inside.sh 2` in the runtime base
+image, with `BORG_OPS_E2E_IN_CONTAINER=1` for the sshd and the FUSE rights as
+container options. The Borg 2 cases run when the repository has the two secrets
+`BORG_UI_E2E_INSTANCE_ID` and `BORG_UI_E2E_ENTITLEMENT` (same content as the
+variables above); without them, and on pull requests from forks, which never
+see secrets, they are reported as skipped and the job stays green. Each run
+uploads its backend log as an artifact, with the sshd's log.
 
 ## What a run reports
 

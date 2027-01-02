@@ -1245,10 +1245,14 @@ jobs:
           retention-days: 7
 
   e2e-borg-operations:
-    name: E2E / Borg operations
+    name: E2E / Borg operations (Borg ${{ matrix.major }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: [prepare]
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [1, 2]
     # The runtime base image: the Borg 1 and Borg 2 builds users get. FUSE for
     # the archive mounts: the narrow rights docs/installation.md names instead
     # of --privileged (the SSH smoke job runs privileged for its sshfs mounts).
@@ -1273,7 +1277,7 @@ jobs:
       # run when both secrets are set and are reported as skipped otherwise
       # (always so on pull requests from forks). See tests/borg_ops/README.md.
       - name: Run Borg operations suite
-        run: tests/borg_ops/inside.sh
+        run: tests/borg_ops/inside.sh ${{ matrix.major }}
         env:
           REDIS_HOST: redis
           # The job's own container: inside.sh may add the sshd it needs.
@@ -1286,7 +1290,7 @@ jobs:
         uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: e2e-borg-operations-artifacts
+          name: e2e-borg-operations-artifacts-${{ matrix.major }}
           path: logs/
           if-no-files-found: ignore
           retention-days: 7
