@@ -174,6 +174,7 @@ async def stream_events(request: Request, token: str = None):
         from app.core.login_sessions import token_session_is_valid
         from app.core.security import (
             decode_url_token,
+            require_default_password_replaced,
             verify_access_token,
             warn_access_token_in_url,
         )
@@ -226,6 +227,7 @@ async def stream_events(request: Request, token: str = None):
                     status_code=401,
                     detail={"key": "backend.errors.events.userNotFoundOrInactive"},
                 )
+            require_default_password_replaced(user, request)
             user_id = str(user.id)
         finally:
             db.close()  # IMPORTANT: Close DB connection before starting SSE stream

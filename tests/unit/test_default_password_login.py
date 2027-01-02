@@ -37,6 +37,16 @@ def test_it_reaches_nothing_else(test_client, first_login, method, path):
 
 
 @pytest.mark.unit
+def test_it_does_not_open_the_event_stream(
+    test_client, first_login, test_db, monkeypatch
+):
+    """The stream checks its login itself."""
+    monkeypatch.setattr("app.database.database.SessionLocal", lambda: test_db)
+    response = test_client.get("/api/events/stream", headers=first_login)
+    assert response.status_code == 403, response.text
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("prefix", ["/api/auth", "/api/settings"])
 def test_replacing_it_opens_the_api(test_client, first_login, prefix):
     assert test_client.get("/api/auth/me", headers=first_login).status_code == 200

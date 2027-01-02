@@ -782,7 +782,7 @@ def must_replace_default_password(user: User) -> bool:
     )
 
 
-def _require_default_password_replaced(user: User, request: Optional[Request]) -> None:
+def require_default_password_replaced(user: User, request: Optional[Request]) -> None:
     """The default password is public, so a login with it may only replace it.
     The web UI asked for that; the API has to insist on it as well."""
     if not must_replace_default_password(user):
@@ -841,7 +841,7 @@ def _get_active_user_from_token(
 
     # A personal token was made by someone who was already past this step.
     if not token.startswith(API_TOKEN_PREFIX):
-        _require_default_password_replaced(user, request)
+        require_default_password_replaced(user, request)
 
     return user
 
