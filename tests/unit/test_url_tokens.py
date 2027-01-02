@@ -446,6 +446,32 @@ def test_the_carried_authorization_is_for_what_url_tokens_are_issued_for(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("issued_to", "carried"), [("admin", True), ("other", False)])
+def test_behind_a_login_proxy_the_carried_authorization_is_its_users_only(
+    test_client: TestClient, admin_user, remote_client, monkeypatch, issued_to, carried
+):
+    monkeypatch.setattr(settings, "disable_authentication", True)
+    token = create_url_token(
+        issued_to,
+        remote_client_id=remote_client,
+        remote_authorization="Bearer remote-token",
+    )
+
+    response = test_client.get(
+        f"/api/remote-clients/{remote_client}/proxy/api/archives/download"
+        f"?token={token}",
+        headers={
+            settings.proxy_auth_header: "admin",
+            "Authorization": "Bearer from-the-login-proxy",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    sent = _RecordingAsyncClient.calls[0]["headers"]
+    assert ("X-Borg-Authorization" in sent) is carried
+
+
+@pytest.mark.unit
 def test_a_url_token_does_not_write_through_the_proxy(
     test_client: TestClient, admin_headers, remote_client
 ):
