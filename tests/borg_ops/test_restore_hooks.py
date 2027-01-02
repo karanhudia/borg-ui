@@ -106,7 +106,7 @@ def test_cancel_during_pre_restore_hook(
         api,
         repo,
         "post",
-        hook_that_looks_for(command, heard, "BORG_UI_RESTORE_STATUS"),
+        hook_that_looks_for(marker, command, heard, "BORG_UI_RESTORE_STATUS"),
         operation="restore",
     )
     borg = borg_control(repo, RESTORE.borg_command)  # only records Borg's PIDs

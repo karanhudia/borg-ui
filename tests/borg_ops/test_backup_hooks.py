@@ -71,13 +71,16 @@ def hook_with_child(marker, child) -> str:
     return f"#!/bin/sh\necho $$ > {marker}\n{command}\necho done > {marker}\n"
 
 
-def hook_that_looks_for(child, heard, variable: str) -> str:
-    """A post hook that writes the result it is told and whether the command
-    of `hook_with_child` still runs when it starts."""
+def hook_that_looks_for(marker, child, heard, variable: str) -> str:
+    """A post hook that writes the result it is told and whether the shell or
+    the command of `hook_with_child` still runs when it starts."""
     return (
-        f"#!/bin/sh\nstatus=/proc/$(cat {child})/status\nstate=running\n"
+        "#!/bin/sh\nstate=ended\n"
+        f"for pid in $(cat {marker} {child}); do\n"
+        "  status=/proc/$pid/status\n"
         # a zombie has ended
-        "if [ ! -e $status ] || grep -q '^State:.*Z' $status; then state=ended; fi\n"
+        "  if [ -e $status ] && ! grep -q '^State:.*Z' $status; then state=running; fi\n"
+        "done\n"
         f'echo "${variable} $state" > {heard}\n'
     )
 
@@ -170,7 +173,10 @@ def test_cancel_ends_the_command_of_a_pre_backup_hook(
     )
     attach_hook(api, repo, "pre", hook_with_child(marker, command))
     attach_hook(
-        api, repo, "post", hook_that_looks_for(command, heard, "BORG_UI_BACKUP_STATUS")
+        api,
+        repo,
+        "post",
+        hook_that_looks_for(marker, command, heard, "BORG_UI_BACKUP_STATUS"),
     )
     borg = borg_control(repo, BACKUP.borg_command)  # only records Borg's PIDs
     job_id = start(driver, BACKUP, repo)
