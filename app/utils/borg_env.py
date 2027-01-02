@@ -144,9 +144,12 @@ def with_lock_wait(cmd, env=None) -> list[str]:
     environment without the check in BorgRouter.prepare_env.
     """
     cmd = list(cmd)
-    for argument in cmd:
+    for index, argument in enumerate(cmd):
         if argument.startswith("ssh:"):
             validate_repository_location(argument)
+        if index and cmd[index - 1] == "--" and not argument.startswith("-"):
+            # The repository or archive; what follows are paths in the archive.
+            break
     lock_wait = (os.environ if env is None else env).get("BORG_LOCK_WAIT")
     if not lock_wait or os.path.basename(cmd[0]) != "borg" or "--lock-wait" in cmd:
         return cmd

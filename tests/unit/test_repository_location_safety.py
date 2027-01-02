@@ -346,3 +346,21 @@ def test_the_path_after_the_host_is_not_judged_as_an_address(location):
         for refused in ("borg@-oX=y:repo", "{now:ssh:}//-oX=y/repo"):
             with pytest.raises(ValueError):
                 module.validate_repository_location(refused)
+
+
+@pytest.mark.unit
+def test_an_archived_path_is_not_judged_as_a_location():
+    member = "ssh:{hostname}.txt"
+    for command in (
+        ["borg", "extract", "--", "/repo::archive", member],
+        ["borg2", "-r", "/repo", "extract", "--", "archive", member],
+    ):
+        assert with_lock_wait(command, {}) == command
+    bad = "ssh:{now://}-oX=y@host/repo"
+    for command in (
+        ["borg", "extract", "--", f"{bad}::archive", member],
+        ["borg", "create", "--comment", "--", "--stats", f"{bad}::archive"],
+        ["borg2", "-r", bad, "extract", "--", "archive", member],
+    ):
+        with pytest.raises(ValueError):
+            with_lock_wait(command, {})
