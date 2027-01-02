@@ -140,8 +140,9 @@ Typical flow:
 
 ## ServerCrate
 
-[ServerCrate](https://servercrate.net/borg-backup-hosting/) repositories are SSH
-repositories with a restricted key and no shell. The URL looks like this:
+[ServerCrate](https://servercrate.net/borg-backup-hosting/) repositories are
+Borg 1 repositories over SSH, with a restricted key and no shell. Choose Borg 1,
+not Borg 2. The URL looks like this:
 
 ```text
 ssh://ACCOUNT@borg.servercrate.net/./repo
@@ -162,8 +163,16 @@ repository. Leave SFTP deployment mode off.
 
 The backup key is append-only. Turn off scheduled prune and compact for this
 repository: with the backup key they free no space, and a prune can hide
-archives from the list. Prune with the separate prune key, inside the time
-window you open in the portal.
+archives from the list.
+
+Run maintenance from a separate trusted machine that holds the prune key, inside
+the time window you open in the portal. Do not use the prune action in Borg UI,
+because it connects with the backup key.
+
+1. Run `borg list` and check that every archive you expect is there. If any are
+   missing, stop and contact ServerCrate: pruning would make the loss permanent.
+2. Run `borg prune`.
+3. Run `borg compact` in the same window. Only this step frees space.
 
 ## Hetzner Storage Box
 
