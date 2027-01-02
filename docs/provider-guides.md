@@ -138,6 +138,68 @@ Typical flow:
 | `Permission denied (publickey)` | The key is not on the BorgBase account, or it has no access to this repository.                | Add the key under SSH Keys, then grant it Full access on the repository's Access tab. |
 | `Connection timed out`          | The host was entered as `borgbase.com` or the account name instead of the repository host.     | Use the per-repository host from the URL, for example `abcd.repo.borgbase.com`.       |
 
+## ServerCrate
+
+[ServerCrate](https://servercrate.net/borg-backup-hosting/) repositories are
+Borg 1 repositories over SSH, with a restricted key and no shell. Choose Borg 1,
+not Borg 2. The URL looks like this:
+
+```text
+ssh://ACCOUNT@borg.servercrate.net/./repo
+```
+
+Map it into Borg UI like this:
+
+```text
+Host: borg.servercrate.net
+Port: 22
+Username: ACCOUNT
+Default path: /./repo
+Repository path: /./repo
+```
+
+Paste the Borg UI public key in the ServerCrate portal when you create the
+repository. Leave SFTP deployment mode off.
+
+The backup key is append-only. Turn off scheduled prune and compact for this
+repository: with the backup key they free no space, and a prune can hide
+archives from the list.
+
+Run maintenance from a separate trusted machine that holds the prune key, inside
+the time window you open in the portal. Do not use the prune action in Borg UI,
+because it connects with the backup key.
+
+```bash
+export BORG_REPO='ssh://ACCOUNT@borg.servercrate.net/./repo'
+export BORG_RSH='ssh -i ~/.ssh/borg_prune -o IdentitiesOnly=yes'
+
+borg list
+borg check
+borg prune --dry-run --list --glob-archives 'PREFIX-[0-9]*' \
+  --keep-daily 7 --keep-weekly 4 --keep-monthly 6
+```
+
+If an archive is missing or the check reports a problem, stop here and contact
+ServerCrate. Deletions sent with the backup key can be rolled back until a prune
+or compact with the prune key makes them permanent, and `borg list` alone does not
+show deleted file data. Use `borg check --verify-data` when the repository is
+small enough to download inside the window: it also finds altered data.
+
+Only when everything looks right, and with backups paused, run:
+
+```bash
+borg prune --glob-archives 'PREFIX-[0-9]*' \
+  --keep-daily 7 --keep-weekly 4 --keep-monthly 6
+borg compact
+```
+
+Replace `PREFIX` with the start of your archive names and the keep rules with your
+own. Run the prune once for each prefix in the repository, and check that the dry
+run lists only the archives you mean: `nas-*` would also match `nas-docs-...`.
+
+Pausing backups does not stop someone who stole the backup key. If you suspect
+that, do not prune: contact ServerCrate.
+
 ## Hetzner Storage Box
 
 Hetzner Storage Box repositories need explicit mapping because Borg access uses
